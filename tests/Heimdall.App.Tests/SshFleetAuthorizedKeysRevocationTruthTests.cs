@@ -120,6 +120,72 @@ public sealed class SshFleetAuthorizedKeysRevocationTruthTests : IDisposable
         Assert.True(vm.IsStatusError);
     }
 
+    [Fact]
+    public async Task Revoke_ResultsReturnedOutOfOrder_NeverChangeTheWrongRow()
+    {
+        var config = new ConfigManager(_rootDir);
+        await config.InitializeAsync();
+        await config.SaveServersAsync(
+        [
+            new ServerProfileDto { Id = "srv-1", DisplayName = "App1", ConnectionType = "SSH", RemoteServer = "app1.internal", SshPort = 22 },
+            new ServerProfileDto { Id = "srv-2", DisplayName = "Web2", ConnectionType = "SSH", RemoteServer = "web2.internal", SshPort = 22 }
+        ]);
+
+        var kp = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, comment: "compromised");
+        var entry = SshAuthorizedKeysService.ParseLines(kp.PublicKeyOpenSsh)[0];
+        var dialog = new SessionCoordinatorPreMountTests.FakeDialogService { ConfirmResult = true };
+
+        var vm = new SshFleetAuthorizedKeysDialogViewModel(
+            services: null,
+            config,
+            new LocalizationManager(),
+            initialQuery: kp.Fingerprint,
+            dialogService: dialog,
+            scanOverride: (targets, _, _) =>
+            {
+                IReadOnlyList<SshFleetAuthorizedKeysHostResult> results =
+                [
+                    new(targets[0].ServerId, targets[0].DisplayName, "app1.internal", 22, [entry], 2, true),
+                    new(targets[1].ServerId, targets[1].DisplayName, "web2.internal", 22, [entry], 2, true)
+                ];
+                return Task.FromResult(results);
+            },
+            revokeOverride: (selections, _, _) =>
+            {
+                // Reversed order: the first result describes the second row and the other way round.
+                IReadOnlyList<SshFleetKeyRevocationResult> results = selections
+                    .Select(s => new SshFleetKeyRevocationResult(
+                        s.Target.ServerId,
+                        s.Target.DisplayName,
+                        s.Target.ConnectionParams.Host,
+                        s.Target.ConnectionParams.Port,
+                        s.Entry,
+                        s.Target.ServerId == "srv-1"
+                            ? new SshAuthorizedKeysMutationResult(true)
+                            : new SshAuthorizedKeysMutationResult(
+                                false,
+                                ErrorMessage: "not there",
+                                ErrorCode: SshAuthorizedKeysErrorCode.KeyNotFound)))
+                    .Reverse()
+                    .ToList();
+                return Task.FromResult(results);
+            });
+
+        await vm.ScanFleetCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Matches.Count);
+        foreach (var row in vm.Matches)
+        {
+            row.IsSelected = true;
+        }
+
+        vm.NotifySelectionChanged();
+        await vm.RevokeSelectedCommand.ExecuteAsync(null);
+
+        // Neither mismatched result is applied: both rows stay and none shows an error from the other host.
+        Assert.Equal(2, vm.Matches.Count);
+        Assert.All(vm.Matches, static row => Assert.True(string.IsNullOrEmpty(row.StatusText)));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

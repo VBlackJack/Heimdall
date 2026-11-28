@@ -148,13 +148,13 @@ public static class KnownHostsParser
     private static PolicyMarker DetectPolicyMarker(string trimmed)
     {
         if (trimmed.StartsWith("@cert-authority ", StringComparison.Ordinal)
-            || trimmed.StartsWith("@cert-authority	", StringComparison.Ordinal))
+            || trimmed.StartsWith("@cert-authority\t", StringComparison.Ordinal))
         {
             return PolicyMarker.CertAuthority;
         }
 
         if (trimmed.StartsWith("@revoked ", StringComparison.Ordinal)
-            || trimmed.StartsWith("@revoked	", StringComparison.Ordinal))
+            || trimmed.StartsWith("@revoked\t", StringComparison.Ordinal))
         {
             return PolicyMarker.Revoked;
         }

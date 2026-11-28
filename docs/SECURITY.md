@@ -193,7 +193,7 @@ explicit consent: it vouches for every host its patterns match and wins over
 pinned keys, so a `@cert-authority` line is never loaded silently. It enters
 through the known_hosts import dialog, where each rule has its own row (CA rows
 are unticked by default with a warning, a stronger one for patterns such as `*`,
-and a CA that the same file revokes cannot be ticked), or through a confirmed
+and a CA revoked in the same file or in your stored revocation list cannot be ticked), or through a confirmed
 add in `Settings > SSH & SFTP > Trusted host keys`. `@revoked` lines can only
 narrow trust, so they are applied from `~/.ssh/known_hosts` at every startup and
 by the "Import known_hosts" button and the opt-in startup sync, which also count

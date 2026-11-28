@@ -145,9 +145,9 @@ internal static class AuthorizedKeysRemovalScript
             "cnt=$(mode=\"$mode\" target=\"$target\" ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C " +
             $"awk '{AwkHelpers}{AwkBegin}{AwkMain}{AwkEnd}' \"$ak\" 2>&1 >\"$tmp\"); rc=$?; " +
             $"if [ \"$rc\" -eq {AwkExitNotFound} ]; then rm -f \"$tmp\"; echo {KeyNotFoundMarker}; exit 1; fi; " +
-            "if [ \"$rc\" -ne 0 ]; then rm -f \"$tmp\"; exit 1; fi; " +
+            "if [ \"$rc\" -ne 0 ]; then rm -f \"$tmp\"; printf '%s\\n' \"$cnt\" >&2; exit 1; fi; " +
             "lines=$(wc -l < \"$tmp\" | tr -d ' '); " +
-            "if [ \"$cnt\" != \"$lines\" ]; then rm -f \"$tmp\"; exit 1; fi; " +
+            "if [ \"$cnt\" != \"$lines\" ]; then rm -f \"$tmp\"; printf '%s\\n' \"$cnt\" >&2; exit 1; fi; " +
             guardShell +
             "mv -f \"$tmp\" \"$ak\" || { rm -f \"$tmp\"; exit 1; }; " +
             // The file is replaced: report it before the permission touch-up, whose failure must not turn a

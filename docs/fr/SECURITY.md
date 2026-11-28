@@ -214,7 +214,7 @@ correspondant à ses motifs et l'emporte sur les clés épinglées, donc une lig
 `@cert-authority` n'est jamais chargée en silence. Elle entre par la boîte de
 dialogue d'import de known_hosts, où chaque règle a sa propre ligne (les lignes
 d'AC sont décochées par défaut avec un avertissement, plus fort pour des motifs
-comme `*`, et une AC que le même fichier révoque ne peut pas être cochée), ou par
+comme `*`, et une AC révoquée dans le même fichier ou dans votre liste de révocation enregistrée ne peut pas être cochée), ou par
 un ajout confirmé dans `Settings > SSH & SFTP > Trusted host keys`. Les lignes
 `@revoked` ne peuvent que restreindre la confiance : elles sont donc appliquées
 depuis `~/.ssh/known_hosts` à chaque démarrage, par le bouton "Importer known_hosts"

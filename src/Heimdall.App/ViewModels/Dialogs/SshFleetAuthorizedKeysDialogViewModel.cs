@@ -399,7 +399,16 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             for (int resultIndex = 0; resultIndex < results.Count && resultIndex < selectedRows.Count; resultIndex++)
             {
                 SshFleetKeyRevocationResult outcome = results[resultIndex];
-                List<SshFleetKeyRow> outcomeRows = [selectedRows[resultIndex]];
+                SshFleetKeyRow pairedRow = selectedRows[resultIndex];
+                if (!string.Equals(outcome.ServerId, pairedRow.ServerId, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(outcome.Entry.RawLine, pairedRow.Entry.RawLine, StringComparison.Ordinal))
+                {
+                    // A result that does not describe its positional row is never applied to it.
+                    FileLogger.Warn($"[SshFleetAuthorizedKeys] revocation result {resultIndex} does not match its row; skipped");
+                    continue;
+                }
+
+                List<SshFleetKeyRow> outcomeRows = [pairedRow];
 
                 if (outcome.Mutation.Success)
                 {
