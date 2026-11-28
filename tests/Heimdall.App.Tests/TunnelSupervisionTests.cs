@@ -132,6 +132,8 @@ public sealed class TunnelSupervisionTests : IDisposable
         Assert.Equal(0, delaysRequested);
         Assert.Equal(rig.Localizer.Format("StatusTunnelLost", 45300), rig.Host.StatusText);
         Assert.True(rig.Manager.HasTunnel(45300));
+        Assert.Equal(1, rig.ViewModel.SupervisedTunnelCount);
+        Assert.Equal(TunnelLifecycleState.Active, rig.ViewModel.GetSupervisedState(45300));
     }
 
     // The same mutant, from the other side: a supervised -R tunnel was never found, so it never
@@ -209,6 +211,99 @@ public sealed class TunnelSupervisionTests : IDisposable
         Assert.Equal(0, rig.ViewModel.SupervisedTunnelCount);
     }
 
+    // The user closes the tunnel while the reconnect is dialling and the manager answers the dial
+    // with a cancelled result. The close was the user's own: the status bar must not report it as
+    // a security or authentication stop. Proved against the mutant that drops the check on the
+    // failure path: the status becomes the aborted-by-policy sentence and this goes red.
+    [Fact]
+    public async Task ACancelledResultAfterTheUsersClose_SaysNothingAndLeavesNoSupervision()
+    {
+        RecordingVerifier interactive = new(HostKeyDecision.Reject);
+        Rig rig = await CreateRigAsync(interactive, askAboutHostKey: false);
+        bool alive = true;
+        TunnelInfo info = RegisterSupervisedLocalTunnel(rig, 45350, () => alive);
+        bool dialled = false;
+        rig.OnConnect = () =>
+        {
+            dialled = true;
+            rig.ViewModel.CloseCommand.Execute(info);
+        };
+
+        alive = false;
+        rig.Manager.SweepDeadTunnels();
+        await WaitUntilAsync(() => dialled);
+        await Task.Delay(300);
+
+        Assert.Equal(rig.Localizer.Format("StatusTunnelReconnecting", 45350, 1, 2), rig.Host.StatusText);
+        Assert.Equal(0, rig.ViewModel.SupervisedTunnelCount);
+        Assert.False(rig.Manager.HasTunnel(45350));
+    }
+
+    // A loss that arrives after the manager already holds a live tunnel under the same key is not
+    // the tunnel that was supervised: supervision ends, the loss is reported, nothing is redialled.
+    // Proved against the mutant that removes that branch: the entry is still Active, a reconnect
+    // starts and this goes red.
+    [Fact]
+    public async Task ALossForAKeyTheManagerHoldsAgain_EndsSupervisionWithoutRedial()
+    {
+        RecordingVerifier interactive = new(HostKeyDecision.Reject);
+        Rig rig = await CreateRigAsync(interactive, askAboutHostKey: false);
+        int delaysRequested = 0;
+        rig.ViewModel.ReconnectDelay = _ =>
+        {
+            Interlocked.Increment(ref delaysRequested);
+            return Timeout.InfiniteTimeSpan;
+        };
+        bool alive = true;
+        RegisterSupervisedLocalTunnel(rig, 45360, () => alive);
+        rig.Host.Deferred = [];
+
+        alive = false;
+        rig.Manager.SweepDeadTunnels();
+        TunnelInfo replacement = new(
+            "bastion",
+            LocalPort: 45360,
+            RemoteHost: "target.example.test",
+            RemotePort: 3389,
+            StartedAt: DateTime.UtcNow,
+            IsAlive: true);
+        Assert.True(rig.Manager.TryRegisterExternalTunnel(replacement, new NoopHandle(), () => true));
+        foreach (Action action in rig.Host.Deferred)
+        {
+            action();
+        }
+
+        Assert.Equal(0, rig.ViewModel.SupervisedTunnelCount);
+        Assert.Equal(0, delaysRequested);
+        Assert.Equal(rig.Localizer.Format("StatusTunnelLost", 45360), rig.Host.StatusText);
+    }
+
+    // A -R tunnel is named by its remote bind port in the host-key sentence, not by the local port
+    // it forwards to. (The reconnected sentence of a -R tunnel is not covered: a successful -R dial
+    // cannot be faked without a seam on the remote forward.)
+    [Fact]
+    public async Task ARemoteReconnectStoppedOnAHostKey_NamesTheRemoteBindPort()
+    {
+        RecordingVerifier interactive = new(HostKeyDecision.Accept);
+        Rig rig = await CreateRigAsync(interactive, askAboutHostKey: true);
+        NewTunnelDialogViewModel dialog = new(rig.Settings.SshGateways, rig.Localizer, new HashSet<int>())
+        {
+            SelectedGateway = rig.Gateway,
+            ForwardMode = TunnelForwardMode.Remote,
+            RemotePort = 9091,
+            LocalPort = 5001,
+            AutoReconnect = true
+        };
+        TunnelInfo opened = rig.RegisterDeadRemoteTunnel(trackingKey: -10, bindPort: 9091, remoteLocalPort: 5001);
+        rig.ViewModel.RegisterSupervision(dialog, opened);
+
+        rig.Manager.SweepDeadTunnels();
+        await WaitUntilAsync(() => rig.ViewModel.List.Any(t => t.State == TunnelLifecycleState.Degraded));
+
+        Assert.Equal(0, interactive.Calls);
+        Assert.Equal(rig.Localizer.Format("StatusTunnelReconnectStoppedHostKey", 9091), rig.Host.StatusText);
+    }
+
     private async Task<Rig> CreateRigAsync(
         IHostKeyVerifier interactiveVerifier,
         bool askAboutHostKey,
@@ -221,7 +316,7 @@ public sealed class TunnelSupervisionTests : IDisposable
         return rig;
     }
 
-    private static void RegisterSupervisedLocalTunnel(Rig rig, int port, Func<bool> isAlive)
+    private static TunnelInfo RegisterSupervisedLocalTunnel(Rig rig, int port, Func<bool> isAlive)
     {
         TunnelInfo info = new(
             "bastion",
@@ -241,6 +336,7 @@ public sealed class TunnelSupervisionTests : IDisposable
             AutoReconnect = true
         };
         rig.ViewModel.RegisterSupervision(dialog, info);
+        return info;
     }
 
     private static async Task WaitUntilAsync(Func<bool> predicate)
@@ -307,6 +403,20 @@ public sealed class TunnelSupervisionTests : IDisposable
         public AppSettings? CurrentSettings { get; } = settings;
 
         public string StatusText { get; set; } = string.Empty;
+
+        /// <summary>When set, work for the UI thread is queued here instead of running at once.</summary>
+        public List<Action>? Deferred { get; set; }
+
+        public void RunOnUi(Action action)
+        {
+            if (Deferred is { } queue)
+            {
+                queue.Add(action);
+                return;
+            }
+
+            action();
+        }
     }
 
     /// <summary>
@@ -363,6 +473,9 @@ public sealed class TunnelSupervisionTests : IDisposable
         }
 
         public LocalizationManager Localizer { get; }
+
+        /// <summary>Runs inside the dial, before it answers; the dial is then reported as cancelled.</summary>
+        public Action? OnConnect { get; set; }
 
         public SshGatewayDto Gateway { get; }
 
@@ -452,6 +565,12 @@ public sealed class TunnelSupervisionTests : IDisposable
             CancellationToken cancellationToken,
             string cancelLogMessage)
         {
+            if (OnConnect is { } hook)
+            {
+                hook();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             if (_connectSucceeds)
             {
                 return Task.CompletedTask;

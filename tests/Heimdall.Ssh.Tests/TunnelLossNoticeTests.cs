@@ -34,7 +34,12 @@ public sealed class TunnelLossNoticeTests
     [Fact]
     public void LosingARemoteOnlyTunnel_NamesItsTrackingKeyAndItsRemoteBindPort()
     {
-        using TunnelManager manager = new();
+        using TunnelManager manager = new(
+            static (_, _, _, _, _, _) => throw new InvalidOperationException("no dial expected"),
+            static _ => throw new InvalidOperationException("no dial expected"),
+            static (_, _, _, _, _, _) => throw new InvalidOperationException("no dial expected"),
+            static (_, _, _, _) => throw new InvalidOperationException("no dial expected"),
+            Timeout.InfiniteTimeSpan);
         TunnelInfo info = new(
             ServerName: "gw.example.com",
             LocalPort: 0,

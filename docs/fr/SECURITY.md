@@ -1445,7 +1445,7 @@ d'éviter toute fuite DNS split-horizon.
   déjà approuvée, donc une clé inconnue ou modifiée l'interrompt et l'utilisateur
   rouvre le tunnel pour examiner la clé. La supervision est indexée par la clé de
   suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
-  tunnel ne reconnecte jamais un autre.
+  tunnel n'en reconnecte jamais un autre.
 
 ### Comparaison des empreintes de clé d'hôte
 

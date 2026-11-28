@@ -1550,10 +1550,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     int newKey = reopened.EffectiveTrackingKey;
 
                     // Closed or removed while the dial was in flight: the tunnel it opened is nobody's.
-                    if (ct.IsCancellationRequested
-                        || _disposed
-                        || !_supervisedTunnels.TryGetValue(oldKey, out SupervisedTunnelEntry? current)
-                        || !ReferenceEquals(current, entry))
+                    if (IsReconnectAbandoned(entry, oldKey, ct))
                     {
                         _tunnelManager.ForceCloseTunnel(newKey);
                         return;
@@ -1574,6 +1571,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                         "StatusTunnelReconnected",
                         entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);
                     RefreshList();
+                    return;
+                }
+
+                // A close made during the dial comes back as a cancelled result: say nothing about it.
+                if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+                {
                     return;
                 }
 
@@ -1601,6 +1604,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
+                if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+                {
+                    return;
+                }
+
                 entry.LastError = ex.Message;
                 if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
                 {
@@ -1627,6 +1635,18 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             maxAttempts);
         RefreshList();
     }
+
+    // True once nobody wants this reconnect any more: cancelled, the view model gone, or the
+    // entry no longer the one supervised under the key.
+    private bool IsReconnectAbandoned(SupervisedTunnelEntry entry, int trackingKey, CancellationToken ct)
+        => ct.IsCancellationRequested
+            || _disposed
+            || !_supervisedTunnels.TryGetValue(trackingKey, out SupervisedTunnelEntry? current)
+            || !ReferenceEquals(current, entry);
+
+    /// <summary>The lifecycle state of the entry supervised under <paramref name="trackingKey"/>, if any.</summary>
+    internal TunnelLifecycleState? GetSupervisedState(int trackingKey)
+        => _supervisedTunnels.TryGetValue(trackingKey, out SupervisedTunnelEntry? entry) ? entry.State : null;
 
     private void StopReconnectOnHostKey(SupervisedTunnelEntry entry)
     {
