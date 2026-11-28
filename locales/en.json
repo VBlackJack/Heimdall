@@ -7260,6 +7260,7 @@
   "StatusTunnelReconnecting": "Tunnel on port {0} dropped; reconnecting (attempt {1}/{2})...",
   "StatusTunnelReconnected": "Tunnel on port {0} reconnected.",
   "StatusTunnelReconnectAbortedSecurity": "Tunnel auto-reconnect on port {0} aborted by security/auth policy: {1}",
+  "StatusTunnelReconnectStoppedHostKey": "Auto-reconnect of the tunnel on port {0} stopped: the server presented a host key that is not trusted. Open the tunnel again to review it.",
   "StatusTunnelReconnectExhaustedOne": "Tunnel on port {0} failed to reconnect after {1} attempt.",
   "StatusTunnelReconnectExhausted": "Tunnel on port {0} failed to reconnect after {1} attempts."
 }

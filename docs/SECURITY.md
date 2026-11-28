@@ -1285,7 +1285,12 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   auto-reconnect (`TunnelReconnectPolicy`) is opt-in per tunnel/preset, bounded
   by configurable retry limits (`TunnelAutoReconnectMaxAttempts`), and fails
   closed without retrying on host-key mismatches, revoked keys, auth
-  rejections, agent signing declines, or user cancellations.
+  rejections, agent signing declines, or user cancellations. A background
+  reconnect never asks about a host key: it dials with a verifier that refuses
+  every key not already trusted, so an unknown or changed key stops it and the
+  user opens the tunnel again to review the key. Supervision is keyed by the
+  tunnel's tracking key, so `-R` tunnels are supervised too and the loss of one
+  tunnel never redials another.
 
 ### Host-key fingerprint comparison
 
