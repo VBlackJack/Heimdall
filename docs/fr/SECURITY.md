@@ -1440,7 +1440,12 @@ d'éviter toute fuite DNS split-horizon.
   est opt-in, bornée par `TunnelAutoReconnectMaxAttempts` et s'interrompt en
   fail-closed sans nouvelle tentative en cas d'écart de clé d'hôte, clé
   révoquée, échec d'authentification, refus de signature agent ou annulation
-  utilisateur.
+  utilisateur. Une reconnexion en arrière-plan ne pose jamais de question sur une
+  clé d'hôte : elle se connecte avec un vérificateur qui refuse toute clé non
+  déjà approuvée, donc une clé inconnue ou modifiée l'interrompt et l'utilisateur
+  rouvre le tunnel pour examiner la clé. La supervision est indexée par la clé de
+  suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
+  tunnel ne reconnecte jamais un autre.
 
 ### Comparaison des empreintes de clé d'hôte
 

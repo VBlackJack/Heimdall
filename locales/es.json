@@ -7260,6 +7260,7 @@
   "StatusTunnelReconnecting": "T\u00fanel en el puerto {0} ca\u00eddo; reconectando (intento {1}/{2})...",
   "StatusTunnelReconnected": "T\u00fanel en el puerto {0} reconectado.",
   "StatusTunnelReconnectAbortedSecurity": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida por pol\u00edtica de seguridad/auth: {1}",
+  "StatusTunnelReconnectStoppedHostKey": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida: el servidor present\u00f3 una clave de host no confiable. Vuelva a abrir el t\u00fanel para revisarla.",
   "StatusTunnelReconnectExhaustedOne": "El t\u00fanel en el puerto {0} no pudo reconectarse tras {1} intento.",
   "StatusTunnelReconnectExhausted": "El t\u00fanel en el puerto {0} no pudo reconectarse tras {1} intentos."
 }

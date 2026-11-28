@@ -113,6 +113,13 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         public DateTime StartedAt { get; set; } = DateTime.UtcNow;
     }
     private AppSettings? _settingsSnapshot;
+
+    /// <summary>
+    /// Wait before reconnect attempt <c>n</c> (1-based). A seam so a test need not sit through the
+    /// real backoff; production keeps <see cref="TunnelReconnectPolicy.GetBackoffDelay"/>.
+    /// </summary>
+    internal Func<int, TimeSpan> ReconnectDelay { get; set; } = TunnelReconnectPolicy.GetBackoffDelay;
+
     private long _panelResolveVersion;
     private bool _disposed;
 
@@ -176,7 +183,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
         _tunnelManager.TunnelOpened += OnTunnelOpened;
         _tunnelManager.TunnelClosed += OnTunnelClosed;
-        _tunnelManager.TunnelLost += OnTunnelLost;
+        _tunnelManager.TunnelLossNoticed += OnTunnelLossNoticed;
         _localizer.LocaleChanged += OnLocaleChanged;
         _configManager.SettingsChanged += OnSettingsChanged;
         _host.Connection.PropertyChanged += _connectionPropertyChangedHandler;
@@ -947,11 +954,20 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     /// this returns is the one the status bar shows, so it is the thing worth
     /// pinning.
     /// </remarks>
+    /// <param name="vm">The tunnel to dial.</param>
+    /// <param name="settings">Settings the gateway chain is resolved from.</param>
+    /// <param name="ct">Cancels the dial.</param>
+    /// <param name="hostKeyVerifier">
+    /// Who is asked about a host key that is not already trusted. Null means the interactive
+    /// verifier; a background reconnect passes one that never asks the user.
+    /// </param>
     internal async Task<TunnelResult> OpenManualTunnelAsync(
         NewTunnelDialogViewModel vm,
         AppSettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        IHostKeyVerifier? hostKeyVerifier = null)
     {
+        IHostKeyVerifier activeVerifier = hostKeyVerifier ?? _hostKeyVerifier;
         List<SshConnectionParams> chain;
         try
         {
@@ -1073,7 +1089,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: activeVerifier,
                     cancellationToken: ct,
                     keepAliveIntervalSeconds: settings.SshKeepAliveIntervalSeconds,
                     socksProxyPort: socksProxyPort,
@@ -1091,7 +1107,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: activeVerifier,
                     cancellationToken: ct,
                     socksProxyPort: socksProxyPort,
                     remoteBindPort: remoteBindPort,
@@ -1316,7 +1332,9 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     }
 
     // Raised right after the close of the same tunnel, so this replaces its plain "closed".
-    private void OnTunnelLost(int localPort)
+    // Supervision is keyed by tracking key: the port shown to the user is not the key for a -R
+    // tunnel, and a local tunnel may sit on the very port a -R tunnel is bound to remotely.
+    private void OnTunnelLossNoticed(TunnelLossNotice notice)
     {
         _host.RunOnUi(() =>
         {
@@ -1325,15 +1343,73 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (_supervisedTunnels.TryGetValue(localPort, out var entry)
-                && entry.State == TunnelLifecycleState.Active)
+            if (_supervisedTunnels.TryGetValue(notice.TrackingKey, out SupervisedTunnelEntry? entry))
             {
-                _ = SuperviseReconnectAsync(entry);
-                return;
+                if (_tunnelManager.HasTunnel(notice.TrackingKey))
+                {
+                    // The manager already holds a live tunnel under this key: not the one that was lost.
+                    CancelAndRemoveSupervision(notice.TrackingKey);
+                }
+                else if (entry.State == TunnelLifecycleState.Active)
+                {
+                    _ = SuperviseReconnectAsync(entry);
+                    return;
+                }
             }
 
-            _host.StatusText = _localizer.Format("StatusTunnelLost", localPort);
+            _host.StatusText = _localizer.Format("StatusTunnelLost", notice.ReportedPort);
         });
+    }
+
+    // The port the user knows the tunnel by: the remote bind port of a -R tunnel, else the local port.
+    private static int DisplayPort(SupervisedTunnelEntry entry)
+        => entry.Mode == TunnelForwardMode.Remote ? entry.RemotePort : entry.LocalPort;
+
+    // True when the failure is the host key not being trusted, however it reached us.
+    private static bool IsHostKeyFailure(bool verifierWasAsked, SshFailureCode? code, Exception? exception)
+    {
+        if (verifierWasAsked
+            || code is SshFailureCode.HostKeyMismatch
+                or SshFailureCode.HostKeyRevoked
+                or SshFailureCode.HostKeyUnavailable
+                or SshFailureCode.HostCertificateInvalid)
+        {
+            return true;
+        }
+
+        for (int depth = 0; exception is not null && depth < 6; depth++, exception = exception.InnerException)
+        {
+            if (exception is HostKeyRejectedException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// What a background reconnect asks about a host key: nothing. A key that is not already
+    /// trusted is refused, and the fact that it was asked is kept, because an unknown key reaches
+    /// the caller as a plain cancellation.
+    /// </summary>
+    private sealed class BackgroundReconnectHostKeyVerifier : IHostKeyVerifier
+    {
+        private volatile bool _wasAsked;
+
+        public bool WasAsked => _wasAsked;
+
+        public Task<HostKeyDecision> VerifyAsync(
+            string host,
+            int port,
+            string algorithm,
+            string presentedFingerprint,
+            string? storedFingerprint,
+            CancellationToken ct = default)
+        {
+            _wasAsked = true;
+            return Task.FromResult(HostKeyDecision.Reject);
+        }
     }
 
     internal int SupervisedTunnelCount => _supervisedTunnels.Count;
@@ -1440,10 +1516,10 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             }
 
             entry.Attempts = attempt;
-            _host.StatusText = _localizer.Format("StatusTunnelReconnecting", entry.LocalPort, attempt, maxAttempts);
+            _host.StatusText = _localizer.Format("StatusTunnelReconnecting", DisplayPort(entry), attempt, maxAttempts);
             RefreshList();
 
-            TimeSpan delay = TunnelReconnectPolicy.GetBackoffDelay(attempt);
+            TimeSpan delay = ReconnectDelay(attempt);
             try
             {
                 await Task.Delay(delay, ct).ConfigureAwait(true);
@@ -1464,13 +1540,25 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 AutoReconnect = true
             };
 
+            var reconnectVerifier = new BackgroundReconnectHostKeyVerifier();
             try
             {
-                TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct).ConfigureAwait(true);
+                TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct, reconnectVerifier).ConfigureAwait(true);
                 if (result.Success && result.Tunnel is { } reopened)
                 {
                     int oldKey = entry.TrackingKey;
                     int newKey = reopened.EffectiveTrackingKey;
+
+                    // Closed or removed while the dial was in flight: the tunnel it opened is nobody's.
+                    if (ct.IsCancellationRequested
+                        || _disposed
+                        || !_supervisedTunnels.TryGetValue(oldKey, out SupervisedTunnelEntry? current)
+                        || !ReferenceEquals(current, entry))
+                    {
+                        _tunnelManager.ForceCloseTunnel(newKey);
+                        return;
+                    }
+
                     if (newKey != oldKey)
                     {
                         _supervisedTunnels.Remove(oldKey);
@@ -1482,18 +1570,26 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     entry.Attempts = attempt;
                     entry.LastError = null;
                     entry.StartedAt = reopened.StartedAt;
-                    _host.StatusText = _localizer.Format("StatusTunnelReconnected", reopened.LocalPort);
+                    _host.StatusText = _localizer.Format(
+                        "StatusTunnelReconnected",
+                        entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);
                     RefreshList();
                     return;
                 }
 
                 entry.LastError = result.ErrorMessage;
+                if (IsHostKeyFailure(reconnectVerifier.WasAsked, result.FailureCode, null))
+                {
+                    StopReconnectOnHostKey(entry);
+                    return;
+                }
+
                 if (!TunnelReconnectPolicy.ShouldRetry(null, result.FailureCode))
                 {
                     entry.State = TunnelLifecycleState.Degraded;
                     _host.StatusText = _localizer.Format(
                         "StatusTunnelReconnectAbortedSecurity",
-                        entry.LocalPort,
+                        DisplayPort(entry),
                         result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed]);
                     RefreshList();
                     return;
@@ -1506,10 +1602,16 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             catch (Exception ex)
             {
                 entry.LastError = ex.Message;
+                if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
+                {
+                    StopReconnectOnHostKey(entry);
+                    return;
+                }
+
                 if (!TunnelReconnectPolicy.ShouldRetry(ex))
                 {
                     entry.State = TunnelLifecycleState.Degraded;
-                    _host.StatusText = _localizer.Format("StatusTunnelReconnectAbortedSecurity", entry.LocalPort, ex.Message);
+                    _host.StatusText = _localizer.Format("StatusTunnelReconnectAbortedSecurity", DisplayPort(entry), ex.Message);
                     RefreshList();
                     return;
                 }
@@ -1521,8 +1623,15 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             maxAttempts,
             "StatusTunnelReconnectExhaustedOne",
             "StatusTunnelReconnectExhausted",
-            entry.LocalPort,
+            DisplayPort(entry),
             maxAttempts);
+        RefreshList();
+    }
+
+    private void StopReconnectOnHostKey(SupervisedTunnelEntry entry)
+    {
+        entry.State = TunnelLifecycleState.Degraded;
+        _host.StatusText = _localizer.Format("StatusTunnelReconnectStoppedHostKey", DisplayPort(entry));
         RefreshList();
     }
 
@@ -1750,7 +1859,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         CancelAllSupervisions();
         _tunnelManager.TunnelOpened -= OnTunnelOpened;
         _tunnelManager.TunnelClosed -= OnTunnelClosed;
-        _tunnelManager.TunnelLost -= OnTunnelLost;
+        _tunnelManager.TunnelLossNoticed -= OnTunnelLossNoticed;
         _localizer.LocaleChanged -= OnLocaleChanged;
         _configManager.SettingsChanged -= OnSettingsChanged;
         _host.Connection.PropertyChanged -= _connectionPropertyChangedHandler;

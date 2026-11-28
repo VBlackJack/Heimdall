@@ -7260,6 +7260,7 @@
   "StatusTunnelReconnecting": "Tunnel sur le port {0} perdu ; reconnexion (tentative {1}/{2})...",
   "StatusTunnelReconnected": "Tunnel sur le port {0} reconnect\u00e9.",
   "StatusTunnelReconnectAbortedSecurity": "Reconnexion automatique du tunnel sur le port {0} interrompue par s\u00e9curit\u00e9/auth : {1}",
+  "StatusTunnelReconnectStoppedHostKey": "Reconnexion automatique du tunnel sur le port {0} arr\u00eat\u00e9e : le serveur a pr\u00e9sent\u00e9 une cl\u00e9 d'h\u00f4te non approuv\u00e9e. Rouvrez le tunnel pour la v\u00e9rifier.",
   "StatusTunnelReconnectExhaustedOne": "Le tunnel sur le port {0} n'a pas pu se reconnecter apr\u00e8s {1} tentative.",
   "StatusTunnelReconnectExhausted": "Le tunnel sur le port {0} n'a pas pu se reconnecter apr\u00e8s {1} tentatives."
 }

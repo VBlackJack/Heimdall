@@ -143,7 +143,17 @@ public sealed partial class TunnelManager : IDisposable
     /// Raised after <see cref="TunnelClosed"/> when a tunnel was closed because its connection
     /// had gone, rather than because someone closed it.
     /// </summary>
+    /// <remarks>
+    /// The argument is the port shown to the user, which is not the registry key for a remote-only
+    /// tunnel. <see cref="TunnelLossNoticed"/> carries the tracking key as well.
+    /// </remarks>
     public event Action<int>? TunnelLost;
+
+    /// <summary>
+    /// Raised right after <see cref="TunnelLost"/> for the same loss, naming the tracking key the
+    /// tunnel was registered under together with the port to show.
+    /// </summary>
+    public event Action<TunnelLossNotice>? TunnelLossNoticed;
 
     /// <summary>
     /// Increments the reference count for a tunnel on the specified local port.
@@ -1402,6 +1412,7 @@ public sealed partial class TunnelManager : IDisposable
                 $"[TunnelManager] Tunnel on port {reportedPort} lost its connection and was closed.");
             DisposeAndNotifyClosed(localPort, detached);
             RaiseTunnelLost(reportedPort);
+            RaiseTunnelLossNoticed(new TunnelLossNotice(localPort, reportedPort));
             closed++;
         }
 
@@ -1443,6 +1454,18 @@ public sealed partial class TunnelManager : IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Debug("TunnelManager.TunnelLost subscriber failed", ex);
+        }
+    }
+
+    private void RaiseTunnelLossNoticed(TunnelLossNotice notice)
+    {
+        try
+        {
+            TunnelLossNoticed?.Invoke(notice);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Debug("TunnelManager.TunnelLossNoticed subscriber failed", ex);
         }
     }
 
