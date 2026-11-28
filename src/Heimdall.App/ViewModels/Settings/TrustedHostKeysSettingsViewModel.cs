@@ -260,7 +260,9 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
             if (resolution is null)
             {
                 RefreshPolicySummary();
-                StatusMessage = _localizer.Format("ToastImportSummary", report.Imported, report.Matched);
+                StatusMessage = WithIgnoredCertAuthorities(
+                    _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
+                    report.IgnoredCertAuthorities);
                 return;
             }
 
@@ -285,10 +287,21 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         }
 
         RefreshPolicySummary();
-        StatusMessage = report.Conflicts.Count == 0
-            ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
-            : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported);
+        StatusMessage = WithIgnoredCertAuthorities(
+            report.Conflicts.Count == 0
+                ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
+                : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
+            report.IgnoredCertAuthorities);
     }
+
+    /// <summary>
+    /// Adds the count of <c>@cert-authority</c> rules the file import left out, so a CA that was not
+    /// imported is never mistaken for one that was.
+    /// </summary>
+    private string WithIgnoredCertAuthorities(string message, int ignoredCertAuthorities)
+        => ignoredCertAuthorities > 0
+            ? $"{message} {Heimdall.App.Services.Import.ImportSummaryText.IgnoredCertAuthorities(_localizer, ignoredCertAuthorities)}"
+            : message;
 
     [RelayCommand]
     private async Task ExportKnownHostsAsync(CancellationToken cancellationToken)
@@ -400,8 +413,29 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     }
 
     [RelayCommand]
-    private void AddCertAuthority()
-        => AddPolicy(isCertAuthority: true);
+    private async Task AddCertAuthorityAsync()
+    {
+        if (!TryReadPolicyInput(out var hostPatterns, out var fingerprint))
+        {
+            return;
+        }
+
+        // A CA vouches for every host its patterns match and wins over pinned keys: never add one
+        // without an explicit, informed yes.
+        var warning = _localizer[KnownHostsPolicyPatterns.IsBroad(hostPatterns)
+            ? "WarnKnownHostsRuleCaBroad"
+            : "WarnKnownHostsRuleCa"];
+        var confirmed = await _dialogService.ShowConfirmAsync(
+            _localizer["DialogTrustedHostKeyCaAddTitle"],
+            _localizer.Format("DialogTrustedHostKeyCaAddMessage", hostPatterns, fingerprint, warning),
+            "warning").ConfigureAwait(true);
+        if (!confirmed)
+        {
+            return;
+        }
+
+        ApplyPolicy(isCertAuthority: true, hostPatterns, fingerprint);
+    }
 
     [RelayCommand]
     private void AddRevokedKey()
@@ -438,19 +472,35 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
     private void AddPolicy(bool isCertAuthority)
     {
-        var hostPatterns = NewPolicyHostPatterns?.Trim() ?? string.Empty;
+        if (!TryReadPolicyInput(out var hostPatterns, out var fingerprint))
+        {
+            return;
+        }
+
+        ApplyPolicy(isCertAuthority, hostPatterns, fingerprint);
+    }
+
+    private bool TryReadPolicyInput(out string hostPatterns, out string fingerprint)
+    {
+        fingerprint = string.Empty;
+        hostPatterns = NewPolicyHostPatterns?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(hostPatterns))
         {
             StatusMessage = _localizer["TrustedHostKeysPolicyInvalidHost"];
-            return;
+            return false;
         }
 
-        if (!TryNormalizePolicyFingerprint(NewPolicyKeyOrFingerprint, out var fingerprint))
+        if (!TryNormalizePolicyFingerprint(NewPolicyKeyOrFingerprint, out fingerprint))
         {
             StatusMessage = _localizer["TrustedHostKeysPolicyInvalidKey"];
-            return;
+            return false;
         }
 
+        return true;
+    }
+
+    private void ApplyPolicy(bool isCertAuthority, string hostPatterns, string fingerprint)
+    {
         if (isCertAuthority)
         {
             _trustService.AddCertAuthority(hostPatterns, fingerprint);

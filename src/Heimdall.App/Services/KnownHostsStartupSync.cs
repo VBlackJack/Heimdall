@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.IO;
+using System.Text;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
@@ -43,6 +45,51 @@ public sealed class KnownHostsStartupSync
         _schedule = schedule;
     }
 
+    /// <summary>
+    /// Loads the <c>@revoked</c> rules of the user's known_hosts into the trust service at every
+    /// startup, whatever <see cref="AppSettings.KnownHostsPoliciesManagedByHeimdall"/> says: a
+    /// revocation only narrows trust, so applying it is fail-safe (OpenSSH honours it too). The rules
+    /// are held in memory and persisted with the next policy change. <c>@cert-authority</c> rules are
+    /// never loaded here: a CA is trusted only after an explicit decision.
+    /// </summary>
+    /// <param name="trustService">Receives the revocation rules.</param>
+    /// <param name="knownHostsPath">The file to read; the default known_hosts when null.</param>
+    /// <returns>The number of <c>@cert-authority</c> rules that were ignored.</returns>
+    public static int LoadRevokedRulesAtStartup(IHostKeyTrustService trustService, string? knownHostsPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(trustService);
+
+        try
+        {
+            var path = knownHostsPath ?? SshKnownHostsImporter.GetDefaultKnownHostsPath();
+            if (!File.Exists(path) || new FileInfo(path).Length > KnownHostsParser.MaxFileSizeBytes)
+            {
+                return 0;
+            }
+
+            string content;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+            {
+                content = reader.ReadToEnd();
+            }
+
+            var ignored = trustService.LoadRevokedFromKnownHosts(content, raiseEvent: false);
+            if (ignored > 0)
+            {
+                FileLogger.Info(
+                    $"Startup known_hosts policy load: {ignored} @cert-authority rule(s) ignored, they need explicit consent.");
+            }
+
+            return ignored;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            FileLogger.Warn($"Startup known_hosts policy load skipped: {ex.Message}");
+            return 0;
+        }
+    }
+
     public bool StartIfEnabled(AppSettings settings, string? knownHostsPath = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -62,7 +109,7 @@ public sealed class KnownHostsStartupSync
         {
             var report = _importFile(knownHostsPath);
             FileLogger.Info(
-                $"known_hosts startup sync completed: imported={report.Imported}, matched={report.Matched}, conflicts={report.Conflicts.Count}");
+                $"known_hosts startup sync completed: imported={report.Imported}, matched={report.Matched}, conflicts={report.Conflicts.Count}, ignoredCertAuthorities={report.IgnoredCertAuthorities}");
         }
         catch (Exception ex)
         {

@@ -544,25 +544,16 @@ public sealed class HostKeyStore
         return false;
     }
 
-    /// <summary>Loads <c>@cert-authority</c> and <c>@revoked</c> rules from an OpenSSH <c>known_hosts</c> document.</summary>
-    public KnownHostsPolicyEntries LoadPolicyFromKnownHosts(string knownHostsContent)
-        => LoadPolicyFromKnownHosts(knownHostsContent, raiseEvent: true);
-
-    /// <summary>Loads <c>@cert-authority</c> and <c>@revoked</c> rules from an OpenSSH <c>known_hosts</c> document.</summary>
-    public KnownHostsPolicyEntries LoadPolicyFromKnownHosts(string knownHostsContent, bool raiseEvent)
+    /// <summary>
+    /// Loads only the <c>@revoked</c> rules of an OpenSSH <c>known_hosts</c> document. A
+    /// <c>@cert-authority</c> rule is never loaded here: it widens trust and is admitted only
+    /// through <see cref="AddCertAuthority"/> after an explicit decision.
+    /// </summary>
+    /// <returns>The number of distinct <c>@cert-authority</c> rules that were ignored (not already trusted).</returns>
+    public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent)
     {
         var policy = KnownHostsParser.ParsePolicyEntries(knownHostsContent);
         var changed = false;
-        foreach (var ca in policy.CertAuthorities)
-        {
-            var patterns = ca.HostPatterns.Trim();
-            var fp = ca.CaFingerprint.Trim();
-            if (_certAuthorities.TryAdd($"{patterns}|{fp}", (patterns, fp)))
-            {
-                changed = true;
-            }
-        }
-
         foreach (var revoked in policy.RevokedKeys)
         {
             var patterns = revoked.HostPatterns.Trim();
@@ -578,7 +569,9 @@ public sealed class HostKeyStore
             PolicyChanged?.Invoke();
         }
 
-        return policy;
+        // A CA the user already trusts is not "ignored": only count the ones this load left out.
+        return policy.CertAuthorities.Count(ca =>
+            !_certAuthorities.ContainsKey($"{ca.HostPatterns.Trim()}|{ca.CaFingerprint.Trim()}"));
     }
 
     /// <summary>Returns all active <c>@cert-authority</c> rules.</summary>

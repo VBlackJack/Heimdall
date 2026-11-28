@@ -188,9 +188,16 @@ V2 path.
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
 `@cert-authority` and `@revoked` policy entries persisted in `settings.json`
-(`trustedCertAuthorities` / `revokedHostKeys`), loaded from `known_hosts`
-(on confirmed import and during opt-in startup sync), and managed directly in
-`Settings > SSH & SFTP > Trusted host keys`. Verification checks the CA
+(`trustedCertAuthorities` / `revokedHostKeys`). A CA is trusted only with
+explicit consent: it vouches for every host its patterns match and wins over
+pinned keys, so a `@cert-authority` line is never loaded silently. It enters
+through the known_hosts import dialog, where each rule has its own row (CA rows
+are unticked by default with a warning, a stronger one for patterns such as `*`,
+and a CA revoked in the same file or in your stored revocation list cannot be ticked), or through a confirmed
+add in `Settings > SSH & SFTP > Trusted host keys`. `@revoked` lines can only
+narrow trust, so they are applied from `~/.ssh/known_hosts` at every startup and
+by the "Import known_hosts" button and the opt-in startup sync, which also count
+the CA rules they left out. Verification checks the CA
 signature, exact case-insensitive principal matching per OpenSSH
 `PROTOCOL.certkeys`, validity window, ECDSA curve and `mpint` encodings, and
 rejects unsupported `CriticalOptions`. A valid certificate signed by a trusted
@@ -1159,9 +1166,11 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   is cancelled before profile save, verifies the new key in strict isolation
   (`DisableAgentAuthentication = true`, no password/certificate fallback),
   persists the updated profile before touching remote `authorized_keys`, and
-  removes the old key atomically via `mktemp` + `mv -f` (cleaning up `$tmp` on
-  `chmod`/`grep` error) while refusing symlinks (`-L`), checking `grep` exit code
-  `<= 1`, and enforcing `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
+  removes the old key atomically with the shared removal script described below
+  (`mktemp` + `mv -f`, cleaning up `$tmp` on any failure) while refusing symlinks
+  (`-L`), replacing the file only when the old key was really found and removed
+  (a missing old key is reported, never a success), and enforcing
+  `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
 - **Remote `authorized_keys` manager** (`SshAuthorizedKeysService`,
   `SshAuthorizedKeysDialogViewModel`): parses OpenSSH entries with quoted options
   and SHA-256 fingerprints, validates option strings against unquoted whitespace
@@ -1169,7 +1178,18 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   injection, refuses symlinks (`-L`), appends new keys via `>>` after
   deduplication, removes keys atomically via `mktemp` + `chmod 600` + `mv -f`
   (cleaning up `$tmp` on any failure), and blocks last-key removal by default
-  unless explicitly confirmed in the UI.
+  unless explicitly confirmed in the UI. A removal tells the truth: one script,
+  shared with the key rotator, is built with no CR or LF, sent Base64-encoded and
+  run as `printf '%s' B64 | base64 -d | sh` so the remote login shell does not
+  matter; the target travels in the environment of `awk` (never interpolated),
+  every line is trimmed like the local parser, kept lines are copied byte for
+  byte, and the staged file replaces `authorized_keys` only when `awk` removed at
+  least one line. A key that is not there (already removed, or the file changed)
+  is reported as "not found" and the file is left untouched; a host without `awk`
+  is reported and left untouched; an unusable exact line (empty, or holding a line
+  break) is refused instead of falling back to a looser match. Known limits: lines
+  whose edges hold non-ASCII whitespace never match (fail closed), and a last line
+  without a final newline gets one when the file is rewritten.
 - **SSH Server Cryptographic Audit** (`SshKexInitProbe`, `SshServerAuditEngine`):
   reads only the RFC 4253 banner and `SSH_MSG_KEXINIT` packet without
   authenticating, enforcing hard DoS bounds (`MaxPreBannerLines`,
@@ -1253,6 +1273,13 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   and `sshd` ignores variables not listed in its `AcceptEnv`.
   Fleet `authorized_keys` revocation (`SshFleetAuthorizedKeysService`) reuses
   symlink/last-key atomic removal guards and neutralizes CSV formulas on export.
+  Revocations are serialized per remote host (normalized host name or IP and port,
+  the user left out), not per profile; only identical (profile, line) selections run
+  once, another user or profile on the same address runs its own removal; DNS aliases and a name versus its IP address are not detected. Fleet scan
+  and revoke honor "confirm agent signing": the prompt names the profile's host and
+  port (never the loopback end of a tunnel), is bound to the operation's
+  cancellation token, and operations run one at a time while it is on. Rows whose
+  key was not found stay in the list with the reason.
   `.cast` transcript export passes full redaction spans through `TextRedactor`
   fail-closed (refusing export on rule timeout or truncation). Tunnel
   auto-reconnect (`TunnelReconnectPolicy`) is opt-in per tunnel/preset, bounded

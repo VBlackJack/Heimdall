@@ -69,14 +69,16 @@ public sealed class SshAuthorizedKeysServiceTests
         var pair = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, comment: "ops@host");
         string[] parts = pair.PublicKeyOpenSsh.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
 
-        string guarded = SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: false);
+        string guarded = AuthorizedKeysRemovalScript.DecodeScript(
+            SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: false));
         Assert.Contains("[ -L \"$ak\" ]", guarded, StringComparison.Ordinal);
         Assert.Contains(SshAuthorizedKeysService.SymlinkRefusedMarker, guarded, StringComparison.Ordinal);
         Assert.Contains("grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"", guarded, StringComparison.Ordinal);
         Assert.DoesNotContain("[ -s \"$tmp\" ]", guarded, StringComparison.Ordinal);
         Assert.Contains(SshAuthorizedKeysService.LastKeyRefusedMarker, guarded, StringComparison.Ordinal);
 
-        string allowLast = SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: true);
+        string allowLast = AuthorizedKeysRemovalScript.DecodeScript(
+            SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: true));
         Assert.Contains("[ -L \"$ak\" ]", allowLast, StringComparison.Ordinal);
         Assert.DoesNotContain("grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"", allowLast, StringComparison.Ordinal);
     }
@@ -88,10 +90,11 @@ public sealed class SshAuthorizedKeysServiceTests
         string[] parts = pair.PublicKeyOpenSsh.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
         string exactRow = $"from=\"10.0.0.1\" {pair.PublicKeyOpenSsh}";
 
-        string cmd = SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: false, exactRow);
+        string script = AuthorizedKeysRemovalScript.DecodeScript(
+            SshAuthorizedKeysService.BuildRemoveKeyCommand(parts[0], parts[1], allowRemoveLastKey: false, exactRow));
 
-        Assert.Contains("grep -Fvx -- \"$exact_line\" \"$ak\"", cmd, StringComparison.Ordinal);
-        Assert.Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(exactRow)), cmd, StringComparison.Ordinal);
+        Assert.Contains("mode=exact;", script, StringComparison.Ordinal);
+        Assert.Contains(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(exactRow)), script, StringComparison.Ordinal);
     }
 
     [Fact]

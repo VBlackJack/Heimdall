@@ -63,9 +63,16 @@ public interface IHostKeyTrustService
     bool RemoveAlgorithm(string host, int port, string algorithm) => Remove(host, port);
 
     /// <summary>
-    /// Loads <c>@cert-authority</c> and <c>@revoked</c> policy entries from OpenSSH <c>known_hosts</c> text.
+    /// Loads only the <c>@revoked</c> rules of OpenSSH <c>known_hosts</c> text. A revocation can only
+    /// narrow what is trusted, so it may be applied without asking. <c>@cert-authority</c> rules are
+    /// never loaded here: a CA widens trust and needs an explicit decision (import dialog or the
+    /// Trusted Host Keys editor). Deliberately has no default body: a no-op default would silently
+    /// drop revocations.
     /// </summary>
-    KnownHostsPolicyEntries LoadPolicyFromKnownHosts(string knownHostsContent) => new([], []);
+    /// <param name="knownHostsContent">The <c>known_hosts</c> text.</param>
+    /// <param name="raiseEvent">Whether a change raises <see cref="PolicyChanged"/> (and so is persisted).</param>
+    /// <returns>The number of distinct <c>@cert-authority</c> rules that were ignored.</returns>
+    int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent);
 
     /// <summary>Returns all active <c>@cert-authority</c> rules.</summary>
     IReadOnlyList<(string HostPatterns, string Fingerprint)> GetCertAuthorities() => [];

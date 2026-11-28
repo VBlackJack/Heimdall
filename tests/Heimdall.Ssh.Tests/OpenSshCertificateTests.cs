@@ -68,9 +68,8 @@ public sealed class OpenSshCertificateTests
         Assert.True(OpenSshCertificateVerifier.VerifyCaSignature(cert));
 
         var store = new HostKeyStore();
-        var knownHosts = $"@cert-authority *.corp.example.com ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n";
-        var policy = store.LoadPolicyFromKnownHosts(knownHosts);
-        Assert.Single(policy.CertAuthorities);
+        store.AddCertAuthority("*.corp.example.com", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
+        Assert.Single(store.GetCertAuthorities());
 
         var status = OpenSshCertificateVerifier.VerifyHostCertificate(
             certBlob, "web01.corp.example.com", 22, store);
@@ -105,8 +104,7 @@ public sealed class OpenSshCertificateTests
             caPubBlob);
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
-            $"@cert-authority *.internal.example ssh-ed25519 {Convert.ToBase64String(caPubBlob)}");
+        store.AddCertAuthority("*.internal.example", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
 
         var presentation = new SshConnectionFactory.HostKeyPresentation(
             "db.internal.example",
@@ -128,8 +126,9 @@ public sealed class OpenSshCertificateTests
     {
         var (_, hostPubBlob) = GenerateEd25519KeyPair();
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
-            $"@revoked compromised.example.com ssh-ed25519 {Convert.ToBase64String(hostPubBlob)}");
+        store.LoadRevokedFromKnownHosts(
+            $"@revoked compromised.example.com ssh-ed25519 {Convert.ToBase64String(hostPubBlob)}",
+            raiseEvent: true);
 
         var presentation = new SshConnectionFactory.HostKeyPresentation(
             "compromised.example.com",
@@ -208,7 +207,7 @@ public sealed class OpenSshCertificateTests
             criticalOptionsBlob: critMs.ToArray());
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts($"@cert-authority *.corp.example.com ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n");
+        store.AddCertAuthority("*.corp.example.com", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
 
         Assert.Equal(
             HostCertificateVerificationStatus.InvalidForTrustedCertAuthority,
@@ -250,9 +249,10 @@ public sealed class OpenSshCertificateTests
             caPubBlob);
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
-            $"@cert-authority *.corp.example.com ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n" +
-            $"@revoked *.corp.example.com ssh-ed25519 {Convert.ToBase64String(subjectPubBlob)}\n");
+        store.AddCertAuthority("*.corp.example.com", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
+        store.LoadRevokedFromKnownHosts(
+            $"@revoked *.corp.example.com ssh-ed25519 {Convert.ToBase64String(subjectPubBlob)}\n",
+            raiseEvent: true);
 
         Assert.Equal(
             HostCertificateVerificationStatus.Revoked,
@@ -327,7 +327,7 @@ public sealed class OpenSshCertificateTests
         Assert.True(cert.MatchesPrincipal("*.corp.example.com"));
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts($"@cert-authority *.corp.example.com ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n");
+        store.AddCertAuthority("*.corp.example.com", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
         Assert.Equal(
             HostCertificateVerificationStatus.InvalidForTrustedCertAuthority,
             OpenSshCertificateVerifier.VerifyHostCertificate(certBlob, "web01.corp.example.com", 22, store));
@@ -342,9 +342,10 @@ public sealed class OpenSshCertificateTests
         var hashedCustom = CreateHashedHostToken("[revoked.example.com]:2222", RandomNumberGenerator.GetBytes(20));
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
+        store.LoadRevokedFromKnownHosts(
             $"@revoked {hashedDefault} ssh-ed25519 {Convert.ToBase64String(hostPubBlob)}\n" +
-            $"@revoked {hashedCustom} ssh-ed25519 {Convert.ToBase64String(hostPubBlob)}\n");
+            $"@revoked {hashedCustom} ssh-ed25519 {Convert.ToBase64String(hostPubBlob)}\n",
+            raiseEvent: true);
 
         Assert.True(store.IsRevoked("revoked.example.com", 22, fp));
         Assert.True(store.IsRevoked("revoked.example.com", 2222, fp));
@@ -377,9 +378,10 @@ public sealed class OpenSshCertificateTests
             caPubBlob);
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
-            $"@cert-authority *.corp.example.com ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n" +
-            $"@revoked revoked.corp.example.com ssh-ed25519 {Convert.ToBase64String(revokedPubBlob)}\n");
+        store.AddCertAuthority("*.corp.example.com", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
+        store.LoadRevokedFromKnownHosts(
+            $"@revoked revoked.corp.example.com ssh-ed25519 {Convert.ToBase64String(revokedPubBlob)}\n",
+            raiseEvent: true);
 
         var verifier = new AlwaysAcceptVerifier();
 
@@ -431,8 +433,7 @@ public sealed class OpenSshCertificateTests
             caPubBlob);
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts(
-            $"@cert-authority *.internal.example ssh-ed25519 {Convert.ToBase64String(caPubBlob)}");
+        store.AddCertAuthority("*.internal.example", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
 
         var presentation = new SshConnectionFactory.HostKeyPresentation(
             "blob.internal.example",

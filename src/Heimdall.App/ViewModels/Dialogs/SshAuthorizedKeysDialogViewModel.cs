@@ -262,6 +262,16 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                     _cachedPromptedPassword = null;
                 }
 
+                // A key that was not there still comes with a fresh list: the view of the file was stale.
+                if (listResult is { Success: true })
+                {
+                    Entries.Clear();
+                    foreach (var entry in listResult.Entries)
+                    {
+                        Entries.Add(entry);
+                    }
+                }
+
                 ReportStatus(FormatError(removeResult.ErrorCode, removeResult.ErrorMessage, removeResult.ExitStatus), isError: true);
                 return;
             }
@@ -451,6 +461,10 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         SshAuthorizedKeysErrorCode.InvalidOptions => _localizer["SshAuthKeysErrInvalidOptions"],
         SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshAuthorizedKeysErrorCode.LastKeyProtected => _localizer["SshAuthKeysErrLastKeyProtected"],
+        SshAuthorizedKeysErrorCode.KeyNotFound => _localizer["SshAuthKeysErrKeyNotFound"],
+        SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
+        SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
+        SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when exitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
         _ => rawMessage ?? string.Empty

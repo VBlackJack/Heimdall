@@ -24,6 +24,9 @@ public sealed class KnownHostsParserTests
 {
     private const string SampleKey = "AQIDBAU=";
 
+    // 32 bytes: long enough to be accepted as the key of an @cert-authority or @revoked rule.
+    private const string PolicyKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=";
+
     [Fact]
     public void Parse_EmptyInput_ReturnsEmptyResult()
     {
@@ -132,23 +135,73 @@ public sealed class KnownHostsParserTests
     }
 
     [Fact]
-    public void Parse_CertAuthorityMarker_SkippedWithDiagnostic()
+    public void Parse_CertAuthorityMarker_IsReportedAsARule_NotAsAHostKeyAndNotAsADiagnostic()
     {
-        var result = KnownHostsParser.Parse($"@cert-authority host ssh-ed25519 {SampleKey}");
+        var result = KnownHostsParser.Parse($"@cert-authority host ssh-ed25519 {PolicyKey}");
 
         Assert.Empty(result.Entries);
-        var diagnostic = Assert.Single(result.Diagnostics);
-        Assert.Equal(KnownHostsDiagnosticCode.CertAuthorityNotSupported, diagnostic.Code);
+        Assert.Empty(result.Diagnostics);
+        var rule = Assert.Single(result.PolicyEntries!.CertAuthorities);
+        Assert.Equal("host", rule.HostPatterns);
+        Assert.Empty(result.PolicyEntries.RevokedKeys);
     }
 
     [Fact]
-    public void Parse_RevokedMarker_SkippedWithDiagnostic()
+    public void Parse_RevokedMarker_IsReportedAsARule_NotAsAHostKeyAndNotAsADiagnostic()
     {
-        var result = KnownHostsParser.Parse($"@revoked host ssh-ed25519 {SampleKey}");
+        var result = KnownHostsParser.Parse($"@revoked host ssh-ed25519 {PolicyKey}");
 
         Assert.Empty(result.Entries);
+        Assert.Empty(result.Diagnostics);
+        var rule = Assert.Single(result.PolicyEntries!.RevokedKeys);
+        Assert.Equal("host", rule.HostPatterns);
+        Assert.Empty(result.PolicyEntries.CertAuthorities);
+    }
+
+    [Theory]
+    [InlineData("@cert-authority host ssh-ed25519")]
+    [InlineData("@revoked host ssh-fake AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    [InlineData("@cert-authority host ssh-ed25519 not*base64")]
+    [InlineData("@revoked host ssh-ed25519 AAAA")]
+    public void Parse_MarkerLineThatReallyFails_YieldsPolicyLineInvalid(string line)
+    {
+        var result = KnownHostsParser.Parse(line);
+
         var diagnostic = Assert.Single(result.Diagnostics);
-        Assert.Equal(KnownHostsDiagnosticCode.RevokedEntryNotSupported, diagnostic.Code);
+        Assert.Equal(KnownHostsDiagnosticCode.PolicyLineInvalid, diagnostic.Code);
+        Assert.Equal(1, diagnostic.SourceLineNumber);
+        Assert.False(string.IsNullOrWhiteSpace(diagnostic.Context));
+        Assert.Empty(result.PolicyEntries!.CertAuthorities);
+        Assert.Empty(result.PolicyEntries.RevokedKeys);
+    }
+
+    [Fact]
+    public void Parse_IdenticalPolicyRules_AreReportedOnce()
+    {
+        var result = KnownHostsParser.Parse(
+            $"@cert-authority *.corp ssh-ed25519 {PolicyKey}\n" +
+            $"@cert-authority *.corp ssh-ed25519 {PolicyKey}\n" +
+            $"@revoked bad ssh-ed25519 {PolicyKey}\n" +
+            $"@revoked bad ssh-ed25519 {PolicyKey}\n");
+
+        Assert.Single(result.PolicyEntries!.CertAuthorities);
+        Assert.Single(result.PolicyEntries.RevokedKeys);
+        Assert.Single(KnownHostsParser.ParsePolicyEntries(
+            $"@revoked bad ssh-ed25519 {PolicyKey}\n@revoked bad ssh-ed25519 {PolicyKey}\n").RevokedKeys);
+    }
+
+    [Theory]
+    [InlineData("*", true)]
+    [InlineData("*.*", true)]
+    [InlineData("?", true)]
+    [InlineData("*.corp.example,*", true)]
+    [InlineData("*.corp.example", false)]
+    [InlineData("host.example.com", false)]
+    [InlineData("!bad.example.com", false)]
+    [InlineData("*,!bad.example.com", true)]
+    public void PolicyPatterns_IsBroad_FlagsPatternsThatNameNoHost(string patterns, bool expected)
+    {
+        Assert.Equal(expected, KnownHostsPolicyPatterns.IsBroad(patterns));
     }
 
     [Fact]

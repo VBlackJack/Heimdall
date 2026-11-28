@@ -1430,6 +1430,8 @@ public sealed class SshHandlerConnectTests : IDisposable
 
     private sealed class NoStoredHostKeyTrustService : IHostKeyTrustService
     {
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent) => 0;
+
         public event Action<string, HostKeyEntry>? EntryTrusted { add { } remove { } }
         public event Action<string>? EntryRemoved { add { } remove { } }
         public event Action<string, HostKeyEntry, HostKeyEntry>? EntryReplaced { add { } remove { } }
@@ -1494,6 +1496,8 @@ public sealed class SshHandlerConnectTests : IDisposable
 
     private sealed class ThrowingHostKeyTrustService : IHostKeyTrustService
     {
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent) => 0;
+
         public event Action<string, HostKeyEntry>? EntryTrusted { add { } remove { } }
         public event Action<string>? EntryRemoved { add { } remove { } }
         public event Action<string, HostKeyEntry, HostKeyEntry>? EntryReplaced { add { } remove { } }

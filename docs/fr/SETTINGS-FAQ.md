@@ -459,8 +459,14 @@ vide, il est cherché à côté de plink.exe. Un chemin saisi là où il n'y a p
 "Aucun fichier à cet emplacement." sous le champ ; un champ vide ne dit rien.
 
 **Importer le fichier known_hosts d'OpenSSH au démarrage** (SSH & SFTP > Clés d'hôtes) ajoute les
-clés d'hôtes de votre `.ssh/known_hosts` à la liste de confiance de Heimdall à chaque démarrage.
-Une clé différente de celle à laquelle Heimdall fait déjà confiance n'est pas remplacée.
+clés d'hôtes de votre `.ssh/known_hosts` à la liste de confiance de Heimdall à chaque démarrage et
+applique ses règles `@revoked` (elles sont appliquées à chaque démarrage, quel que soit ce réglage,
+car une révocation ne fait que bloquer des clés). Une clé différente de celle à laquelle Heimdall
+fait déjà confiance n'est pas remplacée. Les règles `@cert-authority` ne sont jamais importées en
+silence : une AC se porte garante de chaque hôte qu'elle couvre, examinez-les donc dans la boîte de
+dialogue Importer les hôtes SSH de confiance, où elles sont décochées par défaut, ou ajoutez-en une
+dans l'éditeur des clés d'hôtes, qui demande confirmation. Pour lever une règle `@revoked` venue du
+fichier, supprimez-la du fichier et de la liste des clés d'hôtes de confiance.
 
 **Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Session) affiche l'hôte cible,
 le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe une authentification

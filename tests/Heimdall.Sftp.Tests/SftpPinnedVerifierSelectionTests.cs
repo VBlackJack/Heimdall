@@ -104,7 +104,7 @@ public sealed class SftpPinnedVerifierSelectionTests
             caPubBlob);
 
         var store = new HostKeyStore();
-        store.LoadPolicyFromKnownHosts($"@cert-authority *.corp.example ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n");
+        store.AddCertAuthority("*.corp.example", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
 
         var validPin = new PinnedFingerprintVerifier(
             "sftp.corp.example",
@@ -126,7 +126,7 @@ public sealed class SftpPinnedVerifierSelectionTests
 
         // Expired certificate must never be reused even with an active CA.
         var freshStore = new HostKeyStore();
-        freshStore.LoadPolicyFromKnownHosts($"@cert-authority *.corp.example ssh-ed25519 {Convert.ToBase64String(caPubBlob)}\n");
+        freshStore.AddCertAuthority("*.corp.example", HostKeyFormats.ComputeSha256Fingerprint(caPubBlob));
         var expiredPin = new PinnedFingerprintVerifier(
             "sftp.corp.example",
             22,

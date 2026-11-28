@@ -26,17 +26,19 @@ public sealed class SshKeyRotatorTests
         var oldPair = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, comment: "old@host");
         var newPair = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, comment: "new@host");
 
-        string cmd = SshKeyRotator.BuildRemoveOldKeyCommand(oldPair.PublicKeyOpenSsh, newPair.PublicKeyOpenSsh);
+        string cmd = AuthorizedKeysRemovalScript.DecodeScript(
+            SshKeyRotator.BuildRemoveOldKeyCommand(oldPair.PublicKeyOpenSsh, newPair.PublicKeyOpenSsh));
 
         Assert.Contains("[ -L \"$ak\" ]", cmd, StringComparison.Ordinal);
         Assert.Contains(SshKeyRotator.SymlinkRefusedMarker, cmd, StringComparison.Ordinal);
         Assert.Contains("mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\"", cmd, StringComparison.Ordinal);
-        Assert.Contains("grep -Fv -- \"$old_id\" \"$ak\" > \"$tmp\"", cmd, StringComparison.Ordinal);
+        Assert.Contains("mode=identity;", cmd, StringComparison.Ordinal);
+        Assert.Contains("awk '", cmd, StringComparison.Ordinal);
         Assert.Contains("[ -s \"$tmp\" ] && (grep -Ev '^[[:space:]]*(#|$)' \"$tmp\" | grep -Fq -- \"$new_id\")", cmd, StringComparison.Ordinal);
         Assert.Contains(SshKeyRotator.InvariantFailedMarker, cmd, StringComparison.Ordinal);
         Assert.Contains(SshKeyRotator.OldKeyRemovedMarker, cmd, StringComparison.Ordinal);
-        Assert.Contains("if chmod 600 \"$tmp\" &&", cmd, StringComparison.Ordinal);
-        Assert.Contains("else rm -f \"$tmp\";", cmd, StringComparison.Ordinal);
+        Assert.Contains("chmod 600 \"$tmp\" ||", cmd, StringComparison.Ordinal);
+        Assert.Contains("rm -f \"$tmp\"; echo " + SshKeyRotator.InvariantFailedMarker, cmd, StringComparison.Ordinal);
     }
 
     [Fact]
