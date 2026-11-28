@@ -321,10 +321,29 @@ public static partial class OpenSshConfigParser
 
         if (directive.Equals("remoteforward", StringComparison.OrdinalIgnoreCase))
         {
-            if (block.RemoteForwardBindPort is null && TryParseRemoteForward(value, out var bindPort, out var localPort))
+            if (block.RemoteForwardBindPort is not null)
+            {
+                // Heimdall keeps one remote forward per host: say so instead of dropping the line silently.
+                diagnostics.Add(new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Info,
+                    lineNumber,
+                    OpenSshDiagnosticCode.RemoteForwardExtraIgnored,
+                    DescribeRemoteForward(block, value)));
+                return;
+            }
+
+            if (TryParseRemoteForward(value, out var bindPort, out var localPort))
             {
                 block.RemoteForwardBindPort = bindPort;
                 block.RemoteForwardLocalPort = localPort;
+            }
+            else
+            {
+                diagnostics.Add(new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Warning,
+                    lineNumber,
+                    OpenSshDiagnosticCode.RemoteForwardNotImported,
+                    DescribeRemoteForward(block, value)));
             }
 
             return;
@@ -423,6 +442,19 @@ public static partial class OpenSshConfigParser
         return TryParseTrailingPort(tokens[0], out port);
     }
 
+    private static string DescribeRemoteForward(HostBlockState block, string value)
+    {
+        var alias = block.Aliases.Count > 0 ? string.Join(", ", block.Aliases) : "*";
+        return $"{alias}: {value}";
+    }
+
+    /// <summary>
+    /// Parses a <c>RemoteForward</c> value. Heimdall's remote forward has no target host (the
+    /// target is always a local loopback port), so a forward is accepted only when the listener
+    /// is a port (with an optional bind address) and the target is a loopback host with a port,
+    /// or a bare port. Anything else (another host, a unix socket, a one-argument dynamic
+    /// forward, a target without a valid port) is refused so it is never retargeted silently.
+    /// </summary>
     private static bool TryParseRemoteForward(string value, out int bindPort, out int localPort)
     {
         bindPort = 0;
@@ -433,17 +465,39 @@ public static partial class OpenSshConfigParser
             return false;
         }
 
-        if (!TryParseTrailingPort(tokens[0], out bindPort))
+        var listener = tokens[0];
+        var target = tokens[1];
+        if (listener.Contains('/', StringComparison.Ordinal) || target.Contains('/', StringComparison.Ordinal))
         {
             return false;
         }
 
-        if (!TryParseTrailingPort(tokens[1], out localPort))
+        if (!TryParseTrailingPort(listener, out bindPort))
         {
-            localPort = bindPort;
+            return false;
         }
 
-        return true;
+        return TryParseLoopbackTargetPort(target, out localPort);
+    }
+
+    private static bool TryParseLoopbackTargetPort(string target, out int port)
+    {
+        port = 0;
+        var colonIndex = target.LastIndexOf(':');
+        if (colonIndex < 0)
+        {
+            return TryParseTrailingPort(target, out port);
+        }
+
+        var host = target[..colonIndex];
+        if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
+        {
+            host = host[1..^1];
+        }
+
+        var isLoopback = host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || (System.Net.IPAddress.TryParse(host, out var address) && System.Net.IPAddress.IsLoopback(address));
+        return isLoopback && TryParseTrailingPort(target, out port);
     }
 
     private static bool TryParseTrailingPort(string spec, out int port)
