@@ -123,13 +123,25 @@ public partial class EmbeddedSshView
             var services = (System.Windows.Application.Current as App)?.Services;
             var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
 
-            bool maskSecrets = true;
+            var decision = CastExportMaskChoice.Mask;
             if (dialogService is not null)
             {
-                maskSecrets = await dialogService.ShowConfirmAsync(
+                int? picked = await dialogService.ShowChoiceAsync(
                     L("CastRecordMaskPromptTitle"),
-                    L("CastRecordMaskPromptMessage")).ConfigureAwait(true);
+                    L("CastRecordMaskPromptMessage"),
+                    CastExportMaskDecision.Choices(L),
+                    CastExportMaskDecision.MaskIndex,
+                    L("BtnCancel")).ConfigureAwait(true);
+                decision = CastExportMaskDecision.FromChoice(picked);
             }
+
+            if (decision == CastExportMaskChoice.Cancel)
+            {
+                ReportCastExportCancelled();
+                return;
+            }
+
+            bool maskSecrets = decision == CastExportMaskChoice.Mask;
 
             string castContent = await Task.Run(() =>
             {
@@ -159,6 +171,7 @@ public partial class EmbeddedSshView
 
             if (saveDialog.ShowDialog() != true)
             {
+                ReportCastExportCancelled();
                 return;
             }
 
@@ -186,6 +199,11 @@ public partial class EmbeddedSshView
                 forceErrorBrush: true);
         }
     }
+
+    private void ReportCastExportCancelled()
+        => UpdateStatus(
+            CurrentPaneStatus ?? SessionStatusTokens.Connected,
+            displayTextOverride: L("CastRecordExportCancelled"));
 
     private async Task OpenMaskedCopyForLastCommandAsync(string outputText, bool truncated)
     {
