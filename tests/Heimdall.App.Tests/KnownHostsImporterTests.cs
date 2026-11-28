@@ -337,6 +337,37 @@ public sealed class KnownHostsImporterTests
         Assert.Equal(1, outcome.ImportedRules);
     }
 
+    [Fact]
+    public async Task ACertAuthorityRevokedInTheStoreForAnotherHost_IsFlaggedAndNeverImported()
+    {
+        var importer = CreateImporter(out _, out var store);
+        var blob = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var fingerprint = HostKeyFormats.ComputeSha256Fingerprint(blob);
+        store.AddRevokedKey("other.example.com", fingerprint);
+        var path = Path.Combine(Path.GetTempPath(), $"heimdall-kh-storerev-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(path, $"@cert-authority *.corp ssh-ed25519 {Convert.ToBase64String(blob)}\n");
+
+        try
+        {
+            var preview = await importer.BuildPreviewAsync(await importer.ParseFileAsync(path));
+            var rule = Assert.Single(preview.Rules!);
+            Assert.Equal(KnownHostsRuleStatus.AlsoRevoked, rule.Status);
+
+            var outcome = await importer.ImportSelectedAsync(
+                [],
+                new KnownHostsPolicyEntries(
+                    [new KnownHostsCertAuthorityEntry("*.corp", "ssh-ed25519", fingerprint, blob, 1)],
+                    []));
+
+            Assert.Empty(store.GetCertAuthorities());
+            Assert.Equal(0, outcome.ImportedRules);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static string CreateHashedHost(string host, byte[] salt)
     {
         using System.Security.Cryptography.HMACSHA1 hmac = new(salt);

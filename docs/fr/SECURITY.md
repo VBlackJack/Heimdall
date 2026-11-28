@@ -1428,8 +1428,8 @@ d'éviter toute fuite DNS split-horizon.
   les gardes atomiques anti-symlink et anti-verrouillage de dernière clé et
   neutralise les formules CSV à l'export. Les révocations sont sérialisées par hôte
   distant (nom d'hôte ou IP normalisé et port, l'utilisateur étant exclu) et non
-  par profil, et les sélections identiques (hôte, ligne) ne s'exécutent qu'une
-  fois ; les alias DNS et un nom face à son adresse IP ne sont pas détectés. Le
+  par profil ; seules les sélections identiques (profil, ligne) ne s'exécutent
+  qu'une fois, un autre utilisateur ou profil à la même adresse a sa propre suppression ; les alias DNS et un nom face à son adresse IP ne sont pas détectés. Le
   scan et la révocation de parc respectent "confirmer la signature de l'agent" :
   l'invite nomme l'hôte et le port du profil (jamais l'extrémité locale d'un
   tunnel), dépend du jeton d'annulation de l'opération, et les opérations

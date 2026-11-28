@@ -77,10 +77,10 @@ internal static class AuthorizedKeysRemovalScript
         """{ n = trim($0); h = 0; """ +
         """if (mode == "exact") { h = (n == t) } """ +
         """else if (n != "" && substr(n, 1, 1) != "#") { k = tok(n, f); if ((f[1] == ty && f[2] == kb) || (k >= 3 && f[2] == ty && f[3] == kb)) h = 1 }; """ +
-        """split("", f); if (h) removed++; else print $0 }; """;
+        """split("", f); if (h) removed++; else { print $0; printed++ } }; """;
 
     private const string AwkEnd =
-        """END { if (bad) exit 4; if (removed > 0) exit 0; exit 3 }""";
+        """END { if (bad) exit 4; print printed + 0 > "/dev/stderr"; if (removed > 0) exit 0; exit 3 }""";
 
     /// <summary>
     /// Builds the full command to run over SSH.
@@ -140,12 +140,19 @@ internal static class AuthorizedKeysRemovalScript
             $"if [ ! -f \"$ak\" ]; then echo {KeyNotFoundMarker}; exit 1; fi; " +
             "tmp=$(mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\") || exit 1; " +
             "chmod 600 \"$tmp\" || { rm -f \"$tmp\"; exit 1; }; " +
-            "mode=\"$mode\" target=\"$target\" ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C " +
-            $"awk '{AwkHelpers}{AwkBegin}{AwkMain}{AwkEnd}' \"$ak\" > \"$tmp\"; rc=$?; " +
+            // awk's stdout is the staged file; its stderr (captured) carries the number of lines it printed, so a
+            // write that failed silently (disk full on a BusyBox awk that still exits 0) is caught below.
+            "cnt=$(mode=\"$mode\" target=\"$target\" ktype=\"$ktype\" kblob=\"$kblob\" LC_ALL=C " +
+            $"awk '{AwkHelpers}{AwkBegin}{AwkMain}{AwkEnd}' \"$ak\" 2>&1 >\"$tmp\"); rc=$?; " +
             $"if [ \"$rc\" -eq {AwkExitNotFound} ]; then rm -f \"$tmp\"; echo {KeyNotFoundMarker}; exit 1; fi; " +
             "if [ \"$rc\" -ne 0 ]; then rm -f \"$tmp\"; exit 1; fi; " +
+            "lines=$(wc -l < \"$tmp\" | tr -d ' '); " +
+            "if [ \"$cnt\" != \"$lines\" ]; then rm -f \"$tmp\"; exit 1; fi; " +
             guardShell +
-            $"(mv -f \"$tmp\" \"$ak\" && chmod 600 \"$ak\" && echo {removedMarker}) || {{ rm -f \"$tmp\"; exit 1; }}";
+            "mv -f \"$tmp\" \"$ak\" || { rm -f \"$tmp\"; exit 1; }; " +
+            // The file is replaced: report it before the permission touch-up, whose failure must not turn a
+            // finished removal into a failure (the staged file already had mode 600).
+            $"echo {removedMarker}; chmod 600 \"$ak\" || true";
 
         return $"printf '%s' '{Encode(script)}' | base64 -d | sh";
     }

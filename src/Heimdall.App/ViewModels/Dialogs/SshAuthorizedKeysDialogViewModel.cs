@@ -463,6 +463,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         SshAuthorizedKeysErrorCode.LastKeyProtected => _localizer["SshAuthKeysErrLastKeyProtected"],
         SshAuthorizedKeysErrorCode.KeyNotFound => _localizer["SshAuthKeysErrKeyNotFound"],
         SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
+        SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
         SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when exitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),

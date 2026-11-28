@@ -33,7 +33,8 @@ public enum SshAuthorizedKeysErrorCode
     ConnectionFailed,
     KeyNotFound,
     NoAwk,
-    InvalidTarget
+    InvalidTarget,
+    NoRemoteResult
 }
 
 /// <summary>One parsed key line from a remote <c>~/.ssh/authorized_keys</c> file.</summary>
@@ -707,6 +708,17 @@ public static class SshAuthorizedKeysService
         if (exitStatus == 0 && output.Contains(KeyRemovedMarker, StringComparison.Ordinal))
         {
             return new SshAuthorizedKeysMutationResult(true);
+        }
+
+        if (exitStatus == 0)
+        {
+            // The remote shell ran nothing useful (for example base64 is missing, so sh read an empty script):
+            // it exits 0 without printing any marker. Nothing was removed.
+            return new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "The remote shell returned no result; nothing was removed.",
+                ErrorCode: SshAuthorizedKeysErrorCode.NoRemoteResult,
+                ExitStatus: exitStatus);
         }
 
         string err = string.IsNullOrWhiteSpace(error)

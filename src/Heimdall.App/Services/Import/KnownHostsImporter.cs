@@ -217,6 +217,7 @@ public sealed class KnownHostsImporter
             .ToHashSet(StringComparer.Ordinal);
         var revokedFingerprints = policyEntries.RevokedKeys
             .Select(static r => r.Fingerprint.Trim())
+            .Concat(_hostKeyTrustService.GetRevokedKeys().Select(static r => r.Fingerprint.Trim()))
             .ToHashSet(StringComparer.Ordinal);
 
         foreach (var ca in policyEntries.CertAuthorities)
@@ -434,13 +435,24 @@ public sealed class KnownHostsImporter
             var knownRevoked = _hostKeyTrustService.GetRevokedKeys()
                 .Select(static r => RuleKey(r.HostPatterns, r.Fingerprint))
                 .ToHashSet(StringComparer.Ordinal);
-            var revokedFingerprints = policyEntries.RevokedKeys
+            // Ticked revocations go in first, so the CA check below sees them as well as every revocation that
+            // was already in the store (possibly scoped to another host).
+            foreach (var revoked in policyEntries.RevokedKeys)
+            {
+                _hostKeyTrustService.AddRevokedKey(revoked.HostPatterns, revoked.Fingerprint);
+                if (knownRevoked.Add(RuleKey(revoked.HostPatterns, revoked.Fingerprint)))
+                {
+                    importedRules++;
+                }
+            }
+
+            var revokedFingerprints = _hostKeyTrustService.GetRevokedKeys()
                 .Select(static r => r.Fingerprint.Trim())
                 .ToHashSet(StringComparer.Ordinal);
 
             foreach (var ca in policyEntries.CertAuthorities)
             {
-                // Defence in depth: the dialog does not offer a CA that the same file revokes.
+                // Defence in depth: the dialog does not offer a CA whose fingerprint is revoked.
                 if (revokedFingerprints.Contains(ca.CaFingerprint.Trim()))
                 {
                     continue;
@@ -448,15 +460,6 @@ public sealed class KnownHostsImporter
 
                 _hostKeyTrustService.AddCertAuthority(ca.HostPatterns, ca.CaFingerprint);
                 if (knownCertAuthorities.Add(RuleKey(ca.HostPatterns, ca.CaFingerprint)))
-                {
-                    importedRules++;
-                }
-            }
-
-            foreach (var revoked in policyEntries.RevokedKeys)
-            {
-                _hostKeyTrustService.AddRevokedKey(revoked.HostPatterns, revoked.Fingerprint);
-                if (knownRevoked.Add(RuleKey(revoked.HostPatterns, revoked.Fingerprint)))
                 {
                     importedRules++;
                 }

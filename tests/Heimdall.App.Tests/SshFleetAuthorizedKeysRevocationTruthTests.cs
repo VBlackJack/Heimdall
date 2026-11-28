@@ -120,6 +120,75 @@ public sealed class SshFleetAuthorizedKeysRevocationTruthTests : IDisposable
         Assert.True(vm.IsStatusError);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Revoke_OnlyTheSelectedRowIsTouched_AnotherRowOnTheSameHostWithTheSameLineIsLeftAlone(bool succeeds)
+    {
+        var config = new ConfigManager(_rootDir);
+        await config.InitializeAsync();
+        await config.SaveServersAsync(
+        [
+            new ServerProfileDto { Id = "srv-alice", DisplayName = "Alice", ConnectionType = "SSH", RemoteServer = "web.internal", SshPort = 22 },
+            new ServerProfileDto { Id = "srv-bob", DisplayName = "Bob", ConnectionType = "SSH", RemoteServer = "web.internal", SshPort = 22 }
+        ]);
+
+        var kp = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, comment: "shared");
+        var entry = SshAuthorizedKeysService.ParseLines(kp.PublicKeyOpenSsh)[0];
+        var dialog = new SessionCoordinatorPreMountTests.FakeDialogService { ConfirmResult = true };
+
+        var vm = new SshFleetAuthorizedKeysDialogViewModel(
+            services: null,
+            config,
+            new LocalizationManager(),
+            initialQuery: kp.Fingerprint,
+            dialogService: dialog,
+            scanOverride: (targets, _, _) =>
+            {
+                IReadOnlyList<SshFleetAuthorizedKeysHostResult> results =
+                [
+                    new(targets[0].ServerId, targets[0].DisplayName, "web.internal", 22, [entry], 2, true),
+                    new(targets[1].ServerId, targets[1].DisplayName, "web.internal", 22, [entry], 2, true)
+                ];
+                return Task.FromResult(results);
+            },
+            revokeOverride: (selections, _, _) =>
+            {
+                IReadOnlyList<SshFleetKeyRevocationResult> results = selections
+                    .Select(s => new SshFleetKeyRevocationResult(
+                        s.Target.ServerId,
+                        s.Target.DisplayName,
+                        "web.internal",
+                        22,
+                        s.Entry,
+                        succeeds
+                            ? new SshAuthorizedKeysMutationResult(true)
+                            : new SshAuthorizedKeysMutationResult(
+                                false,
+                                ErrorMessage: "down",
+                                ErrorCode: SshAuthorizedKeysErrorCode.KeyNotFound)))
+                    .ToList();
+                return Task.FromResult(results);
+            });
+
+        await vm.ScanFleetCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Matches.Count);
+        SshFleetKeyRow alice = vm.Matches.Single(r => r.ServerId == "srv-alice");
+        SshFleetKeyRow bob = vm.Matches.Single(r => r.ServerId == "srv-bob");
+        alice.IsSelected = true;
+        vm.NotifySelectionChanged();
+
+        await vm.RevokeSelectedCommand.ExecuteAsync(null);
+
+        Assert.Contains(bob, vm.Matches);
+        Assert.True(string.IsNullOrEmpty(bob.StatusText));
+        Assert.Equal(succeeds, !vm.Matches.Contains(alice));
+        if (!succeeds)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(alice.StatusText));
+        }
+    }
+
     [Fact]
     public void BuildTarget_WithConfirmationOn_GivesBothParameterSetsAnAgentSignCallbackAndALongAuthenticationTimeout()
     {

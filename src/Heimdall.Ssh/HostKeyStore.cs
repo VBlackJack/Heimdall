@@ -549,7 +549,7 @@ public sealed class HostKeyStore
     /// <c>@cert-authority</c> rule is never loaded here: it widens trust and is admitted only
     /// through <see cref="AddCertAuthority"/> after an explicit decision.
     /// </summary>
-    /// <returns>The number of distinct <c>@cert-authority</c> rules that were ignored.</returns>
+    /// <returns>The number of distinct <c>@cert-authority</c> rules that were ignored (not already trusted).</returns>
     public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent)
     {
         var policy = KnownHostsParser.ParsePolicyEntries(knownHostsContent);
@@ -569,7 +569,9 @@ public sealed class HostKeyStore
             PolicyChanged?.Invoke();
         }
 
-        return policy.CertAuthorities.Count;
+        // A CA the user already trusts is not "ignored": only count the ones this load left out.
+        return policy.CertAuthorities.Count(ca =>
+            !_certAuthorities.ContainsKey($"{ca.HostPatterns.Trim()}|{ca.CaFingerprint.Trim()}"));
     }
 
     /// <summary>Returns all active <c>@cert-authority</c> rules.</summary>

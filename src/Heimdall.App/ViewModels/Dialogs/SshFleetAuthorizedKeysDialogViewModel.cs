@@ -394,14 +394,12 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             int lockoutBlocked = 0;
             int notFound = 0;
             int noAwk = 0;
-            foreach (SshFleetKeyRevocationResult outcome in results)
+            // Results come back in selection order: each one belongs to the row that produced it, never to
+            // another row of the same host or user.
+            for (int resultIndex = 0; resultIndex < results.Count && resultIndex < selectedRows.Count; resultIndex++)
             {
-                string outcomeHostKey = SshFleetAuthorizedKeysService.HostGroupKey(outcome.Host, outcome.Port);
-                List<SshFleetKeyRow> outcomeRows = Matches
-                    .Where(r => (string.Equals(r.ServerId, outcome.ServerId, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(SshFleetAuthorizedKeysService.HostGroupKey(r.Target), outcomeHostKey, StringComparison.Ordinal))
-                        && string.Equals(r.Entry.RawLine, outcome.Entry.RawLine, StringComparison.Ordinal))
-                    .ToList();
+                SshFleetKeyRevocationResult outcome = results[resultIndex];
+                List<SshFleetKeyRow> outcomeRows = [selectedRows[resultIndex]];
 
                 if (outcome.Mutation.Success)
                 {
@@ -493,7 +491,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                             "SshFleetAuthKeysRevokePartialLockout",
                             revokedSummary,
                             failedSummary,
-                            string.Join(", ", details)),
+                            string.Join(_localizer["SshFleetAuthKeysDetailSeparator"], details)),
                         isError: true);
                 }
                 else
@@ -522,8 +520,9 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
 
     private string FormatRevocationError(SshAuthorizedKeysMutationResult mutation) => mutation.ErrorCode switch
     {
-        SshAuthorizedKeysErrorCode.KeyNotFound => _localizer["SshAuthKeysErrKeyNotFound"],
+        SshAuthorizedKeysErrorCode.KeyNotFound => _localizer["SshFleetAuthKeysErrKeyNotFound"],
         SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
+        SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
         SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
         SshAuthorizedKeysErrorCode.LastKeyProtected => _localizer["SshAuthKeysErrLastKeyProtected"],
         SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],

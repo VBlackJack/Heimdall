@@ -108,13 +108,22 @@ public sealed class AuthorizedKeysRemovalScriptTests
     [InlineData(SshAuthorizedKeysService.NoAwkMarker, 1, SshAuthorizedKeysErrorCode.NoAwk)]
     [InlineData(SshAuthorizedKeysService.KeyNotFoundMarker, 1, SshAuthorizedKeysErrorCode.KeyNotFound)]
     [InlineData("", 1, SshAuthorizedKeysErrorCode.RemoteCommandFailed)]
-    [InlineData("", 0, SshAuthorizedKeysErrorCode.RemoteCommandFailed)]
+    [InlineData("", 0, SshAuthorizedKeysErrorCode.NoRemoteResult)]
     public void ParseRemoveResponse_MapsEveryMarkerToItsErrorCode(string marker, int exitStatus, SshAuthorizedKeysErrorCode expected)
     {
         var result = SshAuthorizedKeysService.ParseRemoveResponse(exitStatus, marker + "\n", string.Empty);
 
         Assert.False(result.Success);
         Assert.Equal(expected, result.ErrorCode);
+    }
+
+    [Fact]
+    public void ParseRemoveOldKeyResponse_ExitZeroWithoutAnyMarker_IsNoRemoteResult()
+    {
+        var result = SshKeyRotator.ParseRemoveOldKeyResponse(0, string.Empty, string.Empty);
+
+        Assert.False(result.Success);
+        Assert.Equal(SshKeyRotationErrorCode.NoRemoteResult, result.ErrorCode);
     }
 
     [Fact]

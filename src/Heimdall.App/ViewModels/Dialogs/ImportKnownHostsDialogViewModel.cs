@@ -218,7 +218,7 @@ public partial class ImportKnownHostsDialogViewModel(
         else if (isCertAuthority)
         {
             warning = isBroad
-                ? $"{_localizer["WarnKnownHostsRuleCaBroad"]} {_localizer["WarnKnownHostsRuleCa"]}"
+                ? _localizer.Format("WarnKnownHostsRuleCaBroadCombined", _localizer["WarnKnownHostsRuleCaBroad"], _localizer["WarnKnownHostsRuleCa"])
                 : _localizer["WarnKnownHostsRuleCa"];
             notes = warning;
         }

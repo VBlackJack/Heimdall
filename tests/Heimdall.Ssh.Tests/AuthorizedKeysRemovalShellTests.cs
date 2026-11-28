@@ -110,6 +110,12 @@ public sealed class AuthorizedKeysRemovalShellTests
                 {
                     File.WriteAllText(Path.Combine(dir, "noawk"), "1", new UTF8Encoding(false));
                 }
+
+                if (c.WrapperName is not null)
+                {
+                    File.WriteAllText(Path.Combine(dir, "wrap"), c.WrapperName, new UTF8Encoding(false));
+                    File.WriteAllText(Path.Combine(dir, "wrapper.sh"), c.WrapperBody, new UTF8Encoding(false));
+                }
             }
 
             // Written with explicit LF bytes: a CRLF checkout must not reach the container shell.
@@ -124,6 +130,9 @@ public sealed class AuthorizedKeysRemovalShellTests
                 "    symlink) cp \"$d/ak\" \"$h/real_keys\"; ln -s \"$h/real_keys\" \"$h/.ssh/authorized_keys\" ;;",
                 "  esac",
                 "  if [ -f \"$d/noawk\" ]; then p=/nonexistent; else p=$PATH; fi",
+                "  if [ -f \"$d/wrap\" ]; then",
+                "    mkdir -p \"/w/$n\"; cp \"$d/wrapper.sh\" \"/w/$n/$(cat \"$d/wrap\")\"; chmod +x \"/w/$n/$(cat \"$d/wrap\")\"; p=/w/$n:$p",
+                "  fi",
                 "  HOME=$h PATH=$p /bin/sh < \"$d/script.sh\" > \"/t/out/$n/stdout\" 2> \"/t/out/$n/stderr\"",
                 "  echo $? > \"/t/out/$n/rc\"",
                 "  ls -A \"$h/.ssh\" > \"/t/out/$n/listing\"",
@@ -286,6 +295,16 @@ public sealed class AuthorizedKeysRemovalShellTests
                 AuthorizedKeysRemovalScript.KeyNotFoundMarker, 1, null),
             Exact("other-lines-bytes-preserved", Bytes("# c\r\n", "\r\n", KeyA, "\r\n", "  ", KeyB, "  \n", KeyC), KeyA, false,
                 SshAuthorizedKeysService.KeyRemovedMarker, 0, Bytes("# c\r\n", "\r\n", "  ", KeyB, "  \n", KeyC, "\n"), linuxOnly: true),
+            WithWrapper(
+                Exact("chmod-fails-after-mv-still-reports-removed", Bytes(KeyA, "\n", KeyB, "\n"), KeyA, false,
+                    SshAuthorizedKeysService.KeyRemovedMarker, 0, Bytes(KeyB, "\n"), linuxOnly: true),
+                "chmod",
+                ChmodFailsOnAuthorizedKeysWrapper),
+            WithWrapper(
+                Exact("awk-silently-truncates-output", Bytes(KeyA, "\n", KeyB, "\n", KeyC, "\n"), KeyA, false,
+                    null, 1, null, linuxOnly: true),
+                "awk",
+                AwkTruncatesOutputWrapper),
             WithNoAwk(Exact("awk-missing", Bytes(KeyA, "\n", KeyB, "\n"), KeyA, false,
                 AuthorizedKeysRemovalScript.NoAwkMarker, 1, null, linuxOnly: true)),
             new ShellCase("rotator-removes-old-keeps-new", ShellCase.KindFile, Bytes(KeyA, "\n", KeyB, "\n"),
@@ -322,6 +341,17 @@ public sealed class AuthorizedKeysRemovalShellTests
         => c with { Script = transform(c.Script) };
 
     private static ShellCase WithNoAwk(ShellCase c) => c with { NoAwk = true };
+
+    private static ShellCase WithWrapper(ShellCase c, string name, string body)
+        => c with { WrapperName = name, WrapperBody = body };
+
+    // Fails only for the final authorized_keys (the staged file's chmod must still work).
+    private const string ChmodFailsOnAuthorizedKeysWrapper =
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in */authorized_keys) exit 1;; esac; done\nexec /bin/chmod \"$@\"\n";
+
+    // Behaves like an awk that exits with the real status after a failed write: only the first line reaches stdout.
+    private const string AwkTruncatesOutputWrapper =
+        "#!/bin/sh\n/usr/bin/awk \"$@\" > /tmp/awk-out.$$; rc=$?\nhead -n 1 /tmp/awk-out.$$\nrm -f /tmp/awk-out.$$\nexit $rc\n";
 
     private static string Script(string keyLine, bool allowLast, string? exactLine)
     {
@@ -417,7 +447,9 @@ public sealed class AuthorizedKeysRemovalShellTests
         int ExpectedExit,
         byte[]? ExpectedFile,
         bool NoAwk = false,
-        bool LinuxOnly = false)
+        bool LinuxOnly = false,
+        string? WrapperName = null,
+        string? WrapperBody = null)
     {
         internal const string KindFile = "file";
         internal const string KindMissing = "missing";

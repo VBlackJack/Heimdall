@@ -111,6 +111,23 @@ public sealed class KnownHostsImportExportTests : IDisposable
     }
 
     [Fact]
+    public void LoadRevokedFromKnownHosts_DoesNotCountACertAuthorityThatIsAlreadyTrusted()
+    {
+        var trusted = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var untrusted = Enumerable.Range(60, 32).Select(i => (byte)i).ToArray();
+        var store = new HostKeyStore();
+        store.AddCertAuthority("*.corp", HostKeyFormats.ComputeSha256Fingerprint(trusted));
+
+        var ignored = store.LoadRevokedFromKnownHosts(
+            $"@cert-authority *.corp ssh-ed25519 {ToKey(trusted)}\n" +
+            $"@cert-authority *.lab ssh-ed25519 {ToKey(untrusted)}\n",
+            raiseEvent: false);
+
+        Assert.Equal(1, ignored);
+        Assert.Single(store.GetCertAuthorities());
+    }
+
+    [Fact]
     public void Import_NewEntries_StoresImportedMetadataAndPublicKey()
     {
         var keyBlob = new byte[] { 0x01, 0x02, 0x03 };

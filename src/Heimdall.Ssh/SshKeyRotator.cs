@@ -44,7 +44,8 @@ public enum SshKeyRotationErrorCode
     RemoteCommandFailed,
     ConnectionFailed,
     KeyNotFound,
-    NoAwk
+    NoAwk,
+    NoRemoteResult
 }
 
 /// <summary>Outcome of verifying a newly deployed SSH key or removing an old key.</summary>
@@ -341,6 +342,16 @@ public static class SshKeyRotator
         if (exitStatus == 0 && output.Contains(OldKeyRemovedMarker, StringComparison.Ordinal))
         {
             return new SshKeyRotationStepResult(true);
+        }
+
+        if (exitStatus == 0)
+        {
+            // The remote shell ran nothing useful (for example base64 is missing): exit 0, no marker.
+            return new SshKeyRotationStepResult(
+                false,
+                "The remote shell returned no result; nothing was removed.",
+                SshKeyRotationErrorCode.NoRemoteResult,
+                exitStatus);
         }
 
         string err = string.IsNullOrWhiteSpace(error)

@@ -83,7 +83,7 @@ public sealed class KnownHostsStartupSync
 
             return ignored;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FileLogger.Warn($"Startup known_hosts policy load skipped: {ex.Message}");
             return 0;

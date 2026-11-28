@@ -1274,8 +1274,8 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   Fleet `authorized_keys` revocation (`SshFleetAuthorizedKeysService`) reuses
   symlink/last-key atomic removal guards and neutralizes CSV formulas on export.
   Revocations are serialized per remote host (normalized host name or IP and port,
-  the user left out), not per profile, and identical (host, line) selections run
-  once; DNS aliases and a name versus its IP address are not detected. Fleet scan
+  the user left out), not per profile; only identical (profile, line) selections run
+  once, another user or profile on the same address runs its own removal; DNS aliases and a name versus its IP address are not detected. Fleet scan
   and revoke honor "confirm agent signing": the prompt names the profile's host and
   port (never the loopback end of a tunnel), is bound to the operation's
   cancellation token, and operations run one at a time while it is on. Rows whose

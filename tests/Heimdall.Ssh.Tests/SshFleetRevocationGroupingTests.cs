@@ -87,15 +87,68 @@ public sealed class SshFleetRevocationGroupingTests
     }
 
     [Fact]
-    public async Task RevokeSelectedAsync_IdenticalHostAndLineSelections_RunOnceAndShareTheOutcome()
+    public async Task RevokeSelectedAsync_SameLineForDifferentUsersOrProfilesOnOneHost_RunsEachSequentially()
+    {
+        // Replaces a test that pinned a defect: it asserted one call for alice and bob on the same host, which
+        // left the second profile's file untouched while reporting success.
+        var entry = SshAuthorizedKeysService.ParseLines(NewKeyLine("dup"))[0];
+        var alice = Target("p1", "web.example", 22, "alice");
+        var root = Target("p2", "WEB.example.", 22, "root");
+
+        var tracker = new OverlapTracker();
+        var seen = new List<string>();
+        var results = await SshFleetAuthorizedKeysService.RevokeSelectedAsync(
+            [(alice, entry), (root, entry)],
+            allowRemoveLastKey: false,
+            new HostKeyStore(),
+            new RejectingVerifier(),
+            revokeRunner: (target, _, _, _) =>
+            {
+                lock (seen)
+                {
+                    seen.Add(target.ServerId);
+                }
+
+                return tracker.RunAsync(SshFleetAuthorizedKeysService.HostGroupKey(target));
+            });
+
+        Assert.Equal(2, results.Count);
+        Assert.Equal(["p1", "p2"], seen.OrderBy(static s => s, StringComparer.Ordinal));
+        Assert.Equal(2, tracker.CallsForKey("web.example:22"));
+        Assert.Equal(1, tracker.MaxConcurrentForKey("web.example:22"));
+        Assert.Equal("p1", results[0].ServerId);
+        Assert.Equal("p2", results[1].ServerId);
+    }
+
+    [Fact]
+    public async Task RevokeSelectedAsync_FailureForOneProfile_IsNotCopiedOntoAnotherProfileOnTheSameHost()
     {
         var entry = SshAuthorizedKeysService.ParseLines(NewKeyLine("dup"))[0];
-        var first = Target("p1", "web.example", 22, "alice");
-        var second = Target("p2", "WEB.example.", 22, "bob");
+        var first = Target("p1", "10.0.0.5", 22, "ops");
+        var second = Target("p2", "10.0.0.5", 22, "ops");
+
+        var results = await SshFleetAuthorizedKeysService.RevokeSelectedAsync(
+            [(first, entry), (second, entry)],
+            allowRemoveLastKey: false,
+            new HostKeyStore(),
+            new RejectingVerifier(),
+            revokeRunner: (target, _, _, _) => Task.FromResult(target.ServerId == "p1"
+                ? new SshAuthorizedKeysMutationResult(false, ErrorMessage: "down", ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+                : new SshAuthorizedKeysMutationResult(true)));
+
+        Assert.False(results[0].Mutation.Success);
+        Assert.True(results[1].Mutation.Success);
+    }
+
+    [Fact]
+    public async Task RevokeSelectedAsync_IdenticalProfileAndLineSelections_RunOnceAndShareTheOutcome()
+    {
+        var entry = SshAuthorizedKeysService.ParseLines(NewKeyLine("dup"))[0];
+        var target = Target("p1", "web.example", 22, "alice");
 
         int calls = 0;
         var results = await SshFleetAuthorizedKeysService.RevokeSelectedAsync(
-            [(first, entry), (second, entry)],
+            [(target, entry), (target, entry)],
             allowRemoveLastKey: false,
             new HostKeyStore(),
             new RejectingVerifier(),
@@ -110,8 +163,6 @@ public sealed class SshFleetRevocationGroupingTests
 
         Assert.Equal(1, calls);
         Assert.Equal(2, results.Count);
-        Assert.Equal("p1", results[0].ServerId);
-        Assert.Equal("p2", results[1].ServerId);
         Assert.All(results, static r => Assert.Equal(SshAuthorizedKeysErrorCode.KeyNotFound, r.Mutation.ErrorCode));
     }
 

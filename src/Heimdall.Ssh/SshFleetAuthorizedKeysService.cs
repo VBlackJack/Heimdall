@@ -222,7 +222,8 @@ public static class SshFleetAuthorizedKeysService
         // Group mutations by the remote host they reach (normalized host and port, user left out) so rows on the
         // same host run sequentially against ~/.ssh/authorized_keys, even when several profiles point at it
         // (avoids concurrent tmp/mv races on one host while keeping cross-host execution parallel).
-        // Identical (host, line) selections are executed once and share the outcome.
+        // Only identical (profile, line) selections are executed once and share the outcome: another user or
+        // another profile behind the same address is a different file or machine and runs its own removal.
         var orderedResults = new SshFleetKeyRevocationResult[selections.Count];
         var byHost = selections
             .Select((item, idx) => (item.Target, item.Entry, Index: idx, Key: HostGroupKey(item.Target)))
@@ -237,18 +238,18 @@ public static class SshFleetAuthorizedKeysService
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var firstIndexByLine = new Dictionary<string, int>(StringComparer.Ordinal);
+                var firstIndexBySelection = new Dictionary<(string ServerId, string RawLine), int>();
                 var duplicates = new List<(int Index, int FirstIndex)>();
                 foreach (var (target, entry, index, _) in hostGroup)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (firstIndexByLine.TryGetValue(entry.RawLine, out int firstIndex))
+                    if (firstIndexBySelection.TryGetValue((target.ServerId, entry.RawLine), out int firstIndex))
                     {
                         duplicates.Add((index, firstIndex));
                         continue;
                     }
 
-                    firstIndexByLine[entry.RawLine] = index;
+                    firstIndexBySelection[(target.ServerId, entry.RawLine)] = index;
                     (string logicalHost, int logicalPort) = LogicalEndpoint(target);
 
                     SshAuthorizedKeysMutationResult mutation;

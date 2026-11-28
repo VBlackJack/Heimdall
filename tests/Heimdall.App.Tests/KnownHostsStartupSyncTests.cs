@@ -91,6 +91,48 @@ public sealed class KnownHostsStartupSyncTests : IDisposable
         Assert.Equal(2, settings.RevokedHostKeys.Count);
     }
 
+    [Fact]
+    public void LoadRevokedRulesAtStartup_AnyNonFatalFailure_IsSwallowedAndReturnsZero()
+    {
+        var path = WriteKnownHosts($"@revoked bad.example.com ssh-ed25519 {Convert.ToBase64String(Key(50))}\n");
+
+        var ignored = KnownHostsStartupSync.LoadRevokedRulesAtStartup(new ThrowingTrustService(), path);
+
+        Assert.Equal(0, ignored);
+    }
+
+    private sealed class ThrowingTrustService : IHostKeyTrustService
+    {
+        public event Action<string, HostKeyEntry>? EntryTrusted { add { } remove { } }
+
+        public event Action<string>? EntryRemoved { add { } remove { } }
+
+        public event Action<string, HostKeyEntry, HostKeyEntry>? EntryReplaced { add { } remove { } }
+
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent)
+            => throw new InvalidOperationException("simulated failure");
+
+        public HostKeyEntry? GetEntry(string host, int port) => null;
+
+        public HostKeyEntry? GetEffectiveEntry(string host, int port) => null;
+
+        public IReadOnlyList<(string HostPort, HostKeyEntry Entry)> GetAllEntries() => [];
+
+        public HostKeyVerifyResult Verify(string host, int port, string presentedFingerprint, string algorithm)
+            => throw new NotSupportedException();
+
+        public void Trust(string host, int port, string fingerprint, string algorithm, HostKeySource source, string? publicKeyBase64 = null)
+            => throw new NotSupportedException();
+
+        public void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null)
+            => throw new NotSupportedException();
+
+        public void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null)
+            => throw new NotSupportedException();
+
+        public bool Remove(string host, int port) => false;
+    }
+
     private string WriteKnownHosts(string content)
     {
         Directory.CreateDirectory(_root);
