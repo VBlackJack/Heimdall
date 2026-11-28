@@ -508,7 +508,7 @@ public sealed class OpenSshHostKeyResolverTests
     }
 
     private static void TrustCa(Rig rig, byte[] caPublicBlob)
-        => rig.Store.LoadPolicyFromKnownHosts($"@cert-authority *.corp.example ssh-ed25519 {B64(caPublicBlob)}\n");
+        => rig.Store.AddCertAuthority("*.corp.example", HostKeyFormats.ComputeSha256Fingerprint(caPublicBlob));
 
     [Fact]
     public async Task CertificateTrustedByACa_ProceedsWithoutPrompting_AndWritesTheSubjectKey()

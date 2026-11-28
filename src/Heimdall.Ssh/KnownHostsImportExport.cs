@@ -34,10 +34,18 @@ public sealed record KnownHostsImportConflict(
     int SourceLineNumber,
     string? ImportedPublicKeyBase64 = null);
 
+/// <param name="Imported">Host keys added to the trust store.</param>
+/// <param name="Matched">Host keys that were already trusted with the same fingerprint.</param>
+/// <param name="Conflicts">Host keys whose fingerprint differs from the stored one.</param>
+/// <param name="IgnoredCertAuthorities">
+/// <c>@cert-authority</c> rules present in the file and not imported: a CA is trusted only after an
+/// explicit decision in the import dialog.
+/// </param>
 public sealed record KnownHostsImportReport(
     int Imported,
     int Matched,
-    IReadOnlyList<KnownHostsImportConflict> Conflicts);
+    IReadOnlyList<KnownHostsImportConflict> Conflicts,
+    int IgnoredCertAuthorities = 0);
 
 public sealed record KnownHostsExportReport(
     int Written,
@@ -48,6 +56,10 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
 {
     private readonly IHostKeyTrustService _trustService = trustService;
 
+    /// <summary>
+    /// Imports the host keys and the <c>@revoked</c> rules of a known_hosts file without asking.
+    /// <c>@cert-authority</c> rules are not imported (they are counted in the report).
+    /// </summary>
     public KnownHostsImportReport ImportFile(string? path = null, DateTimeOffset? importedAt = null)
     {
         path ??= GetDefaultKnownHostsPath();
@@ -57,6 +69,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         }
 
         KnownHostsParseResult parseResult;
+        var ignoredCertAuthorities = 0;
         try
         {
             var fileInfo = new FileInfo(path);
@@ -71,7 +84,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             var content = reader.ReadToEnd();
             parseResult = KnownHostsParser.Parse(content);
-            _trustService.LoadPolicyFromKnownHosts(content);
+            ignoredCertAuthorities = _trustService.LoadRevokedFromKnownHosts(content, raiseEvent: true);
         }
         catch (IOException ex)
         {
@@ -89,7 +102,10 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             return new KnownHostsImportReport(0, 0, []);
         }
 
-        return Import(parseResult, importedAt ?? DateTimeOffset.UtcNow);
+        return Import(parseResult, importedAt ?? DateTimeOffset.UtcNow) with
+        {
+            IgnoredCertAuthorities = ignoredCertAuthorities
+        };
     }
 
     public KnownHostsImportReport Import(KnownHostsParseResult parseResult, DateTimeOffset importedAt)

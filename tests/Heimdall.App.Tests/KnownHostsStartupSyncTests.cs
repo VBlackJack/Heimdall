@@ -22,8 +22,85 @@ using Heimdall.Ssh;
 
 namespace Heimdall.App.Tests;
 
-public sealed class KnownHostsStartupSyncTests
+public sealed class KnownHostsStartupSyncTests : IDisposable
 {
+    private readonly string _root = Path.Combine(
+        Path.GetTempPath(),
+        "heimdall-startup-sync",
+        Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LoadRevokedRulesAtStartup_LoadsTheRevocation_AndNeverTheCertAuthority()
+    {
+        var caKey = Key(1);
+        var revokedKey = Key(50);
+        var path = WriteKnownHosts(
+            $"@cert-authority *.corp.example ssh-ed25519 {Convert.ToBase64String(caKey)}\r\n" +
+            $"@revoked bad.example.com ssh-ed25519 {Convert.ToBase64String(revokedKey)}\r\n");
+        var store = new HostKeyStore();
+        var raised = 0;
+        store.PolicyChanged += () => raised++;
+
+        var ignored = KnownHostsStartupSync.LoadRevokedRulesAtStartup(new HostKeyTrustService(store), path);
+
+        Assert.Equal(1, ignored);
+        Assert.Empty(store.GetCertAuthorities());
+        Assert.False(store.IsTrustedCertAuthority("web.corp.example", 22, HostKeyFormats.ComputeSha256Fingerprint(caKey)));
+        Assert.True(store.IsRevoked("bad.example.com", 22, HostKeyFormats.ComputeSha256Fingerprint(revokedKey)));
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
+    public void LoadRevokedRulesAtStartup_MissingFile_DoesNothing()
+    {
+        var store = new HostKeyStore();
+
+        var ignored = KnownHostsStartupSync.LoadRevokedRulesAtStartup(
+            new HostKeyTrustService(store),
+            Path.Combine(_root, "absent"));
+
+        Assert.Equal(0, ignored);
+        Assert.Empty(store.GetRevokedKeys());
+    }
+
+    [Fact]
+    public async Task ACertAuthorityInKnownHosts_IsNotFrozenIntoSettings_WhenALaterRevocationPersistsThePolicies()
+    {
+        var path = WriteKnownHosts(
+            $"@cert-authority * ssh-ed25519 {Convert.ToBase64String(Key(1))}\n" +
+            $"@revoked bad.example.com ssh-ed25519 {Convert.ToBase64String(Key(50))}\n");
+        var store = new HostKeyStore();
+        var config = new InMemoryConfigManager();
+        using var coalescer = new Heimdall.App.Services.HostKeyPersistenceCoalescer(config);
+        store.PolicyChanged += () => coalescer.UpdatePolicies(store.GetCertAuthorities(), store.GetRevokedKeys());
+
+        KnownHostsStartupSync.LoadRevokedRulesAtStartup(new HostKeyTrustService(store), path);
+        store.AddRevokedKey("later.example.com", "SHA256:0123456789abcdef0123456789abcdef0123456789a");
+        await coalescer.FlushAsync();
+
+        var settings = await config.LoadSettingsAsync();
+        Assert.Empty(settings.TrustedCertAuthorities);
+        Assert.Equal(2, settings.RevokedHostKeys.Count);
+    }
+
+    private string WriteKnownHosts(string content)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "known_hosts");
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private static byte[] Key(int first) => Enumerable.Range(first, 32).Select(i => (byte)i).ToArray();
+
     [Fact]
     public void StartIfEnabled_DefaultFalse_DoesNotScheduleImport()
     {

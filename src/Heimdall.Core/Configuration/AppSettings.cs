@@ -189,8 +189,11 @@ public sealed class AppSettings
 
     /// <summary>
     /// Internal marker set once the user has modified <c>@cert-authority</c> or <c>@revoked</c>
-    /// host-key policies inside Heimdall, preventing deleted rules from resurfacing on restart
-    /// when <see cref="SyncKnownHostsAtStartup"/> is off.
+    /// host-key policies inside Heimdall. It no longer gates the startup load: <c>@revoked</c> rules
+    /// of the default known_hosts file are applied at every startup whatever its value (a revocation
+    /// only narrows trust), and <c>@cert-authority</c> rules are never loaded without an explicit
+    /// decision. A file-sourced revocation is lifted by deleting the rule from known_hosts and from
+    /// the Trusted Host Keys list (it is reloaded at the next startup while the file still has it).
     /// </summary>
     public bool KnownHostsPoliciesManagedByHeimdall { get; set; }
     public const int DefaultPlinkPortCheckIntervalMs = 2000;

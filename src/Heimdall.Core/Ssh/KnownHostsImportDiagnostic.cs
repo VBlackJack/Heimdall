@@ -25,8 +25,7 @@ public enum KnownHostsDiagnosticLevel
 public enum KnownHostsDiagnosticCode
 {
     HashedEntryNotSupported,
-    CertAuthorityNotSupported,
-    RevokedEntryNotSupported,
+    PolicyLineInvalid,
     UnsupportedHostPattern,
     UnsupportedKeyType,
     LegacyKeyType,

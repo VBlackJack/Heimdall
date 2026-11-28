@@ -188,9 +188,16 @@ V2 path.
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
 `@cert-authority` and `@revoked` policy entries persisted in `settings.json`
-(`trustedCertAuthorities` / `revokedHostKeys`), loaded from `known_hosts`
-(on confirmed import and during opt-in startup sync), and managed directly in
-`Settings > SSH & SFTP > Trusted host keys`. Verification checks the CA
+(`trustedCertAuthorities` / `revokedHostKeys`). A CA is trusted only with
+explicit consent: it vouches for every host its patterns match and wins over
+pinned keys, so a `@cert-authority` line is never loaded silently. It enters
+through the known_hosts import dialog, where each rule has its own row (CA rows
+are unticked by default with a warning, a stronger one for patterns such as `*`,
+and a CA that the same file revokes cannot be ticked), or through a confirmed
+add in `Settings > SSH & SFTP > Trusted host keys`. `@revoked` lines can only
+narrow trust, so they are applied from `~/.ssh/known_hosts` at every startup and
+by the "Import known_hosts" button and the opt-in startup sync, which also count
+the CA rules they left out. Verification checks the CA
 signature, exact case-insensitive principal matching per OpenSSH
 `PROTOCOL.certkeys`, validity window, ECDSA curve and `mpint` encodings, and
 rejects unsupported `CriticalOptions`. A valid certificate signed by a trusted

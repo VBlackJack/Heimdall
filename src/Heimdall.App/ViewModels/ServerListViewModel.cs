@@ -1231,7 +1231,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             outcome.Imported,
             outcome.SkippedExisting,
             outcome.SkippedConflict,
-            warningCount);
+            warningCount,
+            outcome.ImportedRules);
         StatusMessageRequested?.Invoke(summary);
     }
 

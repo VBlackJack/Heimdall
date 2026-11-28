@@ -404,8 +404,13 @@ to plink.exe. A path typed where there is no file says "No file at this path." u
 an empty field says nothing.
 
 **Import the OpenSSH known_hosts file at startup** (SSH & SFTP > Host keys) adds the host keys of
-your `.ssh/known_hosts` to Heimdall's trusted list each time Heimdall starts. A key that differs
-from one Heimdall already trusts is not replaced.
+your `.ssh/known_hosts` to Heimdall's trusted list each time Heimdall starts, and applies its
+`@revoked` rules (these are applied at every startup, whatever this setting says, because a
+revocation only blocks keys). A key that differs from one Heimdall already trusts is not replaced.
+`@cert-authority` rules are never imported silently: a CA vouches for every host it matches, so
+review them in the Import trusted SSH hosts dialog, where they are unticked by default, or add one
+in the Trusted host keys editor, which asks you to confirm. To lift a `@revoked` rule that came
+from the file, remove it from the file and from the Trusted host keys list.
 
 **Confirm before SSH agent signs authentication** (SSH & SFTP > Session) prompts with the target
 host, key type, fingerprint, and comment before any SSH agent signs an authentication challenge

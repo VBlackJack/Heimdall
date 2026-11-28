@@ -287,6 +287,74 @@ public sealed class TrustedHostKeysSettingsViewModelTests
     }
 
     [Fact]
+    public async Task AddingACertAuthority_AsksFirst_AndDeclineAddsNothing()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*.prod.example.com";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = false;
+
+        await fixture.ViewModel.AddCertAuthorityCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, fixture.Dialog.ConfirmCount);
+        Assert.Contains("*.prod.example.com", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Contains("vouches for every host", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Empty(fixture.Trust.GetCertAuthorities());
+        Assert.Equal(0, fixture.ViewModel.CertAuthorityCount);
+    }
+
+    [Fact]
+    public async Task AddingACertAuthorityForEveryHost_UsesTheStrongerWarning()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = true;
+
+        await fixture.ViewModel.AddCertAuthorityCommand.ExecuteAsync(null);
+
+        Assert.Contains("match every host", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Single(fixture.Trust.GetCertAuthorities());
+    }
+
+    [Fact]
+    public async Task AddingARevokedKey_NeedsNoConfirmation()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = false;
+
+        fixture.ViewModel.AddRevokedKeyCommand.Execute(null);
+
+        Assert.Equal(0, fixture.Dialog.ConfirmCount);
+        Assert.Single(fixture.Trust.GetRevokedKeys());
+    }
+
+    [Fact]
+    public async Task ImportReport_WithIgnoredCertAuthorities_SaysSoInTheStatus()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ImportHandler = () => new KnownHostsImportReport(1, 0, [], IgnoredCertAuthorities: 2);
+
+        await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("2 @cert-authority rules were not imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Empty(fixture.Trust.GetCertAuthorities());
+    }
+
+    [Fact]
+    public async Task ImportReport_WithOneIgnoredCertAuthority_UsesTheSingularWording()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ImportHandler = () => new KnownHostsImportReport(0, 0, [], IgnoredCertAuthorities: 1);
+
+        await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("1 @cert-authority rule was not imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SecurityPolicies_AddFromPublicKeyAndRemove_UpdatesTrustStoreAndRows()
     {
         var fixture = await VmFixture.CreateAsync();
@@ -294,6 +362,7 @@ public sealed class TrustedHostKeysSettingsViewModelTests
 
         fixture.ViewModel.NewPolicyHostPatterns = "*.prod.example.com";
         fixture.ViewModel.NewPolicyKeyOrFingerprint = generatedCa.PublicKeyOpenSsh;
+        fixture.Dialog.ConfirmResult = true;
         fixture.ViewModel.AddCertAuthorityCommand.Execute(null);
 
         Assert.Equal(1, fixture.ViewModel.CertAuthorityCount);
@@ -399,6 +468,8 @@ public sealed class TrustedHostKeysSettingsViewModelTests
 
         public string LastConfirmMessage { get; private set; } = string.Empty;
 
+        public int ConfirmCount { get; private set; }
+
         public TrustedHostKeyDetailsDialogViewModel? LastDetails { get; private set; }
 
         public string? LastWarningMessage { get; private set; }
@@ -408,6 +479,7 @@ public sealed class TrustedHostKeysSettingsViewModelTests
         public Task<bool> ShowConfirmAsync(string title, string message, string severity = "info")
         {
             LastConfirmMessage = message;
+            ConfirmCount++;
             return Task.FromResult(ConfirmResult);
         }
 

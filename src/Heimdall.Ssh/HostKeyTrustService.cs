@@ -433,8 +433,8 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         return true;
     }
 
-    public KnownHostsPolicyEntries LoadPolicyFromKnownHosts(string knownHostsContent)
-        => _store.LoadPolicyFromKnownHosts(knownHostsContent);
+    public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent)
+        => _store.LoadRevokedFromKnownHosts(knownHostsContent, raiseEvent);
 
     public IReadOnlyList<(string HostPatterns, string Fingerprint)> GetCertAuthorities()
         => _store.GetCertAuthorities();

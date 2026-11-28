@@ -208,10 +208,18 @@ le chemin V2.
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
 entrées de politique `@cert-authority` et `@revoked` persistées dans
-`settings.json` (`trustedCertAuthorities` / `revokedHostKeys`), chargées depuis
-`known_hosts` (à l'import confirmé et lors de la synchronisation optionnelle au
-démarrage), et gérées directement dans `Settings > SSH & SFTP > Trusted host keys`.
-La vérification contrôle la signature de l'AC, la correspondance exacte insensible
+`settings.json` (`trustedCertAuthorities` / `revokedHostKeys`). Une AC n'est
+approuvée qu'avec un consentement explicite : elle se porte garante de chaque hôte
+correspondant à ses motifs et l'emporte sur les clés épinglées, donc une ligne
+`@cert-authority` n'est jamais chargée en silence. Elle entre par la boîte de
+dialogue d'import de known_hosts, où chaque règle a sa propre ligne (les lignes
+d'AC sont décochées par défaut avec un avertissement, plus fort pour des motifs
+comme `*`, et une AC que le même fichier révoque ne peut pas être cochée), ou par
+un ajout confirmé dans `Settings > SSH & SFTP > Trusted host keys`. Les lignes
+`@revoked` ne peuvent que restreindre la confiance : elles sont donc appliquées
+depuis `~/.ssh/known_hosts` à chaque démarrage, par le bouton "Importer known_hosts"
+et par la synchronisation optionnelle au démarrage, qui comptent aussi les règles
+d'AC laissées de côté. La vérification contrôle la signature de l'AC, la correspondance exacte insensible
 à la casse des principaux selon `PROTOCOL.certkeys`, la fenêtre de validité, la
 courbe ECDSA et l'encodage `mpint`, et rejette les `CriticalOptions` non pris en
 charge. Un certificat valide signé par une `@cert-authority` approuvée est

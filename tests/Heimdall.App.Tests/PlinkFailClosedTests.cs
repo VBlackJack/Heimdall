@@ -487,6 +487,8 @@ public sealed class PlinkFailClosedTests
 
     private sealed class FakeHostKeyTrustService : IHostKeyTrustService
     {
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent) => 0;
+
         public int TrustCallCount { get; private set; }
         public int TrustForSessionCallCount { get; private set; }
         public string? LastTrustedHost { get; private set; }

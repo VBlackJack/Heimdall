@@ -135,21 +135,42 @@ internal static class ImportSummaryText
         int imported,
         int skippedTrusted,
         int skippedConflict,
-        int warnings) =>
+        int warnings,
+        int importedRules = 0)
+    {
+        string importedText = localizer.FormatCount(imported, "KnownHostsCountImportedOne", "KnownHostsCountImported", imported);
+        string trustedText = localizer.FormatCount(
+            skippedTrusted,
+            "KnownHostsCountSkippedTrustedOne",
+            "KnownHostsCountSkippedTrusted",
+            skippedTrusted);
+        string conflictText = localizer.FormatCount(
+            skippedConflict,
+            "KnownHostsCountSkippedConflictOne",
+            "KnownHostsCountSkippedConflict",
+            skippedConflict);
+        string warningsText = Warnings(localizer, warnings);
+        return importedRules > 0
+            ? localizer.Format(
+                "ToastImportKnownHostsResultWithRules",
+                importedText,
+                trustedText,
+                conflictText,
+                warningsText,
+                localizer.FormatCount(importedRules, "KnownHostsCountRulesImportedOne", "KnownHostsCountRulesImported", importedRules))
+            : localizer.Format("ToastImportKnownHostsResult", importedText, trustedText, conflictText, warningsText);
+    }
+
+    /// <summary>The line telling how many <c>@cert-authority</c> rules a file import left out.</summary>
+    internal static string IgnoredCertAuthorities(LocalizationManager localizer, int count) =>
+        localizer.FormatCount(count, "ToastImportIgnoredCertAuthoritiesOne", "ToastImportIgnoredCertAuthorities", count);
+
+    /// <summary>The rule part of the known_hosts preview line, "3 rules: 1 selected".</summary>
+    internal static string KnownHostsRulesPreview(LocalizationManager localizer, int rules, int selected) =>
         localizer.Format(
-            "ToastImportKnownHostsResult",
-            localizer.FormatCount(imported, "KnownHostsCountImportedOne", "KnownHostsCountImported", imported),
-            localizer.FormatCount(
-                skippedTrusted,
-                "KnownHostsCountSkippedTrustedOne",
-                "KnownHostsCountSkippedTrusted",
-                skippedTrusted),
-            localizer.FormatCount(
-                skippedConflict,
-                "KnownHostsCountSkippedConflictOne",
-                "KnownHostsCountSkippedConflict",
-                skippedConflict),
-            Warnings(localizer, warnings));
+            "SummaryKnownHostsRules",
+            localizer.FormatCount(rules, "KnownHostsCountRulesOne", "KnownHostsCountRules", rules),
+            localizer.FormatCount(selected, "KnownHostsCountRulesSelectedOne", "KnownHostsCountRulesSelected", selected));
 
     /// <summary>The partial migration line, "2 examined, 1 imported, 1 skipped".</summary>
     internal static string MigrationPartial(LocalizationManager localizer, int examined, int imported, int skipped) =>

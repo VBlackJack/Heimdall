@@ -404,28 +404,14 @@ public partial class App : System.Windows.Application
             // Load persisted additional algorithms for multi-key hosts before wiring persistence events.
             hostKeyStore.LoadAdditionalEntriesFromConfig(settings.TrustedHostKeysAdditional);
 
-            // Load persisted @cert-authority and @revoked policy rules first, then merge
-            // any rules present in default ~/.ssh/known_hosts without triggering a rewrite.
+            // Load persisted @cert-authority and @revoked policy rules first, then merge the
+            // @revoked rules of the default ~/.ssh/known_hosts without triggering a rewrite. A
+            // @cert-authority line in that file is never loaded: a CA is trusted only with consent.
             hostKeyStore.LoadPoliciesFromConfig(
                 settings.TrustedCertAuthorities,
                 settings.RevokedHostKeys);
-
-            if (!settings.KnownHostsPoliciesManagedByHeimdall || settings.SyncKnownHostsAtStartup)
-            {
-                try
-                {
-                    var defaultKnownHosts = Heimdall.Ssh.KnownHostsImporter.GetDefaultKnownHostsPath();
-                    if (File.Exists(defaultKnownHosts)
-                        && new FileInfo(defaultKnownHosts).Length <= Heimdall.Core.Ssh.KnownHostsParser.MaxFileSizeBytes)
-                    {
-                        hostKeyStore.LoadPolicyFromKnownHosts(File.ReadAllText(defaultKnownHosts), raiseEvent: false);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Heimdall.Core.Logging.FileLogger.Warn($"Startup known_hosts policy load skipped: {ex.Message}");
-                }
-            }
+            Heimdall.App.Services.KnownHostsStartupSync.LoadRevokedRulesAtStartup(
+                new Heimdall.Ssh.HostKeyTrustService(hostKeyStore));
 
             // Persist newly trusted host keys back to settings via transactional merge.
             // Fire-and-forget on purpose: TOFU acceptance must not block the caller path.

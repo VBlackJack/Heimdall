@@ -76,9 +76,7 @@ public sealed class KnownHostsImporter
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             var content = reader.ReadToEnd();
-            var parsed = KnownHostsParser.Parse(content);
-            var policyEntries = KnownHostsParser.ParsePolicyEntries(content);
-            return parsed with { PolicyEntries = policyEntries };
+            return KnownHostsParser.Parse(content);
         }
         catch (IOException ex)
         {
@@ -192,8 +190,74 @@ public sealed class KnownHostsImporter
             }
         }
 
-        return new KnownHostsImportPreview(rows, diagnostics, parseResult.PolicyEntries);
+        return new KnownHostsImportPreview(
+            rows,
+            diagnostics,
+            parseResult.PolicyEntries,
+            BuildRuleRows(parseResult.PolicyEntries));
     }
+
+    /// <summary>
+    /// Lists the rules of the file for the import dialog. Nothing is applied here: each row is a
+    /// decision the user takes. A CA that the same file also revokes is flagged and cannot be chosen.
+    /// </summary>
+    private List<KnownHostsPreviewRule> BuildRuleRows(KnownHostsPolicyEntries? policyEntries)
+    {
+        var rules = new List<KnownHostsPreviewRule>();
+        if (policyEntries is null)
+        {
+            return rules;
+        }
+
+        var storedCertAuthorities = _hostKeyTrustService.GetCertAuthorities()
+            .Select(static r => RuleKey(r.HostPatterns, r.Fingerprint))
+            .ToHashSet(StringComparer.Ordinal);
+        var storedRevoked = _hostKeyTrustService.GetRevokedKeys()
+            .Select(static r => RuleKey(r.HostPatterns, r.Fingerprint))
+            .ToHashSet(StringComparer.Ordinal);
+        var revokedFingerprints = policyEntries.RevokedKeys
+            .Select(static r => r.Fingerprint.Trim())
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var ca in policyEntries.CertAuthorities)
+        {
+            var status = storedCertAuthorities.Contains(RuleKey(ca.HostPatterns, ca.CaFingerprint))
+                ? KnownHostsRuleStatus.Existing
+                : revokedFingerprints.Contains(ca.CaFingerprint.Trim())
+                    ? KnownHostsRuleStatus.AlsoRevoked
+                    : KnownHostsRuleStatus.New;
+            rules.Add(new KnownHostsPreviewRule(
+                KnownHostsRuleKind.CertAuthority,
+                ca.HostPatterns,
+                ca.KeyType,
+                ca.CaFingerprint,
+                ca.SourceLineNumber,
+                status,
+                ca,
+                null));
+        }
+
+        foreach (var revoked in policyEntries.RevokedKeys)
+        {
+            var status = storedRevoked.Contains(RuleKey(revoked.HostPatterns, revoked.Fingerprint))
+                ? KnownHostsRuleStatus.Existing
+                : KnownHostsRuleStatus.New;
+            rules.Add(new KnownHostsPreviewRule(
+                KnownHostsRuleKind.Revoked,
+                revoked.HostPatterns,
+                revoked.KeyType,
+                revoked.Fingerprint,
+                revoked.SourceLineNumber,
+                status,
+                null,
+                revoked));
+        }
+
+        return rules;
+    }
+
+    private static string RuleKey(string hostPatterns, string fingerprint)
+        => $"{hostPatterns.Trim()}|{fingerprint.Trim()}";
 
     public Task<KnownHostsImportOutcome> ImportSelectedAsync(
         IReadOnlyList<KnownHostsImportCandidate> selected,
@@ -270,6 +334,7 @@ public sealed class KnownHostsImporter
             }
         }
 
+        var importedRules = 0;
         var imported = 0;
         if (toPersistPrimary.Count > 0)
         {
@@ -363,14 +428,38 @@ public sealed class KnownHostsImporter
         if (policyEntries is not null
             && (policyEntries.CertAuthorities.Count > 0 || policyEntries.RevokedKeys.Count > 0))
         {
+            var knownCertAuthorities = _hostKeyTrustService.GetCertAuthorities()
+                .Select(static r => RuleKey(r.HostPatterns, r.Fingerprint))
+                .ToHashSet(StringComparer.Ordinal);
+            var knownRevoked = _hostKeyTrustService.GetRevokedKeys()
+                .Select(static r => RuleKey(r.HostPatterns, r.Fingerprint))
+                .ToHashSet(StringComparer.Ordinal);
+            var revokedFingerprints = policyEntries.RevokedKeys
+                .Select(static r => r.Fingerprint.Trim())
+                .ToHashSet(StringComparer.Ordinal);
+
             foreach (var ca in policyEntries.CertAuthorities)
             {
+                // Defence in depth: the dialog does not offer a CA that the same file revokes.
+                if (revokedFingerprints.Contains(ca.CaFingerprint.Trim()))
+                {
+                    continue;
+                }
+
                 _hostKeyTrustService.AddCertAuthority(ca.HostPatterns, ca.CaFingerprint);
+                if (knownCertAuthorities.Add(RuleKey(ca.HostPatterns, ca.CaFingerprint)))
+                {
+                    importedRules++;
+                }
             }
 
             foreach (var revoked in policyEntries.RevokedKeys)
             {
                 _hostKeyTrustService.AddRevokedKey(revoked.HostPatterns, revoked.Fingerprint);
+                if (knownRevoked.Add(RuleKey(revoked.HostPatterns, revoked.Fingerprint)))
+                {
+                    importedRules++;
+                }
             }
 
             var caRules = _hostKeyTrustService.GetCertAuthorities()
@@ -387,7 +476,7 @@ public sealed class KnownHostsImporter
             }).ConfigureAwait(false);
         }
 
-        return new KnownHostsImportOutcome(imported, skippedExisting, skippedConflict);
+        return new KnownHostsImportOutcome(imported, skippedExisting, skippedConflict, importedRules);
     }
 
     /// <summary>
@@ -439,6 +528,37 @@ public sealed class KnownHostsImporter
     private sealed record IndexedCandidate(int Index, KnownHostsImportCandidate Candidate);
 }
 
+/// <summary>The kind of policy rule a known_hosts line carries.</summary>
+public enum KnownHostsRuleKind
+{
+    CertAuthority,
+    Revoked
+}
+
+/// <summary>How a policy rule of the file relates to what Heimdall already holds.</summary>
+public enum KnownHostsRuleStatus
+{
+    New,
+    Existing,
+
+    /// <summary>A <c>@cert-authority</c> rule whose key the same file also revokes.</summary>
+    AlsoRevoked
+}
+
+/// <summary>
+/// One <c>@cert-authority</c> or <c>@revoked</c> line offered to the user by the import dialog.
+/// Exactly one of <see cref="CertAuthority"/> and <see cref="Revoked"/> is set, matching <see cref="Kind"/>.
+/// </summary>
+public sealed record KnownHostsPreviewRule(
+    KnownHostsRuleKind Kind,
+    string HostPatterns,
+    string KeyType,
+    string Fingerprint,
+    int SourceLineNumber,
+    KnownHostsRuleStatus Status,
+    KnownHostsCertAuthorityEntry? CertAuthority,
+    KnownHostsRevokedEntry? Revoked);
+
 public enum KnownHostsCandidateStatus
 {
     New,
@@ -454,9 +574,15 @@ public sealed record KnownHostsPreviewRow(
 public sealed record KnownHostsImportPreview(
     IReadOnlyList<KnownHostsPreviewRow> Rows,
     IReadOnlyList<KnownHostsImportDiagnostic> Diagnostics,
-    KnownHostsPolicyEntries? PolicyEntries = null);
+    KnownHostsPolicyEntries? PolicyEntries = null,
+    IReadOnlyList<KnownHostsPreviewRule>? Rules = null);
 
+/// <param name="Imported">Host keys added.</param>
+/// <param name="SkippedExisting">Host keys already trusted with the same fingerprint.</param>
+/// <param name="SkippedConflict">Host keys that conflict with a stored or another imported key.</param>
+/// <param name="ImportedRules">Policy rules (<c>@cert-authority</c> and <c>@revoked</c>) newly added.</param>
 public sealed record KnownHostsImportOutcome(
     int Imported,
     int SkippedExisting,
-    int SkippedConflict);
+    int SkippedConflict,
+    int ImportedRules = 0);
