@@ -44,7 +44,9 @@ public enum OpenSshDiagnosticCode
     ProxyJumpUnrecognizedSyntax,
     IdentityFileTildeExpanded,
     HostNameFallbackToAlias,
-    HostNameTokenSubstitution
+    HostNameTokenSubstitution,
+    RemoteForwardNotImported,
+    RemoteForwardExtraIgnored
 }
 
 /// <summary>

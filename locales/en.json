@@ -1685,6 +1685,8 @@
   "InfoProxyJumpReusingGateway": "reusing existing gateway '{0}'",
   "DiagIdentityFileTildeExpanded": "IdentityFile ~ expanded to user profile: {0}",
   "DiagHostNameFallbackToAlias": "HostName missing; falling back to alias: {0}",
+  "DiagRemoteForwardNotImported": "RemoteForward not imported (Heimdall remote forwards always target a local loopback port; other hosts, sockets and dynamic forwards are not supported): {0}",
+  "DiagRemoteForwardExtraIgnored": "Extra RemoteForward ignored (Heimdall keeps one remote forward per host): {0}",
   "LabelImportDiagnosticLine": "Line {0}: {1}",
   "LabelImportPuttyHostNameMissing": "(no host)",
   "LabelImportOpenSshDefaultGatewayName": "SSH Gateway",

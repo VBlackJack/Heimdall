@@ -1685,6 +1685,8 @@
   "InfoProxyJumpReusingGateway": "reutilizando la pasarela existente \"{0}\"",
   "DiagIdentityFileTildeExpanded": "El ~ de IdentityFile se expandi\u00f3 al perfil de usuario: {0}",
   "DiagHostNameFallbackToAlias": "Falta HostName; se usar\u00e1 el alias en su lugar: {0}",
+  "DiagRemoteForwardNotImported": "RemoteForward no importado (los reenv\u00edos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenv\u00edos din\u00e1micos): {0}",
+  "DiagRemoteForwardExtraIgnored": "RemoteForward adicional omitido (Heimdall conserva un solo reenv\u00edo remoto por host): {0}",
   "LabelImportDiagnosticLine": "L\u00ednea {0}: {1}",
   "LabelImportPuttyHostNameMissing": "(sin host)",
   "LabelImportOpenSshDefaultGatewayName": "Pasarela SSH",

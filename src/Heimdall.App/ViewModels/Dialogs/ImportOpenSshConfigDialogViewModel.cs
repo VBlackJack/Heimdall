@@ -79,6 +79,8 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IdentityFileTildeExpanded => "DiagIdentityFileTildeExpanded",
             OpenSshDiagnosticCode.HostNameFallbackToAlias => "DiagHostNameFallbackToAlias",
             OpenSshDiagnosticCode.HostNameTokenSubstitution => "WarnHostNameTokenSubstitution",
+            OpenSshDiagnosticCode.RemoteForwardNotImported => "DiagRemoteForwardNotImported",
+            OpenSshDiagnosticCode.RemoteForwardExtraIgnored => "DiagRemoteForwardExtraIgnored",
             _ => null
         };
 
