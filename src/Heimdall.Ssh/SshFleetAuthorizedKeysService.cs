@@ -15,6 +15,7 @@
  */
 
 using System.Globalization;
+using System.Net;
 using System.Text;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
@@ -56,6 +57,13 @@ public sealed record SshFleetKeyRevocationResult(
 public static class SshFleetAuthorizedKeysService
 {
     public const int DefaultMaxConcurrency = 4;
+
+    /// <summary>Concurrency used while every agent signature waits for a human confirmation (prompts are serialized anyway).</summary>
+    public const int ConfirmedAgentSigningConcurrency = 1;
+
+    /// <summary>Returns the concurrency to use: one at a time when agent signatures need a confirmation prompt.</summary>
+    public static int MaxConcurrencyFor(bool confirmAgentSigning)
+        => confirmAgentSigning ? ConfirmedAgentSigningConcurrency : DefaultMaxConcurrency;
 
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="entry"/> matches <paramref name="query"/>
@@ -211,29 +219,37 @@ public static class SshFleetAuthorizedKeysService
             return [];
         }
 
-        // Group mutations by server so rows on the same host run sequentially against ~/.ssh/authorized_keys
+        // Group mutations by the remote host they reach (normalized host and port, user left out) so rows on the
+        // same host run sequentially against ~/.ssh/authorized_keys, even when several profiles point at it
         // (avoids concurrent tmp/mv races on one host while keeping cross-host execution parallel).
+        // Identical (host, line) selections are executed once and share the outcome.
         var orderedResults = new SshFleetKeyRevocationResult[selections.Count];
-        var byServer = selections
-            .Select((item, idx) => (item.Target, item.Entry, Index: idx))
-            .GroupBy(static x => x.Target.ServerId, StringComparer.OrdinalIgnoreCase)
+        var byHost = selections
+            .Select((item, idx) => (item.Target, item.Entry, Index: idx, Key: HostGroupKey(item.Target)))
+            .GroupBy(static x => x.Key, StringComparer.Ordinal)
             .ToList();
 
         int boundedConcurrency = Math.Clamp(maxConcurrency, 1, 16);
         using var gate = new SemaphoreSlim(boundedConcurrency, boundedConcurrency);
 
-        var tasks = byServer.Select(async serverGroup =>
+        var tasks = byHost.Select(async hostGroup =>
         {
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                foreach (var (target, entry, index) in serverGroup)
+                var firstIndexByLine = new Dictionary<string, int>(StringComparer.Ordinal);
+                var duplicates = new List<(int Index, int FirstIndex)>();
+                foreach (var (target, entry, index, _) in hostGroup)
                 {
                     ct.ThrowIfCancellationRequested();
-                    string logicalHost = string.IsNullOrWhiteSpace(target.ConnectionParams.LogicalHost)
-                        ? target.ConnectionParams.Host
-                        : target.ConnectionParams.LogicalHost;
-                    int logicalPort = target.ConnectionParams.LogicalPort ?? target.ConnectionParams.Port;
+                    if (firstIndexByLine.TryGetValue(entry.RawLine, out int firstIndex))
+                    {
+                        duplicates.Add((index, firstIndex));
+                        continue;
+                    }
+
+                    firstIndexByLine[entry.RawLine] = index;
+                    (string logicalHost, int logicalPort) = LogicalEndpoint(target);
 
                     SshAuthorizedKeysMutationResult mutation;
                     try
@@ -289,6 +305,19 @@ public static class SshFleetAuthorizedKeysService
                         entry,
                         mutation);
                 }
+
+                foreach (var (index, firstIndex) in duplicates)
+                {
+                    var source = selections[index];
+                    (string logicalHost, int logicalPort) = LogicalEndpoint(source.Target);
+                    orderedResults[index] = new SshFleetKeyRevocationResult(
+                        source.Target.ServerId,
+                        source.Target.DisplayName,
+                        logicalHost,
+                        logicalPort,
+                        source.Entry,
+                        orderedResults[firstIndex].Mutation);
+                }
             }
             finally
             {
@@ -298,6 +327,54 @@ public static class SshFleetAuthorizedKeysService
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
         return orderedResults;
+    }
+
+    /// <summary>
+    /// Builds the key that identifies the remote host a target reaches: normalized logical host (lowercase, no
+    /// IPv6 brackets, no trailing dot, canonical IP text) plus port. The user is deliberately not part of it:
+    /// two profiles that differ only by user still share one <c>authorized_keys</c> file or none, and either
+    /// way they must not be revoked at the same time. DNS aliases and a name versus its IP are not detected.
+    /// </summary>
+    public static string HostGroupKey(SshFleetAuthorizedKeysTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        (string host, int port) = LogicalEndpoint(target);
+        return HostGroupKey(host, port);
+    }
+
+    /// <summary>Builds the host-and-port identity used to serialize operations; see <see cref="HostGroupKey(SshFleetAuthorizedKeysTarget)"/>.</summary>
+    public static string HostGroupKey(string host, int port)
+    {
+        string normalized = (host ?? string.Empty).Trim();
+        if (normalized.Length >= 2 && normalized[0] == '[' && normalized[^1] == ']')
+        {
+            normalized = normalized[1..^1];
+        }
+
+        normalized = normalized.TrimEnd('.');
+        if (IPAddress.TryParse(normalized, out IPAddress? address))
+        {
+            if (address.IsIPv4MappedToIPv6)
+            {
+                address = address.MapToIPv4();
+            }
+
+            normalized = address.ToString();
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{normalized.ToLowerInvariant()}:{port}");
+    }
+
+    private static (string Host, int Port) LogicalEndpoint(SshFleetAuthorizedKeysTarget target)
+    {
+        string host = string.IsNullOrWhiteSpace(target.ConnectionParams.LogicalHost)
+            ? target.ConnectionParams.Host
+            : target.ConnectionParams.LogicalHost;
+        int port = target.ConnectionParams.LogicalPort ?? target.ConnectionParams.Port;
+        return (host, port);
     }
 
     public static string FormatCsvReport(

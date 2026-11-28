@@ -14,6 +14,9 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- Fixed a revocation that reported success without removing anything: removing a key from a remote `~/.ssh/authorized_keys` (single-host manager, fleet revocation, and old-key removal during key rotation) now uses one shared script that replaces the file only when a line was really removed. A key that is not there is reported as not found (and the single-host list is refreshed), a host without `awk` is reported, and an unusable exact line is refused. The script carries no CR or LF, is sent Base64-encoded and works whatever the remote login shell, lines are matched after the same trimming as the local parser (so CRLF files and indented lines work), and every other line is kept byte for byte. Known limits: lines whose edges hold non-ASCII whitespace never match, and a last line without a final newline gets one.
+- Fleet revocation now serializes per remote host (normalized host and port, user left out) instead of per profile, runs identical (host, line) selections once, keeps rows that could not be removed with a localized reason, and honors "confirm agent signing" (prompt shows the profile's host and port, bound to the operation's cancellation token, one operation at a time while it is on).
+
 - Documented the native OpenSSH launch rules (Windows-build-only client, `SetEnv` 7.8 gate and value filtering, `StrictModern` algorithm intersection with `ssh -Q`, `IdentitiesOnly`, refused path forms) in the security, architecture and features guides and their French mirrors.
 
 ### Phase 8: Post-Phase-7 SSH audit hardening, native Windows OpenSSH ConPTY backend, fleet `authorized_keys` manager, enriched `.cast` replay, and opt-in tunnel auto-reconnect

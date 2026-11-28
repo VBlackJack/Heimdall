@@ -42,7 +42,9 @@ public enum SshKeyRotationErrorCode
     SymlinkRefused,
     InvariantFailed,
     RemoteCommandFailed,
-    ConnectionFailed
+    ConnectionFailed,
+    KeyNotFound,
+    NoAwk
 }
 
 /// <summary>Outcome of verifying a newly deployed SSH key or removing an old key.</summary>
@@ -87,21 +89,22 @@ public static class SshKeyRotator
             throw new ArgumentException("Old and new public keys must be distinct.");
         }
 
-        string oldB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(oldIdentity));
         string newB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(newIdentity));
+        string[] oldParts = oldIdentity.Split(' ', 2);
 
-        return
-            $"old_id=$(printf '%s' '{oldB64}' | base64 -d) && " +
-            $"new_id=$(printf '%s' '{newB64}' | base64 -d) && " +
-            "ak=\"$HOME/.ssh/authorized_keys\" && " +
-            $"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi && " +
-            "[ -f \"$ak\" ] && " +
-            "tmp=$(mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\") && " +
-            "if chmod 600 \"$tmp\" && " +
-            "(grep -Fv -- \"$old_id\" \"$ak\" > \"$tmp\"; rc=$?; [ \"$rc\" -le 1 ]) && " +
-            "[ -s \"$tmp\" ] && (grep -Ev '^[[:space:]]*(#|$)' \"$tmp\" | grep -Fq -- \"$new_id\"); then " +
-            $"(mv -f \"$tmp\" \"$ak\" && chmod 600 \"$ak\" && echo {OldKeyRemovedMarker}) || {{ rm -f \"$tmp\"; exit 1; }}; " +
-            $"else rm -f \"$tmp\"; echo {InvariantFailedMarker}; exit 1; fi";
+        // Guard on the staged file: it must be non-empty and still hold the new key on a non-comment line.
+        string newKeyGuard =
+            $"new_id=$(printf '%s' '{newB64}' | base64 -d) || {{ rm -f \"$tmp\"; exit 1; }}; " +
+            "if ! { [ -s \"$tmp\" ] && (grep -Ev '^[[:space:]]*(#|$)' \"$tmp\" | grep -Fq -- \"$new_id\"); }; then " +
+            $"rm -f \"$tmp\"; echo {InvariantFailedMarker}; exit 1; fi; ";
+
+        return AuthorizedKeysRemovalScript.Build(
+            oldParts[0],
+            oldParts[1],
+            exactRawLine: null,
+            newKeyGuard,
+            SymlinkRefusedMarker,
+            OldKeyRemovedMarker);
     }
 
     internal static bool TryExtractKeyIdentity(string? publicKeyLine, out string identity)
@@ -289,35 +292,7 @@ public static class SshKeyRotator
             }, cmd);
             string output = await Task<string>.Factory.FromAsync(ar, cmd.EndExecute).ConfigureAwait(false);
 
-            if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
-            {
-                return new SshKeyRotationStepResult(
-                    false,
-                    "Remote authorized_keys is a symbolic link; left untouched.",
-                    SshKeyRotationErrorCode.SymlinkRefused);
-            }
-
-            if (output.Contains(InvariantFailedMarker, StringComparison.Ordinal))
-            {
-                return new SshKeyRotationStepResult(
-                    false,
-                    "Safety check failed: new key not confirmed in staged authorized_keys.",
-                    SshKeyRotationErrorCode.InvariantFailed);
-            }
-
-            if (cmd.ExitStatus == 0 && output.Contains(OldKeyRemovedMarker, StringComparison.Ordinal))
-            {
-                return new SshKeyRotationStepResult(true);
-            }
-
-            string err = string.IsNullOrWhiteSpace(cmd.Error)
-                ? $"Old-key removal exited with status {cmd.ExitStatus}."
-                : cmd.Error.Trim();
-            return new SshKeyRotationStepResult(
-                false,
-                err,
-                SshKeyRotationErrorCode.RemoteCommandFailed,
-                cmd.ExitStatus);
+            return ParseRemoveOldKeyResponse(cmd.ExitStatus, output, cmd.Error ?? string.Empty);
         }
         catch (OperationCanceledException)
         {
@@ -327,5 +302,54 @@ public static class SshKeyRotator
         {
             return new SshKeyRotationStepResult(false, ex.Message, SshKeyRotationErrorCode.ConnectionFailed);
         }
+    }
+
+    internal static SshKeyRotationStepResult ParseRemoveOldKeyResponse(int? exitStatus, string output, string error)
+    {
+        if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
+        {
+            return new SshKeyRotationStepResult(
+                false,
+                "Remote authorized_keys is a symbolic link; left untouched.",
+                SshKeyRotationErrorCode.SymlinkRefused);
+        }
+
+        if (output.Contains(AuthorizedKeysRemovalScript.NoAwkMarker, StringComparison.Ordinal))
+        {
+            return new SshKeyRotationStepResult(
+                false,
+                "awk is not available on the remote host; authorized_keys was left untouched.",
+                SshKeyRotationErrorCode.NoAwk);
+        }
+
+        if (output.Contains(AuthorizedKeysRemovalScript.KeyNotFoundMarker, StringComparison.Ordinal))
+        {
+            return new SshKeyRotationStepResult(
+                false,
+                "The old key was not found in remote authorized_keys; nothing was removed.",
+                SshKeyRotationErrorCode.KeyNotFound);
+        }
+
+        if (output.Contains(InvariantFailedMarker, StringComparison.Ordinal))
+        {
+            return new SshKeyRotationStepResult(
+                false,
+                "Safety check failed: new key not confirmed in staged authorized_keys.",
+                SshKeyRotationErrorCode.InvariantFailed);
+        }
+
+        if (exitStatus == 0 && output.Contains(OldKeyRemovedMarker, StringComparison.Ordinal))
+        {
+            return new SshKeyRotationStepResult(true);
+        }
+
+        string err = string.IsNullOrWhiteSpace(error)
+            ? $"Old-key removal exited with status {exitStatus}."
+            : error.Trim();
+        return new SshKeyRotationStepResult(
+            false,
+            err,
+            SshKeyRotationErrorCode.RemoteCommandFailed,
+            exitStatus);
     }
 }

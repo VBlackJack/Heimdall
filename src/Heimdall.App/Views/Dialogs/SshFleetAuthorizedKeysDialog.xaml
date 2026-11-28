@@ -147,6 +147,7 @@
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColType}" Binding="{Binding KeyType}" IsReadOnly="True" Width="115"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColFingerprint}" Binding="{Binding Fingerprint}" IsReadOnly="True" Width="180"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColOptions}" Binding="{Binding Options}" IsReadOnly="True" Width="120"/>
+                <DataGridTextColumn Header="{loc:Translate SshFleetAuthKeysColStatus}" Binding="{Binding StatusText}" IsReadOnly="True" Width="200"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColComment}" Binding="{Binding Comment}" IsReadOnly="True" Width="*"/>
             </DataGrid.Columns>
         </DataGrid>

@@ -79,6 +79,10 @@ public sealed partial class SshFleetKeyRow : ObservableObject
 
     [ObservableProperty]
     private bool _isSelected;
+
+    /// <summary>Localized outcome of the last revocation attempt on this row; empty until one failed.</summary>
+    [ObservableProperty]
+    private string _statusText = string.Empty;
 }
 
 /// <summary>
@@ -87,6 +91,9 @@ public sealed partial class SshFleetKeyRow : ObservableObject
 /// </summary>
 public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableObject
 {
+    /// <summary>Authentication timeout when every agent signature waits for a human confirmation.</summary>
+    internal static readonly TimeSpan ConfirmedAgentSignAuthenticationTimeout = TimeSpan.FromMinutes(2);
+
     private readonly IConfigManager _configManager;
     private readonly LocalizationManager _localizer;
     private readonly IServiceProvider? _services;
@@ -208,7 +215,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             }
 
             ITunnelService? tunnelService = _services?.GetService<ITunnelService>();
-            var targets = sshServers.Select(s => BuildTarget(s, settings, tunnelService, _services)).ToList();
+            var targets = sshServers.Select(s => BuildTarget(s, settings, tunnelService, _services, _localizer, ct)).ToList();
             string query = SearchQuery?.Trim() ?? string.Empty;
             _lastExecutedQuery = query;
 
@@ -232,7 +239,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                         query,
                         hostKeyStore,
                         hostKeyVerifier,
-                        SshFleetAuthorizedKeysService.DefaultMaxConcurrency,
+                        SshFleetAuthorizedKeysService.MaxConcurrencyFor(settings.SshConfirmAgentSigning),
                         listRunner: null,
                         ct)
                     .ConfigureAwait(true);
@@ -348,6 +355,13 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             var selections = selectedRows
                 .Select(static r => (r.Target, r.Entry))
                 .ToList();
+            foreach (SshFleetKeyRow selectedRow in selectedRows)
+            {
+                selectedRow.StatusText = string.Empty;
+            }
+
+            AppSettings settings = await _configManager.LoadSettingsAsync().ConfigureAwait(true);
+            ct.ThrowIfCancellationRequested();
 
             IReadOnlyList<SshFleetKeyRevocationResult> results;
             if (_revokeOverride is not null)
@@ -369,7 +383,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                         allowRemoveLastKey,
                         hostKeyStore,
                         hostKeyVerifier,
-                        SshFleetAuthorizedKeysService.DefaultMaxConcurrency,
+                        SshFleetAuthorizedKeysService.MaxConcurrencyFor(settings.SshConfirmAgentSigning),
                         revokeRunner: null,
                         ct)
                     .ConfigureAwait(true);
@@ -378,15 +392,21 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             int revokedCount = 0;
             int failedCount = 0;
             int lockoutBlocked = 0;
+            int notFound = 0;
+            int noAwk = 0;
             foreach (SshFleetKeyRevocationResult outcome in results)
             {
+                string outcomeHostKey = SshFleetAuthorizedKeysService.HostGroupKey(outcome.Host, outcome.Port);
+                List<SshFleetKeyRow> outcomeRows = Matches
+                    .Where(r => (string.Equals(r.ServerId, outcome.ServerId, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(SshFleetAuthorizedKeysService.HostGroupKey(r.Target), outcomeHostKey, StringComparison.Ordinal))
+                        && string.Equals(r.Entry.RawLine, outcome.Entry.RawLine, StringComparison.Ordinal))
+                    .ToList();
+
                 if (outcome.Mutation.Success)
                 {
                     revokedCount++;
-                    SshFleetKeyRow? row = Matches.FirstOrDefault(r =>
-                        string.Equals(r.ServerId, outcome.ServerId, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(r.Entry.RawLine, outcome.Entry.RawLine, StringComparison.Ordinal));
-                    if (row is not null)
+                    foreach (SshFleetKeyRow row in outcomeRows)
                     {
                         Matches.Remove(row);
                     }
@@ -394,9 +414,24 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                 else
                 {
                     failedCount++;
-                    if (outcome.Mutation.ErrorCode == SshAuthorizedKeysErrorCode.LastKeyProtected)
+                    switch (outcome.Mutation.ErrorCode)
                     {
-                        lockoutBlocked++;
+                        case SshAuthorizedKeysErrorCode.LastKeyProtected:
+                            lockoutBlocked++;
+                            break;
+                        case SshAuthorizedKeysErrorCode.KeyNotFound:
+                            notFound++;
+                            break;
+                        case SshAuthorizedKeysErrorCode.NoAwk:
+                            noAwk++;
+                            break;
+                    }
+
+                    // The row stays: nothing was removed, and the user can see why.
+                    string rowText = FormatRevocationError(outcome.Mutation);
+                    foreach (SshFleetKeyRow row in outcomeRows)
+                    {
+                        row.StatusText = rowText;
                     }
                 }
             }
@@ -423,19 +458,42 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                     "SshFleetAuthKeysFailedCountOne",
                     "SshFleetAuthKeysFailedCount",
                     failedCount);
+                var details = new List<string>();
                 if (lockoutBlocked > 0)
                 {
-                    string lockoutSummary = _localizer.FormatCount(
+                    details.Add(_localizer.FormatCount(
                         lockoutBlocked,
                         "SshFleetAuthKeysLockoutBlockedCountOne",
                         "SshFleetAuthKeysLockoutBlockedCount",
-                        lockoutBlocked);
+                        lockoutBlocked));
+                }
+
+                if (notFound > 0)
+                {
+                    details.Add(_localizer.FormatCount(
+                        notFound,
+                        "SshFleetAuthKeysNotFoundCountOne",
+                        "SshFleetAuthKeysNotFoundCount",
+                        notFound));
+                }
+
+                if (noAwk > 0)
+                {
+                    details.Add(_localizer.FormatCount(
+                        noAwk,
+                        "SshFleetAuthKeysNoAwkCountOne",
+                        "SshFleetAuthKeysNoAwkCount",
+                        noAwk));
+                }
+
+                if (details.Count > 0)
+                {
                     ReportStatus(
                         _localizer.Format(
                             "SshFleetAuthKeysRevokePartialLockout",
                             revokedSummary,
                             failedSummary,
-                            lockoutSummary),
+                            string.Join(", ", details)),
                         isError: true);
                 }
                 else
@@ -461,6 +519,18 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             NotifyCountsChanged();
         }
     }
+
+    private string FormatRevocationError(SshAuthorizedKeysMutationResult mutation) => mutation.ErrorCode switch
+    {
+        SshAuthorizedKeysErrorCode.KeyNotFound => _localizer["SshAuthKeysErrKeyNotFound"],
+        SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
+        SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
+        SshAuthorizedKeysErrorCode.LastKeyProtected => _localizer["SshAuthKeysErrLastKeyProtected"],
+        SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
+        SshAuthorizedKeysErrorCode.RemoteCommandFailed when mutation.ExitStatus is { } exitCode =>
+            string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
+        _ => mutation.ErrorMessage ?? string.Empty
+    };
 
     public string BuildCsvReport()
         => SshFleetAuthorizedKeysService.FormatCsvReport(_lastHostResults, _lastExecutedQuery);
@@ -534,11 +604,18 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         StatusMessage = message;
     }
 
-    private static SshFleetAuthorizedKeysTarget BuildTarget(
+    /// <summary>
+    /// Builds the scan/revoke target for one profile. When agent-signing confirmation is on, the target always
+    /// carries a resolver so each operation gets its own confirmation callback bound to that operation's
+    /// cancellation token; the direct and the tunnelled parameter sets both carry the callback.
+    /// </summary>
+    internal static SshFleetAuthorizedKeysTarget BuildTarget(
         ServerProfileDto server,
         AppSettings settings,
         ITunnelService? tunnelService,
-        IServiceProvider? services)
+        IServiceProvider? services,
+        LocalizationManager localizer,
+        CancellationToken ct)
     {
         int targetPort = server.SshPort > 0 && Heimdall.Core.Security.InputValidator.ValidatePortRange(server.SshPort)
             ? server.SshPort
@@ -549,50 +626,69 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         SshConnectionParams baseParams = BuildConnParams(
             server,
             effectiveSettings,
+            localizer,
             connectHost: server.RemoteServer.Trim(),
             connectPort: targetPort,
             logicalHost: null,
-            logicalPort: null);
+            logicalPort: null,
+            ct);
 
+        bool viaGateway = SshGatewayRoute.GatewayIdFor(server, effectiveSettings.GroupDefaults) is not null && tunnelService is not null;
         Func<CancellationToken, Task<(SshConnectionParams ResolvedParams, IDisposable? Lease)>>? resolver = null;
-        if (SshGatewayRoute.GatewayIdFor(server, effectiveSettings.GroupDefaults) is not null && tunnelService is not null)
+        if (viaGateway || effectiveSettings.SshConfirmAgentSigning)
         {
-            resolver = async ct =>
+            resolver = async operationCt =>
             {
-                var outcome = await tunnelService.SetupTunnelIfNeededAsync(server, targetPort, effectiveSettings, ct)
-                    .ConfigureAwait(false);
-                if (!outcome.Success)
+                if (viaGateway)
                 {
-                    throw new InvalidOperationException(outcome.ErrorMessage ?? "Tunnel setup failed.");
+                    var outcome = await tunnelService!.SetupTunnelIfNeededAsync(server, targetPort, effectiveSettings, operationCt)
+                        .ConfigureAwait(false);
+                    if (!outcome.Success)
+                    {
+                        throw new InvalidOperationException(outcome.ErrorMessage ?? "Tunnel setup failed.");
+                    }
+
+                    if (outcome.UsesTunnel && outcome.Port > 0)
+                    {
+                        IDisposable lease = new TunnelLease(tunnelService, usesTunnel: true, outcome.Port, outcome.TunnelLeaseId);
+                        var tunnelParams = BuildConnParams(
+                            server,
+                            effectiveSettings,
+                            localizer,
+                            connectHost: outcome.Host,
+                            connectPort: outcome.Port,
+                            logicalHost: server.RemoteServer.Trim(),
+                            logicalPort: targetPort,
+                            operationCt);
+                        return (tunnelParams, lease);
+                    }
                 }
 
-                if (outcome.UsesTunnel && outcome.Port > 0)
-                {
-                    IDisposable lease = new TunnelLease(tunnelService, usesTunnel: true, outcome.Port, outcome.TunnelLeaseId);
-                    var tunnelParams = BuildConnParams(
-                        server,
-                        effectiveSettings,
-                        connectHost: outcome.Host,
-                        connectPort: outcome.Port,
-                        logicalHost: server.RemoteServer.Trim(),
-                        logicalPort: targetPort);
-                    return (tunnelParams, lease);
-                }
-
-                return (baseParams, (IDisposable?)null);
+                var directParams = BuildConnParams(
+                    server,
+                    effectiveSettings,
+                    localizer,
+                    connectHost: server.RemoteServer.Trim(),
+                    connectPort: targetPort,
+                    logicalHost: null,
+                    logicalPort: null,
+                    operationCt);
+                return (directParams, (IDisposable?)null);
             };
         }
 
         return new SshFleetAuthorizedKeysTarget(server.Id, displayName, baseParams, resolver);
     }
 
-    private static SshConnectionParams BuildConnParams(
+    internal static SshConnectionParams BuildConnParams(
         ServerProfileDto target,
         AppSettings settings,
+        LocalizationManager localizer,
         string connectHost,
         int connectPort,
         string? logicalHost,
-        int? logicalPort)
+        int? logicalPort,
+        CancellationToken ct)
         => new()
         {
             Host = connectHost,
@@ -614,6 +710,16 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             ProxyPort = logicalHost is not null ? 0 : target.SshProxyPort,
             ProxyUsername = logicalHost is not null || string.IsNullOrWhiteSpace(target.SshProxyUsername) ? null : target.SshProxyUsername.Trim(),
             ProxyPassword = logicalHost is not null ? null : ConnectionHelpers.DecryptPassword(target.SshProxyPasswordEncrypted),
-            ConnectTimeout = TimeSpan.FromMilliseconds(settings.HostKeyProbeTimeoutMs)
+            ConnectTimeout = TimeSpan.FromMilliseconds(settings.HostKeyProbeTimeoutMs),
+            OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(localizer, reportStatus: null),
+
+            // The user must be shown the host they know (the profile's), never the loopback end of a tunnel.
+            ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
+                settings,
+                logicalHost ?? connectHost,
+                logicalPort ?? connectPort,
+                localizer,
+                ct),
+            AuthenticationTimeout = settings.SshConfirmAgentSigning ? ConfirmedAgentSignAuthenticationTimeout : null
         };
 }

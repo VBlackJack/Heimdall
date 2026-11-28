@@ -320,6 +320,17 @@ public sealed class RealSshdIntegrationTests
             Assert.NotNull(match);
             Assert.Equal("restrict,no-port-forwarding", match.Options);
 
+            // Production path: the exact raw line, against a file that now has Windows line endings.
+            using (var crlfClient = await SshAuthorizedKeysService.OpenConnectedClientAsync(
+                       parameters, hostKeyStore, verifier, cts.Token))
+            {
+                var (crlfExit, _, crlfError) = await SshAuthorizedKeysService.RunCommandOnClientAsync(
+                    crlfClient,
+                    "sed -i 's/$/\\r/' \"$HOME/.ssh/authorized_keys\"",
+                    cts.Token);
+                Assert.True(crlfExit == 0, crlfError);
+            }
+
             var removed = await SshAuthorizedKeysService.RemoveKeyAsync(
                 parameters,
                 match.KeyType,
@@ -327,8 +338,21 @@ public sealed class RealSshdIntegrationTests
                 allowRemoveLastKey: list.Entries.Count <= 1,
                 hostKeyStore,
                 verifier,
-                cts.Token);
+                cts.Token,
+                exactRawLine: match.RawLine);
             Assert.True(removed.Success, removed.ErrorMessage);
+
+            var removedAgain = await SshAuthorizedKeysService.RemoveKeyAsync(
+                parameters,
+                match.KeyType,
+                match.KeyBase64,
+                allowRemoveLastKey: true,
+                hostKeyStore,
+                verifier,
+                cts.Token,
+                exactRawLine: match.RawLine);
+            Assert.False(removedAgain.Success);
+            Assert.Equal(SshAuthorizedKeysErrorCode.KeyNotFound, removedAgain.ErrorCode);
 
             var afterList = await SshAuthorizedKeysService.ListAsync(parameters, hostKeyStore, verifier, cts.Token);
             Assert.True(afterList.Success, afterList.ErrorMessage);

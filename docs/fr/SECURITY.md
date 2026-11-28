@@ -1302,9 +1302,11 @@ d'éviter toute fuite DNS split-horizon.
   en isolation stricte (`DisableAgentAuthentication = true`, sans repli mot de
   passe ni certificat), enregistre le profil avant toute modification de
   `authorized_keys`, puis retire l'ancienne clé de façon atomique (`mktemp` +
-  `mv -f` avec nettoyage de `$tmp` en cas d'erreur `chmod`/`grep`) en refusant les
-  liens symboliques (`-L`), en vérifiant le code retour `grep <= 1` et l'invariant
-  `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
+  `mv -f` avec nettoyage de `$tmp` en cas d'échec) par le script de suppression
+  partagé décrit ci-dessous, en refusant les liens symboliques (`-L`), en ne
+  remplaçant le fichier que si l'ancienne clé a réellement été trouvée et retirée
+  (une ancienne clé absente est signalée, jamais un succès) et en vérifiant
+  l'invariant `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
 - **Gestionnaire distant `authorized_keys`** (`SshAuthorizedKeysService`,
   `SshAuthorizedKeysDialogViewModel`) : analyse les entrées OpenSSH avec options
   entre guillemets et empreintes SHA-256, rejette les espaces hors guillemets et
@@ -1313,7 +1315,20 @@ d'éviter toute fuite DNS split-horizon.
   nouvelles clés par ajout `>>` après déduplication, retire les clés de façon
   atomique (`mktemp` + `chmod 600` + `mv -f`, avec nettoyage de `$tmp` en cas
   d'échec) et empêche par défaut la suppression de la dernière clé restante sans
-  confirmation explicite.
+  confirmation explicite. Une suppression dit la vérité : un seul script, partagé
+  avec la rotation de clé, est construit sans CR ni LF, envoyé encodé en Base64 et
+  exécuté par `printf '%s' B64 | base64 -d | sh`, ce qui rend le shell de
+  connexion distant indifférent ; la cible voyage dans l'environnement d'`awk`
+  (jamais interpolée), chaque ligne est rognée comme le fait l'analyseur local,
+  les lignes conservées sont recopiées octet pour octet, et le fichier préparé ne
+  remplace `authorized_keys` que si `awk` a retiré au moins une ligne. Une clé
+  absente (déjà retirée, ou fichier modifié entre-temps) est signalée comme
+  "introuvable" et le fichier reste intact ; un hôte sans `awk` est signalé et
+  laissé intact ; une ligne exacte inutilisable (vide, ou contenant un saut de
+  ligne) est refusée au lieu de retomber sur une correspondance plus lâche.
+  Limites connues : une ligne dont les bords portent une espace non ASCII ne
+  correspond jamais (échec fermé), et une dernière ligne sans saut de ligne final
+  en reçoit un à la réécriture du fichier.
 - **Audit cryptographique serveur SSH** (`SshKexInitProbe`, `SshServerAuditEngine`) :
   lit uniquement la bannière RFC 4253 et le paquet `SSH_MSG_KEXINIT` sans
   authentification, avec plafonds stricts anti-DoS (`MaxPreBannerLines`,
@@ -1403,7 +1418,15 @@ d'éviter toute fuite DNS split-horizon.
   le signale, et `sshd` ignore les variables absentes de son `AcceptEnv`. La
   révocation de parc `authorized_keys` (`SshFleetAuthorizedKeysService`) réutilise
   les gardes atomiques anti-symlink et anti-verrouillage de dernière clé et
-  neutralise les formules CSV à l'export. L'export de transcription `.cast`
+  neutralise les formules CSV à l'export. Les révocations sont sérialisées par hôte
+  distant (nom d'hôte ou IP normalisé et port, l'utilisateur étant exclu) et non
+  par profil, et les sélections identiques (hôte, ligne) ne s'exécutent qu'une
+  fois ; les alias DNS et un nom face à son adresse IP ne sont pas détectés. Le
+  scan et la révocation de parc respectent "confirmer la signature de l'agent" :
+  l'invite nomme l'hôte et le port du profil (jamais l'extrémité locale d'un
+  tunnel), dépend du jeton d'annulation de l'opération, et les opérations
+  s'exécutent une par une tant qu'elle est active. Les lignes dont la clé est
+  introuvable restent dans la liste avec la raison. L'export de transcription `.cast`
   passe en fail-closed par `TextRedactor` (refus d'export en cas de timeout ou
   troncature). La reconnexion automatique de tunnel (`TunnelReconnectPolicy`)
   est opt-in, bornée par `TunnelAutoReconnectMaxAttempts` et s'interrompt en

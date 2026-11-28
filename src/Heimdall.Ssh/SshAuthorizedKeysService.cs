@@ -30,7 +30,10 @@ public enum SshAuthorizedKeysErrorCode
     SymlinkRefused,
     LastKeyProtected,
     RemoteCommandFailed,
-    ConnectionFailed
+    ConnectionFailed,
+    KeyNotFound,
+    NoAwk,
+    InvalidTarget
 }
 
 /// <summary>One parsed key line from a remote <c>~/.ssh/authorized_keys</c> file.</summary>
@@ -66,6 +69,8 @@ public sealed record SshAuthorizedKeysMutationResult(
 public static class SshAuthorizedKeysService
 {
     internal const string SymlinkRefusedMarker = "HEIMDALL_AK_SYMLINK";
+    internal const string NoAwkMarker = AuthorizedKeysRemovalScript.NoAwkMarker;
+    internal const string KeyNotFoundMarker = AuthorizedKeysRemovalScript.KeyNotFoundMarker;
     internal const string LastKeyRefusedMarker = "HEIMDALL_AK_LAST_KEY";
     internal const string KeyAddedMarker = "HEIMDALL_AK_ADDED";
     internal const string KeyExistsMarker = "HEIMDALL_AK_EXISTS";
@@ -215,37 +220,20 @@ public static class SshAuthorizedKeysService
         }
 
         _ = Convert.FromBase64String(keyBase64);
-        string keyIdentity = $"{keyType} {keyBase64}";
-        string identityB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(keyIdentity));
 
-        string emptyCheck = allowRemoveLastKey
-            ? "true"
-            : "grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"";
+        // The guard runs on the staged file: refuse to leave authorized_keys without any usable key line.
+        string lastKeyGuard = allowRemoveLastKey
+            ? string.Empty
+            : "if ! grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"; then " +
+              $"rm -f \"$tmp\"; echo {LastKeyRefusedMarker}; exit 1; fi; ";
 
-        string trimmedExact = exactRawLine?.Trim() ?? string.Empty;
-        bool useExactLine = !string.IsNullOrEmpty(trimmedExact)
-            && !trimmedExact.Contains('\n')
-            && !trimmedExact.Contains('\r');
-
-        string filterAssign = useExactLine
-            ? $"exact_line=$(printf '%s' '{Convert.ToBase64String(Encoding.UTF8.GetBytes(trimmedExact))}' | base64 -d) && "
-            : $"key_id=$(printf '%s' '{identityB64}' | base64 -d) && ";
-        string filterCmd = useExactLine
-            ? "(grep -Fvx -- \"$exact_line\" \"$ak\" > \"$tmp\"; rc=$?; [ \"$rc\" -le 1 ])"
-            : "(grep -Fv -- \"$key_id\" \"$ak\" > \"$tmp\"; rc=$?; [ \"$rc\" -le 1 ])";
-
-        return
-            filterAssign +
-            "ak=\"$HOME/.ssh/authorized_keys\" && " +
-            $"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi && " +
-            "[ -f \"$ak\" ] && " +
-            "tmp=$(mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\") && " +
-            "if chmod 600 \"$tmp\" && " +
-            $"{filterCmd}; then " +
-            $"if {emptyCheck}; then " +
-            $"(mv -f \"$tmp\" \"$ak\" && chmod 600 \"$ak\" && echo {KeyRemovedMarker}) || {{ rm -f \"$tmp\"; exit 1; }}; " +
-            $"else rm -f \"$tmp\"; echo {LastKeyRefusedMarker}; exit 1; fi; " +
-            "else rm -f \"$tmp\"; exit 1; fi";
+        return AuthorizedKeysRemovalScript.Build(
+            keyType,
+            keyBase64,
+            exactRawLine,
+            lastKeyGuard,
+            SymlinkRefusedMarker,
+            KeyRemovedMarker);
     }
 
     /// <summary>Connects and reads the remote user's <c>~/.ssh/authorized_keys</c>.</summary>
@@ -391,17 +379,15 @@ public static class SshAuthorizedKeysService
         ArgumentNullException.ThrowIfNull(hostKeyStore);
         ArgumentNullException.ThrowIfNull(verifier);
 
-        string commandText;
-        try
+        if (!TryBuildRemoveCommand(
+                keyType,
+                keyBase64,
+                allowRemoveLastKey,
+                exactRawLine,
+                out string commandText,
+                out SshAuthorizedKeysMutationResult? invalid))
         {
-            commandText = BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey, exactRawLine);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException)
-        {
-            return new SshAuthorizedKeysMutationResult(
-                false,
-                ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.InvalidPublicKey);
+            return invalid!;
         }
 
         try
@@ -413,35 +399,7 @@ public static class SshAuthorizedKeysService
                 verifier,
                 ct).ConfigureAwait(false);
 
-            if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(
-                    false,
-                    ErrorMessage: "Remote authorized_keys is a symbolic link.",
-                    ErrorCode: SshAuthorizedKeysErrorCode.SymlinkRefused);
-            }
-
-            if (output.Contains(LastKeyRefusedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(
-                    false,
-                    ErrorMessage: "Cannot remove the last remaining key without confirmation.",
-                    ErrorCode: SshAuthorizedKeysErrorCode.LastKeyProtected);
-            }
-
-            if (exitStatus == 0 && output.Contains(KeyRemovedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(true);
-            }
-
-            string err = string.IsNullOrWhiteSpace(error)
-                ? $"Remote command exited with status {exitStatus}."
-                : error.Trim();
-            return new SshAuthorizedKeysMutationResult(
-                false,
-                ErrorMessage: err,
-                ErrorCode: SshAuthorizedKeysErrorCode.RemoteCommandFailed,
-                ExitStatus: exitStatus);
+            return ParseRemoveResponse(exitStatus, output, error);
         }
         catch (OperationCanceledException)
         {
@@ -450,6 +408,39 @@ public static class SshAuthorizedKeysService
         catch (Exception ex)
         {
             return new SshAuthorizedKeysMutationResult(false, ErrorMessage: ex.Message, ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed);
+        }
+    }
+
+    private static bool TryBuildRemoveCommand(
+        string keyType,
+        string keyBase64,
+        bool allowRemoveLastKey,
+        string? exactRawLine,
+        out string commandText,
+        out SshAuthorizedKeysMutationResult? failure)
+    {
+        commandText = string.Empty;
+        failure = null;
+        try
+        {
+            commandText = BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey, exactRawLine);
+            return true;
+        }
+        catch (InvalidRemovalTargetException ex)
+        {
+            failure = new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: ex.Message,
+                ErrorCode: SshAuthorizedKeysErrorCode.InvalidTarget);
+            return false;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            failure = new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: ex.Message,
+                ErrorCode: SshAuthorizedKeysErrorCode.InvalidPublicKey);
+            return false;
         }
     }
 
@@ -697,6 +688,22 @@ public static class SshAuthorizedKeysService
                 ErrorCode: SshAuthorizedKeysErrorCode.LastKeyProtected);
         }
 
+        if (output.Contains(NoAwkMarker, StringComparison.Ordinal))
+        {
+            return new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "awk is not available on the remote host.",
+                ErrorCode: SshAuthorizedKeysErrorCode.NoAwk);
+        }
+
+        if (output.Contains(KeyNotFoundMarker, StringComparison.Ordinal))
+        {
+            return new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "The key was not found in remote authorized_keys; nothing was removed.",
+                ErrorCode: SshAuthorizedKeysErrorCode.KeyNotFound);
+        }
+
         if (exitStatus == 0 && output.Contains(KeyRemovedMarker, StringComparison.Ordinal))
         {
             return new SshAuthorizedKeysMutationResult(true);
@@ -791,17 +798,15 @@ public static class SshAuthorizedKeysService
         ArgumentNullException.ThrowIfNull(hostKeyStore);
         ArgumentNullException.ThrowIfNull(verifier);
 
-        string commandText;
-        try
+        if (!TryBuildRemoveCommand(
+                keyType,
+                keyBase64,
+                allowRemoveLastKey,
+                exactRawLine,
+                out string commandText,
+                out SshAuthorizedKeysMutationResult? invalid))
         {
-            commandText = BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey, exactRawLine);
-        }
-        catch (Exception ex) when (ex is ArgumentException or FormatException)
-        {
-            return (new SshAuthorizedKeysMutationResult(
-                false,
-                ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.InvalidPublicKey), null);
+            return (invalid!, null);
         }
 
         try
@@ -810,10 +815,12 @@ public static class SshAuthorizedKeysService
             var (exitStatus, output, error) = await RunCommandOnClientAsync(client, commandText, ct)
                 .ConfigureAwait(false);
             var mutation = ParseRemoveResponse(exitStatus, output, error);
-            if (!mutation.Success)
+            if (!mutation.Success && mutation.ErrorCode != SshAuthorizedKeysErrorCode.KeyNotFound)
             {
                 return (mutation, null);
             }
+
+            // A key that was not there still gets a fresh list: the caller's view of the file is stale.
 
             var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(), ct)
                 .ConfigureAwait(false);
