@@ -39,7 +39,7 @@ internal static class TerminalReconnectPolicy
             return false;
         }
 
-        // Everything else (SSH-via-plink, Telnet, unknown) is treated as a network
+        // Everything else (SSH via plink or native ssh.exe, Telnet, unknown) is treated as a network
         // session that may have dropped, so auto-reconnect stays enabled.
         return true;
     }
@@ -128,6 +128,15 @@ internal static class TerminalReconnectPolicy
         return disconnect.WithMessageKey(SshLocalizationKeys.SshDisconnectProcessExited, exitCode);
     }
 
+    /// <summary>
+    /// Whether an SSH terminal process that exited with an error inside the connect window, before
+    /// anything was typed, must not be retried automatically: the attach restarts the attempt count,
+    /// so such an exit would otherwise loop without end.
+    /// </summary>
+    /// <param name="isPipeModeSession">
+    /// True when the terminal is backed by a process: a plink pipe session or a native ssh.exe
+    /// ConPTY session. The name is historical.
+    /// </param>
     public static bool SuppressesConnectTimeProcessExit(
         string? connectionType,
         bool isPipeModeSession,
