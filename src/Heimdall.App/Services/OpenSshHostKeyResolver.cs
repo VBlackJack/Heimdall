@@ -406,8 +406,11 @@ internal sealed class OpenSshHostKeyResolver
     /// </summary>
     private void BackFillBlob(string host, int port, string fingerprint, string? blobBase64)
     {
-        if (string.IsNullOrWhiteSpace(blobBase64))
+        if (string.IsNullOrWhiteSpace(blobBase64)
+            || _trustService.FindSpellingConflict(host, port, null, null) is not null)
         {
+            // With disagreeing spellings a Trust() would wipe the other pins (a session trust of the
+            // presented key does not settle the stored disagreement): write nothing.
             return;
         }
 

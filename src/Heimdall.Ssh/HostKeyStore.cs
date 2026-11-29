@@ -752,13 +752,12 @@ public sealed class HostKeyStore
     internal IEnumerable<KeyValuePair<string, HostKeyEntry>> EnumerateAdditionalEntries() => _additionalAlgorithmKeys;
 
     private static bool IsPlainSpelling(string storedHostPort, string canonicalKey)
-        => !HostKeyFormats.TryParseKey(storedHostPort, out string storedHost, out _)
-            ? string.Equals(storedHostPort, canonicalKey, StringComparison.Ordinal)
-            : !KnownHostsHash.IsHashedToken(storedHost)
-                && string.Equals(
-                    HostKeyHostName.CanonicalKeyOfStored(storedHostPort),
-                    canonicalKey,
-                    StringComparison.Ordinal);
+        => string.Equals(
+                HostKeyHostName.CanonicalKeyOfStored(storedHostPort),
+                canonicalKey,
+                StringComparison.Ordinal)
+            && (!HostKeyFormats.TryParseKey(storedHostPort, out string storedHost, out _)
+                || !KnownHostsHash.IsHashedToken(storedHost));
 
     private static int CompareSpellingOrder(string x, string y, string exactKey)
     {

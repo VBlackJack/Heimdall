@@ -64,7 +64,8 @@ public interface IHostKeyTrustService
     /// the fingerprint of the disagreeing key (never the presented one when another is available), else
     /// null. A caller that decides trust without <see cref="Verify"/> must then neither proceed on an
     /// equal stored key nor offer the softer new-key-type prompt: the host is a changed key. The default
-    /// is null; <see cref="GetEntry(string, int)"/> never returns null while a conflict exists.
+    /// is null; <see cref="GetEntry(string, int)"/> never returns null while a conflict exists. Callers
+    /// must check this before treating a null stored key as a first use.
     /// </summary>
     string? FindSpellingConflict(string host, int port, string? presentedFingerprint, string? algorithm) => null;
 

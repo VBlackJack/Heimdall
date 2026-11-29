@@ -30,7 +30,9 @@ public static class HostKeyHostName
 {
     private const string HashedTokenPrefix = "|1|";
     private const string MappedPrefix = "::ffff:";
+    private const int StoredKeyCacheLimit = 4096;
     private const int IPv4OctetCount = 4;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> StoredKeyCache = new(StringComparer.Ordinal);
     private const int IPv4MaxOctetLength = 3;
     private const int IPv4MaxOctetValue = 255;
 
@@ -85,13 +87,44 @@ public static class HostKeyHostName
     {
         ArgumentNullException.ThrowIfNull(hostPortKey);
 
-        if (!HostKeyFormats.TryParseKey(hostPortKey, out string host, out int port)
-            || IsHashedToken(host))
+        // Stored keys are immutable strings and a lookup canonicalizes every stored key: the
+        // result is memoized in a bounded cache (cleared when it is full).
+        if (StoredKeyCache.TryGetValue(hostPortKey, out string? cached))
         {
-            return hostPortKey;
+            return cached;
         }
 
-        return CanonicalKey(host, port);
+        string canonical = ComputeCanonicalKeyOfStored(hostPortKey);
+        if (StoredKeyCache.Count >= StoredKeyCacheLimit)
+        {
+            StoredKeyCache.Clear();
+        }
+
+        StoredKeyCache[hostPortKey] = canonical;
+        return canonical;
+    }
+
+    private static string ComputeCanonicalKeyOfStored(string hostPortKey)
+    {
+        if (HostKeyFormats.TryParseKey(hostPortKey, out string host, out int port))
+        {
+            return IsHashedToken(host) ? hostPortKey : CanonicalKey(host, port);
+        }
+
+        // A pin stored under a bracketed host name ("[2001:db8::1]") has the key
+        // "[[2001:db8::1]]:22", which the plain parser rejects.
+        if (hostPortKey.StartsWith("[[", StringComparison.Ordinal))
+        {
+            int closing = hostPortKey.LastIndexOf("]:", StringComparison.Ordinal);
+            if (closing > 1
+                && int.TryParse(hostPortKey[(closing + 2)..], out int bracketedPort)
+                && bracketedPort is >= 1 and <= 65535)
+            {
+                return CanonicalKey(hostPortKey[1..closing], bracketedPort);
+            }
+        }
+
+        return hostPortKey;
     }
 
     /// <summary>

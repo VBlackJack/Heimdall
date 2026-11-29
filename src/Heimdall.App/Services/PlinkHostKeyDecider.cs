@@ -148,7 +148,10 @@ internal static class PlinkHostKeyDecider
             verificationPort,
             presentation?.Fingerprint,
             presentation?.Algorithm);
-        normalizedStored ??= spellingConflict;
+        normalizedStored ??= spellingConflict
+            ?? (presentation is null
+                ? null
+                : trustService.GetEntry(verificationHost, verificationPort, presentation.Algorithm)?.Fingerprint);
 
         if (normalizedStored is not null)
         {

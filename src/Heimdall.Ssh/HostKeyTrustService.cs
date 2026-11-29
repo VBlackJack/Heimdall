@@ -112,6 +112,15 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         string? algorithm)
     {
         ArgumentNullException.ThrowIfNull(host);
+
+        // Verify trusts a key the user trusted for this session before it reads the store.
+        if (presentedFingerprint is not null
+            && _store.GetSessionEntry(host, port) is { } session
+            && HostKeyStore.ConstantTimeEquals(session.Fingerprint, presentedFingerprint))
+        {
+            return null;
+        }
+
         return FindConflictFingerprint(host, port, presentedFingerprint);
     }
 
@@ -255,9 +264,13 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     /// unknown or unsupported). Returns the fingerprint to report as "stored" (one of the
     /// disagreeing pins that is not the presented key when there is one), else null.
     /// </summary>
-    private string? FindConflictFingerprint(string host, int port, string? presentedFingerprint)
+    private string? FindConflictFingerprint(
+        string host,
+        int port,
+        string? presentedFingerprint,
+        List<GroupPin>? knownGroup = null)
     {
-        List<GroupPin> group = PlainGroup(host, port);
+        List<GroupPin> group = knownGroup ?? PlainGroup(host, port);
         if (group.Count < 2)
         {
             return null;
@@ -357,7 +370,8 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     {
         // Two spellings of the host name holding disagreeing keys are one host with a changed key:
         // never trusted, whichever of them the presented key equals, and never the softer prompt.
-        string? conflict = FindConflictFingerprint(host, port, presentedFingerprint);
+        List<GroupPin> group = PlainGroup(host, port);
+        string? conflict = FindConflictFingerprint(host, port, presentedFingerprint, group);
         if (conflict is not null)
         {
             return new HostKeyVerifyResult(
@@ -411,7 +425,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                     presentedFingerprint,
                     (sameType.Entry ?? orphans[0].Entry).Fingerprint)
                 {
-                    KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+                    KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm, group)
                 };
             }
 
@@ -473,7 +487,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 presentedFingerprint,
                 SelectStoredForReport(matches, algorithm).Fingerprint)
             {
-                KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+                KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm, group)
             };
         }
 
@@ -566,7 +580,8 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         string host,
         int port,
         string presentedFingerprint,
-        string algorithm)
+        string algorithm,
+        List<GroupPin>? knownGroup = null)
     {
         if (_store.IsRevoked(host, port, presentedFingerprint)
             || !KnownHostsParser.IsSupportedKeyType(algorithm))
@@ -584,7 +599,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             return null;
         }
 
-        if (FindConflictFingerprint(host, port, presentedFingerprint) is not null)
+        if (FindConflictFingerprint(host, port, presentedFingerprint, knownGroup) is not null)
         {
             return null;
         }
