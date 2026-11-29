@@ -274,7 +274,19 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             ApplyList(replaceList);
         }
 
-        if (!replaceResult.Success)
+        AuthorizedKeysReplaceOutcomeKind outcome = AuthorizedKeysReplaceOutcome.Classify(replaceResult);
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.OldLineKept)
+        {
+            // The restricted line is written: the form is done, but the old line is still in another file.
+            NewPublicKeyLine = string.Empty;
+            NewKeyOptions = string.Empty;
+            ReportStatus(
+                _localizer.Format("SshAuthKeysStatusReplacedKeptOld", replaceResult.WrittenToDisplay ?? string.Empty, replaceResult.KeptInDisplay ?? string.Empty),
+                isError: true);
+            return;
+        }
+
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.Failed)
         {
             if (replaceResult.ErrorCode == SshAuthorizedKeysErrorCode.ConnectionFailed)
             {
@@ -287,6 +299,13 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
 
         NewPublicKeyLine = string.Empty;
         NewKeyOptions = string.Empty;
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.ReplacedWithUninspectedFiles)
+        {
+            string skipped = string.Join(", ", replaceResult.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+            ReportStatus(_localizer.Format("SshAuthKeysStatusReplacedNotInspected", skipped), isError: true);
+            return;
+        }
+
         ReportStatus(_localizer["SshAuthKeysStatusReplaced"], isError: false);
     }
 

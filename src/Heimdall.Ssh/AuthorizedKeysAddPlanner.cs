@@ -126,3 +126,42 @@ public static class AuthorizedKeysScopeRules
             && string.Equals(e.KeyBase64, target.KeyBase64, StringComparison.Ordinal));
     }
 }
+
+/// <summary>How a restricted replacement ended, for the message the user sees.</summary>
+public enum AuthorizedKeysReplaceOutcomeKind
+{
+    /// <summary>The restricted line is written and the old copies are gone from every inspected file.</summary>
+    Replaced,
+
+    /// <summary>The restricted line is written, but some files could not be read and may still hold the old line.</summary>
+    ReplacedWithUninspectedFiles,
+
+    /// <summary>The restricted line is written, but the old line was kept in another file.</summary>
+    OldLineKept,
+
+    /// <summary>Nothing usable was written.</summary>
+    Failed
+}
+
+/// <summary>Maps the outcome of a restricted replacement to what the user is told.</summary>
+public static class AuthorizedKeysReplaceOutcome
+{
+    /// <summary>Classifies a replacement result; a refusal in another file after the write is not a plain failure.</summary>
+    public static AuthorizedKeysReplaceOutcomeKind Classify(SshAuthorizedKeysMutationResult mutation)
+    {
+        ArgumentNullException.ThrowIfNull(mutation);
+
+        if (!mutation.Success)
+        {
+            return mutation.ErrorCode == SshAuthorizedKeysErrorCode.LastKeyProtected
+                && mutation.WrittenToDisplay is not null
+                && mutation.KeptInDisplay is not null
+                ? AuthorizedKeysReplaceOutcomeKind.OldLineKept
+                : AuthorizedKeysReplaceOutcomeKind.Failed;
+        }
+
+        return mutation.NotInspected.Count > 0
+            ? AuthorizedKeysReplaceOutcomeKind.ReplacedWithUninspectedFiles
+            : AuthorizedKeysReplaceOutcomeKind.Replaced;
+    }
+}

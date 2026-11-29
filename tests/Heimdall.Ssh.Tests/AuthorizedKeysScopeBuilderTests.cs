@@ -214,7 +214,7 @@ public sealed class AuthorizedKeysScopeBuilderTests
     public void ParseListResponse_APrimarySymlinkOrAFailureIsStillAFailure()
     {
         var symlink = SshAuthorizedKeysService.ParseListResponse(
-            1, SshAuthorizedKeysService.SymlinkRefusedMarker + "\n", string.Empty, AuthorizedKeysFileSet.Default, "ABCD1234");
+            1, "HEIMDALL_AK_SYMLINK_ABCD1234\n", string.Empty, AuthorizedKeysFileSet.Default, "ABCD1234");
         Assert.False(symlink.Success);
         Assert.Equal(SshAuthorizedKeysErrorCode.SymlinkRefused, symlink.ErrorCode);
 

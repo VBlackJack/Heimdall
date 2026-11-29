@@ -1290,7 +1290,9 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   so this fallback is the common case for non-root logins), and
   `AuthorizedKeysFile none` refuses additions. New keys go to the first file; a
   symbolic link as the first file is refused as before and a symbolic link as a later
-  file is reported as not inspected and never followed. The last-key guard counts the
+  file, a file that cannot be read and a file larger than 512 KiB are reported as not
+  inspected (a symbolic link or unreadable file; a symbolic link is never followed). The
+  last-key guard counts the
   other files only when the effective configuration was read. Keys supplied by
   `AuthorizedKeysCommand` are not inspected. When the key is already present with other
   options, replacing it is one atomic script (the removal and the new line share one

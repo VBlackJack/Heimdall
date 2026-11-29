@@ -1451,8 +1451,9 @@ d'éviter toute fuite DNS split-horizon.
   la configuration sshd de RHEL ne sont lisibles que par root, ce repli est donc le cas courant
   pour une connexion non root), et `AuthorizedKeysFile none` refuse les ajouts. Les nouvelles
   clés vont dans le premier fichier ; un lien symbolique en premier fichier est refusé
-  comme avant et un lien symbolique en fichier suivant est signalé comme non inspecté et
-  jamais suivi. La garde de dernière clé ne compte les autres fichiers que si la
+  comme avant ; un lien symbolique en fichier suivant, un fichier illisible et un fichier de plus de
+  512 Kio sont signalés comme non inspectés (lien symbolique ou illisible ; un lien symbolique
+  n'est jamais suivi). La garde de dernière clé ne compte les autres fichiers que si la
   configuration effective a été lue. Les clés fournies par `AuthorizedKeysCommand` ne sont
   pas inspectées. Quand la clé est déjà présente avec d'autres options, la remplacer est un
   seul script atomique (la suppression et la nouvelle ligne partagent un fichier préparé et

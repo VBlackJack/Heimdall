@@ -100,6 +100,15 @@ public sealed record SshAuthorizedKeysMutationResult(
 
     /// <summary>Files (relative to the remote home) a line was removed from.</summary>
     public IReadOnlyList<string> RemovedFrom { get; init; } = [];
+
+    /// <summary>Files (display form) that could not be read, so they may still hold a copy of the key.</summary>
+    public IReadOnlyList<string> NotInspected { get; init; } = [];
+
+    /// <summary>For a partial replacement: the file (display form) the new line was written to.</summary>
+    public string? WrittenToDisplay { get; init; }
+
+    /// <summary>For a partial replacement: the file (display form) where the old line was kept.</summary>
+    public string? KeptInDisplay { get; init; }
 }
 
 /// <summary>
@@ -245,11 +254,14 @@ public static class SshAuthorizedKeysService
         for (int index = 0; index < files.RelativePaths.Count; index++)
         {
             string relative = RequireSafeRelativePath(files.RelativePaths[index]);
-            string read = $"head -c {MaxRemoteReadBytes} \"$ak\" || {{ echo; echo '{marker} {index} UNREADABLE'; }}; echo; ";
+            // A file longer than the read limit is reported, never silently cut: a key past the limit must not be missed.
+            string read =
+                $"if [ \"$(wc -c < \"$ak\" | tr -d ' ')\" -gt {MaxRemoteReadBytes} ]; then echo '{marker} {index} TRUNCATED'; " +
+                $"else head -c {MaxRemoteReadBytes} \"$ak\" || {{ echo; echo '{marker} {index} UNREADABLE'; }}; fi; echo; ";
             sb.Append($"ak=\"$HOME/\"{InputValidator.EscapeShellArg(relative)}; ");
             if (index == 0)
             {
-                sb.Append($"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi; ");
+                sb.Append($"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}_{nonce}; exit 1; fi; ");
                 sb.Append($"echo {marker} {index}; ");
                 sb.Append($"if [ -f \"$ak\" ]; then {read}fi; ");
             }
@@ -811,9 +823,25 @@ public static class SshAuthorizedKeysService
         ArgumentNullException.ThrowIfNull(files);
         ArgumentException.ThrowIfNullOrEmpty(nonce);
 
-        if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal) || exitStatus != 0)
+        string[] outputLines = output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        if (exitStatus != 0)
         {
-            return ParseListResponse(exitStatus, output, error);
+            // The first file being a symbolic link is announced by a marker carrying the nonce, on its own line:
+            // a key comment that merely contains the plain marker text does not count.
+            if (exitStatus == 1
+                && outputLines.Any(l => string.Equals(l.TrimEnd(), $"{SymlinkRefusedMarker}_{nonce}", StringComparison.Ordinal)))
+            {
+                return new SshAuthorizedKeysListResult(
+                    false,
+                    [],
+                    "Remote authorized_keys is a symbolic link.",
+                    SshAuthorizedKeysErrorCode.SymlinkRefused);
+            }
+
+            string err = string.IsNullOrWhiteSpace(error)
+                ? $"Remote command exited with status {exitStatus}."
+                : error.Trim();
+            return new SshAuthorizedKeysListResult(false, [], err, SshAuthorizedKeysErrorCode.RemoteCommandFailed);
         }
 
         // Text before any section marker (a plain single-file answer) belongs to the first file.
@@ -822,13 +850,21 @@ public static class SshAuthorizedKeysService
         var unreadable = new HashSet<int>();
         int current = 0;
         int last = -1;
-        foreach (string rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        foreach (string rawLine in outputLines)
         {
             if (TryParseSectionLine(rawLine, nonce, out int index, out string kind))
             {
                 bool inRange = index >= 0 && index < files.RelativePaths.Count;
-                bool repeatsUnreadable = kind == SectionUnreadable && index == current && contents.ContainsKey(index);
-                if (!inRange || (!repeatsUnreadable && index <= last))
+                bool isNote = kind is SectionUnreadable or SectionTruncated;
+
+                // A note (unreadable, truncated) must repeat the section it belongs to, once. A new section must
+                // come strictly later; the first one is the plain index 0; the first file is never a symlink here
+                // (that case fails the whole command with its own marker).
+                bool valid = inRange
+                    && (isNote
+                        ? index == current && last >= 0 && contents.ContainsKey(index) && !unreadable.Contains(index)
+                        : index > last && (last >= 0 || (index == 0 && kind == SectionPlain)));
+                if (!valid)
                 {
                     return new SshAuthorizedKeysListResult(
                         false,
@@ -837,7 +873,7 @@ public static class SshAuthorizedKeysService
                         SshAuthorizedKeysErrorCode.RemoteCommandFailed);
                 }
 
-                if (repeatsUnreadable)
+                if (isNote)
                 {
                     unreadable.Add(index);
                     continue;
@@ -899,6 +935,7 @@ public static class SshAuthorizedKeysService
     private const string SectionPlain = "";
     private const string SectionSymlink = "SYMLINK";
     private const string SectionUnreadable = "UNREADABLE";
+    private const string SectionTruncated = "TRUNCATED";
 
     private static bool TryParseSectionLine(string line, string nonce, out int index, out string kind)
     {
@@ -921,7 +958,8 @@ public static class SshAuthorizedKeysService
         if (fields.Length == 2)
         {
             if (!string.Equals(fields[1], SectionSymlink, StringComparison.Ordinal)
-                && !string.Equals(fields[1], SectionUnreadable, StringComparison.Ordinal))
+                && !string.Equals(fields[1], SectionUnreadable, StringComparison.Ordinal)
+                && !string.Equals(fields[1], SectionTruncated, StringComparison.Ordinal))
             {
                 return false;
             }
@@ -1224,19 +1262,21 @@ public static class SshAuthorizedKeysService
 
                 var (exit, output, error) = await RunCommandOnClientAsync(
                     client,
-                    BuildRemoveKeyCommand(keyType, keyBase64, ReplaceMayEmptyOtherFile(files), exactRawLine: null, relativePath: other),
+                    BuildReplaceOtherFileRemoval(keyType, keyBase64, files, other),
                     ct).ConfigureAwait(false);
                 var removal = ParseRemoveResponse(exit, output, error);
                 if (!removal.Success)
                 {
-                    return (removal with { RemovedFrom = removedFrom }, await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
+                    return (
+                        ReplacePartial(removal, removedFrom, files, primary, other),
+                        await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
                 }
 
                 removedFrom.Add(other);
             }
 
             return (
-                new SshAuthorizedKeysMutationResult(true) { RemovedFrom = removedFrom },
+                ReplaceSuccess(removedFrom, before.NotInspected),
                 await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException)
@@ -1257,6 +1297,34 @@ public static class SshAuthorizedKeysService
     // refusal is reported as a partial result.
     internal static bool ReplaceMayEmptyOtherFile(AuthorizedKeysFileSet files)
         => files.Source == AuthorizedKeysFileSource.Effective;
+
+    // The command that removes the old copy of the key from another file once the new line is written.
+    internal static string BuildReplaceOtherFileRemoval(string keyType, string keyBase64, AuthorizedKeysFileSet files, string other)
+        => BuildRemoveKeyCommand(keyType, keyBase64, ReplaceMayEmptyOtherFile(files), exactRawLine: null, relativePath: other);
+
+    // A replacement that wrote the new line: files that could not be read may still hold the old line, so they are named.
+    internal static SshAuthorizedKeysMutationResult ReplaceSuccess(IReadOnlyList<string> removedFrom, IReadOnlyList<string> notInspected)
+        => new(true) { RemovedFrom = removedFrom, NotInspected = notInspected };
+
+    // The new line was written but removing the old copy from another file was refused or failed: say where each is.
+    internal static SshAuthorizedKeysMutationResult ReplacePartial(
+        SshAuthorizedKeysMutationResult removal,
+        IReadOnlyList<string> removedFrom,
+        AuthorizedKeysFileSet files,
+        string primary,
+        string other)
+        => removal with
+        {
+            RemovedFrom = removedFrom,
+            WrittenToDisplay = DisplayOf(files, primary),
+            KeptInDisplay = DisplayOf(files, other)
+        };
+
+    private static string DisplayOf(AuthorizedKeysFileSet files, string relative)
+    {
+        int index = files.RelativePaths.ToList().IndexOf(relative);
+        return index >= 0 && index < files.DisplayPaths.Count ? files.DisplayPaths[index] : relative;
+    }
 
     internal static SshAuthorizedKeysMutationResult ParseReplaceResponse(int? exitStatus, string output, string error)
     {
