@@ -189,6 +189,85 @@ public sealed class MacroRecordingBufferTests
     }
 
     [Fact]
+    public void TypeaheadBeforeAPromptIsDrawn_IsDroppedWhenThePromptAsksForAPassword()
+    {
+        MacroRecordingBuffer buffer = StartedAt(ShellPrompt);
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("sudo ls\r\n" + SudoPrompt));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void TypeaheadBeforeAPromptIsDrawn_IsKeptWhenTheOutputIsOrdinary()
+    {
+        MacroRecordingBuffer buffer = StartedAt(ShellPrompt);
+
+        buffer.Add(Bytes("ls\r"));
+        buffer.Add(Bytes("pwd\r"));
+        buffer.ObserveOutput(Bytes("ls\r\nfile\r\n" + ShellPrompt));
+
+        Assert.Equal(["ls\r", "pwd\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void ControlC_EndsTheSkip()
+    {
+        MacroRecordingBuffer buffer = StartedAt(SudoPrompt);
+
+        buffer.Add(Bytes("\u0003"));
+        buffer.ObserveOutput(Bytes("\r\n" + ShellPrompt));
+        buffer.Add(Bytes("ls\r"));
+
+        Assert.Equal(["ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void T09c_ATaintedHold_IsNotReleasedByThePromptEcho()
+    {
+        MacroRecordingBuffer buffer = StartedAt(ShellPrompt);
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.ObserveOutput(Bytes("\r\n" + SudoPrompt));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("\r\n"));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("file\r\n" + ShellPrompt + "s3cret"));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void AHalfTypedLine_IsRecordedAtTheNextPrompt_AndTheShellIsIdleAgain()
+    {
+        MacroRecordingBuffer buffer = StartedAt(ShellPrompt);
+
+        buffer.Add(Bytes("sleep 1\r"));
+        buffer.Add(Bytes("ls"));
+        buffer.ObserveOutput(Bytes("\r\n" + ShellPrompt));
+        buffer.Add(Bytes("\r"));
+        buffer.ObserveOutput(Bytes("\r\nf\r\n" + ShellPrompt));
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.ObserveOutput(Bytes("\r\n" + SudoPrompt));
+
+        Assert.Equal(["sleep 1\r", "ls", "\r", "sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void AHalfTypedLine_EchoedAfterThePrompt_IsReleased()
+    {
+        MacroRecordingBuffer buffer = StartedAt(ShellPrompt);
+
+        buffer.Add(Bytes("sleep 1\r"));
+        buffer.Add(Bytes("ls"));
+        buffer.ObserveOutput(Bytes("\r\n" + ShellPrompt + "ls"));
+
+        Assert.Equal(["sleep 1\r", "ls"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
     public void T01_ASlowEchoOfTheTypeahead_DoesNotCommitIt()
     {
         MacroRecordingBuffer buffer = StartedAt(ShellPrompt);

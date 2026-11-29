@@ -53,7 +53,7 @@ public sealed partial class MacroRecordingBuffer
     private const char LineFeed = '\n';
     private const char EndOfText = '\u0003';
     private const char EndOfTransmission = '\u0004';
-    private const char HeavyAngle = '❯';
+    private const char HeavyAngle = '\u276F';
     private const int MaxPromptBlanks = 8;
     private const int PromptRegexTimeoutMilliseconds = 2000;
     private const string BracketedPasteStart = "\u001b[200~";
@@ -172,6 +172,14 @@ public sealed partial class MacroRecordingBuffer
                 && !HasPasswordWord(prompt)
                 && IsPrefixOfFirstHeldLine(echo))
             {
+                if (_tainted)
+                {
+                    // Echo of typeahead proves nothing about a hold that saw a non-prompt line.
+                    _held.Clear();
+                    BeginHold(tainted: false);
+                    return;
+                }
+
                 ReleaseFirstHeldLine();
                 return;
             }
@@ -340,9 +348,10 @@ public sealed partial class MacroRecordingBuffer
             return;
         }
 
-        // No Enter among what was held: a half-typed line stays held until it is completed.
-        _held.AddRange(released);
-        BeginHold(tainted: false);
+        // No Enter among what was held: a half-typed line was typed at this prompt. It is
+        // recorded, and the shell is waiting at its prompt again.
+        _entries.AddRange(released);
+        _mode = Mode.Idle;
     }
 
     private bool IsPrefixOfFirstHeldLine(string echo)
@@ -360,14 +369,17 @@ public sealed partial class MacroRecordingBuffer
             line.Append(part);
             if (cut >= 0)
             {
-                string text = line.ToString().TrimEnd(CarriageReturn, LineFeed);
-                return text.All(character => !char.IsControl(character))
-                    && text.StartsWith(echo, StringComparison.Ordinal);
+                return LineStartsWith(line.ToString().TrimEnd(CarriageReturn, LineFeed), echo);
             }
         }
 
-        return false;
+        // A half-typed line: compare against what has been typed so far.
+        return LineStartsWith(line.ToString(), echo);
     }
+
+    private static bool LineStartsWith(string text, string echo) =>
+        text.All(character => !char.IsControl(character))
+        && text.StartsWith(echo, StringComparison.Ordinal);
 
     private bool TryPromptWithEcho(out string prompt, out string echo)
     {
@@ -466,7 +478,7 @@ public sealed partial class MacroRecordingBuffer
     // common forms: here a missed prompt records a secret, so a prompt word followed by anything
     // up to a final colon counts.
     [GeneratedRegex(
-        "(?<![A-Za-z])(?:pass(?:word|[ -]?phrase)|mot de passe|passwort|kennwort|contrase(?:n|ñ)a)[^\r\n]{0,160}:[ \t]*$",
+        "(?<![A-Za-z])(?:pass(?:word|[ -]?phrase)|mot de passe|passwort|kennwort|contrase(?:n|\u00F1)a)[^\r\n]{0,160}:[ \t]*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         PromptRegexTimeoutMilliseconds)]
     private static partial Regex HiddenInputPrompt();
@@ -474,7 +486,7 @@ public sealed partial class MacroRecordingBuffer
     // A password word anywhere on the line, bounded on both sides so a host named "passbolt" or
     // "compass" is not one: such a line asks for a secret whatever its last character is.
     [GeneratedRegex(
-        "(?<![A-Za-z])(?:password|passwort|pass[ -]?phrase|passcode|pass|mot de passe|kennwort|contrase(?:n|ñ)a|pin)(?![A-Za-z])",
+        "(?<![A-Za-z])(?:password|passwort|pass[ -]?phrase|passcode|pass|mot de passe|kennwort|contrase(?:n|\u00F1)a|pin)(?![A-Za-z])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         PromptRegexTimeoutMilliseconds)]
     private static partial Regex PasswordWord();
