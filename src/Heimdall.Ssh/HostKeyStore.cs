@@ -872,6 +872,31 @@ public sealed class HostKeyStore
         return true;
     }
 
+    /// <summary>
+    /// Adds a primary entry under <c>host:port</c> only while nothing is stored under exactly that
+    /// key, so a concurrent writer is never overwritten. The event is raised only after a write.
+    /// </summary>
+    internal bool TryAddEntry(string host, int port, HostKeyEntry entry, bool raiseEvent)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(entry);
+
+        var normalized = NormalizeEntry(entry);
+        var key = HostKeyFormats.MakeKey(host, port);
+        if (!_trustedKeys.TryAdd(key, normalized))
+        {
+            return false;
+        }
+
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(key), out _);
+        if (raiseEvent)
+        {
+            HostKeyEvent?.Invoke(key, normalized.Fingerprint, true);
+        }
+
+        return true;
+    }
+
     internal void SetEntry(string host, int port, HostKeyEntry entry, bool raiseEvent)
     {
         ArgumentNullException.ThrowIfNull(host);

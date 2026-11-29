@@ -96,7 +96,7 @@
                                         IsReadOnly="True"
                                         Width="*"/>
                     <DataGridTextColumn Header="{Binding PortColumnHeader, Mode=OneWay}"
-                                        Binding="{Binding Port, Mode=OneWay}"
+                                        Binding="{Binding PortDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="90"/>
                     <DataGridTextColumn Header="{Binding FingerprintColumnHeader, Mode=OneWay}"

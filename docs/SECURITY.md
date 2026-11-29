@@ -258,6 +258,28 @@ are still matched as written (a CA widens trust, so it is not widened further).
 Known residual: the `known_hosts` export finds fully managed host lines by their
 stored spelling.
 
+The `known_hosts` import treats one host as one host whatever its spelling. The
+preview and the import share one classifier. Two different keys of the same
+type for a host (`localhost` and `LOCALHOST.`, with or without brackets) are
+both a conflict and nothing is written; a key of another type becomes an
+additional pin and never a second primary; a key that differs from a key stored
+under another spelling (primary, additional pin, orphan pin or legacy settings
+pin of unknown type) is a conflict that names the stored spelling; a revoked key
+is never written. A host is added only when nothing is stored for it under any
+spelling (`TryImportNew`): the import never goes through the changed-key path,
+so it cannot wipe the pins of a host, and a settings row that the store
+refuses is withdrawn. A hashed entry is hashed against every plain host of the
+file and of the store the way OpenSSH hashes it: another key is a conflict, the
+same key is merged into the plain line; the comparison is bounded (4 million
+hashes) and past it the hashed rows are conflicts and a warning says so. The
+startup sync and the Settings import apply the same rules. Known residuals:
+two hashed entries of one host with different keys cannot be told apart at
+import; the settings and the store are not written atomically, so a concurrent
+trust of the same host under another spelling makes the import refuse that host
+(it fails loud, never silently); a crash between the settings merge and its
+withdrawal leaves a loud conflict. The Replace choice of the conflict dialog is
+an explicit decision and still replaces the key under every spelling.
+
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
 `@cert-authority` and `@revoked` policy entries persisted in `settings.json`
