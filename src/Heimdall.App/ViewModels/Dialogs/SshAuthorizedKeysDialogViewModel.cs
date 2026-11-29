@@ -45,6 +45,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
     private readonly LocalizationManager _localizer;
     private CancellationTokenSource? _cts;
     private string? _cachedPromptedPassword;
+    private AuthorizedKeysFileSource _filesSource = AuthorizedKeysFileSource.Default;
 
     public SshAuthorizedKeysDialogViewModel(
         IServiceProvider services,
@@ -95,6 +96,13 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
 
     public bool HasStatusMessage => !string.IsNullOrWhiteSpace(StatusMessage);
 
+    /// <summary>Which files were inspected and where that list came from; empty until a list was read.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInspectedFilesText))]
+    private string _inspectedFilesText = string.Empty;
+
+    public bool HasInspectedFilesText => !string.IsNullOrWhiteSpace(InspectedFilesText);
+
     public void CancelActiveOperation()
     {
         try
@@ -135,11 +143,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 return;
             }
 
-            Entries.Clear();
-            foreach (var entry in result.Entries)
-            {
-                Entries.Add(entry);
-            }
+            ApplyList(result);
 
             ReportStatus(
                 _localizer.FormatCount(
@@ -159,13 +163,13 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             return;
         }
 
-        if (!SshPublicKeyDeployer.TryValidatePublicKeyLine(NewPublicKeyLine, out _))
+        if (!SshPublicKeyDeployer.TryValidatePublicKeyLine(NewPublicKeyLine, out string normalizedKey))
         {
             ReportStatus(_localizer["ToolSshKeyDeployErrInvalidKey"], isError: true);
             return;
         }
 
-        if (!SshAuthorizedKeysService.TryValidateOptions(NewKeyOptions, out _))
+        if (!SshAuthorizedKeysService.TryValidateOptions(NewKeyOptions, out string normalizedOptions))
         {
             ReportStatus(_localizer["SshAuthKeysErrInvalidOptions"], isError: true);
             return;
@@ -193,22 +197,163 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 return;
             }
 
-            NewPublicKeyLine = string.Empty;
-            NewKeyOptions = string.Empty;
-
             if (listResult is { Success: true })
             {
-                Entries.Clear();
-                foreach (var entry in listResult.Entries)
-                {
-                    Entries.Add(entry);
-                }
+                ApplyList(listResult);
             }
+
+            if (addResult.PresentWithOtherOptions)
+            {
+                // Nothing was written: the key is there with other options. Offer the restricted replacement.
+                await OfferReplaceAsync(
+                        connParams,
+                        hostKeyStore,
+                        hostKeyVerifier,
+                        normalizedKey,
+                        normalizedOptions,
+                        listResult,
+                        ct)
+                    .ConfigureAwait(true);
+                return;
+            }
+
+            NewPublicKeyLine = string.Empty;
+            NewKeyOptions = string.Empty;
 
             ReportStatus(
                 _localizer[addResult.AlreadyPresent ? "SshAuthKeysStatusAlreadyExists" : "SshAuthKeysStatusAdded"],
                 isError: false);
         }).ConfigureAwait(true);
+    }
+
+    private async Task OfferReplaceAsync(
+        SshConnectionParams connParams,
+        HostKeyStore hostKeyStore,
+        IHostKeyVerifier hostKeyVerifier,
+        string normalizedKey,
+        string normalizedOptions,
+        SshAuthorizedKeysListResult? currentList,
+        CancellationToken ct)
+    {
+        var dialogService = _services.GetService<IDialogService>();
+        if (dialogService is null)
+        {
+            return;
+        }
+
+        string[] keyParts = normalizedKey.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        string fingerprint = currentList?.Entries
+            .FirstOrDefault(e => string.Equals(e.KeyType, keyParts[0], StringComparison.Ordinal)
+                && string.Equals(e.KeyBase64, keyParts[1], StringComparison.Ordinal))
+            ?.Fingerprint ?? keyParts[1];
+
+        bool replace = await dialogService.ShowConfirmAsync(
+                _localizer["SshAuthKeysDialogTitle"],
+                _localizer.Format("SshAuthKeysConfirmReplace", fingerprint, normalizedOptions),
+                "warning",
+                _localizer["SshAuthKeysBtnReplace"],
+                _localizer["BtnCancel"])
+            .ConfigureAwait(true);
+        if (!replace)
+        {
+            ReportStatus(_localizer["SshAuthKeysStatusAlreadyExists"], isError: false);
+            return;
+        }
+
+        var (replaceResult, replaceList) = await SshAuthorizedKeysService.ReplaceKeyAndListAsync(
+                connParams,
+                NewPublicKeyLine,
+                normalizedOptions,
+                hostKeyStore,
+                hostKeyVerifier,
+                ct)
+            .ConfigureAwait(true);
+
+        if (replaceList is { Success: true })
+        {
+            ApplyList(replaceList);
+        }
+
+        AuthorizedKeysReplaceOutcomeKind outcome = AuthorizedKeysReplaceOutcome.Classify(replaceResult);
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.OldLineKept)
+        {
+            // The restricted line is written: the form is done, but the old line is still in another file.
+            NewPublicKeyLine = string.Empty;
+            NewKeyOptions = string.Empty;
+            ReportStatus(
+                _localizer.Format("SshAuthKeysStatusReplacedKeptOld", AuthorizedKeysFileResolver.FormatDisplayPath(replaceResult.WrittenToDisplay ?? string.Empty), AuthorizedKeysFileResolver.FormatDisplayPath(replaceResult.KeptInDisplay ?? string.Empty)),
+                isError: true);
+            return;
+        }
+
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.Failed && replaceResult.NotInspected.Count > 0)
+        {
+            string unread = string.Join(", ", replaceResult.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+            ReportStatus(_localizer.Format("SshAuthKeysFilesNotInspected", unread), isError: true);
+            return;
+        }
+
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.Failed)
+        {
+            if (replaceResult.ErrorCode == SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                _cachedPromptedPassword = null;
+            }
+
+            ReportStatus(FormatError(replaceResult.ErrorCode, replaceResult.ErrorMessage, replaceResult.ExitStatus), isError: true);
+            return;
+        }
+
+        NewPublicKeyLine = string.Empty;
+        NewKeyOptions = string.Empty;
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.ReplacedWithUninspectedFiles)
+        {
+            string skipped = string.Join(", ", replaceResult.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+            ReportStatus(_localizer.Format("SshAuthKeysStatusReplacedNotInspected", skipped), isError: true);
+            return;
+        }
+
+        ReportStatus(_localizer["SshAuthKeysStatusReplaced"], isError: false);
+    }
+
+    private void ApplyList(SshAuthorizedKeysListResult result)
+    {
+        _filesSource = result.FilesSource;
+        string? ignoredNote = result.FilesSource == AuthorizedKeysFileSource.Effective
+            ? null
+            : _localizer["SshAuthKeysFileNoteMayBeIgnored"];
+
+        Entries.Clear();
+        foreach (var entry in result.Entries)
+        {
+            Entries.Add(
+                ignoredNote is not null
+                && string.Equals(entry.SourceFile, AuthorizedKeysFileResolver.DefaultSecondaryPath, StringComparison.Ordinal)
+                    ? entry with { FileNote = ignoredNote }
+                    : entry);
+        }
+
+        InspectedFilesText = BuildInspectedFilesText(result);
+    }
+
+    private string BuildInspectedFilesText(SshAuthorizedKeysListResult result)
+    {
+        string files = string.Join(", ", result.InspectedFiles.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+        string text = result.FilesSource switch
+        {
+            AuthorizedKeysFileSource.Disabled => _localizer["SshAuthKeysFilesDisabled"],
+            AuthorizedKeysFileSource.Effective => _localizer.Format("SshAuthKeysFilesInspected", files),
+            AuthorizedKeysFileSource.EffectiveUnsupported => _localizer.Format("SshAuthKeysFilesInspectedUnsupported", files),
+            _ => _localizer.Format("SshAuthKeysFilesInspectedDefault", files)
+        };
+
+        if (result.NotInspected.Count > 0)
+        {
+            string skipped = string.Join(", ", result.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+            text += " " + _localizer.Format("SshAuthKeysFilesNotInspected", skipped);
+        }
+
+        return text;
     }
 
     [RelayCommand]
@@ -225,7 +370,8 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             return;
         }
 
-        bool isLastKey = Entries.Count <= 1;
+        // Other files count only when the server really reads them all; otherwise the guard stays per file.
+        bool isLastKey = AuthorizedKeysScopeRules.IsLastKey(Entries, targetEntry, _filesSource);
         string confirmMessage = isLastKey
             ? _localizer.Format("SshAuthKeysConfirmRemoveLast", targetEntry.Fingerprint)
             : _localizer.Format("SshAuthKeysConfirmRemove", targetEntry.Fingerprint);
@@ -252,7 +398,8 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                     hostKeyStore,
                     hostKeyVerifier,
                     ct,
-                    exactRawLine: targetEntry.RawLine)
+                    exactRawLine: targetEntry.RawLine,
+                    authorizedKeysFile: targetEntry.SourceFile)
                 .ConfigureAwait(true);
 
             if (!removeResult.Success)
@@ -265,11 +412,27 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 // A key that was not there still comes with a fresh list: the view of the file was stale.
                 if (listResult is { Success: true })
                 {
-                    Entries.Clear();
-                    foreach (var entry in listResult.Entries)
-                    {
-                        Entries.Add(entry);
-                    }
+                    ApplyList(listResult);
+                }
+
+                int identityLines = AuthorizedKeysScopeRules.CountLinesForIdentityRemovalOffer(
+                    removeResult,
+                    targetEntry,
+                    listResult is { Success: true } ? listResult.Entries : null);
+                if (identityLines > 0 && listResult is { Success: true })
+                {
+                    // The exact attempt ran and failed because the line holds a byte that is not valid UTF-8.
+                    await OfferRemoveEveryLineAsync(
+                            connParams,
+                            hostKeyStore,
+                            hostKeyVerifier,
+                            targetEntry,
+                            listResult,
+                            identityLines,
+                            dialogService,
+                            ct)
+                        .ConfigureAwait(true);
+                    return;
                 }
 
                 ReportStatus(FormatError(removeResult.ErrorCode, removeResult.ErrorMessage, removeResult.ExitStatus), isError: true);
@@ -278,15 +441,75 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
 
             if (listResult is { Success: true })
             {
-                Entries.Clear();
-                foreach (var entry in listResult.Entries)
-                {
-                    Entries.Add(entry);
-                }
+                ApplyList(listResult);
             }
 
-            ReportStatus(_localizer["SshAuthKeysStatusRemoved"], isError: false);
+            ReportStatus(_localizer.Format("SshAuthKeysStatusRemovedFrom", targetEntry.DisplayFile), isError: false);
         }).ConfigureAwait(true);
+    }
+
+    // Explicit, confirmed fallback for a line that cannot be matched byte for byte: removes every line that
+    // carries the same key in that file. Never run without the user's answer.
+    private async Task OfferRemoveEveryLineAsync(
+        SshConnectionParams connParams,
+        HostKeyStore hostKeyStore,
+        IHostKeyVerifier hostKeyVerifier,
+        AuthorizedKeyEntry targetEntry,
+        SshAuthorizedKeysListResult freshList,
+        int lineCount,
+        IDialogService dialogService,
+        CancellationToken ct)
+    {
+        int inScope = AuthorizedKeysScopeRules.KeysInScope(freshList.Entries, targetEntry.SourceFile, freshList.FilesSource);
+        bool leavesNoKey = inScope - lineCount <= 0;
+        string message = _localizer.Format(
+            leavesNoKey ? "SshAuthKeysConfirmRemoveEveryLast" : "SshAuthKeysConfirmRemoveEvery",
+            targetEntry.Fingerprint,
+            targetEntry.DisplayFile,
+            lineCount);
+
+        bool confirmed = await dialogService.ShowConfirmAsync(
+                _localizer["SshAuthKeysDialogTitle"],
+                message,
+                "warning",
+                _localizer["SshAuthKeysBtnRemoveEvery"],
+                _localizer["BtnCancel"])
+            .ConfigureAwait(true);
+        if (!confirmed)
+        {
+            ReportStatus(FormatError(SshAuthorizedKeysErrorCode.KeyNotFound, null, null), isError: true);
+            return;
+        }
+
+        var (identityResult, identityList) = await SshAuthorizedKeysService.RemoveKeyAndListAsync(
+                connParams,
+                targetEntry.KeyType,
+                targetEntry.KeyBase64,
+                allowRemoveLastKey: leavesNoKey,
+                hostKeyStore,
+                hostKeyVerifier,
+                ct,
+                exactRawLine: null,
+                authorizedKeysFile: targetEntry.SourceFile)
+            .ConfigureAwait(true);
+
+        if (identityList is { Success: true })
+        {
+            ApplyList(identityList);
+        }
+
+        if (!identityResult.Success)
+        {
+            if (identityResult.ErrorCode == SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                _cachedPromptedPassword = null;
+            }
+
+            ReportStatus(FormatError(identityResult.ErrorCode, identityResult.ErrorMessage, identityResult.ExitStatus), isError: true);
+            return;
+        }
+
+        ReportStatus(_localizer.Format("SshAuthKeysStatusRemovedFrom", targetEntry.DisplayFile), isError: false);
     }
 
     private async Task RunWithConnectionAsync(
@@ -465,6 +688,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
         SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
         SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
+        SshAuthorizedKeysErrorCode.FilesDisabled => _localizer["SshAuthKeysErrFilesDisabled"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when exitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
         _ => rawMessage ?? string.Empty

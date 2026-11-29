@@ -70,6 +70,13 @@
                            FontSize="{StaticResource FontSizeBody}"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding InspectedFilesText}"
+                           Margin="0,2,0,0"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding HasInspectedFilesText, Converter={StaticResource BoolToVisibilityConverter}}"
+                           AutomationProperties.Name="{Binding InspectedFilesText}"/>
             </StackPanel>
         </DockPanel>
 
@@ -106,6 +113,7 @@
             </DataGrid.RowStyle>
             <DataGrid.Columns>
                 <DataGridTextColumn Header="#" Binding="{Binding LineNumber}" Width="42"/>
+                <DataGridTextColumn Header="{loc:Translate SshAuthKeysColFile}" Binding="{Binding DisplayFile}" Width="150"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColType}" Binding="{Binding KeyType}" Width="140"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColFingerprint}" Binding="{Binding Fingerprint}" Width="210"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColOptions}" Binding="{Binding Options}" Width="140"/>

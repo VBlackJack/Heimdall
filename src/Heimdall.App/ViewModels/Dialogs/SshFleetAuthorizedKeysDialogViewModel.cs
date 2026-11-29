@@ -39,9 +39,11 @@ public sealed partial class SshFleetKeyRow : ObservableObject
         string host,
         int port,
         AuthorizedKeyEntry entry,
-        int totalKeysOnHost)
+        int totalKeysOnHost,
+        string scopeKey = "")
     {
         Target = target;
+        ScopeKey = scopeKey;
         Host = host;
         Port = port;
         Entry = entry;
@@ -65,6 +67,9 @@ public sealed partial class SshFleetKeyRow : ObservableObject
 
     public int LineNumber => Entry.LineNumber;
 
+    /// <summary>The file the line was read from, for example <c>~/.ssh/authorized_keys</c>.</summary>
+    public string File => Entry.DisplayFile;
+
     public string KeyType => Entry.KeyType;
 
     public string Fingerprint => Entry.Fingerprint;
@@ -74,6 +79,9 @@ public sealed partial class SshFleetKeyRow : ObservableObject
     public string Comment => Entry.Comment;
 
     public int TotalKeysOnHost { get; }
+
+    /// <summary>Empty when every inspected file counts for the last-key rule; the file name when only that file does.</summary>
+    public string ScopeKey { get; }
 
     public bool IsLastKeyOnHost { get; }
 
@@ -302,7 +310,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
 
         int distinctHosts = selectedRows.Select(static r => r.ServerId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         bool anyLastKeyRisk = selectedRows
-            .GroupBy(static r => r.ServerId, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(static r => (r.ServerId.ToUpperInvariant(), r.ScopeKey))
             .Any(g => g.Any(r => r.IsLastKeyOnHost) || g.Count() >= g.First().TotalKeysOnHost);
 
         string entrySummary = _localizer.FormatCount(
@@ -335,13 +343,20 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         bool allowRemoveLastKey = false;
         if (anyLastKeyRisk)
         {
-            allowRemoveLastKey = await _dialogService.ShowConfirmAsync(
-                    _localizer["SshFleetAuthKeysDialogTitle"],
-                    _localizer["SshFleetAuthKeysConfirmRevokeLastKeyWarning"],
-                    "warning",
-                    _localizer["SshFleetAuthKeysBtnRevoke"],
-                    _localizer["BtnCancel"])
-                .ConfigureAwait(true);
+            // Cancel on the last-key warning cancels the whole revocation: nothing is revoked, not even the
+            // entries that would have left a key behind.
+            if (!await _dialogService.ShowConfirmAsync(
+                        _localizer["SshFleetAuthKeysDialogTitle"],
+                        _localizer["SshFleetAuthKeysConfirmRevokeLastKeyWarning"],
+                        "warning",
+                        _localizer["SshFleetAuthKeysBtnRevoke"],
+                        _localizer["BtnCancel"])
+                    .ConfigureAwait(true))
+            {
+                return;
+            }
+
+            allowRemoveLastKey = true;
         }
 
         _cts?.Cancel();
@@ -401,7 +416,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                 SshFleetKeyRevocationResult outcome = results[resultIndex];
                 SshFleetKeyRow pairedRow = selectedRows[resultIndex];
                 if (!string.Equals(outcome.ServerId, pairedRow.ServerId, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(outcome.Entry.RawLine, pairedRow.Entry.RawLine, StringComparison.Ordinal))
+                    || !string.Equals(outcome.Entry.RawLine, pairedRow.Entry.RawLine, StringComparison.Ordinal)
+                    || !string.Equals(outcome.Entry.SourceFile, pairedRow.Entry.SourceFile, StringComparison.Ordinal))
                 {
                     // A result that does not describe its positional row is never applied to it.
                     FileLogger.Warn($"[SshFleetAuthorizedKeys] revocation result {resultIndex} does not match its row; skipped");
@@ -559,14 +575,28 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                 continue;
             }
 
-            foreach (AuthorizedKeyEntry entry in hostResult.MatchedEntries)
+            string? ignoredNote = hostResult.FilesSource == AuthorizedKeysFileSource.Effective
+                ? null
+                : _localizer["SshAuthKeysFileNoteMayBeIgnored"];
+            foreach (AuthorizedKeyEntry matched in hostResult.MatchedEntries)
             {
+                AuthorizedKeyEntry entry = ignoredNote is not null
+                    && string.Equals(matched.SourceFile, AuthorizedKeysFileResolver.DefaultSecondaryPath, StringComparison.Ordinal)
+                        ? matched with { FileNote = ignoredNote }
+                        : matched;
+
+                // The last-key rule: other files count only when the server really reads them all.
+                int keysInScope = hostResult.FilesSource != AuthorizedKeysFileSource.Effective
+                    && hostResult.KeyCountsByFile.TryGetValue(entry.SourceFile, out int inFile)
+                        ? inFile
+                        : hostResult.TotalKeyCount;
                 var row = new SshFleetKeyRow(
                     target,
                     hostResult.Host,
                     hostResult.Port,
                     entry,
-                    hostResult.TotalKeyCount);
+                    keysInScope,
+                    hostResult.FilesSource != AuthorizedKeysFileSource.Effective ? entry.SourceFile : string.Empty);
                 Matches.Add(row);
             }
         }

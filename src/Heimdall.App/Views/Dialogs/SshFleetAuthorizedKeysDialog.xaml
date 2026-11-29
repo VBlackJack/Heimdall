@@ -143,6 +143,7 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="{loc:Translate SshFleetAuthKeysColServer}" Binding="{Binding DisplayName}" IsReadOnly="True" Width="150"/>
                 <DataGridTextColumn Header="{loc:Translate SshFleetAuthKeysColEndpoint}" Binding="{Binding Endpoint}" IsReadOnly="True" Width="150"/>
+                <DataGridTextColumn Header="{loc:Translate SshFleetAuthKeysColFile}" Binding="{Binding File}" IsReadOnly="True" Width="150"/>
                 <DataGridTextColumn Header="#" Binding="{Binding LineNumber}" IsReadOnly="True" Width="42"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColType}" Binding="{Binding KeyType}" IsReadOnly="True" Width="115"/>
                 <DataGridTextColumn Header="{loc:Translate SshAuthKeysColFingerprint}" Binding="{Binding Fingerprint}" IsReadOnly="True" Width="180"/>

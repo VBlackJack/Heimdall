@@ -1279,6 +1279,28 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   break) is refused instead of falling back to a looser match. Known limits: lines
   whose edges hold non-ASCII whitespace never match (fail closed), and a last line
   without a final newline gets one when the file is rewritten.
+  The files it works on are the ones sshd reads for the user. A fixed resolver script
+  (nothing interpolated, never `sudo`) runs the plain `sshd -T -C user=...,host=...,addr=...`
+  with the session's own values and is trusted only when its `port` matches the
+  session's server port; the first `authorizedkeysfile` line is expanded for `%h`, `%u`,
+  `%U` and `%%` only, must stay below the user's home, and is limited to four plain
+  relative paths (no `.` or `..` segment, no quote, a strict character set). Anything
+  else falls back to `~/.ssh/authorized_keys` plus `~/.ssh/authorized_keys2` (a non-root
+  `sshd -T` usually fails, as the host keys and the RHEL sshd configuration are root-only,
+  so this fallback is the common case for non-root logins), and
+  `AuthorizedKeysFile none` refuses additions. New keys go to the first file; a
+  symbolic link as the first file is refused as before and a symbolic link as a later
+  file, a file that cannot be read and a file larger than 512 KiB are reported as not
+  inspected (a symbolic link or unreadable file; a symbolic link is never followed). The
+  last-key guard counts the
+  other files only when the effective configuration was read. Keys supplied by
+  `AuthorizedKeysCommand` are not inspected. When the key is already present with other
+  options, replacing it is one atomic script (the removal and the new line share one
+  staged file and one `mv -f`); a copy in another file is removed only after that
+  succeeded. A line that holds a byte that is not valid UTF-8 can never be matched
+  byte for byte: after the exact attempt failed, the UI offers an explicit "remove
+  every line with this key" behind a confirmation that names the count, never
+  automatically.
 - **SSH Server Cryptographic Audit** (`SshKexInitProbe`, `SshServerAuditEngine`):
   reads only the RFC 4253 banner and `SSH_MSG_KEXINIT` packet without
   authenticating, enforcing hard DoS bounds (`MaxPreBannerLines`,
@@ -1369,7 +1391,7 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   Fleet `authorized_keys` revocation (`SshFleetAuthorizedKeysService`) reuses
   symlink/last-key atomic removal guards and neutralizes CSV formulas on export.
   Revocations are serialized per remote host (normalized host name or IP and port,
-  the user left out), not per profile; only identical (profile, line) selections run
+  the user left out), not per profile; only identical (profile, line, file) selections run
   once, another user or profile on the same address runs its own removal; DNS aliases and a name versus its IP address are not detected. Fleet scan
   and revoke honor "confirm agent signing": the prompt names the profile's host and
   port (never the loopback end of a tunnel), is bound to the operation's

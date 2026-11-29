@@ -39,7 +39,20 @@ public sealed record SshFleetAuthorizedKeysHostResult(
     int TotalKeyCount,
     bool Success,
     string? ErrorMessage = null,
-    SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None);
+    SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None)
+{
+    /// <summary>Files (relative to the remote home) that were inspected on this host.</summary>
+    public IReadOnlyList<string> InspectedFiles { get; init; } = [AuthorizedKeysFileResolver.DefaultPrimaryPath];
+
+    /// <summary>Where the inspected file list came from.</summary>
+    public AuthorizedKeysFileSource FilesSource { get; init; } = AuthorizedKeysFileSource.Default;
+
+    /// <summary>Files that exist but were not read (a symbolic link is never followed).</summary>
+    public IReadOnlyList<string> NotInspected { get; init; } = [];
+
+    /// <summary>Number of key lines per inspected file; empty when the scan did not count them.</summary>
+    public IReadOnlyDictionary<string, int> KeyCountsByFile { get; init; } = new Dictionary<string, int>();
+}
 
 /// <summary>Outcome of revoking a specific key row on a specific fleet host.</summary>
 public sealed record SshFleetKeyRevocationResult(
@@ -157,7 +170,11 @@ public static class SshFleetAuthorizedKeysService
                         0,
                         Success: false,
                         ErrorMessage: listResult.ErrorMessage,
-                        ErrorCode: listResult.ErrorCode);
+                        ErrorCode: listResult.ErrorCode)
+                    {
+                        InspectedFiles = [],
+                        FilesSource = listResult.FilesSource
+                    };
                     return;
                 }
 
@@ -172,7 +189,15 @@ public static class SshFleetAuthorizedKeysService
                     logicalPort,
                     matched,
                     listResult.Entries.Count,
-                    Success: true);
+                    Success: true)
+                {
+                    InspectedFiles = listResult.InspectedFiles,
+                    FilesSource = listResult.FilesSource,
+                    NotInspected = listResult.NotInspected,
+                    KeyCountsByFile = listResult.Entries
+                        .GroupBy(static e => e.SourceFile, StringComparer.Ordinal)
+                        .ToDictionary(static g => g.Key, static g => g.Count(), StringComparer.Ordinal)
+                };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -189,7 +214,10 @@ public static class SshFleetAuthorizedKeysService
                     0,
                     Success: false,
                     ErrorMessage: ex.Message,
-                    ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed);
+                    ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+                {
+                    InspectedFiles = []
+                };
             }
             finally
             {
@@ -238,18 +266,18 @@ public static class SshFleetAuthorizedKeysService
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var firstIndexBySelection = new Dictionary<(string ServerId, string RawLine), int>();
+                var firstIndexBySelection = new Dictionary<(string ServerId, string RawLine, string SourceFile), int>();
                 var duplicates = new List<(int Index, int FirstIndex)>();
                 foreach (var (target, entry, index, _) in hostGroup)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (firstIndexBySelection.TryGetValue((target.ServerId, entry.RawLine), out int firstIndex))
+                    if (firstIndexBySelection.TryGetValue((target.ServerId, entry.RawLine, entry.SourceFile), out int firstIndex))
                     {
                         duplicates.Add((index, firstIndex));
                         continue;
                     }
 
-                    firstIndexBySelection[(target.ServerId, entry.RawLine)] = index;
+                    firstIndexBySelection[(target.ServerId, entry.RawLine, entry.SourceFile)] = index;
                     (string logicalHost, int logicalPort) = LogicalEndpoint(target);
 
                     SshAuthorizedKeysMutationResult mutation;
@@ -278,7 +306,8 @@ public static class SshFleetAuthorizedKeysService
                                     hostKeyStore,
                                     verifier,
                                     ct,
-                                    exactRawLine: entry.RawLine).ConfigureAwait(false);
+                                    exactRawLine: entry.RawLine,
+                                    authorizedKeysFile: entry.SourceFile).ConfigureAwait(false);
                             }
                             finally
                             {
@@ -385,7 +414,7 @@ public static class SshFleetAuthorizedKeysService
         ArgumentNullException.ThrowIfNull(results);
 
         var sb = new StringBuilder();
-        sb.AppendLine("Server,Host,Port,Status,TotalKeys,Line,KeyType,Fingerprint,Options,Comment,Error");
+        sb.AppendLine("Server,Host,Port,Status,TotalKeys,Line,KeyType,Fingerprint,Options,Comment,Error,File,FilesInspected,FilesSource");
         foreach (var host in results)
         {
             if (!host.Success)
@@ -401,7 +430,10 @@ public static class SshFleetAuthorizedKeysService
                     string.Empty,
                     string.Empty,
                     string.Empty,
-                    SshServerAuditEngine.SanitizeCsvCell(host.ErrorMessage ?? host.ErrorCode.ToString())));
+                    SshServerAuditEngine.SanitizeCsvCell(host.ErrorMessage ?? host.ErrorCode.ToString()),
+                    string.Empty,
+                    SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
+                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
                 continue;
             }
 
@@ -420,7 +452,10 @@ public static class SshFleetAuthorizedKeysService
                         string.Empty,
                         string.Empty,
                         string.Empty,
-                        string.Empty));
+                        string.Empty,
+                        string.Empty,
+                        SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
+                        SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
                 }
 
                 continue;
@@ -439,7 +474,10 @@ public static class SshFleetAuthorizedKeysService
                     SshServerAuditEngine.SanitizeCsvCell(key.Fingerprint),
                     SshServerAuditEngine.SanitizeCsvCell(key.Options),
                     SshServerAuditEngine.SanitizeCsvCell(key.Comment),
-                    string.Empty));
+                    string.Empty,
+                    SshServerAuditEngine.SanitizeCsvCell(key.DisplayFilePath),
+                    SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
+                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
             }
         }
 
@@ -466,8 +504,16 @@ public static class SshFleetAuthorizedKeysService
         sb.AppendLine($"- Hosts scanned: {results.Count} (OK: {succeeded}, Errors: {errors})");
         sb.AppendLine($"- Matches found: {matchedKeys} across {hostsWithMatches} host(s)");
         sb.AppendLine();
-        sb.AppendLine("| Server | Endpoint | Line | Type | Fingerprint | Comment | Options |");
-        sb.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
+        sb.AppendLine("Files inspected per host:");
+        foreach (var host in results)
+        {
+            sb.AppendLine(
+                $"- {EscapeMarkdown(host.DisplayName)} (`{EscapeMarkdown($"{host.Host}:{host.Port}")}`): {EscapeMarkdown(FormatInspectedFiles(host))} ({host.FilesSource})");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("| Server | Endpoint | File | Line | Type | Fingerprint | Comment | Options |");
+        sb.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
 
         foreach (var host in results)
         {
@@ -475,18 +521,31 @@ public static class SshFleetAuthorizedKeysService
             if (!host.Success)
             {
                 sb.AppendLine(
-                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | - | ERROR | - | {EscapeMarkdown(host.ErrorMessage ?? host.ErrorCode.ToString())} | - |");
+                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | - | - | ERROR | - | {EscapeMarkdown(host.ErrorMessage ?? host.ErrorCode.ToString())} | - |");
                 continue;
             }
 
             foreach (var key in host.MatchedEntries)
             {
                 sb.AppendLine(
-                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}` | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
+                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | `{EscapeMarkdown(key.DisplayFilePath)}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}` | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
             }
         }
 
         return sb.ToString();
+    }
+
+    private static string FormatInspectedFiles(SshFleetAuthorizedKeysHostResult host)
+    {
+        if (host.InspectedFiles.Count == 0)
+        {
+            return "-";
+        }
+
+        string text = string.Join("; ", host.InspectedFiles.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+        return host.NotInspected.Count == 0
+            ? text
+            : text + " (not inspected: " + string.Join("; ", host.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath)) + ")";
     }
 
     private static string EscapeMarkdown(string? value)
