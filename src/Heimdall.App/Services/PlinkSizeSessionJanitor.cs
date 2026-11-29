@@ -39,7 +39,7 @@ namespace Heimdall.App.Services;
 /// whole length of a working day, so any age short enough to matter would delete live keys.
 /// Owner-less names, written by the release that introduced these sessions, cannot be attributed
 /// and are removed as before.</para>
-/// <para>A leftover carries a copy of "Default Settings" and a size, nothing Heimdall-specific and
+/// <para>A leftover carries PuTTY's fixed safe values and a size, nothing Heimdall-specific and
 /// no host, so it is not launchable. It is removed for tidiness and so the PuTTY sessions list does
 /// not grow, not because it exposes anything new.</para>
 /// </remarks>

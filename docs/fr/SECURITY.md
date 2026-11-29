@@ -192,9 +192,11 @@ tunnel). Si cette session ne peut pas être écrite sous
 `HKCU\Software\SimonTatham\PuTTY\Sessions`, le tunnel est refusé et plink n'est
 pas lancé. La vérification du propriétaire est exacte : une écoute sur `0.0.0.0`
 n'est jamais prise pour le point de terminaison de bouclage, et le tunnel est
-refusé comme non attesté. Le terminal Plink interactif n'est pas couvert par ce
-paragraphe : il charge toujours une session de taille construite à partir de
-"Default Settings".
+refusé comme non attesté. Le terminal Plink interactif charge la même session
+propre, plus la taille initiale du terminal : rien de "Default Settings" ne
+l'atteint non plus. Les options du profil (transfert d'agent, compression, X11)
+s'appliquent toujours via `-A`, `-C` et `-X`. Si cette session ne peut pas être
+écrite, le terminal démarre quand même, sans `-load`, à la taille par défaut et lit alors "Default Settings" comme avant. Tout le reste de ce qui est réglé dans "Default Settings" de PuTTY (proxy, fichier de clé, nom d'utilisateur, keepalives, préférences d'algorithmes, transfert X11) ne s'applique plus à ce terminal ; le régler sur le profil.
 
 Le lancement interactif de Plink passe `-no-antispoof`. La raison n'a pas été
 consignée à l'ajout de l'option (première version) ; la raison reconstituée est

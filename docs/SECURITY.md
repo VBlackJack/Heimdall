@@ -173,8 +173,11 @@ settings that could expose or redirect the tunnel). If that session cannot be
 written to `HKCU\Software\SimonTatham\PuTTY\Sessions`, the tunnel is refused
 and plink is not started. The ownership check is exact: a listener on `0.0.0.0`
 is never taken for the loopback endpoint, and the tunnel is refused as not
-attested. The interactive Plink terminal is not covered by this paragraph: it
-still loads a size session built from "Default Settings".
+attested. The interactive Plink terminal loads the same clean session, plus the
+initial terminal size: nothing from "Default Settings" reaches it either. The
+profile's agent forwarding, compression and X11 flags still apply through
+`-A`, `-C` and `-X`. If that session cannot be written, the terminal still
+starts, without `-load`, at the default size and then reads "Default Settings" as before. Anything else set in PuTTY's "Default Settings" (proxy, key file, user name, keepalives, algorithm preferences, X11 forwarding) no longer applies to this terminal; set it on the profile.
 
 The interactive Plink launch passes `-no-antispoof`. The reason was not
 recorded when the flag was added (first release); the reconstructed one is that
