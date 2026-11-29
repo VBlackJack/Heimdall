@@ -42,9 +42,45 @@ public static partial class OpenSshConfigParser
 
         var expanded = new StringBuilder();
         var state = new IncludeExpansionState(rootDir, userProfile);
-        ExpandFileRecursive(fullRootFile, depth: 0, state, expanded, isRoot: true);
+        ExpandFileRecursive(fullRootFile, depth: 0, state, expanded, isRoot: true, site: null);
 
-        return Parse(expanded.ToString());
+        // The merged text ends with a newline, so the parser sees one trailing empty line.
+        state.Origins.Add(state.Origins.Count > 0 ? state.Origins[^1] : new LineOrigin(null, 1));
+
+        var parsed = Parse(expanded.ToString());
+        return new OpenSshParseResult(parsed.Candidates, RemapDiagnostics(parsed.Diagnostics, state));
+    }
+
+    /// <summary>
+    /// Maps each diagnostic raised on the merged text back to the file and line it came from,
+    /// then appends the diagnostics raised while expanding Include directives.
+    /// </summary>
+    private static List<OpenSshImportDiagnostic> RemapDiagnostics(
+        IReadOnlyList<OpenSshImportDiagnostic> parsedDiagnostics,
+        IncludeExpansionState state)
+    {
+        var origins = state.Origins;
+        var remapped = new List<OpenSshImportDiagnostic>(parsedDiagnostics.Count + state.IncludeDiagnostics.Count);
+        foreach (var diagnostic in parsedDiagnostics)
+        {
+            var originIndex = diagnostic.LineNumber - 1;
+            remapped.Add(originIndex >= 0 && originIndex < origins.Count
+                ? diagnostic with { LineNumber = origins[originIndex].Line, SourceFile = origins[originIndex].File }
+                : diagnostic);
+        }
+
+        remapped.AddRange(state.IncludeDiagnostics);
+        return remapped;
+    }
+
+    private static void AppendOutputLine(
+        StringBuilder output,
+        IncludeExpansionState state,
+        string text,
+        LineOrigin origin)
+    {
+        output.Append(text).Append('\n');
+        state.Origins.Add(origin);
     }
 
     private static void ExpandFileRecursive(
@@ -52,7 +88,8 @@ public static partial class OpenSshConfigParser
         int depth,
         IncludeExpansionState state,
         StringBuilder output,
-        bool isRoot)
+        bool isRoot,
+        IncludeSite? site)
     {
         var canonical = Path.GetFullPath(filePath);
         if (!state.ActiveStack.Add(canonical))
@@ -77,19 +114,27 @@ public static partial class OpenSshConfigParser
             }
             else
             {
-                if (!File.Exists(canonical) || IsReparsePoint(canonical))
+                if (!File.Exists(canonical))
                 {
+                    return;
+                }
+
+                if (IsReparsePoint(canonical))
+                {
+                    state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                     return;
                 }
 
                 var info = new FileInfo(canonical);
                 if (info.Length > MaxTotalExpandedBytes || state.TotalBytes + info.Length > MaxTotalExpandedBytes)
                 {
+                    state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                     return;
                 }
 
                 if (state.IncludedFileCount >= MaxIncludedFiles)
                 {
+                    state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                     return;
                 }
 
@@ -105,6 +150,7 @@ public static partial class OpenSshConfigParser
                     throw new IOException($"OpenSSH config file exceeds maximum size of {MaxTotalExpandedBytes} bytes.");
                 }
 
+                state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                 return;
             }
 
@@ -112,12 +158,15 @@ public static partial class OpenSshConfigParser
 
             var currentDir = Path.GetDirectoryName(canonical) ?? state.RootDirectory;
             var lines = rawText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+            var fileOrigin = isRoot ? null : canonical;
             var inMatchBlock = false;
             var inSpecificHostBlock = false;
             var inGlobalWildcardBlock = false;
 
-            foreach (var line in lines)
+            for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
             {
+                var line = lines[lineIndex];
+                var lineOrigin = new LineOrigin(fileOrigin, lineIndex + 1);
                 var trimmed = StripComments(line).Trim();
                 if (trimmed.Length > 0 && TrySplitDirective(trimmed, out var directive, out var value, out _))
                 {
@@ -126,7 +175,7 @@ public static partial class OpenSshConfigParser
                         inMatchBlock = true;
                         inSpecificHostBlock = false;
                         inGlobalWildcardBlock = false;
-                        output.Append(line).Append('\n');
+                        AppendOutputLine(output, state, line, lineOrigin);
                         continue;
                     }
 
@@ -137,7 +186,7 @@ public static partial class OpenSshConfigParser
                         var isGlobalWildcard = hostTokens.Count == 1 && hostTokens[0] == "*";
                         inSpecificHostBlock = !isGlobalWildcard;
                         inGlobalWildcardBlock = isGlobalWildcard;
-                        output.Append(line).Append('\n');
+                        AppendOutputLine(output, state, line, lineOrigin);
                         continue;
                     }
 
@@ -148,33 +197,41 @@ public static partial class OpenSshConfigParser
                         // without corrupting Host/Match block scoping.
                         if (inMatchBlock || inSpecificHostBlock || depth >= MaxIncludeDepth)
                         {
-                            output.Append(line).Append('\n');
+                            AppendOutputLine(output, state, line, lineOrigin);
                             continue;
                         }
 
                         var capReached = false;
                         foreach (var pattern in SplitTokens(value))
                         {
+                            var includeSite = new IncludeSite(fileOrigin, lineIndex + 1, pattern);
                             if (state.IncludedFileCount >= MaxIncludedFiles)
                             {
+                                state.ReportInclude(includeSite, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                                 capReached = true;
                                 break;
                             }
 
-                            foreach (var includedFile in ResolveIncludePattern(pattern, currentDir, state))
+                            foreach (var includedFile in ResolveIncludePattern(pattern, currentDir, state, includeSite))
                             {
                                 if (state.IncludedFileCount >= MaxIncludedFiles)
                                 {
+                                    state.ReportInclude(includeSite, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
                                     capReached = true;
                                     break;
                                 }
 
-                                ExpandFileRecursive(includedFile, depth + 1, state, output, isRoot: false);
+                                ExpandFileRecursive(includedFile, depth + 1, state, output, isRoot: false, includeSite);
 
                                 // Isolate trailing Host/Match blocks after EACH included file so neither
                                 // sibling files in a glob/multi-pattern Include nor subsequent lines in
-                                // the parent file inherit a leaked Host/Match block.
-                                output.Append(inGlobalWildcardBlock ? "Host *" : IncludeScopeResetMarker).Append('\n');
+                                // the parent file inherit a leaked Host/Match block. The synthetic line
+                                // takes the origin of the Include line that caused it.
+                                AppendOutputLine(
+                                    output,
+                                    state,
+                                    inGlobalWildcardBlock ? "Host *" : IncludeScopeResetMarker,
+                                    lineOrigin);
                             }
 
                             if (capReached)
@@ -187,7 +244,7 @@ public static partial class OpenSshConfigParser
                     }
                 }
 
-                output.Append(line).Append('\n');
+                AppendOutputLine(output, state, line, lineOrigin);
             }
         }
         catch (IOException) when (!isRoot)
@@ -207,7 +264,8 @@ public static partial class OpenSshConfigParser
     private static IReadOnlyList<string> ResolveIncludePattern(
         string rawPattern,
         string currentDir,
-        IncludeExpansionState state)
+        IncludeExpansionState state,
+        IncludeSite site)
     {
         if (string.IsNullOrWhiteSpace(rawPattern))
         {
@@ -225,7 +283,7 @@ public static partial class OpenSshConfigParser
         if (normalizedInput.StartsWith(@"\\", StringComparison.Ordinal)
             || normalizedInput.StartsWith(@"//", StringComparison.Ordinal))
         {
-            return [];
+            return Refused(state, site);
         }
 
         bool isExplicitHome = normalizedInput.StartsWith("~" + Path.DirectorySeparatorChar, StringComparison.Ordinal);
@@ -236,7 +294,7 @@ public static partial class OpenSshConfigParser
         {
             if (string.IsNullOrWhiteSpace(state.UserProfile))
             {
-                return [];
+                return Refused(state, site);
             }
 
             expandedPattern = Path.Combine(state.UserProfile, normalizedInput[2..]);
@@ -246,7 +304,7 @@ public static partial class OpenSshConfigParser
         {
             if (!Path.IsPathFullyQualified(normalizedInput))
             {
-                return [];
+                return Refused(state, site);
             }
 
             expandedPattern = normalizedInput;
@@ -258,7 +316,7 @@ public static partial class OpenSshConfigParser
 
             if (string.IsNullOrEmpty(allowedRoot))
             {
-                return [];
+                return Refused(state, site);
             }
         }
         else
@@ -277,7 +335,7 @@ public static partial class OpenSshConfigParser
         }
         catch (ArgumentException)
         {
-            return [];
+            return Refused(state, site);
         }
 
         if (string.IsNullOrWhiteSpace(dirPart)
@@ -285,7 +343,7 @@ public static partial class OpenSshConfigParser
             || dirPart.Contains('*', StringComparison.Ordinal)
             || dirPart.Contains('?', StringComparison.Ordinal))
         {
-            return [];
+            return Refused(state, site);
         }
 
         string fullDir;
@@ -295,25 +353,43 @@ public static partial class OpenSshConfigParser
         }
         catch (Exception)
         {
-            return [];
+            return Refused(state, site);
         }
 
         if (!IsUnderDirectory(fullDir, allowedRoot))
         {
+            return Refused(state, site);
+        }
+
+        if (!Directory.Exists(fullDir))
+        {
+            state.ReportInclude(site, OpenSshDiagnosticLevel.Info, OpenSshDiagnosticCode.IncludeNoMatch);
             return [];
         }
 
-        if (!Directory.Exists(fullDir) || HasReparsePointAncestor(fullDir, allowedRoot))
+        if (HasReparsePointAncestor(fullDir, allowedRoot))
         {
-            return [];
+            return Refused(state, site);
         }
 
         try
         {
-            return Directory.EnumerateFiles(fullDir, filePattern, SearchOption.TopDirectoryOnly)
+            var matches = Directory.EnumerateFiles(fullDir, filePattern, SearchOption.TopDirectoryOnly).ToList();
+            var accepted = matches
                 .Where(static candidate => !IsReparsePoint(candidate))
                 .OrderBy(static candidate => candidate, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+
+            if (accepted.Count < matches.Count)
+            {
+                state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
+            }
+            else if (accepted.Count == 0)
+            {
+                state.ReportInclude(site, OpenSshDiagnosticLevel.Info, OpenSshDiagnosticCode.IncludeNoMatch);
+            }
+
+            return accepted;
         }
         catch (IOException)
         {
@@ -323,6 +399,12 @@ public static partial class OpenSshConfigParser
         {
             return [];
         }
+    }
+
+    private static IReadOnlyList<string> Refused(IncludeExpansionState state, IncludeSite site)
+    {
+        state.ReportInclude(site, OpenSshDiagnosticLevel.Warning, OpenSshDiagnosticCode.IncludeRefused);
+        return [];
     }
 
     private static bool HasReparsePointAncestor(string directoryPath, string allowedRoot)
@@ -401,6 +483,12 @@ public static partial class OpenSshConfigParser
         }
     }
 
+    /// <summary>The file (null for the root file) and 1-based line a merged output line came from.</summary>
+    private readonly record struct LineOrigin(string? File, int Line);
+
+    /// <summary>The Include line (and the pattern on it) that pulled a file into the expansion.</summary>
+    private sealed record IncludeSite(string? File, int Line, string Pattern);
+
     private sealed class IncludeExpansionState(string rootDirectory, string userProfile)
     {
         public string RootDirectory { get; } = Path.GetFullPath(rootDirectory);
@@ -408,5 +496,25 @@ public static partial class OpenSshConfigParser
         public HashSet<string> ActiveStack { get; } = new(StringComparer.OrdinalIgnoreCase);
         public int IncludedFileCount { get; set; }
         public long TotalBytes { get; set; }
+
+        /// <summary>One entry per line of the merged text, in order.</summary>
+        public List<LineOrigin> Origins { get; } = [];
+
+        /// <summary>Diagnostics about Include directives, kept out of the line-oriented parser.</summary>
+        public List<OpenSshImportDiagnostic> IncludeDiagnostics { get; } = [];
+
+        public void ReportInclude(IncludeSite? site, OpenSshDiagnosticLevel level, OpenSshDiagnosticCode code)
+        {
+            if (site is null)
+            {
+                return;
+            }
+
+            var diagnostic = new OpenSshImportDiagnostic(level, site.Line, code, site.Pattern, site.File);
+            if (!IncludeDiagnostics.Contains(diagnostic))
+            {
+                IncludeDiagnostics.Add(diagnostic);
+            }
+        }
     }
 }
