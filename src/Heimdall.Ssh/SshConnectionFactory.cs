@@ -764,16 +764,62 @@ public static class SshConnectionFactory
             return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
         }
 
-        var decision = await verifier.VerifyAsync(
-                verificationHost,
-                verificationPort,
-                presentation.Algorithm,
-                result.Fingerprint,
-                result.StoredFingerprint,
-                presentation.HostKey,
-                isViaGateway,
-                cancellationToken)
-            .ConfigureAwait(false);
+        bool isNewAlgorithm = result.IsNewAlgorithm && result.StoredFingerprint is not null;
+        var decision = isNewAlgorithm
+            ? await verifier.VerifyNewAlgorithmAsync(
+                    verificationHost,
+                    verificationPort,
+                    presentation.Algorithm,
+                    result.Fingerprint,
+                    result.KnownAlgorithms!,
+                    result.StoredFingerprint!,
+                    presentation.HostKey,
+                    isViaGateway,
+                    cancellationToken)
+                .ConfigureAwait(false)
+            : await verifier.VerifyAsync(
+                    verificationHost,
+                    verificationPort,
+                    presentation.Algorithm,
+                    result.Fingerprint,
+                    result.StoredFingerprint,
+                    presentation.HostKey,
+                    isViaGateway,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+        if (decision == HostKeyDecision.Accept && isNewAlgorithm)
+        {
+            // Adds the key beside the stored ones; never the replace-and-forget path of Trust().
+            if (!trustService.TrustNewAlgorithm(
+                    verificationHost,
+                    verificationPort,
+                    result.Fingerprint,
+                    presentation.Algorithm,
+                    HostKeySource.UserConfirmed,
+                    Convert.ToBase64String(presentation.HostKey)))
+            {
+                // The type was added meanwhile (or the store changed): trust only what a fresh
+                // verdict still accepts.
+                var recheck = trustService.Verify(
+                    verificationHost,
+                    verificationPort,
+                    result.Fingerprint,
+                    presentation.Algorithm);
+                if (!recheck.Trusted || recheck.FirstUse)
+                {
+                    throw new HostKeyRejectedException(
+                        verificationHost,
+                        verificationPort,
+                        presentation.Algorithm,
+                        result.Fingerprint,
+                        storedFingerprint: null,
+                        HostKeyRejectionReason.UserRejected);
+                }
+            }
+
+            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+        }
 
         if (decision == HostKeyDecision.Accept)
         {
@@ -798,12 +844,14 @@ public static class SshConnectionFactory
             return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
         }
 
+        // Declining to add a new key type is a refusal, not a changed key.
         throw new HostKeyRejectedException(
             verificationHost,
             verificationPort,
             presentation.Algorithm,
             result.Fingerprint,
-            result.StoredFingerprint);
+            result.StoredFingerprint,
+            isNewAlgorithm ? HostKeyRejectionReason.UserRejected : null);
     }
 
     internal static HostKeyPinEvaluation EvaluatePinnedHostKey(

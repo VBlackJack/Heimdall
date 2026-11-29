@@ -39,6 +39,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, PendingChange> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingAdditionalChange> _pendingAdditional = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingGatewayClears = new(StringComparer.OrdinalIgnoreCase);
     private PendingPolicySnapshot? _pendingPolicies;
     private ITimer? _timer;
     private Task _flush = Task.CompletedTask;
@@ -114,6 +115,22 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Records that no trusted key is left for <paramref name="hostPortKey"/> (<c>host:port</c>): the
+    /// <c>HostKeyFingerprint</c> of every gateway with that host and port is cleared in the next
+    /// write, so the next load does not seed the removed key back into the trust store.
+    /// </summary>
+    public void ClearGatewayFingerprints(string hostPortKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostPortKey);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _pendingGatewayClears.Add(hostPortKey);
+            ArmTimerLocked();
+        }
+    }
+
     /// <summary>Records an updated snapshot of <c>@cert-authority</c> and <c>@revoked</c> rules to persist.</summary>
     public void UpdatePolicies(
         IReadOnlyList<(string HostPatterns, string Fingerprint)> certAuthorities,
@@ -140,10 +157,10 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     /// <summary>Writes whatever is pending now instead of waiting for the quiet window.</summary>
     public Task FlushAsync()
     {
-        var (batch, additional, policies) = TakeBatch();
-        return batch is null && additional is null && policies is null
+        var (batch, additional, policies, gatewayClears) = TakeBatch();
+        return batch is null && additional is null && policies is null && gatewayClears is null
             ? LastFlush
-            : WriteAsync(batch, additional, policies);
+            : WriteAsync(batch, additional, policies, gatewayClears);
     }
 
     /// <summary>
@@ -204,17 +221,18 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
 
     private void OnQuietWindowElapsed()
     {
-        var (batch, additional, policies) = TakeBatch();
-        if (batch is not null || additional is not null || policies is not null)
+        var (batch, additional, policies, gatewayClears) = TakeBatch();
+        if (batch is not null || additional is not null || policies is not null || gatewayClears is not null)
         {
-            _ = WriteAsync(batch, additional, policies);
+            _ = WriteAsync(batch, additional, policies, gatewayClears);
         }
     }
 
     private (
         Dictionary<string, PendingChange>? Batch,
         Dictionary<string, PendingAdditionalChange>? Additional,
-        PendingPolicySnapshot? Policies) TakeBatch()
+        PendingPolicySnapshot? Policies,
+        List<string>? GatewayClears) TakeBatch()
     {
         lock (_gate)
         {
@@ -235,21 +253,29 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
             PendingPolicySnapshot? policies = _pendingPolicies;
             _pendingPolicies = null;
 
-            return (batch, additional, policies);
+            List<string>? gatewayClears = null;
+            if (_pendingGatewayClears.Count > 0)
+            {
+                gatewayClears = [.. _pendingGatewayClears];
+                _pendingGatewayClears.Clear();
+            }
+
+            return (batch, additional, policies, gatewayClears);
         }
     }
 
     private Task WriteAsync(
         Dictionary<string, PendingChange>? batch,
         Dictionary<string, PendingAdditionalChange>? additional,
-        PendingPolicySnapshot? policies)
+        PendingPolicySnapshot? policies,
+        List<string>? gatewayClears)
     {
         Task previous;
         Task write;
         lock (_gate)
         {
             previous = _flush;
-            write = WriteAfterAsync(previous, batch, additional, policies);
+            write = WriteAfterAsync(previous, batch, additional, policies, gatewayClears);
             _flush = write;
         }
 
@@ -260,7 +286,8 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         Task previous,
         Dictionary<string, PendingChange>? batch,
         Dictionary<string, PendingAdditionalChange>? additional,
-        PendingPolicySnapshot? policies)
+        PendingPolicySnapshot? policies,
+        List<string>? gatewayClears)
     {
         try
         {
@@ -271,7 +298,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
             // The previous write already logged its own failure.
         }
 
-        int changeCount = (batch?.Count ?? 0) + (additional?.Count ?? 0) + (policies is null ? 0 : 1);
+        int changeCount = (batch?.Count ?? 0) + (additional?.Count ?? 0) + (gatewayClears?.Count ?? 0) + (policies is null ? 0 : 1);
         try
         {
             await _configManager.MergeSettingAsync(settings =>
@@ -299,6 +326,14 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
                     }
                 }
 
+                if (gatewayClears is not null)
+                {
+                    foreach (string hostPortKey in gatewayClears)
+                    {
+                        ClearGatewayFingerprintsFor(settings, hostPortKey);
+                    }
+                }
+
                 if (policies is not null)
                 {
                     settings.TrustedCertAuthorities = policies.CertAuthorities;
@@ -311,6 +346,22 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         catch (Exception ex)
         {
             FileLogger.Warn($"Failed to persist {changeCount} trusted host key change(s): {ex.Message}");
+        }
+    }
+
+    private static void ClearGatewayFingerprintsFor(AppSettings settings, string hostPortKey)
+    {
+        foreach (SshGatewayDto gateway in settings.SshGateways)
+        {
+            if (!string.IsNullOrEmpty(gateway.HostKeyFingerprint)
+                && gateway.Host is not null
+                && string.Equals(
+                    HostKeyFormats.MakeKey(gateway.Host, gateway.Port),
+                    hostPortKey,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                gateway.HostKeyFingerprint = null;
+            }
         }
     }
 

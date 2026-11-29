@@ -433,6 +433,21 @@ public partial class App : System.Windows.Application
             // coalescer keeps one pending change per key.
             hostKeyStore.KeyRemoved += key => hostKeyPersistence.Remove(key);
 
+            // A removal that leaves no plain trusted key for the host and port must not be undone by
+            // the gateway "HostKeyFingerprint" that seeds the store at the next load. Covers the
+            // service's removals and the store's own (hashed twins never match a gateway).
+            void ForgetGatewayFingerprintWhenUntrusted(string key)
+            {
+                if (HostKeyFormats.TryParseKey(key, out string removedHost, out int removedPort)
+                    && hostKeyStore.GetEntry(removedHost, removedPort) is null)
+                {
+                    hostKeyPersistence.ClearGatewayFingerprints(key);
+                }
+            }
+
+            hostKeyTrustService.EntryRemoved += ForgetGatewayFingerprintWhenUntrusted;
+            hostKeyStore.KeyRemoved += ForgetGatewayFingerprintWhenUntrusted;
+
             hostKeyStore.HostKeyEvent += (key, fingerprint, trusted) =>
             {
                 if (!trusted)

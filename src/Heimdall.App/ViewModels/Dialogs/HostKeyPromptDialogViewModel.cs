@@ -53,7 +53,8 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
         string? storedFingerprint,
         ReadOnlyMemory<byte> hostKeyBlob,
         bool isViaGateway,
-        ISshfpResolver? sshfpResolver)
+        ISshfpResolver? sshfpResolver,
+        IReadOnlyList<string>? knownAlgorithms = null)
     {
         _localizer = localizer;
         Host = host;
@@ -64,6 +65,7 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
         _hostKeyBlob = hostKeyBlob;
         _isViaGateway = isViaGateway;
         _sshfpResolver = sshfpResolver;
+        KnownAlgorithms = knownAlgorithms is { Count: > 0 } ? knownAlgorithms : null;
 
         if (_sshfpResolver is not null)
         {
@@ -90,24 +92,41 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
 
     public string? StoredFingerprint { get; }
 
-    public bool IsMismatch => !string.IsNullOrWhiteSpace(StoredFingerprint);
+    /// <summary>Key types already trusted for the host when the presented key is of a new type.</summary>
+    public IReadOnlyList<string>? KnownAlgorithms { get; }
 
-    public string HeaderTextKey => IsMismatch
-        ? "HostKeyMismatchTitle"
-        : "HostKeyFirstUseTitle";
+    /// <summary>
+    /// The host is known under other key types and this key adds a type it has no key for:
+    /// the prompt reads like a first use, and Accept adds the key without replacing any.
+    /// </summary>
+    public bool IsNewAlgorithm => KnownAlgorithms is not null;
 
-    public string WarningTextKey => IsMismatch
-        ? "HostKeyMismatchWarning"
-        : "HostKeyFirstUseWarning";
+    public bool IsMismatch => !IsNewAlgorithm && !string.IsNullOrWhiteSpace(StoredFingerprint);
+
+    public string HeaderTextKey => IsNewAlgorithm
+        ? "HostKeyNewAlgorithmTitle"
+        : IsMismatch
+            ? "HostKeyMismatchTitle"
+            : "HostKeyFirstUseTitle";
+
+    public string WarningTextKey => IsNewAlgorithm
+        ? "HostKeyNewAlgorithmWarning"
+        : IsMismatch
+            ? "HostKeyMismatchWarning"
+            : "HostKeyFirstUseWarning";
 
     public string HeaderText => _localizer[HeaderTextKey];
 
-    public string WarningText => _localizer.Format(WarningTextKey, Host, Port);
+    public string WarningText => IsNewAlgorithm
+        ? _localizer.Format(WarningTextKey, Host, Port, string.Join(", ", KnownAlgorithms!), Algorithm)
+        : _localizer.Format(WarningTextKey, Host, Port);
 
     public string EndpointText => $"{Host}:{Port}";
 
     public string AcceptButtonText => _localizer[
-        IsMismatch ? "HostKeyAcceptDestructiveButton" : "HostKeyAcceptButton"];
+        IsMismatch
+            ? "HostKeyAcceptDestructiveButton"
+            : IsNewAlgorithm ? "HostKeyAcceptAddButton" : "HostKeyAcceptButton"];
 
     public string TrustOnceButtonText => _localizer["HostKeyTrustOnceButton"];
 
@@ -115,9 +134,11 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
 
     public bool TrustOnceIsDefault => false;
 
-    public bool AcceptIsDefault => !IsMismatch;
+    // A new key type reads like a first use but never answers Enter: OpenSSH has no implicit
+    // yes, and a server could offer an unpinned key type to get the softer prompt.
+    public bool AcceptIsDefault => !IsMismatch && !IsNewAlgorithm;
 
-    public bool RejectIsDefault => IsMismatch;
+    public bool RejectIsDefault => IsMismatch || IsNewAlgorithm;
 
     [ObservableProperty]
     private bool _showSshfpStatus;

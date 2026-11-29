@@ -230,8 +230,25 @@ dans `HostKeyStore` par le chemin de confiance confirmée.
 Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
 `Algorithm`, `Source`, `PublicKeyBase64`) via `HostKeyEntry`. Un même hôte peut
 épingler plusieurs algorithmes de clé d'hôte simultanément, et les Paramètres
-permettent de révoquer un algorithme précis sans effacer les autres. La
-persistance est additive : `trustedHostKeysV2` dans `settings.json` contient les
+permettent de révoquer un algorithme précis sans effacer les autres. Un hôte
+connu qui présente une clé d'un type sans entrée stockée (la clé présentée n'est pas révoquée et toutes les
+entrées stockées ont un type reconnu) présente un
+"nouveau type de clé", pas une clé modifiée : la demande se lit comme une
+première utilisation et nomme les types connus, Rejeter est le bouton par
+défaut, et Accepter ajoute la clé comme entrée supplémentaire pour ce type sans
+remplacer l'entrée principale ni oublier les autres types
+(`TrustNewAlgorithm`, qui reclasse l'hôte selon l'état courant du magasin et
+refuse quand le type est déjà détenu). Une clé différente d'un type que l'hôte
+détient déjà reste "clé d'hôte modifiée" et oublie toujours les autres types de
+clé de l'hôte. Un consommateur qui ne peut pas interroger (reconnexion en
+arrière-plan) traite un nouveau type de clé comme non approuvé. Supprimer la
+dernière clé approuvée simple d'un hôte et d'un port efface aussi le
+`HostKeyFingerprint` de chaque passerelle de cet hôte et de ce port, pour que
+le démarrage suivant ne la réinjecte pas ; enregistrer la modification d'une
+passerelle conserve l'empreinte persistée (le champ est en affichage seul).
+Limite connue : la synchronisation `known_hosts` au démarrage peut réimporter
+la clé supprimée si elle figure toujours dans ce fichier. La persistance est
+additive : `trustedHostKeysV2` dans `settings.json` contient les
 entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys`
 (empreintes seulement) est aussi réécrit à chaque ajout ou remplacement, et
 l'entrée y est supprimée à chaque suppression, de sorte qu'un retour arrière
@@ -1924,7 +1941,7 @@ remplacer la destination.
   bloquante (la suite moins les cas marqués `CIUnstable` ou `RequiresDesktop`,
   qui tournent dans deux autres lanes signalant leurs échecs sans faire rougir
   l'exécution), la parité des locales JSON (chaque catalogue porte exactement
-  le jeu de clés anglais, actuellement 7 200+ clés) et une analyse informative
+  le jeu de clés anglais, actuellement 7 300+ clés) et une analyse informative
   `dotnet list package --vulnerable`.
 - Analyse des dépendances pour revue manuelle : `dotnet list Heimdall.slnx
   package --vulnerable --include-transitive`. La CI émet des avertissements mais

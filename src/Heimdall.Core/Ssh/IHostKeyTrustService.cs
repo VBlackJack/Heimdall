@@ -40,6 +40,24 @@ public interface IHostKeyTrustService
 
     void Trust(string host, int port, string fingerprint, string algorithm, HostKeySource source, string? publicKeyBase64 = null);
 
+    /// <summary>
+    /// Pure classification (no store write): when <paramref name="host"/>:<paramref name="port"/> is
+    /// known, is not revoked for <paramref name="presentedFingerprint"/>, every stored key type is a
+    /// recognized one and none is of the presented type, returns the canonical stored key types
+    /// ("known host, new key type"). Returns null in every other case, which a caller must read as
+    /// a changed or unusable key. The default is null so an implementation that does not know about
+    /// the verdict fails closed.
+    /// </summary>
+    IReadOnlyList<string>? ClassifyNewAlgorithm(string host, int port, string presentedFingerprint, string algorithm) => null;
+
+    /// <summary>
+    /// Adds the key of a new key type as an additional entry, never replacing the primary entry.
+    /// The host is classified again under the current store state first. Returns false (nothing
+    /// written) when the type is no longer new, for example because it was added meanwhile.
+    /// The default is false so an implementation that does not know about the verdict fails closed.
+    /// </summary>
+    bool TrustNewAlgorithm(string host, int port, string fingerprint, string algorithm, HostKeySource source, string? publicKeyBase64 = null) => false;
+
     void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null);
 
     void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null);

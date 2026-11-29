@@ -76,6 +76,10 @@ public static class GatewayEditCommit
         // The stored entry is replaced, not mutated, so a shallow copy still holds its parent.
         List<SshGatewayDto> persisted = [.. settings.SshGateways];
         updated.Id = settings.SshGateways[index].Id;
+
+        // Display-only field: the editor's snapshot may predate a removal of the trusted key
+        // (which clears it), so the persisted value is kept instead of writing the snapshot back.
+        updated.HostKeyFingerprint = settings.SshGateways[index].HostKeyFingerprint;
         settings.SshGateways[index] = updated;
         parentChangeRefused = GatewayParentEligibility
             .RevertIneligibleParentChanges(settings.SshGateways, persisted, [updated.Id])

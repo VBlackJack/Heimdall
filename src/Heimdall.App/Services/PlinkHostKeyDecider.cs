@@ -216,6 +216,57 @@ internal static class PlinkHostKeyDecider
             return Proceed(algorithmStored);
         }
 
+        // Known host, key type not stored yet: ask to ADD it (OpenSSH behaviour) instead of
+        // reporting a changed key. A refusal is a cancellation, never a mismatch.
+        IReadOnlyList<string>? knownAlgorithms = trustService.ClassifyNewAlgorithm(
+            host,
+            port,
+            presentation.Fingerprint,
+            presentation.Algorithm);
+        if (knownAlgorithms is { Count: > 0 })
+        {
+            HostKeyDecision newTypeDecision = await verifier.VerifyNewAlgorithmAsync(
+                    host,
+                    port,
+                    presentation.Algorithm,
+                    presentation.Fingerprint,
+                    knownAlgorithms,
+                    storedFingerprint,
+                    DecodeBlob(presentation),
+                    isViaGateway,
+                    ct)
+                .ConfigureAwait(false);
+
+            if (newTypeDecision == HostKeyDecision.Accept
+                && trustService.TrustNewAlgorithm(
+                    host,
+                    port,
+                    presentation.Fingerprint,
+                    presentation.Algorithm,
+                    HostKeySource.UserConfirmed,
+                    presentation.PublicKeyBase64))
+            {
+                return Proceed(presentation.Fingerprint, storedFingerprint, presentation.Fingerprint);
+            }
+
+            if (newTypeDecision == HostKeyDecision.TrustOnce)
+            {
+                trustService.TrustForSession(
+                    host,
+                    port,
+                    presentation.Fingerprint,
+                    presentation.Algorithm,
+                    presentation.PublicKeyBase64);
+                return Proceed(presentation.Fingerprint, storedFingerprint, presentation.Fingerprint);
+            }
+
+            return Reject(
+                SshFailureCode.Cancelled,
+                SshLocalizationKeys.ErrorSshCancelled,
+                null,
+                presentation.Fingerprint);
+        }
+
         HostKeyDecision decision = await verifier.VerifyAsync(
                 host,
                 port,

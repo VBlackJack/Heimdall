@@ -122,6 +122,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         _trustService.EntryTrusted += OnEntryTrusted;
         _trustService.EntryRemoved += OnEntryRemoved;
         _trustService.EntryReplaced += OnEntryReplaced;
+        _trustService.AdditionalEntryTrusted += OnAdditionalEntryTrusted;
         _trustService.PolicyChanged += OnPolicyChanged;
         _localizer.LocaleChanged += OnLocaleChanged;
 
@@ -652,6 +653,17 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     private void OnEntryReplaced(string hostPort, HostKeyEntry oldEntry, HostKeyEntry newEntry)
         => _dispatcher.Invoke(() => RefreshHostRows(hostPort));
 
+    // The key is the composite "host:port|algorithm" of an additional (new key type) entry.
+    private void OnAdditionalEntryTrusted(string compositeKey, HostKeyEntry entry)
+    {
+        int separator = compositeKey.LastIndexOf('|');
+        if (separator > 0)
+        {
+            string hostPort = compositeKey[..separator];
+            _dispatcher.Invoke(() => RefreshHostRows(hostPort));
+        }
+    }
+
     private void OnPolicyChanged()
         => _dispatcher.Invoke(RefreshPolicySummary);
 
@@ -672,6 +684,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         _trustService.EntryTrusted -= OnEntryTrusted;
         _trustService.EntryRemoved -= OnEntryRemoved;
         _trustService.EntryReplaced -= OnEntryReplaced;
+        _trustService.AdditionalEntryTrusted -= OnAdditionalEntryTrusted;
         _trustService.PolicyChanged -= OnPolicyChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
     }

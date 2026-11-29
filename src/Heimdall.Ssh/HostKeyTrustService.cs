@@ -213,6 +213,44 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         var allMatches = FindStoredEntries(host, port);
         if (allMatches.Count == 0)
         {
+            // No primary left, but additional entries of the plain host can outlive it (a hashed
+            // primary removed under them): they still decide trust and are never a first use.
+            var plainOrphans = _store.GetEntries(host, port);
+            var orphans = new List<HostKeyEntry>(plainOrphans);
+            foreach (var (_, hashedOrphan) in HashedAdditionalEntries(host, port))
+            {
+                orphans.Add(hashedOrphan);
+            }
+
+            if (orphans.Count > 0)
+            {
+                var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
+                HostKeyEntry? sameType = orphans.FirstOrDefault(entry => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(entry.Algorithm),
+                    canonical,
+                    StringComparison.Ordinal));
+                if (sameType is not null
+                    && plainOrphans.Contains(sameType)
+                    && HostKeyStore.ConstantTimeEquals(sameType.Fingerprint, presentedFingerprint)
+                    && RefreshAdditionalOrConfirm(host, port, algorithm, sameType, presentedFingerprint))
+                {
+                    return new HostKeyVerifyResult(
+                        Trusted: true,
+                        FirstUse: false,
+                        presentedFingerprint,
+                        sameType.Fingerprint);
+                }
+
+                return new HostKeyVerifyResult(
+                    Trusted: false,
+                    FirstUse: false,
+                    presentedFingerprint,
+                    (sameType ?? orphans[0]).Fingerprint)
+                {
+                    KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+                };
+            }
+
             if (sessionEntry is not null)
             {
                 return new HostKeyVerifyResult(
@@ -263,7 +301,10 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 Trusted: false,
                 FirstUse: false,
                 presentedFingerprint,
-                SelectStoredForReport(matches, algorithm).Fingerprint);
+                SelectStoredForReport(matches, algorithm).Fingerprint)
+            {
+                KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+            };
         }
 
         var (hostPort, existing) = matches[matchedIndex];
@@ -301,6 +342,171 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             FirstUse: false,
             presentedFingerprint,
             existing.Fingerprint);
+    }
+
+    public IReadOnlyList<string>? ClassifyNewAlgorithm(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(presentedFingerprint);
+        return ClassifyCore(host, port, presentedFingerprint, algorithm);
+    }
+
+    public bool TrustNewAlgorithm(
+        string host,
+        int port,
+        string fingerprint,
+        string algorithm,
+        HostKeySource source,
+        string? publicKeyBase64 = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // Re-classify under the current store state: the type may have been added (or the host
+        // changed) between the verdict and the user's click. Never goes through Trust()/Store():
+        // that would replace the primary entry and forget the other key types of the host.
+        if (ClassifyCore(host, port, fingerprint, algorithm) is null)
+        {
+            return false;
+        }
+
+        _store.TrustAdditionalAlgorithm(
+            host,
+            port,
+            fingerprint,
+            NormalizeAlgorithm(algorithm),
+            source,
+            publicKeyBase64);
+        return true;
+    }
+
+    /// <summary>
+    /// "Known host, new key type": null unless the host has stored entries, the presented key is
+    /// not revoked, the presented type and every stored type are recognized, and no stored entry
+    /// (deciding primary or additional) has the presented type. Types are compared canonicalized
+    /// (the RSA SHA-2 signature names are an <c>ssh-rsa</c> key). Pure: writes nothing.
+    /// </summary>
+    private IReadOnlyList<string>? ClassifyCore(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm)
+    {
+        if (_store.IsRevoked(host, port, presentedFingerprint)
+            || !KnownHostsParser.IsSupportedKeyType(algorithm))
+        {
+            return null;
+        }
+
+        // Every match counts, plain and hashed: a hashed twin of another key type is a key the
+        // host is known by even while a plain entry decides trust.
+        var matches = FindStoredEntries(host, port);
+        var hashedAdditional = HashedAdditionalEntries(host, port);
+        if (matches.Count == 0 && _store.GetEntries(host, port).Count == 0 && hashedAdditional.Count == 0)
+        {
+            return null;
+        }
+
+        var presented = KnownHostsParser.CanonicalizeKeyType(algorithm);
+
+        // A key already trusted for this session under the presented type makes another key of
+        // that type a changed key, not a new type.
+        var sessionEntry = _store.GetSessionEntry(host, port);
+        if (sessionEntry is not null
+            && (!KnownHostsParser.IsSupportedKeyType(sessionEntry.Algorithm)
+                || string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(sessionEntry.Algorithm),
+                    presented,
+                    StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var known = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var match in matches)
+        {
+            if (!AddKnownType(known, match.Entry.Algorithm))
+            {
+                return null;
+            }
+
+            // The additional entries of this match's own key (the plain key, or a hashed token).
+            if (HostKeyFormats.TryParseKey(match.HostPort, out string matchHost, out int matchPort))
+            {
+                foreach (var additional in _store.GetEntries(matchHost, matchPort))
+                {
+                    if (!AddKnownType(known, additional.Algorithm))
+                    {
+                        return null;
+                    }
+                }
+            }
+        }
+
+        foreach (var additional in _store.GetEntries(host, port))
+        {
+            if (!AddKnownType(known, additional.Algorithm))
+            {
+                return null;
+            }
+        }
+
+        foreach (var (_, additional) in hashedAdditional)
+        {
+            if (!AddKnownType(known, additional.Algorithm))
+            {
+                return null;
+            }
+        }
+
+        return known.Contains(presented) ? null : known.ToList();
+    }
+
+    /// <summary>
+    /// Additional entries stored under a hashed <c>known_hosts</c> token that matches
+    /// <paramref name="host"/>, whether or not the token's primary entry still exists (removing
+    /// the primary alone leaves them behind). Each is reported with its token key
+    /// (<c>token:port</c>).
+    /// </summary>
+    private List<(string HostPort, HostKeyEntry Entry)> HashedAdditionalEntries(string host, int port)
+    {
+        var found = new List<(string HostPort, HostKeyEntry Entry)>();
+        if (KnownHostsHash.IsHashedToken(host))
+        {
+            return found;
+        }
+
+        string hashedHostCandidate = port == 22 ? host : $"[{host}]:{port}";
+        foreach (KeyValuePair<string, HostKeyEntry> stored in _store.GetAllAdditionalEntries())
+        {
+            int separator = stored.Key.LastIndexOf('|');
+            if (separator <= 0
+                || !HostKeyFormats.TryParseKey(stored.Key[..separator], out string storedHost, out _)
+                || !KnownHostsHash.IsHashedToken(storedHost)
+                || !KnownHostsHash.TryMatches(storedHost, hashedHostCandidate))
+            {
+                continue;
+            }
+
+            found.Add((stored.Key[..separator], stored.Value));
+        }
+
+        return found;
+    }
+
+    private static bool AddKnownType(SortedSet<string> known, string? storedAlgorithm)
+    {
+        if (!KnownHostsParser.IsSupportedKeyType(storedAlgorithm))
+        {
+            return false;
+        }
+
+        known.Add(KnownHostsParser.CanonicalizeKeyType(storedAlgorithm));
+        return true;
     }
 
     private bool RefreshAdditionalOrConfirm(
@@ -511,6 +717,18 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 ? publicKeyBase64
                 : publicKeyBase64 ?? existing?.PublicKeyBase64
         };
+
+        if (matches.Count == 0)
+        {
+            // No primary left, but additional pins can outlive it (a primary removed under them,
+            // plain or under a hashed token). Replacing the host's key forgets them too, as
+            // ssh-keygen -R does: a server still holding the old key must be asked again.
+            _store.RemoveAdditionalAlgorithms(hostPort);
+            foreach (var (orphanKey, _) in HashedAdditionalEntries(host, port))
+            {
+                _store.RemoveAdditionalAlgorithms(orphanKey);
+            }
+        }
 
         if (fingerprintChanged)
         {
