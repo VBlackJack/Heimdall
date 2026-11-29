@@ -1979,6 +1979,7 @@ Limites résiduelles, dites franchement :
 - Une invite sans écho qui ne contient aucun mot d'invite (un code PIN, `read -s -p "Secret?"`) n'est pas détectée, et ce qui s'y tape est enregistré lorsque l'invite apparaît sans Entrée pressée depuis la dernière invite du shell ; une invite de PIN qui apparaît pendant l'exécution d'une commande entache la retenue et est écartée.
 - Une ligne d'invite qui contient un mot de passe (par exemple un répertoire courant comme `~/.password-store`) n'est jamais reconnue comme invite du shell.
 - Les lignes tapées à l'avance et écartées comme entachées peuvent quand même s'exécuter dans le shell après l'invite ; si l'une d'elles demande un mot de passe, ce qui est tapé entre l'invite du shell et cette invite de mot de passe est enregistré.
+- Une ligne de sortie qui se termine comme une invite du shell (`$`, `#` ou le caractère sur lequel l'enregistrement a démarré, suivi d'une espace, sans mot de passe sur la ligne) compte pour une invite : ce qui est tapé après elle est enregistré.
 - Un shell qui garde les lignes préfixées d'une espace dans son historique (bash sans `ignorespace`, zsh sans `HIST_IGNORE_SPACE`) enregistre quand même la ligne `export`.
 - La ligne `export` est renvoyée par le terminal distant : elle reste dans le défilement, dans une transcription automatique de session et dans un enregistrement `.cast` en cours à la connexion.
 - Avec `ssh.exe` natif, les valeurs de `SetEnv` figurent sur la ligne de commande locale du processus `ssh.exe`.

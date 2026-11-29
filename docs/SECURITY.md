@@ -1777,6 +1777,7 @@ Residuals, stated plainly:
 - A no-echo prompt that has no prompt word (a PIN, `read -s -p "Secret?"`) is not detected, and what is typed there is recorded when the prompt appears with no Enter pressed since the last shell prompt; a PIN prompt that appears while a command is running taints the hold and is dropped.
 - A prompt line that contains a password word (for example a current directory such as `~/.password-store`) is never recognised as a shell prompt.
 - Typed-ahead lines dropped as tainted can still run in the shell after the prompt; if one of them asks for a password, what is typed between the shell prompt and that password prompt is recorded.
+- An output line that ends like a shell prompt (`$`, `#` or the character the recording started on, followed by a blank, with no password word on it) counts as one, so what is typed after it is recorded.
 - A shell that keeps space-prefixed lines in its history (bash without `ignorespace`, zsh without `HIST_IGNORE_SPACE`) still records the `export` line.
 - The `export` line is echoed by the remote terminal, so it stays in the scrollback, in an automatic session transcript and in a `.cast` recording that is running at connect time.
 - With native `ssh.exe`, `SetEnv` values appear on the local command line of the `ssh.exe` process.
