@@ -823,6 +823,8 @@ public sealed class SplitService : ISplitService
                     pane.Status = needMessage;
                     pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
                     SetStatusText?.Invoke(needMessage);
+                    Core.Logging.FileLogger.Info(
+                        $"ReconnectPane stopped on a question for '{paneScopedServerDto.DisplayName}'.");
                     return;
                 }
 

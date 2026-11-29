@@ -288,6 +288,38 @@ public sealed partial class SessionCoordinatorPreMountTests
             BackgroundPrompts.NameFor(server));
         Assert.Equal(expected, pane.Status);
         Assert.Equal(expected, pane.FailureDetails?.Detail);
+        Assert.Equal(0, harness.DialogService.ErrorCallCount);
+    }
+
+    // A pane reconnect asked for while the vault is locked waits for the unlock and keeps what
+    // started it: an automatic one is still marked when it runs, a manual one is not. Mutant: the
+    // automatic flag is dropped when the request is deferred.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeferredSplitPaneReconnect_KeepsItsAutomaticMarkAfterTheUnlock(bool automatic)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        (SessionTabViewModel tab, SessionPaneModel pane) = AddSplitSshTab(harness, server);
+        harness.Main.IsWorkspaceLocked = true;
+
+        RaiseHostReconnect(
+            harness,
+            tab,
+            pane,
+            automatic ? ReconnectRequestContext.Automatic(1, 3) : ReconnectRequestContext.Manual);
+
+        Assert.False(handler.Started.Task.IsCompleted);
+        harness.Main.IsWorkspaceLocked = false;
+        harness.Main.Session.ResumeDeferredReconnects();
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        BackgroundPromptRecorder? mark = BackgroundConnectGate.Peek(Assert.IsType<ServerProfileDto>(handler.LastServer));
+        Assert.Equal(automatic, mark is not null);
+        handler.Result.SetResult(SuccessWithTerminalSession());
     }
 
     // The same pane reconnected by a click is an ordinary connect. Mutant: every pane reconnect

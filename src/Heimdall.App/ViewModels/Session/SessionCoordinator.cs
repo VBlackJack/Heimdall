@@ -1317,7 +1317,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string ServerId,
         string ConnectionType,
         ReconnectRequestContext Context)> _deferredReconnects = new();
-    private readonly List<(SessionTabViewModel Tab, string PaneId)> _deferredPaneReconnects = new();
+    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic)> _deferredPaneReconnects = new();
 
     private void OnReconnectRequested(SessionTabViewModel tab, string serverId, string connectionType)
     {
@@ -1418,7 +1418,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     ReferenceEquals(d.Tab, tab)
                     && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
             {
-                _deferredPaneReconnects.Add((tab, pane.PaneId));
+                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null));
                 FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
             }
 
@@ -1459,9 +1459,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectRequestedAsync(tab, serverId, connectionType, context).SafeFireAndForget();
         }
 
-        foreach (var (tab, paneId) in pendingPanes)
+        foreach ((SessionTabViewModel tab, string paneId, bool automatic) in pendingPanes)
         {
-            _main.Split.ReconnectPaneAsync(tab, paneId).SafeFireAndForget();
+            // An automatic request stays automatic after the unlock: a new recorder per attempt.
+            _main.Split.ReconnectPaneAsync(
+                    tab,
+                    paneId,
+                    automatic ? new BackgroundPromptRecorder() : null)
+                .SafeFireAndForget();
         }
     }
 
