@@ -46,11 +46,11 @@ public sealed class EmbeddedSftpViewConflictPinsSourceTests
         string asked = Flatten("Task<int?> pending = await Dispatcher.InvokeAsync(() => dialogService.ShowChoiceAsync("
             + "L(\"SftpEditConflictTitle\"), LF(\"SftpEditConflictMessage\", fileName), "
             + "[L(\"SftpEditConflictOverwrite\"), L(\"SftpEditConflictReload\")], "
-            + "EditConflictReloadIndex, L(\"BtnCancel\")));");
+            + "EditConflictReloadIndex, L(\"BtnCancel\")), System.Windows.Threading.DispatcherPriority.Normal, ct);");
         string mapped = Flatten("case EditConflictOverwriteIndex: return RemoteEditConflictChoice.Overwrite; "
             + "case EditConflictReloadIndex: return RemoteEditConflictChoice.Reload;");
 
-        SourceStatements.AssertStatementChain(method, "try", asked);
+        SourceStatements.AssertStatementChain(method, "try", "try", asked);
         SourceStatements.AssertStatementChain(method, "try", "switch(picked)", mapped);
     }
 

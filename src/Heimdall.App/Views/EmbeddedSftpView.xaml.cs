@@ -1923,11 +1923,14 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                         inlineBaseline = reloaded.Baseline;
                                         string reloadedText = reloaded.Document.Text;
                                         string reloadNotice = LF("SftpEditConflictReloadedInlineNotice", file.Name);
-                                        await Dispatcher.InvokeAsync(() =>
-                                        {
-                                            editorView.OpenContent(file.Name, reloadedText);
-                                            editorView.ShowNotice(reloadNotice);
-                                        });
+                                        await Dispatcher.InvokeAsync(
+                                            () =>
+                                            {
+                                                editorView.OpenContent(file.Name, reloadedText);
+                                                editorView.ShowNotice(reloadNotice);
+                                            },
+                                            System.Windows.Threading.DispatcherPriority.Normal,
+                                            inlineEditorCancellation);
                                     }
 
                                     return false;
@@ -2794,13 +2797,28 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 return RemoteEditConflictChoice.Cancel;
             }
 
-            Task<int?> pending = await Dispatcher.InvokeAsync(() => dialogService.ShowChoiceAsync(
-                L("SftpEditConflictTitle"),
-                LF("SftpEditConflictMessage", fileName),
-                [L("SftpEditConflictOverwrite"), L("SftpEditConflictReload")],
-                EditConflictReloadIndex,
-                L("BtnCancel")));
-            int? picked = await pending.ConfigureAwait(false);
+            // The token reaches the dispatch and the wait: a pane that is gone, or a save that was
+            // cancelled, must not stay behind a question nobody will answer. The dialog itself is
+            // left to the user; the save unwinds and the gate is released below.
+            int? picked;
+            try
+            {
+                Task<int?> pending = await Dispatcher.InvokeAsync(
+                    () => dialogService.ShowChoiceAsync(
+                        L("SftpEditConflictTitle"),
+                        LF("SftpEditConflictMessage", fileName),
+                        [L("SftpEditConflictOverwrite"), L("SftpEditConflictReload")],
+                        EditConflictReloadIndex,
+                        L("BtnCancel")),
+                    System.Windows.Threading.DispatcherPriority.Normal,
+                    ct);
+                picked = await pending.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return RemoteEditConflictChoice.Cancel;
+            }
+
             if (_disposed)
             {
                 return RemoteEditConflictChoice.Cancel;
