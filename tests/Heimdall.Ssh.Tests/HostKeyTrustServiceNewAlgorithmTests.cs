@@ -239,7 +239,72 @@ public class HostKeyTrustServiceNewAlgorithmTests
 
         Assert.False(result.Trusted);
         Assert.False(result.FirstUse);
+        Assert.Equal(FpRsa, result.StoredFingerprint);
         Assert.Equal([Rsa], result.KnownAlgorithms);
+    }
+
+    [Fact]
+    public void Trust_ReplacingAnOrphanedAdditionalKey_ForgetsTheOldPin()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        Assert.True(_service.TrustNewAlgorithm(Host, Port, FpRsa, Rsa, HostKeySource.UserConfirmed));
+        Assert.True(_service.Remove(token, Port));
+
+        _service.Trust(Host, Port, FpOther, Rsa, HostKeySource.UserConfirmed);
+
+        Assert.Null(_store.GetAdditionalEntry(Host, Port, Rsa));
+        Assert.False(_service.Verify(Host, Port, FpRsa, Rsa).Trusted);
+        Assert.True(_service.Verify(Host, Port, FpOther, Rsa).Trusted);
+    }
+
+    [Fact]
+    public void Trust_ReplacingAnOrphanedHashedTokenAdditionalKey_ForgetsTheOldPin()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        _store.TrustAdditionalAlgorithm(token, Port, FpRsa, Rsa, HostKeySource.UserConfirmed);
+        Assert.True(_store.RemoveKey($"{token}:{Port}"));
+
+        _service.Trust(Host, Port, FpOther, Ed25519, HostKeySource.UserConfirmed);
+
+        Assert.Null(_store.GetAdditionalEntry(token, Port, Rsa));
+    }
+
+    [Fact]
+    public void Verify_AdditionalEntryUnderAHashedTokenWhosePrimaryWasRemoved_StillDecidesTrust()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        _store.TrustAdditionalAlgorithm(token, Port, FpRsa, Rsa, HostKeySource.UserConfirmed);
+        Assert.True(_store.RemoveKey($"{token}:{Port}"));
+
+        var sameType = _service.Verify(Host, Port, FpOther, Rsa);
+        var otherType = _service.Verify(Host, Port, FpEcdsa, Ecdsa);
+
+        Assert.False(sameType.Trusted);
+        Assert.False(sameType.FirstUse);
+        Assert.False(sameType.IsNewAlgorithm);
+        Assert.False(otherType.Trusted);
+        Assert.False(otherType.FirstUse);
+        Assert.Equal([Rsa], otherType.KnownAlgorithms);
+    }
+
+    [Fact]
+    public void Verify_OrphanedAdditionalEntry_WithASessionEntry_IsStillNotFirstUse()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        Assert.True(_service.TrustNewAlgorithm(Host, Port, FpRsa, Rsa, HostKeySource.UserConfirmed));
+        Assert.True(_service.Remove(token, Port));
+        _store.TrustForSession(Host, Port, FpEcdsa, Ecdsa);
+
+        var result = _service.Verify(Host, Port, FpOther, Rsa);
+
+        Assert.False(result.Trusted);
+        Assert.False(result.FirstUse);
+        Assert.False(result.IsNewAlgorithm);
+        Assert.Equal(FpRsa, result.StoredFingerprint);
     }
 
     [Fact]
