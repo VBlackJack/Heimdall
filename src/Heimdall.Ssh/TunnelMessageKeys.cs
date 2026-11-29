@@ -49,4 +49,25 @@ public static class TunnelMessageKeys
 
     /// <summary>Plink exited before it opened the tunnel; arguments: exit code, its last stderr line.</summary>
     public const string MessageKeyPlinkExitedEarly = "ErrorPlinkExitedBeforeTunnel";
+
+    /// <summary>The gateway host handed to plink was rejected by input validation; no value is carried.</summary>
+    public const string MessageKeyPlinkInvalidGatewayHost = "ErrorInvalidHost";
+
+    /// <summary>The SSH username handed to plink was rejected by input validation; no value is carried.</summary>
+    public const string MessageKeyPlinkInvalidUsername = "ErrorInvalidSshUsername";
+
+    /// <summary>The remote host handed to plink was rejected by input validation; no value is carried.</summary>
+    public const string MessageKeyPlinkInvalidRemoteHost = "ErrorInvalidTargetHost";
+
+    /// <summary>A port handed to plink was out of range; no value is carried.</summary>
+    public const string MessageKeyPlinkInvalidPort = "ErrorInvalidTargetPort";
+
+    /// <summary>The key path handed to plink was malformed or relative; no value is carried.</summary>
+    public const string MessageKeyPlinkInvalidKeyPath = "ErrorPlinkInvalidKeyPath";
+
+    /// <summary>The key file handed to plink does not exist; {0} is the key path.</summary>
+    public const string MessageKeyPlinkKeyFileNotFound = "ErrorSshKeyFileNotFound";
+
+    /// <summary>A validation failure that matches no class above.</summary>
+    public const string MessageKeyPlinkValidationFailed = "ErrorTunnelFailed";
 }

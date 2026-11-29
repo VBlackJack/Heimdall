@@ -83,6 +83,7 @@ All notable changes to Heimdall are documented in this file.
 - Surfaced an active `@cert-authority` and `@revoked` policy summary badge with tooltip in `Settings > SSH & SFTP > Trusted host keys`.
 - Added safe recursive `Include` expansion (`OpenSshConfigParser.ParseFile` in `OpenSshConfigParser.Includes.cs`) with globbing and depth, file-count, size, cycle, traversal, ancestor-reparse-point, UNC (`\\` and `//`), and `Match`-scope guards.
 - Added a confirmed **Clear Agent** action in `SshKeyAuditView` and classified Pageant TTL refusals distinctly (`LifetimeNotSupported`).
+- Kept usernames and hosts out of plink tunnel messages and logs: `PlinkTunnelRunner` validation errors no longer carry the username, the gateway or remote host, or the key path and reach the application as a locale key (new `ErrorPlinkInvalidKeyPath`; the existing invalid-username, host, port and key-file keys otherwise), and plink's `Using username "..."` stderr line is redacted before it is logged. Key paths still appear where the key-file sentence names them.
 
 ### Phase 4: Audit remediation, crypto policies, PKI management, user certificates, PPK v3, OSC 52, and live agent inspector
 

@@ -2694,6 +2694,7 @@
   "ErrorPlinkProcessStartFailed": "Failed to start the plink process: {0}",
   "ErrorPlinkExitedBeforeTunnel": "Plink exited (code {0}) before opening the tunnel: {1}",
   "ErrorPlinkExecutableNotFound": "Plink executable not found: {0}",
+  "ErrorPlinkInvalidKeyPath": "The SSH key path is invalid or not absolute.",
   "ErrorUnhandledTitle": "Heimdall Error",
   "EditorBtnSave": "Save",
   "EditorBtnClose": "Close",
