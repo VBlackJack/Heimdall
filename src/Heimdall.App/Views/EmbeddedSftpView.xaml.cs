@@ -1602,9 +1602,21 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             return;
         }
 
+        _ = await OpenInExternalEditorAsync(file.FullPath, file.Name);
+    }
+
+    /// <summary>
+    /// Opens a remote file in the external editor: the refusal of a shell as the editor, the plain
+    /// open, and the privileged open behind the gate when the server refuses the read. Shared by the
+    /// "Edit with external editor" command and by a reload, so a reloaded file takes the same road
+    /// as the first open.
+    /// </summary>
+    /// <returns>Whether the editor was opened; the reason was shown otherwise.</returns>
+    private async Task<bool> OpenInExternalEditorAsync(string fullPath, string name)
+    {
         if (_disposed || _editor is null)
         {
-            return;
+            return false;
         }
 
         // The same refusal the local browser applies: a shell is not an editor, and a file path
@@ -1612,16 +1624,16 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         if (_externalEditorRejectionKey is { } rejectionKey)
         {
             ShowError(L(rejectionKey));
-            return;
+            return false;
         }
 
         try
         {
-            UpdateStatus(LF("SftpStatusEditing", file.Name));
+            UpdateStatus(LF("SftpStatusEditing", name));
 
             try
             {
-                await _editor.EditFileAsync(file.FullPath);
+                await _editor.EditFileAsync(fullPath);
             }
             catch (Exception ex) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(ex))
             {
@@ -1631,21 +1643,23 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 SftpSudoConsentScope editScope = new(SftpRootActKind.EditOpen, SftpSudoScopeKind.EditSession);
                 await _viewModel.RequireSudoAsync(
                     SftpRootActKind.EditOpen,
-                    file.FullPath,
+                    fullPath,
                     editScope,
                     ex);
                 Core.Logging.FileLogger.Info(
-                    $"EmbeddedSFTP external edit permission denied, falling back to sudo for {file.Name}");
+                    $"EmbeddedSFTP external edit permission denied, falling back to sudo for {name}");
                 RemoteFileEditor sudoEditor = _editor;
                 SshConnectionParams sudoParams = _sshParams;
-                _editSudoScopes[file.FullPath] = editScope;
+                _editSudoScopes[fullPath] = editScope;
                 await _privilegedActs.RunEditOpenAsync(
-                    file.FullPath,
+                    fullPath,
                     () => sudoEditor.EditFileSudoAsync(
-                        file.FullPath,
+                        fullPath,
                         sudoParams,
-                        CreateSudoSaveAuthorizer(file.FullPath, editScope)));
+                        CreateSudoSaveAuthorizer(fullPath, editScope)));
             }
+
+            return true;
         }
         catch (ExternalEditorLaunchException ex)
         {
@@ -1659,6 +1673,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             ShowError(_viewModel.DescribeTransferError(ex));
         }
+
+        return false;
     }
 
     private void OnCtxCopyPathClick(object sender, RoutedEventArgs e)
@@ -2836,7 +2852,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             if (!isSudo)
             {
-                await editor.EditFileAsync(remotePath);
+                // The road of the first open: a refused read falls back to root behind the gate.
+                if (!await OpenInExternalEditorAsync(remotePath, fileName))
+                {
+                    return;
+                }
             }
             else if (_sshParams is { } sudoParams)
             {
@@ -2927,7 +2947,43 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         try
         {
             RemoteFileBaseline baseline = new(await ReadRemoteStampAsync(browser, remotePath, ct));
-            await browser.DownloadFileAsync(remotePath, localPath, overwrite: true, ct);
+
+            // The same cap as the first open: a file that grew past it on the server is cut off
+            // as it comes, not after all of it was written to disk.
+            int downloadExceededSizeLimit = 0;
+            using CancellationTokenSource downloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            string progressFileName = Path.GetFileName(remotePath);
+
+            void EnforceInlineEditDownloadLimit(SftpTransferProgress progress)
+            {
+                if (!progress.IsUpload
+                    && string.Equals(progress.FileName, progressFileName, StringComparison.Ordinal)
+                    && (progress.BytesTransferred > MaxInlineEditFileBytes
+                        || progress.TotalBytes > MaxInlineEditFileBytes))
+                {
+                    Interlocked.Exchange(ref downloadExceededSizeLimit, 1);
+                    downloadCancellation.Cancel();
+                }
+            }
+
+            try
+            {
+                browser.TransferProgress += EnforceInlineEditDownloadLimit;
+                try
+                {
+                    await browser.DownloadFileAsync(remotePath, localPath, overwrite: true, downloadCancellation.Token);
+                }
+                finally
+                {
+                    browser.TransferProgress -= EnforceInlineEditDownloadLimit;
+                }
+            }
+            catch (OperationCanceledException) when (Volatile.Read(ref downloadExceededSizeLimit) != 0)
+            {
+                ShowInlineEditFileTooLarge(fileName);
+                return null;
+            }
+
             if (new FileInfo(localPath).Length > MaxInlineEditFileBytes)
             {
                 ShowInlineEditFileTooLarge(fileName);
