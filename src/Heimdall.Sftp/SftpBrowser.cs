@@ -392,7 +392,6 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     private static readonly TimeSpan DefaultDisconnectLockTimeout = TimeSpan.FromMilliseconds(250);
     private const int SuccessfulExitStatus = 0;
     private const int CommandNotFoundExitStatus = 127;
-    private const string PermissionDeniedDiagnostic = "permission denied";
 
     private SftpClient? _client;
     private int _disposeState;
@@ -1986,13 +1985,35 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         RemoteRecursiveDeleteFailureReason reason = result.ExitStatus switch
         {
             CommandNotFoundExitStatus => RemoteRecursiveDeleteFailureReason.ShellOrRmUnavailable,
-            _ when standardError.Contains(
-                PermissionDeniedDiagnostic,
-                StringComparison.OrdinalIgnoreCase) => RemoteRecursiveDeleteFailureReason.PermissionDenied,
+            _ when IsRmPermissionDenied(standardError) => RemoteRecursiveDeleteFailureReason.PermissionDenied,
             _ => RemoteRecursiveDeleteFailureReason.CommandFailed,
         };
 
         throw new RemoteRecursiveDeleteException(reason);
+    }
+
+    /// <summary>
+    /// True when some stderr line is rm's own permission error: it starts with "rm: " and ends with
+    /// ": permission denied". The sudo fallback hangs on this answer, so the words alone anywhere in
+    /// stderr (an entry name, a login-shell message) must not count. GNU rm quotes every name and
+    /// appends the reason after the closing quote, so a name cannot forge the line ending. BusyBox
+    /// and toybox do not quote, so a nested name containing a newline could forge a matching line;
+    /// the impact is nil because the user is still asked for consent and the held script refuses
+    /// anything but GNU coreutils.
+    /// </summary>
+    private static bool IsRmPermissionDenied(string standardError)
+    {
+        foreach (string rawLine in standardError.Split('\n'))
+        {
+            string line = rawLine.TrimEnd('\r');
+            if (line.StartsWith("rm: ", StringComparison.Ordinal)
+                && line.EndsWith(": permission denied", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static SftpFileInfo ToSftpFileInfo(ISftpFile entry)
