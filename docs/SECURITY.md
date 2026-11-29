@@ -1193,7 +1193,10 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   rejects UNC/device paths, deletes newly created key files if rotation fails or
   is cancelled before profile save, verifies the new key in strict isolation
   (`DisableAgentAuthentication = true`, no password/certificate fallback),
-  persists the updated profile before touching remote `authorized_keys`, and
+  asks what to do with the other saved profiles and SSH gateways that use the same
+  old key on the same server and account (move them to the new key, or keep the old
+  key on the server; shared read-only entries can only keep it), persists the
+  updated profiles and gateways before touching remote `authorized_keys`, and
   removes the old key atomically with the shared removal script described below
   (`mktemp` + `mv -f`, cleaning up `$tmp` on any failure) while refusing symlinks
   (`-L`), replacing the file only when the old key was really found and removed

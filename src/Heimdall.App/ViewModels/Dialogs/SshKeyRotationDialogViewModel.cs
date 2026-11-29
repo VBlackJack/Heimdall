@@ -16,7 +16,6 @@
 
 using System.Globalization;
 using System.IO;
-using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Localization;
@@ -76,7 +75,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             ? _localizer["SshKeyRotateNoCurrentKey"]
             : _target.SshKeyPath;
 
-        _oldPublicKeyLine = TryReadOldPublicKeyLine(_target.SshKeyPath);
+        _oldPublicKeyLine = SshKeyRotationOtherUsersMatcher.TryReadPublicKeyLine(_target.SshKeyPath);
         CanRemoveOldKey = _oldPublicKeyLine is not null;
         _removeOldKeyFromServer = CanRemoveOldKey;
         _newPrivateKeyPath = SuggestNewKeyPath(_target);
@@ -194,7 +193,6 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             return;
         }
 
-        string publicKeyPath = privateKeyPath + ".pub";
         string fullNewPrivatePath;
         string? fullCurrentKeyPath;
         try
@@ -210,6 +208,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             return;
         }
 
+        string publicKeyPath = fullNewPrivatePath + ".pub";
         if (File.Exists(fullNewPrivatePath)
             || File.Exists(publicKeyPath)
             || (fullCurrentKeyPath is not null
@@ -232,17 +231,18 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
         TunnelLease? tunnelLease = null;
         bool wroteNewKeyFiles = false;
-        bool profilePersisted = false;
+        bool newKeyReferenced = false;
         try
         {
             // Step 1: Generate new key pair & write to new files (never overwrite old key in place).
             AppendStep(_localizer["SshKeyRotateStepGenerate"]);
             string comment = $"{_target.SshUsername}@{_target.RemoteServer}-rotated-{DateTime.UtcNow:yyyyMMdd}";
+            string newKeyPassphrase = NewKeyPassphrase;
             GeneratedSshKeyPair pair = await Task.Run(
                 () => SshKeyPairGenerator.Generate(
                     SelectedAlgorithm.Algorithm,
                     comment,
-                    NewKeyPassphrase,
+                    newKeyPassphrase,
                     SshPrivateKeyFormat.OpenSsh),
                 ct).ConfigureAwait(true);
 
@@ -252,7 +252,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
                 Directory.CreateDirectory(dir);
             }
 
-            SshKeyFileWriter.WritePrivateKey(privateKeyPath, pair.PrivateKey);
+            SshKeyFileWriter.WritePrivateKey(fullNewPrivatePath, pair.PrivateKey);
             SshKeyFileWriter.WritePublicKey(publicKeyPath, pair.PublicKeyOpenSsh);
             wroteNewKeyFiles = true;
 
@@ -296,188 +296,32 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
                 }
             }
 
-            // Step 2: Deploy new public key using current profile credentials.
-            AppendStep(_localizer["SshKeyRotateStepDeploy"]);
-            var currentPassword = ConnectionHelpers.DecryptPassword(_target.SshPasswordEncrypted);
-            var currentPassphrase = ConnectionHelpers.DecryptPassword(_target.SshKeyPassphraseEncrypted);
-            if (string.IsNullOrEmpty(currentPassword))
-            {
-                currentPassword = await SshPublicKeyDeployUiHelper.TryResolveExternalSshPasswordAsync(
-                    _services,
-                    _target,
-                    _settings,
-                    targetPort,
-                    ct).ConfigureAwait(true);
-            }
-
-            if (string.IsNullOrEmpty(currentPassword)
-                && string.IsNullOrWhiteSpace(_target.SshKeyPath)
-                && string.IsNullOrWhiteSpace(_target.SshAgentKeyFingerprint))
-            {
-                bool hasAgentKeys = false;
-                try
-                {
-                    hasAgentKeys = SshAgentRegistry.CreateDefault(_settings.SshAgentPreference)
-                        .Observe().OfferableIdentityCount > 0;
-                }
-                catch (Exception)
-                {
-                    hasAgentKeys = false;
-                }
-
-                if (!hasAgentKeys)
-                {
-                    var endpoint = string.IsNullOrWhiteSpace(_target.SshUsername)
-                        ? _target.RemoteServer
-                        : $"{_target.SshUsername}@{_target.RemoteServer}";
-                    currentPassword = await dialogService.ShowPasswordInputAsync(
-                        _localizer["DialogSshPasswordPromptTitle"],
-                        _localizer.Format("DialogSshPasswordPromptMessage", endpoint),
-                        ct).ConfigureAwait(true);
-                    if (currentPassword is null)
-                    {
-                        ReportError(_localizer["SshKeyRotateCancelled"]);
-                        return;
-                    }
-                }
-            }
-
-            var deployParams = new SshConnectionParams
-            {
-                Host = connectHost,
-                Port = connectPort,
-                LogicalHost = logicalHost,
-                LogicalPort = logicalPort,
-                Username = _target.SshUsername ?? string.Empty,
-                KeyPath = string.IsNullOrWhiteSpace(_target.SshKeyPath) ? null : _target.SshKeyPath,
-                CertificatePath = string.IsNullOrWhiteSpace(_target.SshCertificatePath) ? null : _target.SshCertificatePath,
-                Password = currentPassword,
-                KeyPassphrase = currentPassphrase,
-                SshAgentPreference = _settings.SshAgentPreference,
-                AgentKeyFingerprint = _target.SshAgentKeyFingerprint,
-                UseLegacyPasswordAsKeyPassphrase = _target.UsesLegacySshCredentialMapping,
-                LegacyCredentialName = _target.DisplayName,
-                CryptoPolicy = SshCryptoPolicyResolver.Resolve(_target.SshCryptoPolicy, _settings.SshCryptoPolicy),
-                ProxyType = logicalHost is not null ? SshProxyType.None : _target.SshProxyType,
-                ProxyHost = logicalHost is not null || string.IsNullOrWhiteSpace(_target.SshProxyHost) ? null : _target.SshProxyHost.Trim(),
-                ProxyPort = logicalHost is not null ? 0 : _target.SshProxyPort,
-                ProxyUsername = logicalHost is not null || string.IsNullOrWhiteSpace(_target.SshProxyUsername) ? null : _target.SshProxyUsername.Trim(),
-                ProxyPassword = logicalHost is not null ? null : ConnectionHelpers.DecryptPassword(_target.SshProxyPasswordEncrypted),
-                OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
-                ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                    _settings,
-                    _target.RemoteServer,
-                    targetPort,
-                    _localizer,
-                    ct),
-                AuthenticationTimeout = TimeSpan.FromMinutes(2),
-                KeyboardInteractiveResponder = request => dialogService.ShowPasswordInputAsync(
-                    _localizer[SshLocalizationKeys.InteractivePromptTitle],
-                    string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizer[SshLocalizationKeys.InteractivePromptMessage],
-                        _target.RemoteServer,
-                        _target.SshUsername ?? string.Empty,
-                        ServerPromptText.Sanitize(request)),
-                    ct).GetAwaiter().GetResult()
-            };
-
-            var deployResult = await SshPublicKeyDeployer.DeployAsync(
-                    deployParams,
-                    pair.PublicKeyOpenSsh,
+            // Steps 2-5 run in the workflow, which orders them: the old key leaves the server only
+            // after the new key is verified and every entry the user chose to move is saved.
+            var steps = new RotationSteps(
+                this,
+                new RotationContext(
+                    configManager,
+                    dialogService,
                     hostKeyStore,
                     hostKeyVerifier,
+                    fullNewPrivatePath,
+                    pair,
+                    newKeyPassphrase,
+                    targetPort,
+                    connectHost,
+                    connectPort,
+                    logicalHost,
+                    logicalPort));
+            var workflow = new SshKeyRotationWorkflow(steps);
+            SshKeyRotationOutcome outcome = await workflow.RunAsync(
+                    RemoveOldKeyFromServer && _oldPublicKeyLine is not null,
                     ct)
                 .ConfigureAwait(true);
 
-            if (!deployResult.Success)
-            {
-                ReportError(SshPublicKeyDeployUiHelper.FormatDeployError(deployResult, _localizer));
-                return;
-            }
-
-            // Step 3: Verify isolated connection with ONLY the new key (agent + password + cert disabled).
-            AppendStep(_localizer["SshKeyRotateStepVerify"]);
-            var isolatedVerifyParams = SshKeyRotator.BuildIsolatedVerificationParams(
-                deployParams,
-                privateKeyPath,
-                NewKeyPassphrase);
-
-            var verifyResult = await SshKeyRotator.VerifyNewKeyAsync(
-                    isolatedVerifyParams,
-                    hostKeyStore,
-                    hostKeyVerifier,
-                    ct)
-                .ConfigureAwait(true);
-
-            if (!verifyResult.Success)
-            {
-                ReportError(FormatRotationStepError(verifyResult));
-                return;
-            }
-
-            // Step 4: Save updated profile BEFORE removing the old key (eliminates lockout window).
-            AppendStep(_localizer["SshKeyRotateStepSave"]);
-            string? encryptedPassphrase = string.IsNullOrEmpty(NewKeyPassphrase)
-                ? null
-                : CredentialProtector.Protect(NewKeyPassphrase);
-
-            bool saved = await configManager.MutateServersAsync(inventory =>
-            {
-                var profile = inventory.FirstOrDefault(s =>
-                    string.Equals(s.Id, _target.Id, StringComparison.Ordinal));
-                if (profile is null)
-                {
-                    return false;
-                }
-
-                profile.SshKeyPath = privateKeyPath;
-                profile.SshKeyPassphraseEncrypted = encryptedPassphrase;
-                profile.SshCertificatePath = null;
-                profile.SshAgentKeyFingerprint = null;
-                return true;
-            }).ConfigureAwait(true);
-
-            if (!saved)
-            {
-                ReportError(_localizer["SshKeyRotateErrProfileSaveFailed"]);
-                return;
-            }
-
-            profilePersisted = true;
-            Succeeded = true;
-
-            // Step 5: Atomically remove the old public key from remote authorized_keys (optional).
-            if (RemoveOldKeyFromServer && _oldPublicKeyLine is not null)
-            {
-                AppendStep(_localizer["SshKeyRotateStepRemoveOld"]);
-                var removeResult = await SshKeyRotator.RemoveOldKeyAsync(
-                        isolatedVerifyParams,
-                        _oldPublicKeyLine,
-                        pair.PublicKeyOpenSsh,
-                        hostKeyStore,
-                        hostKeyVerifier,
-                        ct)
-                    .ConfigureAwait(true);
-
-                if (!removeResult.Success)
-                {
-                    Completed = true;
-                    IsStatusError = true;
-                    StatusMessage = string.Format(
-                        CultureInfo.CurrentCulture,
-                        _localizer["SshKeyRotatePartialSuccess"],
-                        FormatRotationStepError(removeResult));
-                    return;
-                }
-            }
-
-            Completed = true;
-            IsStatusError = false;
-            StatusMessage = string.Format(
-                CultureInfo.CurrentCulture,
-                _localizer["SshKeyRotateSuccess"],
-                pair.Fingerprint);
+            newKeyReferenced = outcome.NewKeyReferenced;
+            Succeeded = outcome.NewKeyReferenced;
+            ApplyOutcome(outcome, pair.Fingerprint);
         }
         catch (OperationCanceledException)
         {
@@ -485,14 +329,14 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshKeyRotation] rotation failed: {ex.Message}");
+            FileLogger.Warn($"[SshKeyRotation] rotation failed: {ex.GetType().Name}");
             ReportError(ex.Message);
         }
         finally
         {
-            if (wroteNewKeyFiles && !profilePersisted)
+            if (wroteNewKeyFiles && !newKeyReferenced)
             {
-                TryDeleteOrphanedKeyFile(privateKeyPath);
+                TryDeleteOrphanedKeyFile(fullNewPrivatePath);
                 TryDeleteOrphanedKeyFile(publicKeyPath);
             }
 
@@ -501,6 +345,58 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             _cts = null;
             IsRunning = false;
         }
+    }
+
+    private void ApplyOutcome(SshKeyRotationOutcome outcome, string fingerprint)
+    {
+        switch (outcome.Kind)
+        {
+            case SshKeyRotationOutcomeKind.Failed:
+                switch (outcome.FailedStep)
+                {
+                    case SshKeyRotationFailedStep.Verify when outcome.StepResult is not null:
+                        ReportError(FormatRotationStepError(outcome.StepResult));
+                        break;
+                    case SshKeyRotationFailedStep.Save:
+                        ReportError(_localizer["SshKeyRotateErrProfileSaveFailed"]);
+                        break;
+                }
+
+                // A failed deploy was reported by the step that ran it.
+                return;
+
+            case SshKeyRotationOutcomeKind.Rotated:
+                CompleteWith(isError: false, _localizer["SshKeyRotateSuccess"], fingerprint);
+                return;
+
+            case SshKeyRotationOutcomeKind.RotatedOldKeyKeptByChoice:
+                CompleteWith(isError: false, _localizer["SshKeyRotateSuccessOldKeptByChoice"], fingerprint);
+                return;
+
+            case SshKeyRotationOutcomeKind.RotatedOldKeyKeptSaveIncomplete:
+                CompleteWith(isError: true, _localizer["SshKeyRotateSuccessOldKeptSaveIncomplete"], fingerprint);
+                return;
+
+            case SshKeyRotationOutcomeKind.RotatedRemovalInterrupted:
+                CompleteWith(isError: true, _localizer["SshKeyRotateRemovalInterrupted"], fingerprint);
+                return;
+
+            case SshKeyRotationOutcomeKind.RotatedRemovalFailed:
+                CompleteWith(
+                    isError: true,
+                    _localizer["SshKeyRotatePartialSuccess"],
+                    outcome.StepResult is null
+                        ? _localizer["SshKeyRotateErrVerifyFailed"]
+                        : FormatRotationStepError(outcome.StepResult));
+                return;
+        }
+    }
+
+    private void CompleteWith(bool isError, string format, string argument)
+    {
+        Completed = true;
+        IsStatusError = isError;
+        StatusMessage = string.Format(CultureInfo.CurrentCulture, format, argument);
     }
 
     private static void TryDeleteOrphanedKeyFile(string path)
@@ -514,7 +410,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Debug($"[SshKeyRotation] failed to delete orphaned key file '{path}': {ex.Message}");
+            FileLogger.Debug($"[SshKeyRotation] failed to delete an orphaned key file: {ex.GetType().Name}");
         }
     }
 
@@ -548,40 +444,6 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             ? _localizer["SshKeyRotateErrVerifyFailed"]
             : result.ErrorMessage
     };
-
-    private static string? TryReadOldPublicKeyLine(string? privateKeyPath)
-    {
-        if (string.IsNullOrWhiteSpace(privateKeyPath))
-        {
-            return null;
-        }
-
-        string pubPath = privateKeyPath.EndsWith(".pub", StringComparison.OrdinalIgnoreCase)
-            ? privateKeyPath
-            : privateKeyPath + ".pub";
-        try
-        {
-            if (!File.Exists(pubPath))
-            {
-                return null;
-            }
-
-            var info = new FileInfo(pubPath);
-            if (info.Length > 64 * 1024)
-            {
-                return null;
-            }
-
-            string line = File.ReadAllText(pubPath, Encoding.UTF8).Trim();
-            return SshPublicKeyDeployer.TryValidatePublicKeyLine(line, out string normalized)
-                ? normalized
-                : null;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     private static string SuggestNewKeyPath(ServerProfileDto target)
     {

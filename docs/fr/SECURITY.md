@@ -1341,8 +1341,11 @@ d'éviter toute fuite DNS split-horizon.
   chemins UNC et périphériques, supprime les fichiers nouvellement générés en cas
   d'échec ou d'annulation avant la sauvegarde du profil, vérifie la nouvelle clé
   en isolation stricte (`DisableAgentAuthentication = true`, sans repli mot de
-  passe ni certificat), enregistre le profil avant toute modification de
-  `authorized_keys`, puis retire l'ancienne clé de façon atomique (`mktemp` +
+  passe ni certificat), demande que faire des autres profils enregistrés et passerelles SSH qui
+  utilisent la même ancienne clé sur le même serveur et le même compte (les
+  passer à la nouvelle clé, ou garder l'ancienne clé sur le serveur ; une entrée
+  partagée en lecture seule ne peut que la conserver), enregistre les profils et
+  passerelles mis à jour avant toute modification de `authorized_keys`, puis retire l'ancienne clé de façon atomique (`mktemp` +
   `mv -f` avec nettoyage de `$tmp` en cas d'échec) par le script de suppression
   partagé décrit ci-dessous, en refusant les liens symboliques (`-L`), en ne
   remplaçant le fichier que si l'ancienne clé a réellement été trouvée et retirée
