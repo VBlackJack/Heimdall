@@ -281,8 +281,15 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             NewPublicKeyLine = string.Empty;
             NewKeyOptions = string.Empty;
             ReportStatus(
-                _localizer.Format("SshAuthKeysStatusReplacedKeptOld", replaceResult.WrittenToDisplay ?? string.Empty, replaceResult.KeptInDisplay ?? string.Empty),
+                _localizer.Format("SshAuthKeysStatusReplacedKeptOld", AuthorizedKeysFileResolver.FormatDisplayPath(replaceResult.WrittenToDisplay ?? string.Empty), AuthorizedKeysFileResolver.FormatDisplayPath(replaceResult.KeptInDisplay ?? string.Empty)),
                 isError: true);
+            return;
+        }
+
+        if (outcome == AuthorizedKeysReplaceOutcomeKind.Failed && replaceResult.NotInspected.Count > 0)
+        {
+            string unread = string.Join(", ", replaceResult.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
+            ReportStatus(_localizer.Format("SshAuthKeysFilesNotInspected", unread), isError: true);
             return;
         }
 

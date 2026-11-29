@@ -125,8 +125,8 @@ public sealed class AuthorizedKeysListNonceTests
     {
         string command = SshAuthorizedKeysService.BuildListCommand(TwoFiles, Nonce);
 
-        Assert.Contains($"|| {{ echo; echo 'HEIMDALL_AK_FILE_{Nonce} 0 UNREADABLE'; }}; fi; echo; ", command, StringComparison.Ordinal);
-        Assert.Contains($"|| {{ echo; echo 'HEIMDALL_AK_FILE_{Nonce} 1 UNREADABLE'; }}; fi; echo; ", command, StringComparison.Ordinal);
+        Assert.Contains($"|| {{ echo; echo 'HEIMDALL_AK_FILE_{Nonce} 0 UNREADABLE'; }}; else echo '", command, StringComparison.Ordinal);
+        Assert.Contains($"|| {{ echo; echo 'HEIMDALL_AK_FILE_{Nonce} 1 UNREADABLE'; }}; else echo '", command, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -37,8 +37,10 @@ public sealed class AuthorizedKeysListReportTests
     {
         string command = SshAuthorizedKeysService.BuildListCommand(TwoFiles, Nonce);
 
-        Assert.Contains("if [ \"$(wc -c < \"$ak\" | tr -d ' ')\" -gt 524288 ]; then echo 'HEIMDALL_AK_FILE_ABCD1234 0 TRUNCATED'; ", command, StringComparison.Ordinal);
-        Assert.Contains("echo 'HEIMDALL_AK_FILE_ABCD1234 1 TRUNCATED'; ", command, StringComparison.Ordinal);
+        Assert.Contains("n=$(wc -c < \"$ak\" | tr -d ' \\t'); case $n in ''|*[!0-9]*) echo 'HEIMDALL_AK_FILE_ABCD1234 0 UNREADABLE';; ", command, StringComparison.Ordinal);
+        Assert.Contains("*) if [ \"$n\" -le 524288 ]; then head -c 524288 ", command, StringComparison.Ordinal);
+        Assert.Contains("else echo 'HEIMDALL_AK_FILE_ABCD1234 1 TRUNCATED'; fi;; esac; echo; ", command, StringComparison.Ordinal);
+        Assert.Contains("echo 'HEIMDALL_AK_FILE_ABCD1234 1 UNREADABLE';; ", command, StringComparison.Ordinal);
         Assert.Contains("echo HEIMDALL_AK_SYMLINK_ABCD1234; exit 1; fi; ", command, StringComparison.Ordinal);
         Assert.DoesNotContain("echo HEIMDALL_AK_SYMLINK;", command, StringComparison.Ordinal);
     }
@@ -183,5 +185,35 @@ public sealed class AuthorizedKeysListReportTests
         Assert.Equal(
             AuthorizedKeysReplaceOutcomeKind.Failed,
             AuthorizedKeysReplaceOutcome.Classify(SshAuthorizedKeysService.ReplacePartial(symlink, [], files, ".ssh/authorized_keys", ".ssh/keys_svc")));
+    }
+
+    [Fact]
+    public void AFailedListWithAnotherExitStatusThanOne_IsNeverASymlinkRefusal()
+    {
+        var result = Parse($"HEIMDALL_AK_SYMLINK_{Nonce}\n", exit: 2);
+
+        Assert.False(result.Success);
+        Assert.Equal(SshAuthorizedKeysErrorCode.RemoteCommandFailed, result.ErrorCode);
+    }
+
+    [Fact]
+    public void ReplaceIsRefusedUpFrontWhenTheFirstFileWasNotInspected()
+    {
+        var first = new AuthorizedKeysFileSet([".ssh/keys_svc", ".ssh/authorized_keys2"], AuthorizedKeysFileSource.Effective)
+        {
+            DisplayPaths = [".ssh/keys_%u", ".ssh/authorized_keys2"]
+        };
+
+        var refused = SshAuthorizedKeysService.RefuseWhenPrimaryNotInspected(first, [".ssh/keys_%u"]);
+
+        Assert.NotNull(refused);
+        Assert.False(refused.Success);
+        Assert.Equal(SshAuthorizedKeysErrorCode.RemoteCommandFailed, refused.ErrorCode);
+        Assert.Equal([".ssh/keys_%u"], refused.NotInspected);
+        Assert.Equal(AuthorizedKeysReplaceOutcomeKind.Failed, AuthorizedKeysReplaceOutcome.Classify(refused));
+
+        // A later file that could not be read does not refuse: the first file is the one written.
+        Assert.Null(SshAuthorizedKeysService.RefuseWhenPrimaryNotInspected(first, [".ssh/authorized_keys2"]));
+        Assert.Null(SshAuthorizedKeysService.RefuseWhenPrimaryNotInspected(first, []));
     }
 }

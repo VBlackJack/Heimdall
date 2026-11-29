@@ -256,8 +256,9 @@ public static class SshAuthorizedKeysService
             string relative = RequireSafeRelativePath(files.RelativePaths[index]);
             // A file longer than the read limit is reported, never silently cut: a key past the limit must not be missed.
             string read =
-                $"if [ \"$(wc -c < \"$ak\" | tr -d ' ')\" -gt {MaxRemoteReadBytes} ]; then echo '{marker} {index} TRUNCATED'; " +
-                $"else head -c {MaxRemoteReadBytes} \"$ak\" || {{ echo; echo '{marker} {index} UNREADABLE'; }}; fi; echo; ";
+                $"n=$(wc -c < \"$ak\" | tr -d ' \\t'); case $n in ''|*[!0-9]*) echo '{marker} {index} UNREADABLE';; " +
+                $"*) if [ \"$n\" -le {MaxRemoteReadBytes} ]; then head -c {MaxRemoteReadBytes} \"$ak\" || {{ echo; echo '{marker} {index} UNREADABLE'; }}; " +
+                $"else echo '{marker} {index} TRUNCATED'; fi;; esac; echo; ";
             sb.Append($"ak=\"$HOME/\"{InputValidator.EscapeShellArg(relative)}; ");
             if (index == 0)
             {
@@ -1197,6 +1198,13 @@ public static class SshAuthorizedKeysService
                 return (new SshAuthorizedKeysMutationResult(true, AlreadyPresent: true), before);
             }
 
+            // Writing to a first file that could not be read would not be a replacement: refuse before any change.
+            SshAuthorizedKeysMutationResult? refused = RefuseWhenPrimaryNotInspected(files, before.NotInspected);
+            if (refused is not null)
+            {
+                return (refused, before);
+            }
+
             string[] parts = normalizedKey.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
             string keyType = parts[0];
             string keyBase64 = parts[1];
@@ -1325,6 +1333,18 @@ public static class SshAuthorizedKeysService
         int index = files.RelativePaths.ToList().IndexOf(relative);
         return index >= 0 && index < files.DisplayPaths.Count ? files.DisplayPaths[index] : relative;
     }
+
+    // The first file receives the new line. When it could not be read (too large, unreadable) nothing is written.
+    internal static SshAuthorizedKeysMutationResult? RefuseWhenPrimaryNotInspected(
+        AuthorizedKeysFileSet files,
+        IReadOnlyList<string> notInspected)
+        => files.PrimaryPath is { } primary && notInspected.Contains(DisplayOf(files, primary), StringComparer.Ordinal)
+            ? new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "The first authorized_keys file could not be inspected; nothing was changed.",
+                ErrorCode: SshAuthorizedKeysErrorCode.RemoteCommandFailed)
+            { NotInspected = notInspected }
+            : null;
 
     internal static SshAuthorizedKeysMutationResult ParseReplaceResponse(int? exitStatus, string output, string error)
     {
