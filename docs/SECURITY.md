@@ -208,7 +208,21 @@ confirmed-trust path.
 Trust entries carry metadata (`FirstSeen`, `LastSeen`, `Algorithm`, `Source`,
 `PublicKeyBase64`) via `HostKeyEntry`. A single host may pin multiple host-key
 algorithms concurrently, and Settings allows revoking a specific algorithm entry
-without clearing the others. Persistence is additive: `trustedHostKeysV2` in
+without clearing the others. A known host that presents a key of a type with no
+stored entry (and whose stored entries all have a recognized type, none revoked)
+is a "new key type", not a changed key: the prompt reads like a first use and
+names the known types, Reject is the default button, and Accept adds the key as
+an additional entry for that type without replacing the primary or forgetting
+the other types (`TrustNewAlgorithm`, which classifies again under the current
+store state and refuses when the type is already held). A different key of a
+type the host already holds is still "host key changed" and still forgets the
+host's other key types. A consumer that cannot prompt (background reconnect)
+treats a new key type as not trusted. Removing the last plain trusted key of a
+host and port also clears the `HostKeyFingerprint` of every gateway with that
+host and port, so the next start does not seed it back; saving a gateway edit
+keeps the persisted fingerprint (the field is display-only). Known residual: a
+`known_hosts` startup sync can import the removed key again if it is still in
+that file. Persistence is additive: `trustedHostKeysV2` in
 `settings.json` holds the enriched entries; the legacy `trustedHostKeys` string
 dictionary (fingerprints only) is also rewritten on every upsert, and the entry
 is removed from it on every removal, so that a downgrade still finds the primary

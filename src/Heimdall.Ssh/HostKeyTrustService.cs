@@ -263,7 +263,10 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 Trusted: false,
                 FirstUse: false,
                 presentedFingerprint,
-                SelectStoredForReport(matches, algorithm).Fingerprint);
+                SelectStoredForReport(matches, algorithm).Fingerprint)
+            {
+                KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+            };
         }
 
         var (hostPort, existing) = matches[matchedIndex];
@@ -301,6 +304,102 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             FirstUse: false,
             presentedFingerprint,
             existing.Fingerprint);
+    }
+
+    public IReadOnlyList<string>? ClassifyNewAlgorithm(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(presentedFingerprint);
+        return ClassifyCore(host, port, presentedFingerprint, algorithm);
+    }
+
+    public bool TrustNewAlgorithm(
+        string host,
+        int port,
+        string fingerprint,
+        string algorithm,
+        HostKeySource source,
+        string? publicKeyBase64 = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // Re-classify under the current store state: the type may have been added (or the host
+        // changed) between the verdict and the user's click. Never goes through Trust()/Store():
+        // that would replace the primary entry and forget the other key types of the host.
+        if (ClassifyCore(host, port, fingerprint, algorithm) is null)
+        {
+            return false;
+        }
+
+        _store.TrustAdditionalAlgorithm(
+            host,
+            port,
+            fingerprint,
+            NormalizeAlgorithm(algorithm),
+            source,
+            publicKeyBase64);
+        return true;
+    }
+
+    /// <summary>
+    /// "Known host, new key type": null unless the host has stored entries, the presented key is
+    /// not revoked, the presented type and every stored type are recognized, and no stored entry
+    /// (deciding primary or additional) has the presented type. Types are compared canonicalized
+    /// (the RSA SHA-2 signature names are an <c>ssh-rsa</c> key). Pure: writes nothing.
+    /// </summary>
+    private IReadOnlyList<string>? ClassifyCore(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm)
+    {
+        if (_store.IsRevoked(host, port, presentedFingerprint)
+            || !KnownHostsParser.IsSupportedKeyType(algorithm))
+        {
+            return null;
+        }
+
+        var deciding = DecidingCandidates(FindStoredEntries(host, port), host, port);
+        if (deciding.Count == 0)
+        {
+            return null;
+        }
+
+        var presented = KnownHostsParser.CanonicalizeKeyType(algorithm);
+        var known = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in deciding)
+        {
+            if (!AddKnownType(known, candidate.Entry.Algorithm))
+            {
+                return null;
+            }
+        }
+
+        foreach (var additional in _store.GetEntries(host, port))
+        {
+            if (!AddKnownType(known, additional.Algorithm))
+            {
+                return null;
+            }
+        }
+
+        return known.Contains(presented) ? null : known.ToList();
+    }
+
+    private static bool AddKnownType(SortedSet<string> known, string? storedAlgorithm)
+    {
+        if (!KnownHostsParser.IsSupportedKeyType(storedAlgorithm))
+        {
+            return false;
+        }
+
+        known.Add(KnownHostsParser.CanonicalizeKeyType(storedAlgorithm));
+        return true;
     }
 
     private bool RefreshAdditionalOrConfirm(

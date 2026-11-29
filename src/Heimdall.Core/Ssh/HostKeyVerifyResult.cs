@@ -27,4 +27,18 @@ public sealed record HostKeyVerifyResult(
     bool Trusted,
     bool FirstUse,
     string Fingerprint,
-    string? StoredFingerprint);
+    string? StoredFingerprint)
+{
+    /// <summary>
+    /// Canonical key types already trusted for the host when the presented key has a type the
+    /// store holds no entry for ("known host, new key type"). Null for every other verdict.
+    /// </summary>
+    public IReadOnlyList<string>? KnownAlgorithms { get; init; }
+
+    /// <summary>
+    /// True when the host is known but the presented key has a type that is not stored yet.
+    /// The verdict still carries <c>Trusted = false</c> and <c>FirstUse = false</c>, so a
+    /// consumer that does not know about it keeps reading it as a changed key (fails closed).
+    /// </summary>
+    public bool IsNewAlgorithm => KnownAlgorithms is { Count: > 0 };
+}

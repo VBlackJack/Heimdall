@@ -87,7 +87,14 @@ reach; Heimdall remembers it afterwards.
 If that same prompt appears again later for a machine you have already accepted, **stop and ask
 someone.** It can mean the machine was rebuilt, or that something is impersonating it. On that
 prompt the highlighted button is **Reject**: pressing Enter refuses the connection. Accepting the
-new key, or trusting it for this session only, takes a deliberate click.
+new key, or trusting it only until Heimdall closes (**Trust until Heimdall closes**), takes a
+deliberate click.
+
+A machine you already trust can also present a key of a type Heimdall has not stored for it yet
+(for example an RSA key when only its Ed25519 key is stored). That is not a changed key: the prompt
+is titled **New SSH host key type**, names the key types already trusted, and the button is **Add
+this key**. Adding it keeps the keys you already trust. Reject is the highlighted button here too,
+so check the fingerprint with the server's administrator before adding it.
 
 ### Choosing the SSH agent key a session offers
 

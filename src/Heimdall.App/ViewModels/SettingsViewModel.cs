@@ -4293,6 +4293,13 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
             if (pendingById.TryGetValue(stored.Id, out SshGatewayDto? edited))
             {
+                if (editedGatewayIds.Contains(stored.Id))
+                {
+                    // Display-only field: the editor's snapshot may predate a removal of the
+                    // trusted key (which clears it), so the persisted value is kept.
+                    edited.HostKeyFingerprint = stored.HostKeyFingerprint;
+                }
+
                 reconciled.Add(editedGatewayIds.Contains(stored.Id) ? edited : stored);
                 takenFromPending.Add(stored.Id);
                 continue;

@@ -91,8 +91,16 @@ machine que vous vous attendez à joindre ; Heimdall s'en souvient ensuite.
 Si cette même demande réapparaît plus tard pour une machine déjà acceptée, **arrêtez-vous et
 demandez conseil.** Cela peut signifier que la machine a été réinstallée, ou que quelque chose se
 fait passer pour elle. Sur cette demande, le bouton mis en avant est **Rejeter** : appuyer sur
-Entrée refuse la connexion. Accepter la nouvelle clé, ou ne lui faire confiance que pour cette
-session, demande un clic délibéré.
+Entrée refuse la connexion. Accepter la nouvelle clé, ou ne lui faire confiance que jusqu'à la
+fermeture de Heimdall (**Faire confiance jusqu'à la fermeture de Heimdall**), demande un clic
+délibéré.
+
+Une machine déjà approuvée peut aussi présenter une clé d'un type que Heimdall n'a pas encore
+mémorisé pour elle (par exemple une clé RSA alors que seule sa clé Ed25519 est mémorisée). Ce
+n'est pas une clé qui a changé : la demande s'intitule **Nouveau type de clé d'hôte SSH**, nomme
+les types de clé déjà approuvés, et le bouton est **Ajouter cette clé**. L'ajout conserve les
+clés que vous approuvez déjà. **Rejeter** est aussi le bouton mis en avant ici : vérifiez
+l'empreinte auprès de l'administrateur du serveur avant d'ajouter la clé.
 
 ### Choisir la clé d'agent SSH qu'une session présente
 
