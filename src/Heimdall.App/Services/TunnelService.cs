@@ -204,7 +204,8 @@ public sealed class TunnelService : ITunnelService
                 server.RemoteBindPort,
                 server.RemoteLocalPort,
                 preferDistinctLoopback,
-                useOsAssignedLocalPort)
+                useOsAssignedLocalPort,
+                BackgroundConnectGate.Peek(server))
             .ConfigureAwait(false);
 
         if (!tunnelResult.Success)
@@ -252,8 +253,15 @@ public sealed class TunnelService : ITunnelService
         int remoteBindPort = 0,
         int remoteLocalPort = 0,
         bool preferDistinctLoopback = false,
-        bool useOsAssignedLocalPort = false)
+        bool useOsAssignedLocalPort = false,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
+        // An automatic reconnect asks nothing at any hop: sign-in questions, agent confirmations
+        // and host keys are refused and noted for the caller.
+        IHostKeyVerifier hostKeyVerifier = backgroundPrompts is null
+            ? _hostKeyVerifier
+            : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
+
         Core.Logging.FileLogger.Info(
             $"Establish tunnel: serverId={serverId} gatewayId={gatewayId} target={remoteHost}:{remotePort} requestedPort={localPort}");
 
@@ -271,7 +279,8 @@ public sealed class TunnelService : ITunnelService
                     settings.SshAgentPreference,
                     settings.SshCryptoPolicy),
                 settings,
-                ct);
+                ct,
+                backgroundPrompts);
             gatewayChainKey = BuildGatewayChainKey(chainDtos, settings.SshAgentPreference, settings.SshCryptoPolicy);
         }
         catch (GatewayChainException chainEx)
@@ -407,7 +416,7 @@ public sealed class TunnelService : ITunnelService
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: hostKeyVerifier,
                     cancellationToken: ct,
                     keepAliveIntervalSeconds: keepAlive,
                     socksProxyPort: socksProxyPort,
@@ -426,7 +435,7 @@ public sealed class TunnelService : ITunnelService
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: hostKeyVerifier,
                     cancellationToken: ct,
                     socksProxyPort: socksProxyPort,
                     remoteBindPort: remoteBindPort,
@@ -499,7 +508,8 @@ public sealed class TunnelService : ITunnelService
                         preferDistinctLoopback,
                         refusalMessage,
                         socksProxyPort,
-                        remoteBindPort)
+                        remoteBindPort,
+                        hostKeyVerifier)
                     .ConfigureAwait(false);
 
                 if (fallback.Success)
@@ -750,7 +760,8 @@ public sealed class TunnelService : ITunnelService
         bool preferDistinctLoopback = false,
         string? precedingRefusal = null,
         int socksProxyPort = 0,
-        int remoteBindPort = 0)
+        int remoteBindPort = 0,
+        IHostKeyVerifier? hostKeyVerifier = null)
     {
         TunnelResult Refuse(string message, SshFailureCode? code, string? messageKey = null)
         {
@@ -807,7 +818,7 @@ public sealed class TunnelService : ITunnelService
                 settings.HostKeyProbeTimeoutMs,
                 storedFingerprint,
                 _plinkHostKeyProbe,
-                _hostKeyVerifier,
+                hostKeyVerifier ?? _hostKeyVerifier,
                 _hostKeyTrustService,
                 ct)
             .ConfigureAwait(false);
@@ -1184,7 +1195,8 @@ public sealed class TunnelService : ITunnelService
     private List<SshConnectionParams> AttachInteractiveAuth(
         List<SshConnectionParams> chain,
         AppSettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         Action<ISshAgentKey> beforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(
             _localizer,
@@ -1206,12 +1218,14 @@ public sealed class TunnelService : ITunnelService
             SshAgentPreference = hop.SshAgentPreference,
             AgentKeyFingerprint = hop.AgentKeyFingerprint,
             OnBeforeAgentSign = beforeAgentSign,
-            ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                settings,
-                hop.HostKeyVerificationHost,
-                hop.HostKeyVerificationPort,
-                _localizer,
-                ct),
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    hop.HostKeyVerificationHost,
+                    hop.HostKeyVerificationPort,
+                    _localizer,
+                    ct),
             AgentForwarding = hop.AgentForwarding,
             Compression = hop.Compression,
             CryptoPolicy = hop.CryptoPolicy,
@@ -1222,10 +1236,14 @@ public sealed class TunnelService : ITunnelService
             ProxyPassword = hop.ProxyPassword,
             X11Forwarding = hop.X11Forwarding,
             ConnectTimeout = hop.ConnectTimeout,
-            AuthenticationTimeout = _dialogService is not null ? InteractiveGatewayAuthTimeout : hop.AuthenticationTimeout,
+            AuthenticationTimeout = _dialogService is not null && backgroundPrompts is null
+                ? InteractiveGatewayAuthTimeout
+                : hop.AuthenticationTimeout,
             KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
             KeyboardInteractive = hop.KeyboardInteractive,
-            KeyboardInteractiveResponder = _dialogService is null
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : _dialogService is null
                 ? hop.KeyboardInteractiveResponder
                 : request =>
                 {

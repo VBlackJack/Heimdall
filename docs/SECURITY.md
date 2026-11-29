@@ -1414,6 +1414,22 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   is the only time those prompts can open. Supervision is keyed by the
   tunnel's tracking key, so `-R` tunnels are supervised too and the loss of one
   tunnel never redials another.
+- The opt-in automatic reconnect of an SSH or SFTP session (`SshAutoReconnect`)
+  follows the same rule. The connection copy of an automatic attempt is marked
+  (`BackgroundConnectGate`, beside the profile, never in its saved data), and
+  every handler it reaches, the gateway tunnel and the SFTP companion pane
+  included, answers instead of asking: the keyboard-interactive responder
+  answers nothing (the stored password is still sent to a plain password
+  prompt), agent signing confirmation, when enabled, refuses the signature,
+  Heimdall's own Plink password dialog is not shown, and the host key verifier
+  refuses every key not already trusted. A changed host key is worded as
+  changed, never as a generic failure. The chain then stops (no further
+  attempt), and the tab stays with the reason and a **Reconnect** button; the
+  click is a normal interactive reconnect, the only time those prompts can
+  open. A quick-connect tab is kept the same way. Prompts typed inside a native
+  `ssh.exe` or Plink terminal are the program's own and are out of scope. A
+  Plink sign-in that would need the password dialog (for example a Pageant
+  key with no key file configured) now also stops at "sign-in needed".
 
 ### Host-key fingerprint comparison
 

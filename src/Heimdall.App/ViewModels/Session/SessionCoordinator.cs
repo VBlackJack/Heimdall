@@ -21,6 +21,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Extensions;
 using Heimdall.App.Services;
+using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.PostConnect;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.App.Views;
@@ -1212,6 +1213,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         else if (WillOpenSftpCompanion(connectionType, _main.CurrentSettings))
         {
+            // Read before the chain is completed by the caller: a session that an automatic
+            // reconnect produced opens its companion the same way, without asking anything.
+            bool automaticReconnect;
+            lock (_reconnectChainGate)
+            {
+                automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
+            }
+
             AutoOpenSftpAsync(
                     tab,
                     originalServerId,
@@ -1219,7 +1228,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     companionPlaceholder,
                     plannedProfile,
                     session as SshSessionResult,
-                    _main.Split.GetSessionToken(tab))
+                    _main.Split.GetSessionToken(tab),
+                    automaticReconnect)
                 .SafeFireAndForget();
         }
         else if (companionPlaceholder is not null)
@@ -1307,7 +1317,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string ServerId,
         string ConnectionType,
         ReconnectRequestContext Context)> _deferredReconnects = new();
-    private readonly List<(SessionTabViewModel Tab, string PaneId)> _deferredPaneReconnects = new();
+    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic)> _deferredPaneReconnects = new();
 
     private void OnReconnectRequested(SessionTabViewModel tab, string serverId, string connectionType)
     {
@@ -1363,9 +1373,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ResolveHostOwner(_main.Connection.AllOpenSessions, createdFor, pane);
         if (oneOfSeveral)
         {
-            // The tab-level request recorded for an SSH host is not used by a pane reconnect.
-            _ = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
-            OnReconnectPaneRequested(owner, pane!);
+            // The tab-level request recorded for an SSH host says whether the application asked for
+            // this reconnect itself; the pane reconnect keeps that, so it asks nothing either.
+            ReconnectRequestContext paneContext = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
+            OnReconnectPaneRequested(owner, pane!, paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null);
             return;
         }
 
@@ -1394,6 +1405,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     }
 
     private void OnReconnectPaneRequested(SessionTabViewModel tab, SessionPaneModel pane)
+        => OnReconnectPaneRequested(tab, pane, backgroundPrompts: null);
+
+    private void OnReconnectPaneRequested(
+        SessionTabViewModel tab,
+        SessionPaneModel pane,
+        BackgroundPromptRecorder? backgroundPrompts)
     {
         if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
         {
@@ -1401,14 +1418,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     ReferenceEquals(d.Tab, tab)
                     && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
             {
-                _deferredPaneReconnects.Add((tab, pane.PaneId));
+                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null));
                 FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
             }
 
             return;
         }
 
-        _main.Split.ReconnectPaneAsync(tab, pane.PaneId).SafeFireAndForget();
+        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts).SafeFireAndForget();
     }
 
     /// <summary>
@@ -1442,9 +1459,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectRequestedAsync(tab, serverId, connectionType, context).SafeFireAndForget();
         }
 
-        foreach (var (tab, paneId) in pendingPanes)
+        foreach ((SessionTabViewModel tab, string paneId, bool automatic) in pendingPanes)
         {
-            _main.Split.ReconnectPaneAsync(tab, paneId).SafeFireAndForget();
+            // An automatic request stays automatic after the unlock: a new recorder per attempt.
+            _main.Split.ReconnectPaneAsync(
+                    tab,
+                    paneId,
+                    automatic ? new BackgroundPromptRecorder() : null)
+                .SafeFireAndForget();
         }
     }
 
@@ -1648,7 +1670,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // close the tab and report "not found".
         if (tab.IsAdHoc && tab.AdHocProfileSnapshot is ServerProfileDto snapshot)
         {
-            await OnReconnectAdHocRequestedAsync(tab, snapshot, CloneAdHocProfileForConnection(snapshot));
+            await OnReconnectAdHocRequestedAsync(
+                tab,
+                snapshot,
+                CloneAdHocProfileForConnection(snapshot),
+                automatic: context.IsAutomatic);
             return;
         }
 
@@ -1781,6 +1807,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         reconnectChain.FailureObserved = false;
         reconnectChain.FailureCleanupTask = Task.CompletedTask;
         _currentReconnectChain.Value = reconnectChain;
+
+        // One per attempt: what this attempt was not allowed to ask. An automatic attempt never
+        // opens a sign-in, agent or host key prompt; it notes the question and fails.
+        BackgroundPromptRecorder backgroundPrompts = new();
         bool restored;
         try
         {
@@ -1788,7 +1818,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 reconnectChain.ServerId,
                 reconnectChain.CancellationSource.Token,
                 reconnectChain.SourceTab.RdpModeOverride,
-                ReportFor(reconnectChain));
+                ReportFor(reconnectChain),
+                backgroundPrompts);
         }
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {
@@ -1816,6 +1847,18 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
 
         await reconnectChain.FailureCleanupTask;
+
+        // The attempt reached a question only the user can answer. Another attempt would reach it
+        // again: the chain ends here, the failed tab it left says what is waiting, and its
+        // Reconnect (an interactive one) is the one moment the question may open.
+        if (backgroundPrompts.AnyNeeded)
+        {
+            FileLogger.Info(
+                $"Auto-reconnect chain {reconnectChain.LineageId} stopped at attempt {reconnectChain.Attempt}: " +
+                "the connection needs a sign-in, agent confirmation or host key decision from the user.");
+            CompleteReconnectChain(reconnectChain);
+            return;
+        }
 
         // Not every failure goes through a placeholder (a preflight refusal, a Telnet session):
         // the attempt itself said it did not restore, and a silent attempt must not end the
@@ -1876,7 +1919,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task OnReconnectAdHocRequestedAsync(
         SessionTabViewModel tab,
         ServerProfileDto snapshot,
-        ServerProfileDto runtimeProfile)
+        ServerProfileDto runtimeProfile,
+        bool automatic = false)
     {
         try
         {
@@ -1890,7 +1934,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 confirm: false,
                 CloseIntent.Silent);
 
-            await ConnectAdHocProfileAsync(snapshot, runtimeProfile, settings);
+            await ConnectAdHocProfileAsync(
+                snapshot,
+                runtimeProfile,
+                settings,
+                automatic ? new BackgroundPromptRecorder() : null);
         }
         catch (Exception ex)
         {
@@ -1918,9 +1966,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task ConnectAdHocProfileAsync(
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
-        AppSettings settings)
+        AppSettings settings,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
+        if (backgroundPrompts is not null)
+        {
+            BackgroundConnectGate.Set(runtimeProfile, backgroundPrompts);
+        }
+
         ConnectionResult result = connectionType switch
         {
             "RDP" => await _main.ServerList.ConnectionService.ConnectRdpAsync(runtimeProfile, settings),
@@ -1981,6 +2035,26 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
             _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+            return;
+        }
+
+        // An automatic reconnect that reached a question only the user can answer leaves its tab
+        // in place with the reason and a Reconnect, which is interactive: a quick-connect session
+        // has no inventory row to retry from, so a status line alone would lose it.
+        if (backgroundPrompts is not null
+            && BackgroundPrompts.DescribeNeed(
+                backgroundPrompts,
+                _localizer,
+                BackgroundPrompts.NameFor(runtimeProfile)) is { } needMessage)
+        {
+            SessionTabViewModel failedTab = _main.Connection.AddSession(
+                runtimeProfile.Id,
+                runtimeProfile.DisplayName,
+                connectionType);
+            failedTab.MarkAsAdHoc(snapshot);
+            failedTab.Status = needMessage;
+            failedTab.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
+            _main.StatusText = needMessage;
             return;
         }
 
@@ -2084,9 +2158,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SessionPaneModel? placeholder,
         ServerProfileDto? plannedProfile,
         SshSessionResult? parentSshSession = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool automaticReconnect = false)
     {
         var attached = false;
+        var keptAsFailed = false;
         try
         {
             // The pane that was to receive the companion is gone (closed, or the tab laid out
@@ -2110,6 +2186,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
             var sftpSessionId = placeholder?.ServerId ?? BuildCompanionSftpSessionId(tab.ServerId);
             var sftpProfile = CreateCompanionSftpProfile(server, sftpSessionId);
+
+            // The SSH session came from an automatic reconnect: its companion asks nothing either.
+            BackgroundPromptRecorder? companionPrompts = automaticReconnect ? new BackgroundPromptRecorder() : null;
+            if (companionPrompts is not null)
+            {
+                BackgroundConnectGate.Set(sftpProfile, companionPrompts);
+            }
+
             AppSettings settings = sharedConnection?.Settings
                 ?? lookup.EffectiveSettingsFor(server, _main.CurrentSettings!);
 
@@ -2125,6 +2209,29 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             {
                 FileLogger.Warn(
                     $"SFTP auto-open failed for {serverId}: {sftpResult.ErrorMessage}");
+                if (companionPrompts is not null
+                    && BackgroundPrompts.DescribeNeed(
+                        companionPrompts,
+                        _localizer,
+                        BackgroundPrompts.NameFor(server)) is { } needMessage)
+                {
+                    // The pane stays, failed, with the reason and its own Reconnect: that one is
+                    // interactive and is the moment the question may open.
+                    InvokeOnUi(() =>
+                    {
+                        if (placeholder is not null)
+                        {
+                            placeholder.IsPendingCompanion = false;
+                            placeholder.Status = needMessage;
+                            placeholder.FailureDetails = BackgroundPrompts.Diagnose(companionPrompts, needMessage);
+                            keptAsFailed = true;
+                        }
+
+                        _main.StatusText = needMessage;
+                    });
+                    return;
+                }
+
                 InvokeOnUi(() =>
                     _main.StatusText = _localizer.Format("StatusSftpAutoOpenFailed", sftpResult.ErrorMessage ?? ""));
                 return;
@@ -2209,7 +2316,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         finally
         {
             // Skipped, failed, cancelled or the tab gone: the terminal takes the full width back.
-            if (!attached && placeholder is not null)
+            if (!attached && !keptAsFailed && placeholder is not null)
             {
                 RemoveCompanionPlaceholder(tab, placeholder);
             }

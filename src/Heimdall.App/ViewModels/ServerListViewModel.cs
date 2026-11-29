@@ -1280,11 +1280,17 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// forced on the tab; a restore at startup has no tab and follows the profile.
     /// </param>
     /// <param name="failureReport">How a failed attempt is reported to the user.</param>
+    /// <param name="backgroundPrompts">
+    /// Set by an automatic reconnect only. The connection then asks nothing: a sign-in answer, an
+    /// agent confirmation or a host key decision is refused and noted here, and the attempt is
+    /// reported as stopped on that question. Null keeps every dialog.
+    /// </param>
     internal async Task<bool> RestoreServerAsync(
         string originalServerId,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
-        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(originalServerId);
 
@@ -1306,7 +1312,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             cancellationToken,
             rdpModeOverride,
             allowCredentialPrompt: false,
-            failureReport);
+            failureReport,
+            backgroundPrompts);
     }
 
     /// <summary>
@@ -1391,7 +1398,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         bool allowCredentialPrompt = true,
-        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         // Prevent duplicate connections from rapid double-clicks
         if (!_connectingServerIds.Add(server.Id))
@@ -1417,6 +1425,18 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             // reconnecting on its own must fail quietly rather than raise a modal - or
             // several, one per restored session. The copy is detached and never saved.
             serverDto.AllowCredentialPrompt = allowCredentialPrompt;
+
+            // The same rule for the questions the handlers themselves would raise: an automatic
+            // reconnect marks its copy so that none of them opens a dialog, and a copy made for a
+            // connection the user asked for is cleared of any mark.
+            if (backgroundPrompts is not null)
+            {
+                BackgroundConnectGate.Set(serverDto, backgroundPrompts);
+            }
+            else
+            {
+                BackgroundConnectGate.Clear(serverDto);
+            }
 
             // A shared profile's gateways live in memory only: the connection gets a copy of the
             // settings holding them, and the canonical settings stay as they are on disk.
@@ -1520,6 +1540,25 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             if (sharedCredentials is not null)
             {
                 await SettleSharedCredentialsAsync(sharedCredentials, outcome);
+            }
+
+            // A question the attempt was not allowed to ask ended it: what the user sees is that
+            // question, never the generic failure the refusal came back as. It is reported on the
+            // failed tab even by an attempt that would have stayed silent, because the chain stops
+            // here and no later attempt will say it.
+            if (backgroundPrompts is not null
+                && outcome.Status is BulkConnectOutcomeStatus.ConnectionFailed or BulkConnectOutcomeStatus.Cancelled
+                && BackgroundPrompts.DescribeNeed(backgroundPrompts, _localizer, VisibleProfileName(serverDto))
+                    is { } needMessage)
+            {
+                outcome = new BulkConnectOutcome(
+                    BulkConnectOutcomeStatus.ConnectionFailed,
+                    needMessage,
+                    BackgroundPrompts.Diagnose(backgroundPrompts, needMessage));
+                if (failureReport == ConnectFailureReport.Silent)
+                {
+                    failureReport = ConnectFailureReport.FailedTabOnly;
+                }
             }
 
             bool connected = outcome.Status switch
