@@ -16,6 +16,8 @@
 
 using System.Buffers.Binary;
 using System.IO.Pipes;
+using System.Runtime.Versioning;
+using System.Security.Principal;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh.Agents;
 
@@ -33,6 +35,11 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
     private readonly string _pipeName;
     private readonly int _availabilityTimeoutMs;
     private readonly int _requestTimeoutMs;
+
+    // Each refusal category is logged once per process: IsAvailable runs on every SSH connect.
+    private static int s_loggedWellKnownAccount;
+    private static int s_loggedOtherAccount;
+    private static int s_loggedUnreadableOwner;
 
     public OpenSshPipeAgent(
         string pipeName = DefaultPipeName,
@@ -56,6 +63,7 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         {
             using var pipe = CreatePipe();
             pipe.Connect(_availabilityTimeoutMs);
+            EnsureTrustedServer(pipe);
             return pipe.IsConnected;
         }
         catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException)
@@ -127,6 +135,9 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         // Connect has its own native timeout (mirrors the previous sync API);
         // the cancellation token still allows caller-side abort.
         await pipe.ConnectAsync(_requestTimeoutMs, cancellationToken).ConfigureAwait(false);
+
+        // Nothing is written before the server identity is known.
+        EnsureTrustedServer(pipe);
         pipe.ReadMode = PipeTransmissionMode.Byte;
 
         // The I/O phase gets a fresh timeout so a slow connect on a loaded
@@ -158,11 +169,97 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
 
     private NamedPipeClientStream CreatePipe()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // The agent pipe only exists on Windows; fail closed elsewhere.
+            throw new OpenSshAgentPipeUntrustedException();
+        }
+
+        // Identification level: the server can read who connects but cannot impersonate the user.
+        // ReadWrite is exactly what the agent pipe DACL grants to authenticated users, and includes READ_CONTROL
+        // so the owner can be read after connecting.
         return new NamedPipeClientStream(
             ".",
             _pipeName,
-            PipeDirection.InOut,
-            PipeOptions.Asynchronous);
+            PipeAccessRights.ReadWrite,
+            PipeOptions.Asynchronous,
+            TokenImpersonationLevel.Identification,
+            HandleInheritability.None);
+    }
+
+    /// <summary>
+    /// Pure policy: only LocalSystem (the Win32 OpenSSH agent service), BUILTIN\Administrators and the current user
+    /// may serve the agent pipe.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    internal static bool IsTrustedAgentPipeOwner(SecurityIdentifier owner, SecurityIdentifier currentUser)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(currentUser);
+
+        return owner.IsWellKnown(WellKnownSidType.LocalSystemSid)
+            || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)
+            || owner.Equals(currentUser);
+    }
+
+    private static void EnsureTrustedServer(NamedPipeClientStream pipe)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new OpenSshAgentPipeUntrustedException();
+        }
+
+        SecurityIdentifier? owner = null;
+        SecurityIdentifier? currentUser = null;
+        try
+        {
+            owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            using var identity = WindowsIdentity.GetCurrent();
+            currentUser = identity.User;
+        }
+        catch (Exception)
+        {
+            // Any lookup failure refuses: an owner that cannot be read is not trusted.
+            owner = null;
+        }
+
+        if (owner is not null && currentUser is not null && IsTrustedAgentPipeOwner(owner, currentUser))
+        {
+            return;
+        }
+
+        LogRefusalOnce(owner is null || currentUser is null ? null : owner);
+        throw new OpenSshAgentPipeUntrustedException();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void LogRefusalOnce(SecurityIdentifier? owner)
+    {
+        // Category only: never the account name or the SID.
+        string category;
+        if (owner is null)
+        {
+            category = "the pipe owner could not be read";
+            LogOnce(ref s_loggedUnreadableOwner, category);
+        }
+        else if (owner.AccountDomainSid is null)
+        {
+            category = "the pipe is served by a well-known service account";
+            LogOnce(ref s_loggedWellKnownAccount, category);
+        }
+        else
+        {
+            category = "the pipe is served by another account";
+            LogOnce(ref s_loggedOtherAccount, category);
+        }
+    }
+
+    private static void LogOnce(ref int flag, string category)
+    {
+        if (Interlocked.Exchange(ref flag, 1) == 0)
+        {
+            Core.Logging.FileLogger.Warn($"OpenSSH agent pipe refused: {category}.");
+        }
     }
 
     private static string NormalizePipeName(string pipeName)
@@ -171,5 +268,18 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         return pipeName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             ? pipeName[prefix.Length..]
             : pipeName;
+    }
+}
+
+/// <summary>
+/// Raised when the OpenSSH agent pipe is served by an account that is not trusted to hold the user's keys.
+/// </summary>
+public sealed class OpenSshAgentPipeUntrustedException : UnauthorizedAccessException
+{
+    internal const string FixedMessage = "The OpenSSH agent pipe is not served by a trusted account.";
+
+    public OpenSshAgentPipeUntrustedException()
+        : base(FixedMessage)
+    {
     }
 }
