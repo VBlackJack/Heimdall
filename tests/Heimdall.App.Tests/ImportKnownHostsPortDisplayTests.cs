@@ -84,6 +84,27 @@ public sealed class ImportKnownHostsPortDisplayTests
         Assert.NotEqual(viewModel.Items[0].Notes, viewModel.Items[1].Notes);
     }
 
+    [Fact]
+    public async Task AHashedRowRefusedForLackOfBudget_HasItsOwnNote()
+    {
+        var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
+        var viewModel = new ImportKnownHostsDialogViewModel(
+            new KnownHostsImporter(new InMemoryConfigManager(), new HostKeyStore()),
+            localizer);
+
+        await viewModel.InitializeAsync(new KnownHostsImportPreview(
+        [
+            new KnownHostsPreviewRow(Candidate(HashedToken, 22), KnownHostsCandidateStatus.Conflict, null, null, true),
+            new KnownHostsPreviewRow(Candidate("other", 22), KnownHostsCandidateStatus.Conflict, null)
+        ],
+        []));
+
+        var own = localizer["NotesConflictHashedCrossCheckSkipped"];
+        Assert.NotEqual("NotesConflictHashedCrossCheckSkipped", own);
+        Assert.Equal(own, viewModel.Items[0].Notes);
+        Assert.Equal(localizer["NotesConflictIntraFile"], viewModel.Items[1].Notes);
+    }
+
     private static KnownHostsImportCandidate Candidate(string host, int port)
         => new()
         {

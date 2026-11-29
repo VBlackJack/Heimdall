@@ -88,6 +88,20 @@ public sealed class KnownHostsImportSpellingTests
     }
 
     [Fact]
+    public void AnOrphanPinHoldingTheSameKey_IsAMatchNotAConflict()
+    {
+        var (store, service) = Create();
+        store.TrustAdditionalAlgorithm("h", 22, Fp(1), Ed25519, HostKeySource.UserConfirmed);
+
+        var report = new KnownHostsImporter(service).Import(Parse($"h {Ed25519} {Key(1)}"), ImportedAt);
+
+        Assert.Equal(0, report.Imported);
+        Assert.Equal(1, report.Matched);
+        Assert.Empty(report.Conflicts);
+        Assert.Empty(store.GetAllEntries());
+    }
+
+    [Fact]
     public void ARevokedKeyOfANewHost_IsNeitherImportedNorOfferedAsAConflict()
     {
         var (store, service) = Create();

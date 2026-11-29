@@ -1680,6 +1680,7 @@
   "NotesConflictVsStoredSpelling": "{0} stored as {1}",
   "LabelKnownHostPortHashed": "in the hashed name",
   "NotesConflictIntraFile": "Multiple different fingerprints for this host in the source file",
+  "NotesConflictHashedCrossCheckSkipped": "Hashed entry not compared with the other entries (too many comparisons)",
   "SummaryKnownHostsItems": "{0}: {1}, {2}, {3}",
   "KnownHostsCountEntries": "{0} entries",
   "KnownHostsCountEntriesOne": "{0} entry",

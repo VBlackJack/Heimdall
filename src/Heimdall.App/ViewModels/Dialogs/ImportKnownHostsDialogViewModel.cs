@@ -161,6 +161,7 @@ public partial class ImportKnownHostsDialogViewModel(
                         row.ExistingHostPort),
                 KnownHostsCandidateStatus.Conflict when !string.IsNullOrWhiteSpace(row.ExistingFingerprint) =>
                     _localizer.Format("NotesConflictVsStore", KnownHostItemViewModel.GetFingerprintDisplay(row.ExistingFingerprint)),
+                KnownHostsCandidateStatus.Conflict when row.HashedCrossCheckSkipped => _localizer["NotesConflictHashedCrossCheckSkipped"],
                 KnownHostsCandidateStatus.Conflict => _localizer["NotesConflictIntraFile"],
                 _ => string.Empty
             };

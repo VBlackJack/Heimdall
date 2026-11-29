@@ -1680,6 +1680,7 @@
   "NotesConflictVsStoredSpelling": "{0} enregistr\u00e9e sous {1}",
   "LabelKnownHostPortHashed": "dans le nom hach\u00e9",
   "NotesConflictIntraFile": "Plusieurs empreintes diff\u00e9rentes pour cet h\u00f4te dans le fichier source",
+  "NotesConflictHashedCrossCheckSkipped": "Entr\u00e9e hach\u00e9e non compar\u00e9e aux autres entr\u00e9es (trop de comparaisons)",
   "SummaryKnownHostsItems": "{0} : {1}, {2}, {3}",
   "KnownHostsCountEntries": "{0} entr\u00e9es",
   "KnownHostsCountEntriesOne": "{0} entr\u00e9e",

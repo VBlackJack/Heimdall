@@ -145,7 +145,8 @@ public sealed class KnownHostsImporter
                 decision.Candidate,
                 decision.Status,
                 decision.ExistingFingerprint,
-                decision.ExistingHostPort))
+                decision.ExistingHostPort,
+                decision.BudgetRefused))
             .ToList();
 
         return new KnownHostsImportPreview(
@@ -514,9 +515,10 @@ public sealed class KnownHostsImporter
             }
         }
 
-        // First pass: how many hashes the comparison would take, without building the pairs.
+        // First pass: how many hashes the comparison would take, without building the pairs. It stops as soon as
+        // the budget is exceeded, so the cost of this pass is bounded too.
         long estimate = 0;
-        var affected = new HashSet<Decision>();
+        var overBudget = false;
         foreach (var hashedDecision in hashed)
         {
             foreach (var target in inFileTargets)
@@ -524,8 +526,17 @@ public sealed class KnownHostsImporter
                 if (KnownHostsParser.KeyTypesConflict(target.Decision.Algorithm, hashedDecision.Algorithm))
                 {
                     estimate += target.TextCount;
-                    affected.Add(hashedDecision);
+                    if (estimate > HashedCrossCheckBudget)
+                    {
+                        overBudget = true;
+                        break;
+                    }
                 }
+            }
+
+            if (overBudget)
+            {
+                break;
             }
 
             foreach (var target in storedTargets)
@@ -533,21 +544,31 @@ public sealed class KnownHostsImporter
                 if (StoredTargetIsRelevant(target.Pins, hashedDecision))
                 {
                     estimate += target.TextCount;
-                    affected.Add(hashedDecision);
+                    if (estimate > HashedCrossCheckBudget)
+                    {
+                        overBudget = true;
+                        break;
+                    }
                 }
+            }
+
+            if (overBudget)
+            {
+                break;
             }
         }
 
-        if (estimate > HashedCrossCheckBudget)
+        if (overBudget)
         {
             diagnostics.Add(new KnownHostsImportDiagnostic(
                 KnownHostsDiagnosticLevel.Warning,
                 SourceLineNumber: 0,
                 KnownHostsDiagnosticCode.HashedCrossCheckSkipped,
                 HashedCrossCheckBudget.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            foreach (var hashedDecision in affected)
+            foreach (var hashedDecision in hashed)
             {
                 hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.BudgetRefused = true;
             }
 
             return;
@@ -828,10 +849,19 @@ public sealed class KnownHostsImporter
 
             if (rollbacks.Count > 0)
             {
+                // A concurrent writer may have put this very key under this very spelling meanwhile: its settings row stays.
+                var heldKeys = rollbacks
+                    .Where(item => StoreHoldsKey(item.Key, item.Fingerprint))
+                    .ToHashSet();
                 await _config.MergeSettingAsync(s =>
                 {
                     foreach (var (key, fingerprint) in rollbacks)
                     {
+                        if (heldKeys.Contains((key, fingerprint)))
+                        {
+                            continue;
+                        }
+
                         if (s.TrustedHostKeysV2.TryGetValue(key, out var v2)
                             && string.Equals(v2.Fingerprint, fingerprint, StringComparison.Ordinal))
                         {
@@ -1051,6 +1081,9 @@ public sealed class KnownHostsImporter
         public string? ExistingHostPort { get; set; }
 
         public bool Dropped { get; set; }
+
+        /// <summary>True when the hashed comparison was skipped for lack of budget.</summary>
+        public bool BudgetRefused { get; set; }
     }
 }
 
@@ -1095,11 +1128,13 @@ public enum KnownHostsCandidateStatus
 /// <param name="ExistingHostPort">
 /// For a conflict with a key stored under another spelling of the host, that stored <c>host:port</c> key; else null.
 /// </param>
+/// <param name="HashedCrossCheckSkipped">True for a hashed row refused because the hashed comparison was over budget.</param>
 public sealed record KnownHostsPreviewRow(
     KnownHostsImportCandidate Candidate,
     KnownHostsCandidateStatus Status,
     string? ExistingFingerprint,
-    string? ExistingHostPort = null);
+    string? ExistingHostPort = null,
+    bool HashedCrossCheckSkipped = false);
 
 public sealed record KnownHostsImportPreview(
     IReadOnlyList<KnownHostsPreviewRow> Rows,

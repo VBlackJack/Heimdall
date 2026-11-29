@@ -847,6 +847,29 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             conflicting = other.Entry.Fingerprint;
         }
 
+        if (conflicting is null && matches.Count == 0)
+        {
+            var presentedType = KnownHostsParser.CanonicalizeKeyType(algorithm);
+            var sameType = plainAdditional
+                .Where(item => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(item.Entry.Algorithm),
+                    presentedType,
+                    StringComparison.Ordinal))
+                .Select(static item => item.Entry)
+                .ToList();
+            if (sameType.Count > 0
+                && hashedAdditional.Count == 0
+                && sameType.All(entry => HostKeyStore.ConstantTimeEquals(entry.Fingerprint, fingerprint)))
+            {
+                return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
+            }
+
+            if (sameType.Count > 0)
+            {
+                conflicting = sameType[0].Fingerprint;
+            }
+        }
+
         conflicting ??= matches.Count > 0
             ? matches[0].Entry.Fingerprint
             : (plainAdditional.Count > 0

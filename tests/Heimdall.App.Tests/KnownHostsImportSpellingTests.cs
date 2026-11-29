@@ -471,6 +471,52 @@ public sealed class KnownHostsImportSpellingTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
+    [Fact]
+    public async Task Preview_AVeryLargeMixedFile_StopsCountingAtTheBudgetAndRefusesEveryHashedRow()
+    {
+        const int count = 20000;
+        var (importer, _, _, _) = Create();
+        var entries = new List<KnownHostsRawEntry>(count * 2);
+        for (var i = 0; i < count; i++)
+        {
+            entries.Add(RawKey($"plain{i}.corp", 22, Ed25519, [(byte)(i % 251), (byte)((i / 251) % 251), (byte)(i / 63001), 1], i + 1));
+            entries.Add(RawHashedKey(HashedTokenOf($"other{i}.corp"), Ed25519, [(byte)(i % 251), (byte)((i / 251) % 251), (byte)(i / 63001), 2], count + i + 1));
+        }
+
+        var watch = Stopwatch.StartNew();
+        var preview = await importer.BuildPreviewAsync(new KnownHostsParseResult(entries, []));
+        watch.Stop();
+
+        Assert.Contains(preview.Diagnostics, item => item.Code == KnownHostsDiagnosticCode.HashedCrossCheckSkipped);
+        var hashedRows = preview.Rows.Where(row => KnownHostsHash.IsHashedToken(row.Candidate.Host)).ToList();
+        Assert.Equal(count, hashedRows.Count);
+        Assert.All(hashedRows, row =>
+        {
+            Assert.Equal(KnownHostsCandidateStatus.Conflict, row.Status);
+            Assert.True(row.HashedCrossCheckSkipped);
+        });
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Import_ARowWhoseSettingsKeyAConcurrentWriterOwns_IsNotWithdrawnWhenAnotherSpellingDisagrees()
+    {
+        var (importer, config, store, _) = Create();
+        config.BeforeMergeTrustedHostKeys = () =>
+        {
+            store.TrustEntry("localhost", 2222, Entry(1, Ed25519));
+            store.TrustEntry("LOCALHOST.", 2222, Entry(2, Ed25519));
+            config.SetTrustedHostKey("LOCALHOST.:2222", Fp(2));
+        };
+
+        var outcome = await importer.ImportSelectedAsync([Candidate("LOCALHOST.", 2222, Ed25519, 2, 1)]);
+
+        Assert.Equal(0, outcome.Imported);
+        Assert.Equal(1, outcome.SkippedConflict);
+        var settings = await config.LoadSettingsAsync();
+        Assert.Equal(Fp(2), settings.TrustedHostKeys["LOCALHOST.:2222"]);
+    }
+
     private static (KnownHostsImporter Importer, InMemoryConfigManager Config, HostKeyStore Store, HostKeyTrustService Service) Create()
     {
         var config = new InMemoryConfigManager();
