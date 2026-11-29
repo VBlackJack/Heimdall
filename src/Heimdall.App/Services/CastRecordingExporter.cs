@@ -123,7 +123,7 @@ public static class CastRecordingExporter
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"asciinema cast save failed: {ex.Message}");
+            FileLogger.Warn($"asciinema cast save failed: {ex.GetType().Name}");
             return new CastExportResult(
                 CastExportOutcome.Failed,
                 string.Format(

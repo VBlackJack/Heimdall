@@ -88,6 +88,12 @@ public sealed class LastCastRecordingExportService
                 case CastExportOutcome.Cancelled:
                     _showStatus(_localizer["CastKeptExportCancelled"]);
                     break;
+                case CastExportOutcome.Refused:
+                    _showStatus(string.Format(
+                        System.Globalization.CultureInfo.CurrentCulture,
+                        _localizer["CastRecordSaveFailed"],
+                        result.Message));
+                    break;
                 default:
                     _showStatus(result.Message ?? _localizer["CastRecordSaveFailed"]);
                     break;

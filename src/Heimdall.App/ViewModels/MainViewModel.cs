@@ -640,7 +640,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     // state belong to the UI thread.
     private void OnLastCastRecordingChanged(object? sender, EventArgs e)
     {
-        _ = _uiDispatcher.InvokeAsync(() =>
+        _uiDispatcher.InvokeAsync(() =>
         {
             if (_disposed)
             {
@@ -652,7 +652,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             {
                 StatusText = _localizer["CastKeptStatus"];
             }
-        });
+        }).SafeFireAndForget();
     }
 
     [RelayCommand(CanExecute = nameof(CanLockWorkspace))]
