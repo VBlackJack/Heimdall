@@ -209,9 +209,9 @@ Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
 permettent de révoquer un algorithme précis sans effacer les autres. La
 persistance est additive : `trustedHostKeysV2` dans `settings.json` contient les
 entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys`
-(empreintes seulement) est aussi réécrit à chaque ajout ou remplacement et vidé à
-chaque suppression, de sorte qu'un retour arrière retrouve les empreintes
-épinglées.
+(empreintes seulement) est aussi réécrit à chaque ajout ou remplacement, et
+l'entrée y est supprimée à chaque suppression, de sorte qu'un retour arrière
+retrouve les empreintes principales.
 
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
@@ -258,9 +258,11 @@ profondeur de récursion, le nombre de fichiers inclus et leur taille ; détecti
 de cycles ; rejet des directives incluses sous portée `Match`, des traversées de
 chemins hors des racines autorisées, des liens symboliques ou points d'analyse
 ancêtres et des chemins UNC (aussi bien `\\server\share` que `//server/share`).
-Un `Include` placé dans un bloc `Match` ou `Host` précis, ou au-delà de 4 niveaux,
-n'est pas suivi et est signalé dans l'aperçu d'import, comme un `Include` refusé
-et un `Include` qui ne correspond à aucun fichier.
+Un `Include` placé dans un bloc `Host` précis, ou au-delà de 4 niveaux, n'est pas
+suivi et est signalé dans l'aperçu d'import ; un `Include` placé dans un bloc
+`Match` est abandonné avec ce bloc, que l'aperçu signale comme ignoré. Un
+`Include` refusé et un `Include` qui ne correspond à aucun fichier sont signalés
+aussi.
 
 Sur une clé qui a changé, l'invite met par défaut et en focus **Refuser** : le
 réflexe Entrée appris sur l'invite de première utilisation, où Entrée accepte,
@@ -1275,20 +1277,21 @@ si bien que l'agent peut lire qui se connecte mais ne peut pas agir au nom de
 l'utilisateur, et il vérifie qui sert le tube avant d'y écrire quoi que ce soit :
 le propriétaire du tube doit être LocalSystem (le service d'agent OpenSSH de
 Windows), `BUILTIN\Administrators` ou l'utilisateur courant. Tout autre
-propriétaire, ou un propriétaire illisible, échoue en mode fermé : l'agent
+propriétaire, ou un propriétaire ou un utilisateur courant illisible, échoue en mode fermé : l'agent
 apparaît comme indisponible et aucune requête n'est envoyée. Le refus est
 journalisé une fois par processus, par catégorie seulement (compte bien connu ou
-hors domaine, autre compte, propriétaire illisible), jamais avec un nom de compte.
+hors domaine, autre compte, propriétaire ou utilisateur courant illisible), jamais avec un nom de compte.
 
 La confirmation opt-in par signature (`AppSettings.SshConfirmAgentSigning`)
 affiche sur le thread UI l'hôte cible (`hote:port`), le type de clé, l'empreinte
 `SHA256:` et le commentaire avant qu'un agent SSH ne signe une
 connexion établie par le client SSH intégré de Heimdall, sur les sessions SSH,
 SFTP, chaînes de tunnels multi-sauts, outils via passerelle, tunnels manuels,
-déploiement de clé publique et rotation de clé. Les sessions qui passent par plink
-(toutes celles avec transfert d'agent activé, et le nouvel essai après un refus du
-client intégré), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont
-signées par l'agent sans cette confirmation ; utilisez la confirmation propre à
+déploiement de clé publique et rotation de clé. Les connexions qui passent par plink
+(toutes les sessions avec transfert d'agent activé, et le nouvel essai par plink
+après un refus du client intégré, pour une session ou pour une passerelle SSH
+unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
+l'agent sans cette confirmation ; utilisez la confirmation propre à
 l'agent s'il en a une. Un refus lève `SshAgentSigningDeclinedException` (classé
 `SshFailureCode.AgentSigningDeclined`) et interrompt l'authentification sans
 nouvelle tentative. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
@@ -1323,8 +1326,9 @@ d'éviter toute fuite DNS split-horizon.
   les sessions SSH, SFTP, tunnels manuels, outils via passerelle
   (`ToolGatewayConnector` appliquant aussi `HostKeyStore`, `SshCryptoPolicy` et
   `@revoked`), déploiement de clé publique, rotation de clé et gestion distante
-  de `authorized_keys` (client SSH intégré seulement ; les sessions plink, PuTTY
-  externe et `ssh.exe` sont signées par l'agent sans elle). `ImportedProfileSanitizer` réinitialise toute surcharge
+  de `authorized_keys` (client SSH intégré seulement ; les sessions plink et le
+  nouvel essai plink d'une passerelle SSH unique, PuTTY externe et `ssh.exe` sont
+  signés par l'agent sans elle). `ImportedProfileSanitizer` réinitialise toute surcharge
   `SshCryptoPolicy` autre que `StrictModern` (`LegacyCompatible` et `Standard`)
   sur les profils et passerelles importés pour empêcher tout affaiblissement
   silencieux d'un poste configuré en `StrictModern`, et `SettingsImportPreview`
@@ -1595,7 +1599,7 @@ une barrière unique afin que la suppression s'exécute exactement une fois, et 
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
-L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil importé, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui met à jour un profil existant n'active jamais un interrupteur que l'utilisateur avait désactivé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter.
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter.
 
 ### Durcissement des arguments de sous-processus
 

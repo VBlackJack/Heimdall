@@ -177,8 +177,9 @@ public sealed class AppSettings
 
     /// <summary>
     /// When true, prompts the user for interactive confirmation before an SSH agent signs a sign-in
-    /// made by the built-in SSH client. Sessions that run through plink, external PuTTY or Windows
-    /// OpenSSH (ssh.exe) are signed by the agent without this confirmation.
+    /// made by the built-in SSH client. Connections that run through plink (including the plink retry
+    /// of a single SSH gateway), external PuTTY or Windows OpenSSH (ssh.exe) are signed by the agent
+    /// without this confirmation.
     /// </summary>
     public bool SshConfirmAgentSigning { get; set; }
 

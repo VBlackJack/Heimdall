@@ -188,8 +188,9 @@ Trust entries carry metadata (`FirstSeen`, `LastSeen`, `Algorithm`, `Source`,
 algorithms concurrently, and Settings allows revoking a specific algorithm entry
 without clearing the others. Persistence is additive: `trustedHostKeysV2` in
 `settings.json` holds the enriched entries; the legacy `trustedHostKeys` string
-dictionary (fingerprints only) is also rewritten on every upsert and cleared on
-every removal, so that a downgrade still finds the pins.
+dictionary (fingerprints only) is also rewritten on every upsert, and the entry
+is removed from it on every removal, so that a downgrade still finds the primary
+pins.
 
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
@@ -231,9 +232,10 @@ expands recursive `Include` directives (with globbing) under strict security
 bounds: hard caps on recursion depth, included file count, and file size; cycle
 detection; rejection of `Match`-scoped includes, path traversal outside allowed
 roots, ancestor symlinks/reparse points, and UNC paths (both `\\server\share`
-and `//server/share`). An `Include` that sits inside a `Match` or a specific
-`Host` block, or deeper than 4 levels, is not followed and is reported in the
-import preview, as are a refused `Include` and one that matches no file.
+and `//server/share`). An `Include` inside a specific `Host` block, or deeper
+than 4 levels, is not followed and is reported in the import preview; one inside
+a `Match` block is dropped with that block, which the preview reports as
+ignored. A refused `Include` and one that matches no file are reported too.
 
 On a changed key the prompt defaults to and focuses **Reject**: the Enter
 reflex trained by the first-use prompt, where Enter accepts, must not connect
@@ -1132,19 +1134,20 @@ that `NamedPipeClientStream` silently ignores in some modes.
 the agent can read who connects but cannot act as the user, and it checks who
 serves the pipe before it writes anything: the owner of the pipe must be
 LocalSystem (the Windows OpenSSH agent service), `BUILTIN\Administrators` or the
-current user. Any other owner, or an owner that cannot be read, fails closed: the
+current user. Any other owner, or an owner or current user that cannot be read, fails closed: the
 agent shows as unavailable and no request is sent. The refusal is logged once per
 process, by category only (a well-known or non-domain account, another account,
-an unreadable owner), never with an account name.
+an unreadable owner or current user), never with an account name.
 
 Opt-in per-signature confirmation (`AppSettings.SshConfirmAgentSigning`) prompts
 on the UI thread with target `host:port`, key type, `SHA256:` fingerprint, and
 comment before an SSH agent signs a sign-in made by Heimdall's built-in SSH
 client, across SSH sessions, SFTP, multi-hop tunnel chains, tool gateways, manual
-tunnels, public-key deployment, and key rotation. Sessions that run through plink
-(every session with agent forwarding on, and the retry after the built-in client
-is refused), external PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent
-without this prompt; use the agent's own confirmation if it has one. Declining raises `SshAgentSigningDeclinedException`
+tunnels, public-key deployment, and key rotation. Connections that run through plink
+(every session with agent forwarding on, and the retry through plink after the
+built-in client is refused, for a session or for a single SSH gateway), external
+PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
+use the agent's own confirmation if it has one. Declining raises `SshAgentSigningDeclinedException`
 (classified as `SshFailureCode.AgentSigningDeclined`) and aborts authentication
 without retrying. Hardware FIDO2 (`sk-*`) keys and certificates use a 30 s signing
 timeout (omitting Win32 `SMTO_ABORTIFHUNG` on Pageant so touch waits are not
@@ -1174,8 +1177,9 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   returning `false` on dispatcher shutdown) wired across SSH sessions, SFTP,
   manual tunnels, tool gateways (`ToolGatewayConnector` also enforcing `HostKeyStore`,
   `SshCryptoPolicy`, and `@revoked`), public-key deployment, key rotation, and
-  remote `authorized_keys` management (built-in SSH client only; plink, external
-  PuTTY and `ssh.exe` sessions are signed by the agent without it).
+  remote `authorized_keys` management (built-in SSH client only; plink sessions and the
+  plink retry of a single SSH gateway, external PuTTY and `ssh.exe` are signed by
+  the agent without it).
   `ImportedProfileSanitizer` strips any
   non-`StrictModern` `SshCryptoPolicy` override (`LegacyCompatible` and
   `Standard`) from imported profiles and gateways so an imported file cannot
@@ -1427,11 +1431,12 @@ deletion runs exactly once, and a launch that fails or is cancelled releases on 
 A profile from a file can start a program on this computer (local shell executable, arguments, working directory, elevation; a web console's external program; a Citrix ICA file) or type post-connect commands into a session. Import sets `ExecutionConfirmed` to false, and while it is false Heimdall lists every value it would run, the post-connect commands included, as the dialog notice does (for a session whose only such value is a Citrix ICA file, it names that file in one sentence), and asks before running it. Accepting at connect saves the approval, and the default answer, which is also the one taken while Heimdall is closing, is "Do not run". Editing the profile does not change that: the session dialog shows a notice above its tabs listing every such value, the post-connect steps included even for a protocol whose dialog does not show them, and the profile is marked trusted only by the notice's "Allow to run" button followed by Save, or by accepting that prompt. A profile created in the dialog is trusted.
 
 Import also turns off the trust switches of `ImportedTrustFlags` on every
-imported profile, whatever the file says: SSH agent forwarding, SSH X11
+profile it creates, whatever the file says: SSH agent forwarding, SSH X11
 forwarding, RDP drive redirection and RDP USB redirection. The OpenSSH import
 reads `ForwardAgent` and `ForwardX11` and turns both off, the import report lists
-what was turned off, and an import that updates an existing profile never turns
-one on that the user had off. `RemoteCommand` and `SetEnv` are kept, but only the
+what was turned off, and an import that replaces an existing profile turns off
+only the switches the file would turn on, so a switch the user had already turned
+on stays on. `RemoteCommand` and `SetEnv` are kept, but only the
 `ExecutionConfirmed` approval above lets them run.
 
 ### Subprocess argument hardening

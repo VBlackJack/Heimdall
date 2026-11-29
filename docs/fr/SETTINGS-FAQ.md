@@ -471,9 +471,10 @@ fichier, supprimez-la du fichier et de la liste des clés d'hôtes de confiance.
 **Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Connexion) affiche l'hôte cible,
 le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe une connexion établie
 par le client SSH intégré de Heimdall (sessions, SFTP, passerelles, tunnels, déploiement et rotation
-de clé). Les sessions qui passent par plink (toutes celles avec transfert d'agent activé, et le
-nouvel essai après un refus du client intégré), par PuTTY externe ou par OpenSSH de Windows
-(`ssh.exe`) sont signées par l'agent sans cette confirmation ; utilisez la confirmation propre à
+de clé). Les connexions qui passent par plink (toutes les sessions avec transfert d'agent activé, et le
+nouvel essai par plink après un refus du client intégré, pour une session ou pour une passerelle
+SSH unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
+cette confirmation ; utilisez la confirmation propre à
 l'agent s'il en a une. **Délai d'interrogation
 de l'agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
 

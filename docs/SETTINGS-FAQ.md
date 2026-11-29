@@ -414,9 +414,10 @@ from the file, remove it from the file and from the Trusted host keys list.
 
 **Confirm before SSH agent signs authentication** (SSH & SFTP > Connection) prompts with the target
 host, key type, fingerprint, and comment before an SSH agent signs a sign-in made by Heimdall's
-built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Sessions that
-run through plink (every session with agent forwarding on, and the retry after the built-in client is
-refused), external PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
+built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Connections that
+run through plink (every session with agent forwarding on, and the retry through plink after the
+built-in client is refused, for a session or for a single SSH gateway), external PuTTY or Windows
+OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
 use the agent's own confirmation if it has one. **SSH agent lookup timeout**
 bounds how long Heimdall waits when enumerating keys from local agents.
 
