@@ -496,12 +496,18 @@ public static partial class OpenSshConfigParser
         }
 
         var colonIndex = tokens[0].LastIndexOf(':');
-        if (colonIndex <= 0)
+        if (colonIndex < 0)
         {
             return false;
         }
 
+        // An empty address ("DynamicForward :1080") listens on every interface.
         var host = tokens[0][..colonIndex];
+        if (host.Length == 0)
+        {
+            return true;
+        }
+
         if (host.Length >= 2 && host[0] == '[' && host[^1] == ']')
         {
             host = host[1..^1];
@@ -683,6 +689,25 @@ public static partial class OpenSshConfigParser
                     ? block.EnvironmentVariables.ToList()
                     : globalDefaults.EnvironmentVariables.ToList();
 
+                var proxyJumpChain = BuildProxyJumpChain(
+                    alias,
+                    hostName,
+                    block,
+                    blockByAlias,
+                    globalDefaults,
+                    diagnostics,
+                    out var skipCandidate);
+                if (skipCandidate)
+                {
+                    // Importing the host without its gateway would dial it directly and bypass the jump host.
+                    diagnostics.Add(new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Warning,
+                        block.ProxyJumpLineNumber ?? block.SourceLineNumber,
+                        OpenSshDiagnosticCode.HostNameTokenSubstitution,
+                        alias));
+                    continue;
+                }
+
                 candidates.Add(new OpenSshImportCandidate
                 {
                     Alias = alias,
@@ -692,7 +717,7 @@ public static partial class OpenSshConfigParser
                     IdentityFile = effectiveIdentityFile,
                     CertificateFile = effectiveCertificateFile,
                     SourceLineNumber = block.SourceLineNumber,
-                    ProxyJumpChain = BuildProxyJumpChain(alias, hostName, block, blockByAlias, globalDefaults, diagnostics),
+                    ProxyJumpChain = proxyJumpChain,
                     ForwardAgent = effectiveForwardAgent,
                     Compression = effectiveCompression,
                     DynamicForwardPort = effectiveDynamicForward,
@@ -813,8 +838,10 @@ public static partial class OpenSshConfigParser
         HostBlockState block,
         IReadOnlyDictionary<string, HostBlockState> blockByAlias,
         HostBlockState globalDefaults,
-        ICollection<OpenSshImportDiagnostic> diagnostics)
+        ICollection<OpenSshImportDiagnostic> diagnostics,
+        out bool skipCandidate)
     {
+        skipCandidate = false;
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
             if (!string.IsNullOrWhiteSpace(block.ProxyCommandValue))
@@ -878,9 +905,10 @@ public static partial class OpenSshConfigParser
         var hopLineNumber = block.ProxyJumpLineNumber ?? block.SourceLineNumber;
         foreach (var raw in rawHops)
         {
-            if (!TryResolveHop(raw, blockByAlias, globalDefaults, hopLineNumber, diagnostics, out var hop))
+            if (!TryResolveHop(raw, blockByAlias, globalDefaults, hopLineNumber, out var hop))
             {
-                // One hop cannot be reached from Heimdall: the whole chain is refused, never half-imported.
+                // A hop host name Heimdall cannot expand: the candidate is skipped, never imported direct.
+                skipCandidate = true;
                 return [];
             }
 
@@ -899,7 +927,6 @@ public static partial class OpenSshConfigParser
         IReadOnlyDictionary<string, HostBlockState> blockByAlias,
         HostBlockState globalDefaults,
         int lineNumber,
-        ICollection<OpenSshImportDiagnostic> diagnostics,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out OpenSshProxyJumpHop? hop)
     {
         if (!blockByAlias.TryGetValue(raw.Host, out var hopBlock))
@@ -920,12 +947,6 @@ public static partial class OpenSshConfigParser
         {
             if (!TryExpandHostNameTokens(hopBlock.HostName, raw.Host, out string expandedHopHostName))
             {
-                AddUnique(diagnostics, new OpenSshImportDiagnostic(
-                    OpenSshDiagnosticLevel.Warning,
-                    hopBlock.HostNameLineNumber ?? hopBlock.SourceLineNumber,
-                    OpenSshDiagnosticCode.HostNameTokenSubstitution,
-                    hopBlock.HostName));
-
                 hop = null;
                 return false;
             }

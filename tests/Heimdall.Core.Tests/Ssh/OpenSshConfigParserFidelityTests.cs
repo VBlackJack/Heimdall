@@ -65,7 +65,7 @@ public sealed class OpenSshConfigParserFidelityTests
     // ---- Jump hosts ------------------------------------------------------------------------
 
     [Fact]
-    public void Parse_HopWithAnUnsupportedHostNameToken_RefusesTheWholeChainAndReportsItOnce()
+    public void Parse_HopWithAnUnsupportedHostNameToken_SkipsEveryHostThatJumpsThroughIt()
     {
         var result = OpenSshConfigParser.Parse(
             """
@@ -81,12 +81,17 @@ public sealed class OpenSshConfigParserFidelityTests
                 HostName %r.example.com
             """);
 
-        Assert.Equal(["appone", "apptwo", "good"], result.Candidates.Select(c => c.Alias).ToArray());
-        Assert.Empty(result.Candidates[0].ProxyJumpChain);
-        Assert.Empty(result.Candidates[1].ProxyJumpChain);
-        var diagnostic = Assert.Single(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.HostNameTokenSubstitution);
-        Assert.Equal("%r.example.com", diagnostic.Context);
-        Assert.Equal(OpenSshDiagnosticLevel.Warning, diagnostic.Level);
+        // Importing a host without its gateway would dial it directly: it is skipped instead.
+        Assert.Equal(["good"], result.Candidates.Select(c => c.Alias).ToArray());
+        var skipped = result.Diagnostics
+            .Where(d => d.Code == OpenSshDiagnosticCode.HostNameTokenSubstitution && d.Context is "appone" or "apptwo")
+            .ToList();
+        Assert.Equal(["appone", "apptwo"], skipped.Select(d => d.Context ?? string.Empty).ToArray());
+        Assert.All(skipped, d => Assert.Equal(OpenSshDiagnosticLevel.Warning, d.Level));
+        Assert.Equal([3, 6], skipped.Select(d => d.LineNumber).ToArray());
+        Assert.Contains(
+            result.Diagnostics,
+            d => d.Code == OpenSshDiagnosticCode.HostNameTokenSubstitution && d.Context == "%r.example.com");
     }
 
     [Fact]
@@ -198,6 +203,7 @@ public sealed class OpenSshConfigParserFidelityTests
     [InlineData("0.0.0.0:1080")]
     [InlineData("*:1080")]
     [InlineData("[::]:1080")]
+    [InlineData(":1080")]
     [InlineData("192.168.1.10:1080")]
     public void Parse_DynamicForwardOnANonLoopbackAddress_KeepsThePortAndReportsTheAddress(string value)
     {

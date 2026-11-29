@@ -1687,7 +1687,7 @@
   "DiagHostNameFallbackToAlias": "HostName absent ; repli sur l'alias : {0}",
   "DiagRemoteForwardNotImported": "RemoteForward non import\u00e9 (les redirections distantes de Heimdall visent toujours un port de bouclage local ; les autres h\u00f4tes, sockets et redirections dynamiques ne sont pas pris en charge) : {0}",
   "DiagRemoteForwardExtraIgnored": "RemoteForward suppl\u00e9mentaire ignor\u00e9 (Heimdall conserve une seule redirection distante par h\u00f4te) : {0}",
-  "DiagLocalForwardNotImported": "LocalForward non import\u00e9 (la valeur n'est pas un \u00e9couteur et une cible valides) : {0}",
+  "DiagLocalForwardNotImported": "LocalForward non import\u00e9 (la valeur n'est pas un port d'\u00e9coute et une cible valides) : {0}",
   "DiagDynamicForwardNotImported": "DynamicForward non import\u00e9 (la valeur n'a pas de port valide) : {0}",
   "DiagDynamicForwardBindAddressIgnored": "Adresse d'\u00e9coute de DynamicForward ignor\u00e9e (Heimdall \u00e9coute toujours sur l'adresse de bouclage) : {0}",
   "DiagDynamicForwardExtraIgnored": "DynamicForward suppl\u00e9mentaire ignor\u00e9 (Heimdall conserve un seul port SOCKS par h\u00f4te) : {0}",

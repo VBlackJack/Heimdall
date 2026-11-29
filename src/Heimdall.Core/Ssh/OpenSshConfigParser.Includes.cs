@@ -510,7 +510,11 @@ public static partial class OpenSshConfigParser
                 return;
             }
 
-            IncludeDiagnostics.Add(new OpenSshImportDiagnostic(level, site.Line, code, site.Pattern, site.File));
+            var diagnostic = new OpenSshImportDiagnostic(level, site.Line, code, site.Pattern, site.File);
+            if (!IncludeDiagnostics.Contains(diagnostic))
+            {
+                IncludeDiagnostics.Add(diagnostic);
+            }
         }
     }
 }

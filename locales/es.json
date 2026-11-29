@@ -1687,7 +1687,7 @@
   "DiagHostNameFallbackToAlias": "Falta HostName; se usar\u00e1 el alias en su lugar: {0}",
   "DiagRemoteForwardNotImported": "RemoteForward no importado (los reenv\u00edos remotos de Heimdall siempre apuntan a un puerto de bucle local; no se admiten otros hosts, sockets ni reenv\u00edos din\u00e1micos): {0}",
   "DiagRemoteForwardExtraIgnored": "RemoteForward adicional omitido (Heimdall conserva un solo reenv\u00edo remoto por host): {0}",
-  "DiagLocalForwardNotImported": "LocalForward no importado (el valor no es un escucha y un destino v\u00e1lidos): {0}",
+  "DiagLocalForwardNotImported": "LocalForward no importado (el valor no es un puerto de escucha y un destino v\u00e1lidos): {0}",
   "DiagDynamicForwardNotImported": "DynamicForward no importado (el valor no tiene un puerto v\u00e1lido): {0}",
   "DiagDynamicForwardBindAddressIgnored": "Direcci\u00f3n de escucha de DynamicForward omitida (Heimdall siempre escucha en la direcci\u00f3n de bucle local): {0}",
   "DiagDynamicForwardExtraIgnored": "DynamicForward adicional omitido (Heimdall conserva un solo puerto SOCKS por host): {0}",
