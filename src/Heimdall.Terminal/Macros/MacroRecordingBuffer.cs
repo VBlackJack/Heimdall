@@ -18,7 +18,6 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Models;
-using Heimdall.Core.Redaction;
 using Heimdall.Terminal.Logging;
 
 namespace Heimdall.Terminal.Macros;
@@ -36,7 +35,7 @@ namespace Heimdall.Terminal.Macros;
 /// it is kept. A prompt without a prompt word (a PIN, <c>read -s</c> with a custom text) is not
 /// detected.
 /// </remarks>
-public sealed class MacroRecordingBuffer
+public sealed partial class MacroRecordingBuffer
 {
     /// <summary>Longest stretch of the current output line that is kept for prompt detection.</summary>
     public const int MaxLineTailChars = 512;
@@ -46,6 +45,13 @@ public sealed class MacroRecordingBuffer
     private const char EndOfText = '\u0003';
     private const char EndOfTransmission = '\u0004';
 
+    private const int PromptRegexTimeoutMilliseconds = 2000;
+
+    private static readonly string[] PartialPromptFragments = ["pass", "mot de", "kennw", "contras"];
+
+    private static readonly string[] PromptWordStarts =
+        ["password", "passphrase", "passwort", "kennwort", "contrasena", "contrase\u00F1a", "mot"];
+
     private readonly object _gate = new();
     private readonly List<MacroEntry> _entries = [];
     private readonly List<MacroEntry> _held = [];
@@ -53,21 +59,10 @@ public sealed class MacroRecordingBuffer
     private readonly StreamingUtf8Decoder _decoder = new();
     private readonly StreamingAnsiStripper _stripper = new();
     private string _lineTail = string.Empty;
+    private string _heldEcho = string.Empty;
     private bool _recording;
     private bool _latched;
     private bool _awaitingPrompt;
-
-    /// <summary>Whether a recording is in progress.</summary>
-    public bool IsRecording
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _recording;
-            }
-        }
-    }
 
     /// <summary>Clears the previous recording and begins a new one.</summary>
     public void Start()
@@ -76,6 +71,7 @@ public sealed class MacroRecordingBuffer
         {
             _entries.Clear();
             _held.Clear();
+            _heldEcho = string.Empty;
             _latched = false;
             _awaitingPrompt = false;
             _stopwatch.Restart();
@@ -94,6 +90,7 @@ public sealed class MacroRecordingBuffer
             _recording = false;
             _stopwatch.Stop();
             _held.Clear();
+            _heldEcho = string.Empty;
             _latched = false;
             _awaitingPrompt = false;
             return new List<MacroEntry>(_entries);
@@ -118,6 +115,14 @@ public sealed class MacroRecordingBuffer
                 return;
             }
 
+            bool endsWithPrompt = EndsWithPasswordPrompt();
+            if (_held.Count > 0 && !endsWithPrompt && (IsEchoOfHeldInput() || LooksLikePartialPrompt()))
+            {
+                // The shell is echoing the typeahead, or a prompt is still being drawn: neither
+                // says yet whether the held input answered a password prompt.
+                return;
+            }
+
             // A partial line is on screen: either a prompt, which any held input answered, or
             // ordinary output, which it was not an answer to.
             _awaitingPrompt = false;
@@ -128,7 +133,8 @@ public sealed class MacroRecordingBuffer
 
             List<MacroEntry> held = [.. _held];
             _held.Clear();
-            if (EndsWithPasswordPrompt())
+            _heldEcho = string.Empty;
+            if (endsWithPrompt)
             {
                 _latched = true;
                 LogSkipped();
@@ -167,7 +173,9 @@ public sealed class MacroRecordingBuffer
                 return;
             }
 
-            if (!_awaitingPrompt && EndsWithPasswordPrompt())
+            // Checked whatever the hold state: a password retyped after a rejected one arrives with
+            // the prompt on screen and typeahead already settled.
+            if (EndsWithPasswordPrompt())
             {
                 _latched = true;
                 LogSkipped();
@@ -182,6 +190,7 @@ public sealed class MacroRecordingBuffer
             if (_awaitingPrompt)
             {
                 _held.Add(entry);
+                NoteHeldEcho(input);
                 return;
             }
 
@@ -191,6 +200,50 @@ public sealed class MacroRecordingBuffer
                 _awaitingPrompt = true;
             }
         }
+    }
+
+    private void NoteHeldEcho(string input)
+    {
+        int lastBreak = input.AsSpan().LastIndexOfAny(CarriageReturn, LineFeed);
+        string afterBreak = lastBreak >= 0 ? input[(lastBreak + 1)..] : input;
+        string printable = new([.. afterBreak.Where(character => !char.IsControl(character))]);
+        _heldEcho = lastBreak >= 0 ? printable : _heldEcho + printable;
+    }
+
+    private bool IsEchoOfHeldInput() =>
+        _heldEcho.StartsWith(_lineTail, StringComparison.Ordinal);
+
+    private bool LooksLikePartialPrompt()
+    {
+        foreach (string fragment in PartialPromptFragments)
+        {
+            if (_lineTail.Contains(fragment, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        int start = _lineTail.Length;
+        while (start > 0 && char.IsLetter(_lineTail[start - 1]))
+        {
+            start--;
+        }
+
+        ReadOnlySpan<char> word = _lineTail.AsSpan(start);
+        if (word.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (string promptWord in PromptWordStarts)
+        {
+            if (promptWord.AsSpan().StartsWith(word, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void DropWhileLatched(string input)
@@ -222,17 +275,7 @@ public sealed class MacroRecordingBuffer
 
         try
         {
-            for (Match match = RedactionPatterns.PasswordPrompt().Match(_lineTail);
-                 match.Success;
-                 match = match.NextMatch())
-            {
-                if (match.Index + match.Length == _lineTail.Length)
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return HiddenInputPrompt().IsMatch(_lineTail);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -240,6 +283,15 @@ public sealed class MacroRecordingBuffer
             return true;
         }
     }
+
+    // A password prompt at the end of the line. Wider than the masking rule, which only needs the
+    // common forms: here a missed prompt records a secret, so a prompt word followed by anything
+    // up to a final colon counts.
+    [GeneratedRegex(
+        "(?<![A-Za-z])(?:pass(?:word|[ -]?phrase)|mot de passe|passwort|kennwort|contrase(?:n|\u00F1)a)[^\r\n]{0,160}:[ \t]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        PromptRegexTimeoutMilliseconds)]
+    private static partial Regex HiddenInputPrompt();
 
     private static void LogSkipped()
     {

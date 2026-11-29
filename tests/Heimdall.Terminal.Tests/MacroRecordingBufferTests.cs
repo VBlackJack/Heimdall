@@ -52,6 +52,10 @@ public sealed class MacroRecordingBufferTests
     [InlineData("user@host's password: ")]
     [InlineData("Enter passphrase for key '/home/u/.ssh/id_ed25519': ")]
     [InlineData("Mot de passe : ")]
+    [InlineData("Enter passphrase (empty for no passphrase): ")]
+    [InlineData("Enter PEM pass phrase:")]
+    [InlineData("[sudo] Mot de passe de u : ")]
+    [InlineData("[sudo] password for u: ")]
     public void CommonPasswordPrompts_AreDetected(string prompt)
     {
         MacroRecordingBuffer buffer = StartedAt(prompt);
@@ -123,6 +127,67 @@ public sealed class MacroRecordingBufferTests
         buffer.Add(Bytes("sudo ls\r"));
         buffer.Add(Bytes("s3cret\r"));
         buffer.ObserveOutput(Bytes("sudo ls\r\n" + SudoPrompt));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void ARetypedPassword_AfterFlushedTypeahead_IsNotRecorded()
+    {
+        MacroRecordingBuffer buffer = StartedAt("u@h:~$ ");
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("sudo ls\r\n[sudo] password for u: "));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("\r\n"));
+        buffer.ObserveOutput(Bytes("u@h:~$ "));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void APasswordRetypedAfterARejectedOne_IsNotRecorded()
+    {
+        MacroRecordingBuffer buffer = StartedAt("u@h:~$ ");
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.ObserveOutput(Bytes("sudo ls\r\n[sudo] password for u: "));
+        buffer.Add(Bytes("wrong\r"));
+        buffer.ObserveOutput(Bytes("\r\nSorry, try again.\r\n[sudo] password for u: "));
+        buffer.Add(Bytes("s3cret\r"));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void TypeaheadEchoedOneCharacterAtATime_IsNotCommittedBeforeThePrompt()
+    {
+        MacroRecordingBuffer buffer = StartedAt("u@h:~$ ");
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.ObserveOutput(Bytes("sudo ls\r\n"));
+        buffer.Add(Bytes("s"));
+        buffer.ObserveOutput(Bytes("s"));
+        buffer.Add(Bytes("3"));
+        buffer.ObserveOutput(Bytes("3"));
+        buffer.Add(Bytes("cret"));
+        buffer.ObserveOutput(Bytes("cret"));
+        buffer.Add(Bytes("\r"));
+        buffer.ObserveOutput(Bytes("\r\n[sudo] password for u: "));
+
+        Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
+    }
+
+    [Fact]
+    public void APromptStillBeingDrawn_DoesNotCommitHeldInput()
+    {
+        MacroRecordingBuffer buffer = StartedAt("u@h:~$ ");
+
+        buffer.Add(Bytes("sudo ls\r"));
+        buffer.Add(Bytes("s3cret\r"));
+        buffer.ObserveOutput(Bytes("sudo ls\r\n[sudo] pass"));
+        buffer.ObserveOutput(Bytes("word for u: "));
 
         Assert.Equal(["sudo ls\r"], Inputs(buffer.Stop()));
     }

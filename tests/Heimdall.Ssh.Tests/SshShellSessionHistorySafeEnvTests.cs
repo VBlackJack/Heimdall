@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Text;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.Terminal;
 using Renci.SshNet;
@@ -25,9 +27,54 @@ namespace Heimdall.Ssh.Tests;
 /// The environment variables of a profile reach the shell on a line that starts with a space, so
 /// a shell that ignores space-prefixed lines keeps the values out of its history.
 /// </summary>
-public sealed class SshShellSessionHistorySafeEnvTests
+[Collection("SshShellSessionFileLogger")]
+public sealed class SshShellSessionHistorySafeEnvTests : IDisposable
 {
+    private const string SecretValue = "zqsentinel-env-value";
     private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(30);
+
+    private readonly string _logDirectory = Path.Combine(
+        Path.GetTempPath(), $"Heimdall.SshEnv.Tests.{Guid.NewGuid():N}");
+    private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
+
+    public SshShellSessionHistorySafeEnvTests()
+    {
+        Directory.CreateDirectory(_logDirectory);
+        FileLogger.SetEnabled(true);
+        FileLogger.Initialize(_logDirectory, flushIntervalMs: 60000);
+    }
+
+    public void Dispose()
+    {
+        FileLogger.SetEnabled(_previousLoggingEnabled);
+        try
+        {
+            Directory.Delete(_logDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A leftover temp directory is not worth failing a test over.
+        }
+    }
+
+    [Fact]
+    public async Task TheEnvironmentValue_IsNeverLogged()
+    {
+        RecordingStream stream = new();
+        using SshShellSession session = new(null, TransportFor(stream));
+
+        await session.ConnectAsync(
+            ConnectionParams([$"API_TOKEN={SecretValue}"], "uptime"),
+            new HostKeyStore(),
+            NeverAskedVerifier.Instance).WaitAsync(Backstop);
+        FileLogger.Flush();
+
+        Assert.Contains(SecretValue, stream.Written(), StringComparison.Ordinal);
+        string log = string.Concat(Directory
+            .GetFiles(_logDirectory, "heimdall_*.log")
+            .Select(File.ReadAllText));
+        Assert.DoesNotContain(SecretValue, log, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task TheFirstWrite_IsTheExportLineWithALeadingSpace()
