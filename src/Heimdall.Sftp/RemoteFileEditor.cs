@@ -381,7 +381,9 @@ public sealed class RemoteFileEditor : IDisposable
 
     private static string CreateTempFilePath(string remotePath)
     {
-        string fileName = Path.GetFileName(remotePath);
+        // The remote path still drives the upload: only the staged copy's name is cleaned, so a
+        // colon cannot open an alternate data stream and a device name cannot open a device.
+        string fileName = Heimdall.Core.Utilities.LocalFileNameSafety.Sanitize(Path.GetFileName(remotePath));
 
         // The one factory both editors use: the root is defined once, and the restrictive ACL is
         // applied there, so a root-owned file read through sudo is never staged in a directory
