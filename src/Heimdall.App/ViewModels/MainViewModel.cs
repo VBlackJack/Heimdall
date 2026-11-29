@@ -380,6 +380,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// <summary>"Copy output, secrets masked": the one flow behind the tab menu, the shortcut and the palette.</summary>
     public MaskedTerminalCopyService MaskedCopy { get; }
 
+    /// <summary>"Export the last recording": exports the .cast recording kept when its session ended.</summary>
+    public LastCastRecordingExportService LastCastExport { get; }
+
+    private readonly LastCastRecordingStore _lastCastStore = LastCastRecordingStore.Shared;
+
     /// <summary>Recently used tool IDs (most recent first, bounded).</summary>
     private readonly RecentToolList _recentTools = new();
 
@@ -453,6 +458,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             localizer,
             clipboard,
             message => StatusText = message);
+        LastCastExport = new LastCastRecordingExportService(
+            dialogService,
+            localizer,
+            _lastCastStore,
+            message => StatusText = message);
         _embeddedSessionManager = embeddedSessionManager;
         _themeService = themeService;
         _sessionRestore = sessionRestore;
@@ -499,6 +509,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
         _appStatus.StatusChanged += OnApplicationStatusChanged;
         _localizer.LocaleChanged += OnLocaleChanged;
+        _lastCastStore.Changed += OnLastCastRecordingChanged;
 
         // Keep _currentSettings in sync when settings are saved elsewhere
         _configManager.SettingsChanged += OnSettingsChanged;
@@ -619,6 +630,30 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// <summary>The re-unlock ViewModel bound by the lock overlay (null while unlocked).</summary>
     [ObservableProperty]
     private VaultUnlockDialogViewModel? _lockOverlayViewModel;
+
+    [RelayCommand(CanExecute = nameof(CanExportLastCastRecording))]
+    private void ExportLastCastRecording() => _ = LastCastExport.StartAsync();
+
+    private bool CanExportLastCastRecording() => LastCastExport.CanRun();
+
+    // The store raises Changed on whichever thread stopped a recording; the hint and the command
+    // state belong to the UI thread.
+    private void OnLastCastRecordingChanged(object? sender, EventArgs e)
+    {
+        _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ExportLastCastRecordingCommand.NotifyCanExecuteChanged();
+            if (_lastCastStore.Current is not null)
+            {
+                StatusText = _localizer["CastKeptStatus"];
+            }
+        }).SafeFireAndForget();
+    }
 
     [RelayCommand(CanExecute = nameof(CanLockWorkspace))]
     private void LockWorkspace() => _workspaceLock.Lock();
@@ -1076,6 +1111,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
         _appStatus.StatusChanged -= OnApplicationStatusChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
+        _lastCastStore.Changed -= OnLastCastRecordingChanged;
         Sidebar.Dispose();
         ToolsTab.Dispose();
         Tunnels.Dispose();

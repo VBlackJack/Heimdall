@@ -206,6 +206,16 @@ public sealed partial class CommandPaletteViewModel
             }
         }
 
+        if (_splitPaletteSession is null && _main.LastCastExport.CanRun())
+        {
+            var lastCastItem = BuildLastCastExportCommandItem();
+            var score = FuzzyScoreString(lastCastItem.DisplayName, query);
+            if (score > 0)
+            {
+                scored.Add((lastCastItem, score));
+            }
+        }
+
         foreach (var server in _main.ServerList.InventoryInTreeOrder)
         {
             var score = FuzzyScore(server, query);
@@ -413,6 +423,9 @@ public sealed partial class CommandPaletteViewModel
     /// <summary>Id of the "Copy output, secrets masked" palette command.</summary>
     internal const string MaskedCopyCommandId = CommandIdPrefix + "masked-copy";
 
+    /// <summary>Id of the "Export the last recording" palette command.</summary>
+    internal const string LastCastExportCommandId = CommandIdPrefix + "last-cast-export";
+
     /// <summary>Badge shown on an app command row.</summary>
     private const string CommandConnectionType = "CMD";
 
@@ -424,12 +437,24 @@ public sealed partial class CommandPaletteViewModel
         Group = _localizer["PaletteCommandsHeader"]
     };
 
+    private ServerItemViewModel BuildLastCastExportCommandItem() => new()
+    {
+        Id = LastCastExportCommandId,
+        DisplayName = _localizer["CastExportLastPaletteCommand"],
+        ConnectionType = CommandConnectionType,
+        Group = _localizer["PaletteCommandsHeader"]
+    };
+
     /// <summary>Runs the app command a palette row stands for; the palette is already closed.</summary>
     private void RunPaletteCommand(ServerItemViewModel item)
     {
         if (string.Equals(item.Id, MaskedCopyCommandId, StringComparison.Ordinal))
         {
             _main.MaskedCopy.Start(_main.Connection.ActiveSession);
+        }
+        else if (string.Equals(item.Id, LastCastExportCommandId, StringComparison.Ordinal))
+        {
+            _ = _main.LastCastExport.StartAsync();
         }
     }
 
