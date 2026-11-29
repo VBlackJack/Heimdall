@@ -2828,6 +2828,20 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                     server.UpdateFromDto(updatedDto);
                 }
 
+                // Other profiles that moved to the new key changed on disk too.
+                foreach (string movedId in vm.MovedProfileIds)
+                {
+                    ServerItemViewModel? movedRow = _allServers.FirstOrDefault(s =>
+                        string.Equals(s.Id, movedId, StringComparison.Ordinal));
+                    var movedDto = movedRow is null
+                        ? null
+                        : await _profileLookup.FindAsync(movedId).ConfigureAwait(true);
+                    if (movedRow is not null && movedDto is not null)
+                    {
+                        movedRow.UpdateFromDto(movedDto);
+                    }
+                }
+
                 StatusMessageRequested?.Invoke(vm.StatusMessage);
             }
         }
