@@ -346,9 +346,13 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     {
         ISftpExecCommandRunner fallback = new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
         Func<SshClient?>? sharedAccessor = Volatile.Read(ref _sharedSshClientAccessor);
-        return sharedAccessor is not null
+        ISftpExecCommandRunner runner = sharedAccessor is not null
             ? new SharedSshClientExecCommandRunner(sharedAccessor, fallback)
             : fallback;
+
+        // Every command built here goes through the account's login shell, whose quoting Heimdall
+        // writes for POSIX and csh shells only: a fish login shell is refused before the command.
+        return new LoginShellGuardedExecRunner(runner, _loginShellCheck);
     }
 
     /// <summary>
@@ -408,6 +412,10 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     private SshConnectionParams? _connectionParams;
     private PinnedFingerprintVerifier? _pinnedHostKeyVerifier;
     private Func<SshClient?>? _sharedSshClientAccessor;
+
+    // What the first exec command of this connection found out about the login shell; reset with the
+    // connection context.
+    private readonly LoginShellCheck _loginShellCheck = new();
 
     // Generous bound on a server-side cp; a server-local copy is fast, but a large tree may take a
     // while. Reaching the bound refuses the copy: an unproductive exec channel is not a reason to
@@ -577,6 +585,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             pinnedVerifier);
 
         // Retain the resolved params + pinned verifier for later trusted SSH exec channels.
+        _loginShellCheck.Reset();
         _connectionParams = connectionParams;
         _pinnedHostKeyVerifier = pinnedVerifier;
 
@@ -1659,6 +1668,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     {
         Interlocked.Exchange(ref _connectionParams, null);
         Interlocked.Exchange(ref _pinnedHostKeyVerifier, null);
+        _loginShellCheck.Reset();
     }
 
     private static bool IsAtomicRenameCapabilityFailure(Exception exception)

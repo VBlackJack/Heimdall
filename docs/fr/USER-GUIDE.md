@@ -322,6 +322,10 @@ machine d'un côté, la machine distante de l'autre.
   ou une session d'édition demande une fois. Paramètres, SFTP, **réessayer en root les opérations
   refusées** propose **Demander d'abord** (par défaut), **Automatique (sans question)** (une
   suppression demande toujours) et **Jamais**. Votre organisation a pu limiter ce choix.
+- Le shell de connexion du compte distant ne doit pas être fish. Quand il l'est, Heimdall refuse,
+  avec un message, les opérations qui envoient un chemin par ce shell (copie côté serveur,
+  suppression récursive, téléversements qui remplacent ou sans écrasement, et toute action faite
+  en root) ; la navigation, les téléversements et téléchargements simples continuent de fonctionner.
 - Quand Heimdall fait une action en root, un badge **root**
   apparaît à côté de la bascule **sudo** et reste jusqu'à la fermeture du volet. Cliquez dessus,
   ou appuyez sur Entrée, pour voir les dernières actions tentées en root et si elles ont réussi.

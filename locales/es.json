@@ -1415,6 +1415,7 @@
   "SftpErrorConnectionLostDuringTransfer": "Conexi\u00f3n perdida durante la transferencia ({0} de {1} archivos completados).",
   "SftpErrorLocalAccessDenied": "Se deneg\u00f3 el acceso a la carpeta local. Elija otra carpeta o revise sus permisos.",
   "SftpErrorLocalDiskFull": "El disco local est\u00e1 lleno. Libere espacio e int\u00e9ntelo de nuevo.",
+  "SftpErrorLoginShellUnsupported": "El shell de inicio de sesi\u00f3n remoto es fish, que Heimdall no admite para esta operaci\u00f3n. Use un shell de inicio de sesi\u00f3n POSIX para esta cuenta.",
   "WarnRemoteNamesSkippedUnsafe": "Se omitieron {0} entradas cuyo nombre no se puede guardar de forma segura en este equipo. Consulte el registro para m\u00e1s detalles.",
   "WarnRemoteNamesSkippedUnsafeOne": "Se omiti\u00f3 {0} entrada cuyo nombre no se puede guardar de forma segura en este equipo. Consulte el registro para m\u00e1s detalles.",
   "SftpStatusDeleting": "Eliminando {0} ({1}/{2})...",

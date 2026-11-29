@@ -70,7 +70,7 @@ public sealed class PrivilegedPathAndLinkTextTests
         int walk = IndexOf(script, PrivilegedFileCommands.HeldParentWalk);
         int probe = IndexOf(script, "for t in stat");
         int created = name == "delete"
-            ? IndexOf(script, "rm -rf -- ")
+            ? IndexOf(script, "rm -rf --one-file-system -- ")
             : IndexOf(script, "mktemp -d");
 
         Assert.True(probe < walk, "a command is looked up before the tooling is probed.");
@@ -325,10 +325,10 @@ public sealed class PrivilegedPathAndLinkTextTests
 
         int name = IndexOf(script, "name=${target##*/}; case \"$name\" in ''|.|..|*/*) refuse invalid 'no entry name.';; esac;");
         int walk = IndexOf(script, PrivilegedFileCommands.HeldParentWalk);
-        int removal = IndexOf(script, "rm -rf -- \"./$name\"");
+        int removal = IndexOf(script, "rm -rf --one-file-system -- \"./$name\"");
 
         Assert.True(name < walk && walk < removal);
-        Assert.EndsWith("rm -rf -- \"./$name\"", script, StringComparison.Ordinal);
+        Assert.EndsWith("rm -rf --one-file-system -- \"./$name\"", script, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(script, @"\brm -").Cast<Match>());
         Assert.DoesNotContain("$target\"", script[removal..], StringComparison.Ordinal);
     }

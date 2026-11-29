@@ -1017,10 +1017,17 @@ exists. If the command cannot be used, the copy is refused and the reason is
 reported; there is no second route.
 
 The SFTP browser's commands on the exec channel are read by the account's login
-shell, which may be csh, tcsh, zsh or fish. They set the C locale with `env LC_ALL=C`
-rather than a leading `LC_ALL=C`, the copy and publish scripts run through `sh -c` with
-the paths passed as parameters, and a `!` in a path is written so that csh and tcsh
-cannot expand it.
+shell, which may be csh, tcsh or zsh; fish is not supported. They set the C locale with
+`env LC_ALL=C` rather than a leading `LC_ALL=C`, the copy and publish scripts run through
+`sh -c` with the paths passed as parameters, and a `!` in a path is written so that csh and
+tcsh cannot expand it. fish reads a backslash inside single quotes as an escape, so a name
+ending in a backslash would break out of the quoting. Before the first such command of a
+connection, Heimdall runs a short probe through the login shell, and when the shell is
+fish it refuses every operation that sends a quoted path through it: the no-clobber upload
+reservation and publish, the metadata check of a replacing upload, server-side copy,
+recursive delete over the exec channel, and every sudo operation (held delete, chmod,
+mkdir, rename, download, upload, listing). Plain SFTP browsing, upload and download keep
+working. A probe that gives no clear answer never refuses anything.
 
 The copy command runs under `umask 077`, so the staging file is private to the account
 from its creation until `cp -p` applies the source's mode at the end; a 0600 source
