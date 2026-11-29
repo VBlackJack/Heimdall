@@ -291,6 +291,17 @@ remote machine on the other.
   keeps a local copy while that editor is open and uploads each save; closing the pane while a
   file is still open there asks you first. If the server refuses an upload (permission denied,
   for example), the pane says why once and tries again the next time you save.
+- **When the file changed on the server since you opened it**, a save asks before it sends
+  anything: **Overwrite** replaces the server version with yours, **Reload** drops your edit and
+  reopens the server version (in the external editor, as a new window; the old one is no longer
+  watched), and **Cancel** sends nothing and leaves your edit where it is. **Enter** reloads, never
+  overwrites. Heimdall compares the size and the modification time, read when the file was opened
+  and again after each of your own saves. Limits: a change that keeps the size and the time cannot be
+  seen; the time has a granularity of one second (one minute for FTP); and a change landing between the
+  check and the upload cannot be caught, because SFTP has no compare-and-swap.
+- **A file edited as root (sudo)** asks the setting again at every save: if it moved to Never since you
+  opened the file, the save is refused with a message and nothing is sent; if it moved to Ask, you are
+  asked once. A new file created through sudo keeps mode 0644 by design.
 - When the server refuses an action, Heimdall asks before it runs it again as root (sudo). The
   question names the act and the path, and **Enter** declines. A transfer, a multiple delete or
   an edit session asks once. Settings, SFTP, **retry refused operations as root** offers

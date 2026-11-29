@@ -1417,6 +1417,7 @@ public sealed class EmbeddedSftpViewModelTests
         FakeUiDispatcher dispatcher = new();
         LocalizationManager localizer = await CreateLocalizerAsync("en");
         EmbeddedSftpViewModel viewModel = new(dispatcher);
+        viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
         FakeRemoteBrowser browser = new()
         {
             DeleteHandler = (_, _) => Task.FromException(new RemoteRecursiveDeleteException(
@@ -1460,6 +1461,7 @@ public sealed class EmbeddedSftpViewModelTests
         FakeUiDispatcher dispatcher = new();
         LocalizationManager localizer = await CreateLocalizerAsync("en");
         EmbeddedSftpViewModel viewModel = new(dispatcher);
+        viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
         FakeRemoteBrowser browser = new()
         {
             DeleteHandler = (_, _) => Task.FromException(new RemoteRecursiveDeleteException(
@@ -1496,6 +1498,7 @@ public sealed class EmbeddedSftpViewModelTests
         FakeUiDispatcher dispatcher = new();
         LocalizationManager localizer = await CreateLocalizerAsync("en");
         EmbeddedSftpViewModel viewModel = new(dispatcher);
+        viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
         FakeRemoteBrowser browser = new()
         {
             DeleteHandler = (path, _) => string.Equals(path, "/srv/denied", StringComparison.Ordinal)

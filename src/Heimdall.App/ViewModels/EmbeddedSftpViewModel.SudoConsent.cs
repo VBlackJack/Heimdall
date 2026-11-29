@@ -29,7 +29,7 @@ public sealed partial class EmbeddedSftpViewModel
 
     private readonly SftpSudoFallbackGate _sudoGate;
 
-    /// <summary>The effective mode, read live. Automatic while the pane has no wired source.</summary>
+    /// <summary>The effective mode, read live. Never while the pane has no wired source.</summary>
     internal SftpSudoFallbackMode SudoFallbackMode => _sudoGate.Mode;
 
     /// <summary>Whether the pane's sudo button may be used: not while the setting is Never.</summary>
@@ -46,7 +46,7 @@ public sealed partial class EmbeddedSftpViewModel
     internal bool IsListingAsRoot
         => SudoMode && _sshParams is not null && _sudoGate.Mode != SftpSudoFallbackMode.Never;
 
-    /// <summary>Replaces the live source of the mode, as <c>Initialize</c> does; null leaves the pane Automatic.</summary>
+    /// <summary>Replaces the live source of the mode, as <c>Initialize</c> does; null leaves the pane on Never.</summary>
     internal void SetSudoFallbackModeProvider(Func<SftpSudoFallbackMode>? provider)
     {
         _sudoGate.SetModeProvider(provider);

@@ -121,6 +121,35 @@ public interface IRemoteBrowser : IDisposable
     /// </summary>
     Task CopyAsync(string sourcePath, string destinationPath, bool recursive, CancellationToken ct = default);
 
+    /// <summary>
+    /// Reads the size and the modification time of one remote file, in whole seconds, so an editor
+    /// can tell whether the file changed since it was opened.
+    /// </summary>
+    /// <returns>The stamp, or <see langword="null"/> when the file is missing or cannot be read.</returns>
+    /// <remarks>
+    /// The default lists the parent folder and matches the entry by name, which is all a transport
+    /// without a single-entry query can do. A listing that cannot be made reads as missing.
+    /// </remarks>
+    async Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        int separator = path.LastIndexOf('/');
+        string name = path[(separator + 1)..];
+        string parent = separator <= 0 ? "/" : path[..separator];
+
+        IReadOnlyList<SftpFileInfo> entries = await ListDirectoryAsync(parent, ct).ConfigureAwait(false);
+        foreach (SftpFileInfo entry in entries)
+        {
+            if (string.Equals(entry.Name, name, StringComparison.Ordinal))
+            {
+                return RemoteFileStamp.From(entry.Size, entry.LastModified);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Disconnects from the remote host.</summary>
     void Disconnect();
 

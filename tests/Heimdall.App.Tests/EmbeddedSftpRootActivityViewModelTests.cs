@@ -501,6 +501,7 @@ public sealed class EmbeddedSftpRootActivityViewModelTests
                 viewModel,
                 "_sshParams",
                 new SshConnectionParams { Host = "example.test", Username = "tester" });
+            viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
             viewModel.SetDialogService(dialog);
             viewModel.SetSudoChmodCommandExecutor((command, ct) =>
             {

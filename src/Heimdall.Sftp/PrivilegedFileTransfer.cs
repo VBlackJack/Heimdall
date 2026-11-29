@@ -592,6 +592,55 @@ public static class PrivilegedFileCommands
     }
 
     /// <summary>
+    /// Builds a root-side read of the size and modification time of one entry, without following a
+    /// symbolic link: the answer is <c>size seconds</c> on one line.
+    /// </summary>
+    /// <remarks>
+    /// Read it with <see cref="TryParseStamp"/>. The path is data, passed as a quoted positional
+    /// parameter, and the script holds no <c>!</c>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The path is blank.</exception>
+    public static string BuildNoFollowStatBody(string remotePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
+
+        // The path leaves the quotes for a "!" (see PathEscaper.EscapeForLoginShell); the script holds none.
+        string target = PathEscaper.EscapeForLoginShell(remotePath);
+
+        return string.Join(
+            ' ',
+            "sh",
+            "-c",
+            PathEscaper.EscapeForShell(NoFollowStatScript),
+            "sh",
+            target);
+    }
+
+    // Plain stat of the entry itself: without -L it reports a symbolic link, not its target.
+    private const string NoFollowStatScript = "stat -c \"%s %Y\" -- \"$1\"";
+
+    /// <summary>Reads the output of <see cref="BuildNoFollowStatBody"/>.</summary>
+    /// <param name="output">The standard output of the command.</param>
+    /// <param name="stamp">The size and the time, when the output is exactly two non-negative integers.</param>
+    /// <returns>Whether the output was understood.</returns>
+    public static bool TryParseStamp(string? output, out RemoteFileStamp stamp)
+    {
+        stamp = default;
+        string[] parts = (output ?? string.Empty).Split(
+            (char[]?)null,
+            StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2
+            || !long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long size)
+            || !long.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long seconds))
+        {
+            return false;
+        }
+
+        stamp = new RemoteFileStamp(size, seconds);
+        return true;
+    }
+
+    /// <summary>
     /// Builds a root-side permission change that never follows a symbolic link: the entry is
     /// refused when it is a link or a special file, or when it is not the entry that was listed.
     /// </summary>

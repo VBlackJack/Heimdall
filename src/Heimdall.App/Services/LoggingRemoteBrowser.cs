@@ -165,6 +165,13 @@ public sealed class LoggingRemoteBrowser
         => _inner.ChangeDirectoryAsync(path, ct);
 
     /// <inheritdoc />
+    /// <remarks>Forwarded, not logged: reading a stamp is not an operation the user asked for. Left to the
+    /// interface default, the decorator would list the folder through itself instead of asking the inner
+    /// browser, which answers with one attribute query.</remarks>
+    public Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+        => _inner.GetFileStampAsync(path, ct);
+
+    /// <inheritdoc />
     public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken ct = default)
         => DownloadFileAsync(remotePath, localPath, overwrite: true, ct);
 
