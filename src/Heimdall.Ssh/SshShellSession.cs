@@ -14,11 +14,14 @@
  * limitations under the License.
  */
 
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.Terminal;
 using Renci.SshNet;
+using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Transport;
 
 namespace Heimdall.Ssh;
 
@@ -33,6 +36,20 @@ internal interface ISshShellStream : IDisposable
     void ChangeWindowSize(uint columns, uint rows, uint width, uint height);
 
     void Close();
+}
+
+/// <summary>
+/// The failure signal of a shell stream whose transport can die without the stream ever seeing
+/// an end of data. Kept apart from <see cref="ISshShellStream"/> so a stream with no such signal
+/// needs nothing.
+/// </summary>
+internal interface ISshShellStreamSignals
+{
+    /// <summary>
+    /// Raised once, on a thread of the SSH library, when the transport under the stream failed.
+    /// A handler added after the failure is invoked at once with the same exception.
+    /// </summary>
+    event Action<Exception>? TransportFailed;
 }
 
 /// <summary>
@@ -78,6 +95,18 @@ public sealed class SshShellSession : IDisposable
     private SshSessionDisconnectInfo? _announcedDisconnect;
     private bool _teardownStarted;
     private bool _disposed;
+    private bool _transportArmed;
+    private int _transportLossState;
+    private Action<Exception>? _transportFailedHandler;
+
+    /// <summary>Nothing has asked for the session to end because of its transport.</summary>
+    private const int TransportLossNone = 0;
+
+    /// <summary>A transport loss was claimed and its teardown is on its way.</summary>
+    private const int TransportLossRequested = 1;
+
+    /// <summary>The read loop saw the end itself and owns the cleanup.</summary>
+    private const int TransportLossReadLoop = 2;
 
     /// <summary>
     /// Creates a shell session.
@@ -286,6 +315,8 @@ public sealed class SshShellSession : IDisposable
             }
 
             _disconnectNotified = 0;
+            _transportArmed = false;
+            Volatile.Write(ref _transportLossState, TransportLossNone);
             lock (_disconnectLock)
             {
                 _announcedDisconnect = null;
@@ -350,6 +381,15 @@ public sealed class SshShellSession : IDisposable
         _readCts = readCts;
         _readLoopTask = Task.Run(() => ReadLoopAsync(readCts.Token), readCts.Token);
 
+        // Armed last, once the read loop owns the stream: a transport failure signalled before this
+        // point is held by the stream and delivered here, and a transport that died while the shell
+        // was being set up has no signal to come, so it is looked for once.
+        ArmTransportLossSignal(client, shellStream);
+        if (!IsClientConnected(client))
+        {
+            TryBeginTransportLoss(shellStream, null, TransportLossOriginConnect);
+        }
+
         string? initialInput = SshStartupCommandPolicy.BuildHistorySafeInitialShellInput(
             connectionParams.EnvironmentVariables,
             connectionParams.StartupCommand);
@@ -372,6 +412,7 @@ public sealed class SshShellSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        ExceptionDispatchInfo? connectionFailure = null;
         lock (_streamGate)
         {
             ISshShellStream? stream = _stream;
@@ -380,8 +421,29 @@ public sealed class SshShellSession : IDisposable
                 throw new InvalidOperationException("Session is not connected.");
             }
 
-            stream.Write(data, 0, data.Length);
-            stream.Flush();
+            try
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush();
+            }
+            catch (SshConnectionException ex)
+            {
+                connectionFailure = ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+
+        if (connectionFailure is not null)
+        {
+            // The SSH library reports a write on a dead transport as a connection exception. The
+            // transport is what is looked at, not the exception: it carries no cause worth
+            // classifying (the library's own text for it classifies as unknown, which never
+            // reconnects). The caller still gets the original failure.
+            if (!IsClientConnected(_client))
+            {
+                TryBeginTransportLoss(null, null, TransportLossOriginWrite);
+            }
+
+            connectionFailure.Throw();
         }
     }
 
@@ -434,13 +496,13 @@ public sealed class SshShellSession : IDisposable
     /// </summary>
     public void Disconnect()
     {
-        BeginTeardown(notifyDisconnected: true, markDisposed: false, operationName: nameof(Disconnect));
+        BeginTeardown(SshSessionDisconnectInfo.Clean(), markDisposed: false, operationName: nameof(Disconnect));
     }
 
     public void Dispose()
     {
         _output.Release();
-        BeginTeardown(notifyDisconnected: false, markDisposed: true, operationName: nameof(Dispose));
+        BeginTeardown(null, markDisposed: true, operationName: nameof(Dispose));
     }
 
     /// <summary>
@@ -585,6 +647,8 @@ public sealed class SshShellSession : IDisposable
 
         if (disconnectException is not null || disconnectInfo is not null)
         {
+            // The loop owns this end: a transport loss requested from now on has nothing left to end.
+            Interlocked.Exchange(ref _transportLossState, TransportLossReadLoop);
             CleanupAfterRemoteDisconnect();
         }
 
@@ -644,9 +708,10 @@ public sealed class SshShellSession : IDisposable
     }
 
     private void BeginTeardown(
-        bool notifyDisconnected,
+        SshSessionDisconnectInfo? notifyWith,
         bool markDisposed,
-        string operationName)
+        string operationName,
+        TransportLoss? loss = null)
     {
         Task? pending;
         lock (_teardownGate)
@@ -662,6 +727,13 @@ public sealed class SshShellSession : IDisposable
             }
 
             if (!markDisposed && (_disposed || _client is null))
+            {
+                return;
+            }
+
+            // A loss belongs to the client that was lost: once the session moved on to another
+            // client, ending it would tear down a healthy connection.
+            if (loss is not null && !ReferenceEquals(_client, loss.Client))
             {
                 return;
             }
@@ -684,16 +756,17 @@ public sealed class SshShellSession : IDisposable
         if (loopExited || pending is null || pending.IsCompleted)
         {
             ObserveCompletedReadLoop(pending);
-            FinishTeardown(notifyDisconnected);
+            FinishTeardown(notifyWith, loss);
             return;
         }
 
-        QueueBackgroundTeardown(pending, notifyDisconnected, operationName);
+        QueueBackgroundTeardown(pending, notifyWith, loss, operationName);
     }
 
     private void QueueBackgroundTeardown(
         Task pending,
-        bool notifyDisconnected,
+        SshSessionDisconnectInfo? notifyWith,
+        TransportLoss? loss,
         string operationName)
     {
         _ = Task.Run(async () =>
@@ -720,7 +793,7 @@ public sealed class SshShellSession : IDisposable
             }
             finally
             {
-                FinishTeardown(notifyDisconnected);
+                FinishTeardown(notifyWith, loss);
             }
         });
     }
@@ -1260,7 +1333,7 @@ public sealed class SshShellSession : IDisposable
         RaiseSessionForwardsChanged();
     }
 
-    private void FinishTeardown(bool notifyDisconnected)
+    private void FinishTeardown(SshSessionDisconnectInfo? notifyWith, TransportLoss? loss)
     {
         DisposeReadLoopCancellationSource();
         Interlocked.Exchange(ref _readLoopTask, null);
@@ -1270,9 +1343,13 @@ public sealed class SshShellSession : IDisposable
         CleanupStream();
         DisconnectClient();
 
-        if (notifyDisconnected)
+        if (loss is not null)
         {
-            NotifyDisconnected(SshSessionDisconnectInfo.Clean());
+            AnnounceTransportLoss(notifyWith, loss);
+        }
+        else if (notifyWith is not null)
+        {
+            NotifyDisconnected(notifyWith);
         }
 
         lock (_teardownGate)
@@ -1381,6 +1458,12 @@ public sealed class SshShellSession : IDisposable
             {
                 try
                 {
+                    Action<Exception>? failureHandler = Interlocked.Exchange(ref _transportFailedHandler, null);
+                    if (failureHandler is not null && stream is ISshShellStreamSignals signals)
+                    {
+                        signals.TransportFailed -= failureHandler;
+                    }
+
                     stream.Close();
                     stream.Dispose();
                 }
@@ -1396,36 +1479,323 @@ public sealed class SshShellSession : IDisposable
         }
     }
 
-    private sealed class SshNetShellStream(ShellStream inner) : ISshShellStream
+    private sealed class SshNetShellStream : ISshShellStream, ISshShellStreamSignals
     {
+        private readonly ShellStream _inner;
+        private readonly object _signalGate = new();
+        private Action<Exception>? _transportFailed;
+        private Exception? _latchedFailure;
+
+        public SshNetShellStream(ShellStream inner)
+        {
+            _inner = inner;
+
+            // The stream's own failure event, and not the client's: the stream stops listening
+            // to the session when it is disposed, and it is disposed the moment the shell channel
+            // closes. A shell the user exited therefore never reports the close of the
+            // connection that follows it, whereas a client-level event would, and would turn
+            // "exit, then the device closes the socket" into a dropped session.
+            _inner.ErrorOccurred += OnInnerErrorOccurred;
+        }
+
+        public event Action<Exception>? TransportFailed
+        {
+            add
+            {
+                if (value is null)
+                {
+                    return;
+                }
+
+                Exception? latched;
+                lock (_signalGate)
+                {
+                    latched = _latchedFailure;
+                    if (latched is null)
+                    {
+                        _transportFailed += value;
+                    }
+                }
+
+                if (latched is not null)
+                {
+                    RaiseTo(value, latched);
+                }
+            }
+            remove
+            {
+                lock (_signalGate)
+                {
+                    _transportFailed -= value;
+                }
+            }
+        }
+
         public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
         {
-            return inner.ReadAsync(buffer, cancellationToken);
+            return _inner.ReadAsync(buffer, cancellationToken);
         }
 
         public void Write(byte[] data, int offset, int count)
         {
-            inner.Write(data, offset, count);
+            _inner.Write(data, offset, count);
         }
 
         public void Flush()
         {
-            inner.Flush();
+            _inner.Flush();
         }
 
         public void ChangeWindowSize(uint columns, uint rows, uint width, uint height)
         {
-            inner.ChangeWindowSize(columns, rows, width, height);
+            _inner.ChangeWindowSize(columns, rows, width, height);
         }
 
         public void Close()
         {
-            inner.Close();
+            _inner.Close();
         }
 
         public void Dispose()
         {
-            inner.Dispose();
+            _inner.ErrorOccurred -= OnInnerErrorOccurred;
+            _inner.Dispose();
+        }
+
+        private static void RaiseTo(Action<Exception> handler, Exception failure)
+        {
+            try
+            {
+                handler(failure);
+            }
+            catch (Exception ex)
+            {
+                // This runs on the SSH library's listener thread, or on the subscriber's: an
+                // exception leaving it would end the process or skip the library's own cleanup.
+                FileLogger.Error("[SshShellSession] A transport failure subscriber threw", ex);
+            }
+        }
+
+        private void OnInnerErrorOccurred(object? sender, ExceptionEventArgs e)
+        {
+            try
+            {
+                Action<Exception>? handlers;
+                lock (_signalGate)
+                {
+                    if (_latchedFailure is not null)
+                    {
+                        return;
+                    }
+
+                    _latchedFailure = e.Exception;
+                    handlers = _transportFailed;
+                }
+
+                if (handlers is not null)
+                {
+                    RaiseTo(handlers, e.Exception);
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Error("[SshShellSession] Forwarding a transport failure failed", ex);
+            }
+        }
+    }
+
+    /// <summary>The state a transport loss carries from the claim to the teardown that ends it.</summary>
+    /// <param name="Client">The client that was lost.</param>
+    /// <param name="Security">The security event the failure carries, if any.</param>
+    private sealed record TransportLoss(SshClient Client, SshSessionSecurityEvent? Security);
+
+    private const string TransportLossOriginConnect = "connect";
+    private const string TransportLossOriginWrite = "write";
+    private const string TransportLossOriginKeepAlive = "keepalive";
+    private const string TransportLossOriginStream = "stream";
+
+    /// <summary>
+    /// Ends the session when its transport is already gone, so a caller that notices it (a
+    /// keepalive tick that finds the connection closed) does not leave the tab connected forever.
+    /// The end is announced through <see cref="Disconnected"/> as a transient failure.
+    /// </summary>
+    /// <returns>
+    /// True when the transport is lost and the session is being ended; false when the transport
+    /// is up, or when the session already ended or ends some other way.
+    /// </returns>
+    public bool EndIfTransportLost()
+    {
+        try
+        {
+            SshClient? client = _client;
+            if (client is null || IsClientConnected(client))
+            {
+                return false;
+            }
+
+            return TryBeginTransportLoss(null, null, TransportLossOriginKeepAlive)
+                || Volatile.Read(ref _transportLossState) == TransportLossRequested;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error("[SshShellSession] Checking for a lost transport failed", ex);
+            return false;
+        }
+    }
+
+    private static bool IsClientConnected(SshClient? client)
+    {
+        try
+        {
+            return client?.IsConnected == true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private void ArmTransportLossSignal(SshClient client, ISshShellStream shellStream)
+    {
+        lock (_teardownGate)
+        {
+            if (_disposed
+                || _teardownStarted
+                || !ReferenceEquals(_client, client)
+                || !ReferenceEquals(Volatile.Read(ref _stream), shellStream))
+            {
+                return;
+            }
+
+            _transportArmed = true;
+            if (shellStream is ISshShellStreamSignals signals)
+            {
+                Action<Exception> handler = cause => TryBeginTransportLoss(shellStream, cause, TransportLossOriginStream);
+                _transportFailedHandler = handler;
+                signals.TransportFailed += handler;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Claims the end of the session for a lost transport and hands the teardown to the pool.
+    /// The signal arrives on the SSH library's listener thread, before that thread is marked
+    /// finished; the client's own disconnect waits for it, so tearing down inline would wait on
+    /// itself. The pool also keeps the caller off the read loop's grace wait.
+    /// </summary>
+    /// <param name="source">The stream that raised the failure, or null when the caller found the loss itself.</param>
+    /// <param name="cause">The failure the library raised, or null when none was.</param>
+    /// <param name="origin">Which path found the loss, for the log.</param>
+    /// <returns>True when this call claimed the end of the session.</returns>
+    private bool TryBeginTransportLoss(ISshShellStream? source, Exception? cause, string origin)
+    {
+        try
+        {
+            SshClient client;
+            lock (_teardownGate)
+            {
+                SshClient? current = _client;
+                if (_disposed
+                    || _teardownStarted
+                    || current is null
+                    || !_transportArmed
+                    || (source is not null && !ReferenceEquals(source, Volatile.Read(ref _stream))))
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _transportLossState, TransportLossRequested, TransportLossNone) != TransportLossNone)
+                {
+                    return false;
+                }
+
+                client = current;
+            }
+
+            FileLogger.Warn($"[SshShellSession] The SSH transport was lost (found by the {origin} path); ending the session");
+            _ = Task.Run(() => EndSessionAfterTransportLoss(client, cause));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error("[SshShellSession] Handling a transport loss failed", ex);
+            return false;
+        }
+    }
+
+    private void EndSessionAfterTransportLoss(SshClient client, Exception? cause)
+    {
+        try
+        {
+            SshSessionSecurityEvent? security = null;
+            SshSessionDisconnectInfo? disconnect = null;
+            if (cause is null)
+            {
+                disconnect = CreateShellEofDisconnectInfo(transportConnected: false);
+            }
+            else
+            {
+                SshSessionFailureDispatcher.Dispatch(cause, found => security = found, found => disconnect = found);
+                disconnect = WithLostConnectionCode(disconnect, cause);
+            }
+
+            BeginTeardown(disconnect, markDisposed: false, operationName: "TransportLoss", new TransportLoss(client, security));
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error("[SshShellSession] Ending the session after a transport loss failed", ex);
+
+            // Nothing was torn down: let a later write or keepalive claim the loss again.
+            Interlocked.CompareExchange(ref _transportLossState, TransportLossNone, TransportLossRequested);
+        }
+    }
+
+    /// <summary>
+    /// A connection the library reports as lost is a transient end whatever socket error sits under
+    /// it. The classifier maps a socket error it has no entry for to an unknown failure, which is
+    /// never retried; here the library itself said the connection was lost.
+    /// </summary>
+    private static SshSessionDisconnectInfo? WithLostConnectionCode(SshSessionDisconnectInfo? classified, Exception cause)
+    {
+        if (cause is SshConnectionException { DisconnectReason: DisconnectReason.ConnectionLost }
+            && classified?.Failure?.Code == SshFailureCode.Unknown)
+        {
+            return SshSessionDisconnectInfo.FromFailure(new SshFailureInfo(
+                SshFailureCode.SessionDisconnected,
+                "SSH session was disconnected.",
+                IsFatal: false,
+                cause));
+        }
+
+        return classified;
+    }
+
+    /// <summary>
+    /// Raises the security event and the disconnect of a lost transport, only while this teardown
+    /// is the one that owns the announcement: a user close that got there first announced a clean
+    /// end, and a security banner for a connection the user had already closed would be noise.
+    /// </summary>
+    private void AnnounceTransportLoss(SshSessionDisconnectInfo? disconnect, TransportLoss loss)
+    {
+        if (disconnect is null || _disposed || Volatile.Read(ref _disconnectNotified) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (loss.Security is not null)
+            {
+                SecurityEventOccurred?.Invoke(loss.Security);
+            }
+
+            NotifyDisconnected(disconnect);
+        }
+        catch (Exception ex)
+        {
+            // A subscriber's failure must not leave the teardown unfinished: the session could
+            // never connect again while it believed a teardown was still running.
+            FileLogger.Error("[SshShellSession] A subscriber to the lost transport announcement threw", ex);
         }
     }
 
