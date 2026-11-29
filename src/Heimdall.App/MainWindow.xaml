@@ -615,6 +615,9 @@
                                                     <MenuItem Header="{loc:Translate SettingsBtnExportServers}"
                                                               Command="{Binding Settings.ExportConfigCommand}"
                                                               AutomationProperties.Name="{loc:Translate AccessSettingsExport}"/>
+                                                    <MenuItem Header="{loc:Translate CastExportLastMenu}"
+                                                              Command="{Binding ExportLastCastRecordingCommand}"
+                                                              AutomationProperties.Name="{loc:Translate CastExportLastMenu}"/>
                                                     <Separator/>
                                                     <MenuItem Header="{loc:Translate TooltipExpandAll}"
                                                               Click="OnExpandAllClick"

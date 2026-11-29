@@ -1447,6 +1447,15 @@ d'éviter toute fuite DNS split-horizon.
   l'analyse à 4 096 caractères par segment. Les messages WebView2
   `last-cmd-output:` OSC 133 propagent l'état de troncature vers
   `MaskedCopyDialogViewModel` et sont journalisés uniquement par leur longueur.
+  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet est
+  conservé par `LastCastRecordingStore` pour une action ultérieure "Exporter le
+  dernier enregistrement" : un seul emplacement, en mémoire gérée uniquement
+  (jusqu'à 32 Mio), jamais écrit sur disque. Les secrets saisis avec écho restent
+  donc en mémoire, non masqués, jusqu'à l'export de l'enregistrement, son
+  remplacement par un autre ou la fermeture de l'application. L'export passe par
+  la même question de masquage (masqué par défaut), et l'annuler conserve
+  l'enregistrement. Le contenu de l'enregistrement et le nom d'affichage de la
+  session ne sont jamais journalisés.
 - **Conformité hors-ligne du parc SSH** (`SshFleetComplianceAnalyzer`) : aucun
   accès réseau, refus des chemins UNC `\\` et `//`, lecture locale bornée à
   256 Ko, audit des clés OpenSSH, FIDO2 (`sk-*`) et PuTTY PPK v2/v3, signalement

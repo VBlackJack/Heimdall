@@ -1285,7 +1285,13 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   unbounded quantifiers, backreferences `\1..\9`) and bound matching per segment
   (4 096 chars). OSC 133 `last-cmd-output:` WebView2 messages propagate truncation
   state into `MaskedCopyDialogViewModel` and are redacted to length-only in
-  diagnostic logs.
+  diagnostic logs. A recording stopped by a disconnect or a tab close is kept by
+  `LastCastRecordingStore` for a later "Export the last recording" action: one
+  slot, in managed memory only (up to 32 MiB), never written to disk. Secrets
+  typed with echo therefore stay in memory, unmasked, until the recording is
+  exported, replaced by another one, or the app exits. The export goes through
+  the same mask-by-default prompt, and cancelling it keeps the recording. The
+  recording content and the session display name are never logged.
 - **Offline SSH Fleet Compliance** (`SshFleetComplianceAnalyzer`): performs zero
   network I/O, blocks both `\\` and `//` UNC key paths, bounds local file reads to
   256 KiB, audits OpenSSH keys, FIDO2 (`sk-*`) keys/certs, and PuTTY PPK v2/v3

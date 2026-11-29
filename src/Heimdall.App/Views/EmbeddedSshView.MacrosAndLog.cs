@@ -56,6 +56,10 @@ public partial class EmbeddedSshView
     {
         var recorder = Interlocked.Exchange(ref _castRecorder, null);
         recorder?.Stop();
+        if (recorder is not null)
+        {
+            LastCastRecordingStore.Shared.Keep(recorder, _sessionLogDisplayName);
+        }
     }
 
     private void UpdateCastRecordVisual()
@@ -118,85 +122,40 @@ public partial class EmbeddedSshView
 
     private async Task SaveCastRecordingAsync(AsciinemaCastRecorder recorder)
     {
-        try
+        var services = (System.Windows.Application.Current as App)?.Services;
+        var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
+
+        CastExportResult result = await CastRecordingExporter.ExportAsync(
+            recorder,
+            _sessionLogDisplayName,
+            dialogService,
+            L,
+            "CastRecordMaskPromptMessage").ConfigureAwait(true);
+
+        switch (result.Outcome)
         {
-            var services = (System.Windows.Application.Current as App)?.Services;
-            var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
-
-            var decision = CastExportMaskChoice.Mask;
-            if (dialogService is not null)
-            {
-                int? picked = await dialogService.ShowChoiceAsync(
-                    L("CastRecordMaskPromptTitle"),
-                    L("CastRecordMaskPromptMessage"),
-                    CastExportMaskDecision.Choices(L),
-                    CastExportMaskDecision.MaskIndex,
-                    L("BtnCancel")).ConfigureAwait(true);
-                decision = CastExportMaskDecision.FromChoice(picked);
-            }
-
-            if (decision == CastExportMaskChoice.Cancel)
-            {
-                ReportCastExportCancelled();
-                return;
-            }
-
-            bool maskSecrets = decision == CastExportMaskChoice.Mask;
-
-            string castContent = await Task.Run(() =>
-            {
-                string serialized = recorder.SerializeToCastV2(
-                    maskSecrets,
-                    out bool refused,
-                    out string? ruleId);
-                return (serialized, refused, ruleId);
-            }).ConfigureAwait(true) switch
-            {
-                (_, true, var ruleId) => throw new InvalidOperationException(
-                    string.Format(
+            case CastExportOutcome.Saved:
+                UpdateStatus(
+                    CurrentPaneStatus ?? SessionStatusTokens.Connected,
+                    displayTextOverride: string.Format(
                         System.Globalization.CultureInfo.CurrentCulture,
-                        L("CastRecordMaskRefused"),
-                        ruleId ?? "unknown")),
-                (var serialized, false, _) => serialized
-            };
-
-            string safeBase = string.IsNullOrWhiteSpace(_sessionLogDisplayName)
-                ? "session"
-                : new string(_sessionLogDisplayName.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_').ToArray());
-            var saveDialog = new Microsoft.Win32.SaveFileDialog
-            {
-                Filter = "asciinema v2 (*.cast)|*.cast",
-                FileName = $"{safeBase}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.cast"
-            };
-
-            if (saveDialog.ShowDialog() != true)
-            {
+                        L("CastRecordSavedStatus"),
+                        recorder.EventCount));
+                break;
+            case CastExportOutcome.Cancelled:
                 ReportCastExportCancelled();
-                return;
-            }
-
-            await System.IO.File.WriteAllTextAsync(
-                saveDialog.FileName,
-                castContent,
-                new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(true);
-
-            UpdateStatus(
-                CurrentPaneStatus ?? SessionStatusTokens.Connected,
-                displayTextOverride: string.Format(
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    L("CastRecordSavedStatus"),
-                    recorder.EventCount));
-        }
-        catch (Exception ex)
-        {
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH asciinema cast save failed: {ex.Message}");
-            UpdateStatus(
-                CurrentPaneStatus ?? SessionStatusTokens.Connected,
-                displayTextOverride: string.Format(
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    L("CastRecordSaveFailed"),
-                    ex.Message),
-                forceErrorBrush: true);
+                break;
+            default:
+                UpdateStatus(
+                    CurrentPaneStatus ?? SessionStatusTokens.Connected,
+                    displayTextOverride: result.Outcome == CastExportOutcome.Refused
+                        ? string.Format(
+                            System.Globalization.CultureInfo.CurrentCulture,
+                            L("CastRecordSaveFailed"),
+                            result.Message)
+                        : result.Message,
+                    forceErrorBrush: true);
+                break;
         }
     }
 
