@@ -128,6 +128,9 @@ public enum OpenSshLaunchFailure
 
     /// <summary>StrictModern and the binary share no MAC.</summary>
     NoCommonMac,
+
+    /// <summary>The key or certificate path is on a network share or is a device path.</summary>
+    NetworkPathNotAllowed,
 }
 
 /// <summary>
@@ -265,25 +268,33 @@ public static class OpenSshLaunchBuilder
         if (!string.IsNullOrWhiteSpace(spec.KeyPath))
         {
             string trimmedKey = spec.KeyPath.Trim();
-            if (!ImportedPathPolicy.IsNetworkOrDevicePath(trimmedKey))
+            if (ImportedPathPolicy.IsNetworkOrDevicePath(trimmedKey))
             {
-                // A separate argv element: no ssh config tokenizer sees it. IdentitiesOnly keeps
-                // the agent and the default key files from being offered before the chosen key.
-                args.Add("-i");
-                args.Add(NormalizeLocalPath(trimmedKey));
-                args.Add("-o");
-                args.Add("IdentitiesOnly=yes");
+                throw new OpenSshLaunchException(
+                    OpenSshLaunchFailure.NetworkPathNotAllowed,
+                    "The identity file is on a network share or is a device path.");
             }
+
+            // A separate argv element: no ssh config tokenizer sees it. IdentitiesOnly keeps
+            // the agent and the default key files from being offered before the chosen key.
+            args.Add("-i");
+            args.Add(NormalizeLocalPath(trimmedKey));
+            args.Add("-o");
+            args.Add("IdentitiesOnly=yes");
         }
 
         if (!string.IsNullOrWhiteSpace(spec.CertificatePath))
         {
             string trimmedCert = spec.CertificatePath.Trim();
-            if (!ImportedPathPolicy.IsNetworkOrDevicePath(trimmedCert))
+            if (ImportedPathPolicy.IsNetworkOrDevicePath(trimmedCert))
             {
-                args.Add("-o");
-                args.Add($"CertificateFile={Quote(NormalizeLocalPath(trimmedCert))}");
+                throw new OpenSshLaunchException(
+                    OpenSshLaunchFailure.NetworkPathNotAllowed,
+                    "The certificate file is on a network share or is a device path.");
             }
+
+            args.Add("-o");
+            args.Add($"CertificateFile={Quote(NormalizeLocalPath(trimmedCert))}");
         }
 
         // ssh keeps the first value of a repeated option: the host key algorithms are emitted once,
