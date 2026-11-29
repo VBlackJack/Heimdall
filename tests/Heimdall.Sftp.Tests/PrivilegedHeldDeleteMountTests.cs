@@ -51,6 +51,36 @@ public sealed class PrivilegedHeldDeleteMountTests
     }
 
     [Fact]
+    public void FolderDelete_ChecksThatFindExistsBeforeAnythingElseOfTheTreeCheck()
+    {
+        string script = FolderScript();
+
+        int probe = script.IndexOf("command -v find", StringComparison.Ordinal);
+        int missing = probe < 0 ? -1 : script.IndexOf("exit 77; }", probe, StringComparison.Ordinal);
+        int device = script.IndexOf("edev=$(stat -c %d --", StringComparison.Ordinal);
+
+        Assert.True(probe > 0 && missing > probe, "the find probe has no exit 77 answer.");
+        Assert.True(device > missing, "the entry is measured before find is known to exist.");
+    }
+
+    [PosixShellFact]
+    public async Task FolderDelete_RefusesTheWholeTreeWhenFindCannotListDevices()
+    {
+        using var area = new Area();
+        await area.ShellAsync("mkdir -p srv/entry/a && : > srv/entry/a/file && : > srv/entry/top");
+
+        // A find without -printf (BusyBox) fails; the delete is refused, not run unchecked.
+        area.FakeTool("find", "exit 1\n");
+
+        Run run = await area.RunAsync(FolderScript(), "srv/entry");
+
+        Assert.Equal(RefusedStatus, run.ExitCode);
+        Assert.Contains(PrivilegedFileCommands.EntryRefusedMarker + " " + PrivilegedFileCommands.RefusalReasonUnverifiable, run.Stderr, StringComparison.Ordinal);
+        Assert.True(area.Exists("srv/entry/a/file"), "a file of the tree was removed.");
+        Assert.True(area.Exists("srv/entry/top"), "a file of the tree was removed.");
+    }
+
+    [Fact]
     public void FileDelete_IsNotGivenTheMountCheck()
     {
         string script = PrivilegedWorkDirectoryTextTests.ScriptOf(

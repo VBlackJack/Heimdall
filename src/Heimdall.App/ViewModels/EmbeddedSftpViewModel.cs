@@ -2193,6 +2193,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     async (probe, token) =>
                     {
                         using Renci.SshNet.SshCommand probeCommand = ssh.CreateCommand(probe);
+                        probeCommand.CommandTimeout = SudoCommandTimeout;
                         await probeCommand.ExecuteAsync(token).ConfigureAwait(false);
                         return probeCommand.ExitStatus;
                     },
@@ -3300,6 +3301,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 $"EmbeddedSFTP recursive deletion refused for '{file.FullPath}' ({ex.Reason}).");
             return new DeleteEntryFailure(file.Name, ex.Reason);
         }
+        catch (RemoteLoginShellUnsupportedException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP deletion refused for '{file.FullPath}': the login shell is not supported.");
+            return new DeleteEntryFailure(file.Name, null, LoginShellUnsupported: true);
+        }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
@@ -3385,6 +3392,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 return DescribeTransferError(sudoGuard.StoppingFailure!);
             }
+        }
+
+        if (failures.Any(failure => failure.LoginShellUnsupported))
+        {
+            return L10n("SftpErrorLoginShellUnsupported");
         }
 
         DeleteEntryFailure firstFailure = failures[0];
@@ -4098,7 +4110,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         RemoteRecursiveDeleteFailureReason? Reason,
         bool IsProtectedRoot = false,
         bool SudoNotAttempted = false,
-        EntryRefusalReason? Refusal = null);
+        EntryRefusalReason? Refusal = null,
+        bool LoginShellUnsupported = false);
 
     private string L10n(string key) => _localizer?.GetString(key) ?? key;
 
