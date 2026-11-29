@@ -44,15 +44,15 @@ public sealed class PlinkSizeSessionTests
     private const bool NotAttested = false;
 
     [Fact]
-    public void TryCreate_CopiesDefaultSettingsWithTheirKinds_ThenSetsTheSize()
+    public void TryCreate_WritesTheSafeSetWithItsKinds_ThenTheSize_AndCopiesNothingFromDefaultSettings()
     {
         InMemoryPuttySessionRegistry registry = new();
-        byte[] binary = [0x01, 0x02];
         registry.Seed(
             PlinkSizeSessionNaming.DefaultSettingsSessionName,
             new PuttyRegistryValue("ProxyHost", "proxy.example.test", RegistryValueKind.String),
             new PuttyRegistryValue("PortNumber", 2222, RegistryValueKind.DWord),
-            new PuttyRegistryValue("Blob", binary, RegistryValueKind.Binary),
+            new PuttyRegistryValue("LocalPortAcceptAll", 1, RegistryValueKind.DWord),
+            new PuttyRegistryValue("PortForwardings", "L8080=db:5432", RegistryValueKind.String),
             new PuttyRegistryValue(PlinkSizeSession.TermWidthValueName, 80, RegistryValueKind.DWord),
             new PuttyRegistryValue(PlinkSizeSession.TermHeightValueName, 24, RegistryValueKind.DWord));
 
@@ -60,16 +60,19 @@ public sealed class PlinkSizeSessionTests
 
         name.Should().NotBeNull();
         IReadOnlyList<PuttyRegistryValue> written = registry.ReadSession(name!)!;
-        written.Should().ContainEquivalentOf(new PuttyRegistryValue("ProxyHost", "proxy.example.test", RegistryValueKind.String));
-        written.Should().ContainEquivalentOf(new PuttyRegistryValue("PortNumber", 2222, RegistryValueKind.DWord));
-        written.Single(v => v.Name == "Blob").Kind.Should().Be(RegistryValueKind.Binary);
-        written.Single(v => v.Name == "Blob").Value.Should().BeEquivalentTo(binary);
+        foreach (PuttyRegistryValue safe in PlinkCleanSession.SafeValues)
+        {
+            written.Should().ContainEquivalentOf(safe);
+        }
 
-        // The size overrides the copied defaults, and appears exactly once each.
+        written.Should().NotContain(v => v.Name == "ProxyHost" || v.Name == "PortNumber");
+
+        // The size appears exactly once each, with the reported values.
         written.Where(v => v.Name == PlinkSizeSession.TermWidthValueName).Should()
             .ContainSingle().Which.Should().Be(new PuttyRegistryValue(PlinkSizeSession.TermWidthValueName, Columns, RegistryValueKind.DWord));
         written.Where(v => v.Name == PlinkSizeSession.TermHeightValueName).Should()
             .ContainSingle().Which.Should().Be(new PuttyRegistryValue(PlinkSizeSession.TermHeightValueName, Rows, RegistryValueKind.DWord));
+        written.Should().HaveCount(PlinkCleanSession.SafeValues.Count + 2);
     }
 
     [Fact]
@@ -93,28 +96,29 @@ public sealed class PlinkSizeSessionTests
         InMemoryPuttySessionRegistry registry = new();
         registry.Seed(
             PlinkSizeSessionNaming.DefaultSettingsSessionName,
-            new PuttyRegistryValue(PlinkSizeSession.AgentFwdValueName, 1, RegistryValueKind.DWord),
-            new PuttyRegistryValue(PlinkSizeSession.CompressionValueName, 1, RegistryValueKind.DWord),
+            new PuttyRegistryValue("AgentFwd", 1, RegistryValueKind.DWord),
+            new PuttyRegistryValue("Compression", 1, RegistryValueKind.DWord),
             new PuttyRegistryValue("ProxyHost", "proxy.example.test", RegistryValueKind.String));
 
         string? name = PlinkSizeSession.TryCreate(registry, Columns, Rows, _ => { });
 
         IReadOnlyList<PuttyRegistryValue> written = registry.ReadSession(name!)!;
-        written.Should().NotContain(v => string.Equals(v.Name, PlinkSizeSession.AgentFwdValueName, StringComparison.OrdinalIgnoreCase));
-        written.Should().NotContain(v => string.Equals(v.Name, PlinkSizeSession.CompressionValueName, StringComparison.OrdinalIgnoreCase));
-        written.Should().ContainEquivalentOf(new PuttyRegistryValue("ProxyHost", "proxy.example.test", RegistryValueKind.String));
+        written.Single(v => v.Name == "AgentFwd").Value.Should().Be(0);
+        written.Should().NotContain(v => string.Equals(v.Name, "Compression", StringComparison.OrdinalIgnoreCase));
+        written.Should().NotContain(v => v.Name == "ProxyHost");
     }
 
     [Fact]
-    public void TryCreate_WithoutDefaultSettings_WritesOnlyTheSize()
+    public void TryCreate_WithoutDefaultSettings_WritesTheSafeSetAndTheSize()
     {
         InMemoryPuttySessionRegistry registry = new();
 
         string? name = PlinkSizeSession.TryCreate(registry, Columns, Rows, _ => { });
 
         registry.ReadSession(name!)!.Select(v => v.Name).Should().BeEquivalentTo(
-            PlinkSizeSession.TermWidthValueName,
-            PlinkSizeSession.TermHeightValueName);
+            PlinkCleanSession.SafeValues.Select(v => v.Name)
+                .Append(PlinkSizeSession.TermWidthValueName)
+                .Append(PlinkSizeSession.TermHeightValueName));
     }
 
     [Fact]
@@ -144,16 +148,16 @@ public sealed class PlinkSizeSessionTests
     }
 
     [Fact]
-    public void TryCreate_ReadFailure_WarnsAndReturnsNull()
+    public void TryCreate_ReadFailure_DoesNotMatter_BecauseDefaultSettingsIsNeverRead()
     {
         InMemoryPuttySessionRegistry registry = new() { ReadFailure = new System.Security.SecurityException("no read") };
         List<string> warnings = [];
 
         string? name = PlinkSizeSession.TryCreate(registry, Columns, Rows, warnings.Add);
 
-        name.Should().BeNull();
-        warnings.Should().ContainSingle();
-        registry.Written.Should().BeEmpty();
+        name.Should().NotBeNull();
+        warnings.Should().BeEmpty();
+        registry.Written.Should().ContainSingle().Which.Should().Be(name);
     }
 
     [Fact]
