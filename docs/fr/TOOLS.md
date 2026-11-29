@@ -861,6 +861,27 @@ La localisation est injectée dans `SecNumCloudAuditEngine` via un délégué
 `Func<string, string>`. Gardez les chaînes de sortie de l'audit localisables et
 ne codez pas en dur de texte destiné aux utilisateurs dans le moteur.
 
+### Clés d'hôte SSH pendant les tests d'identifiants par défaut
+
+Le scanner `DEFAULTCREDS` et le contrôle SSH d'identifiants par défaut de l'audit
+SecNumCloud (ACC-01) décident de la clé d'hôte avant l'envoi de tout mot de passe,
+via `ScanHostKeyPins` (`Heimdall.Ssh`), rattaché à `HostKeyReceived` :
+
+- Une clé révoquée dans le magasin de confiance, ou différente de la clé stockée
+  du même type pour l'hôte, fait refuser l'hôte. Il est signalé comme une
+  discordance de clé d'hôte (jamais comme un identifiant rejeté), les autres
+  paires d'identifiants de cet hôte et de ce port sont ignorées, et aucun mot de
+  passe n'est envoyé.
+- Un hôte inconnu, ou un type de clé que le magasin ne contient pas encore, est
+  épinglé pour la durée de l'analyse : toute connexion suivante de la même analyse
+  vers cet hôte et ce port doit présenter la même clé. L'empreinte est consignée
+  dans le résultat (une colonne finale `Clé d'hôte` dans l'export CSV du scanner
+  d'identifiants par défaut, et une ligne de preuve dans le rapport d'audit).
+- Un refus de clé d'hôte est consigné pour le reste de l'analyse, y compris quand la vérification elle-même échoue (l'hôte est alors refusé, jamais traité comme un identifiant rejeté). Dans l'audit, ACC-01 passe en avertissement (ou reste en échec) avec une note indiquant qu'une clé d'hôte ne correspondait pas au magasin de confiance.
+- Le magasin de confiance n'est que lu. Une analyse n'enregistre, n'approuve ni ne
+  demande jamais de clé ; pour faire confiance à l'hôte, connectez-vous-y
+  normalement.
+
 ## Éditeur de diagrammes
 
 L'outil `DIAGRAM` embarque l'éditeur draw.io dans une surface WebView2.

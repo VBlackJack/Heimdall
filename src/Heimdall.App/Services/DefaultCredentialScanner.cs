@@ -22,6 +22,9 @@ using System.Text;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Discovery;
 using Heimdall.Core.Security;
+using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
+using Microsoft.Extensions.DependencyInjection;
 using Renci.SshNet;
 
 namespace Heimdall.App.Services;
@@ -59,15 +62,37 @@ public interface ICredentialScanner
 public sealed class DefaultCredentialScanner : ICredentialScanner
 {
     private readonly SshGatewayDto? _gateway;
+    private readonly ScanHostKeyPins _hostKeyPins;
+    private readonly Func<string, string> _localize;
     private SshClient? _tunnelClient;
     private SemaphoreSlim? _commandLock;
 
     /// <summary>The result of the query the gateway SQL clients run: a login is proved by it.</summary>
     private const string GatewaySqlExpectedLine = "1";
 
-    public DefaultCredentialScanner(SshGatewayDto? gateway = null)
+    /// <summary>The locale key of the detail reported for a host whose key was refused.</summary>
+    internal const string HostKeyRefusedDetailKey = "ToolDefCredHostKeyMismatch";
+
+    /// <summary>The locale key of the detail reported when the host key check itself failed.</summary>
+    internal const string HostKeyCheckFailedDetailKey = "ToolDefCredHostKeyCheckFailed";
+
+    /// <param name="gateway">The gateway the scan goes through, if any.</param>
+    /// <param name="hostKeyTrust">
+    /// The trust store the SSH checks verify host keys against, read-only. When omitted the
+    /// application's own store is used, if the application is running.
+    /// </param>
+    /// <param name="localize">Maps a locale key to its text; the key itself when omitted.</param>
+    public DefaultCredentialScanner(
+        SshGatewayDto? gateway = null,
+        IHostKeyTrustService? hostKeyTrust = null,
+        Func<string, string>? localize = null)
     {
         _gateway = gateway;
+        _localize = localize ?? (key => key);
+        // With an application, a missing trust service registration must throw rather than
+        // silently drop the store check; only a run without an application (tests) has none.
+        _hostKeyPins = new ScanHostKeyPins(
+            hostKeyTrust ?? (System.Windows.Application.Current as App)?.Services?.GetRequiredService<IHostKeyTrustService>());
         if (gateway is not null)
         {
             _commandLock = new SemaphoreSlim(1, 1);
@@ -136,6 +161,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 }
             }
 
+            // A host whose key was refused earlier in this scan gets no further credential.
+            if (service == "SSH" && _hostKeyPins.TryGetRefusal(host, port) is { } refusedBefore)
+            {
+                return HostKeyRefusedResult(port, user, pass, refusedBefore);
+            }
+
             var accepted = service switch
             {
                 "SSH" => await TestSshAsync(host, port, user, pass, ct).ConfigureAwait(false),
@@ -149,6 +180,19 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 _ => false,
             };
 
+            string? hostKeyFingerprint = null;
+            if (service == "SSH")
+            {
+                // The refusal is taken in HostKeyReceived, before authentication: a failed connect
+                // that left one behind is a refused host, never a rejected credential.
+                if (_hostKeyPins.TryGetRefusal(host, port) is { } refused)
+                {
+                    return HostKeyRefusedResult(port, user, pass, refused);
+                }
+
+                hostKeyFingerprint = _hostKeyPins.Recorded(host, port)?.Fingerprint;
+            }
+
             return new CredTestResultDto
             {
                 Service = service,
@@ -156,6 +200,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = accepted ? CredTestStatus.Default : CredTestStatus.Changed,
+                HostKeyFingerprint = hostKeyFingerprint,
             };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -174,6 +219,25 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 ErrorDetail = ex.Message,
             };
         }
+    }
+
+    private CredTestResultDto HostKeyRefusedResult(int port, string user, string pass, ScanHostKeyRefusal refusal)
+    {
+        return new CredTestResultDto
+        {
+            Service = "SSH",
+            Port = port,
+            Username = user,
+            Password = pass,
+            Status = CredTestStatus.Error,
+            ErrorDetail = refusal.Reason == ScanHostKeyRefusalReason.CheckFailed
+                ? _localize(HostKeyCheckFailedDetailKey)
+                : string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    _localize(HostKeyRefusedDetailKey),
+                    refusal.Fingerprint),
+            HostKeyFingerprint = refusal.Fingerprint,
+        };
     }
 
     public void Cleanup()
@@ -261,7 +325,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>
     /// Tests SSH credentials using SSH.NET password authentication.
     /// </summary>
-    private static async Task<bool> TestSshAsync(
+    private async Task<bool> TestSshAsync(
         string host,
         int port,
         string user,
@@ -276,6 +340,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             };
 
             using var client = new SshClient(connInfo);
+            _hostKeyPins.Attach(client, host, port);
             await Task.Run(client.Connect, ct).ConfigureAwait(false);
             client.Disconnect();
             return true;
