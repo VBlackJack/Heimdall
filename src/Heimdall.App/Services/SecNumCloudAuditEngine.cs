@@ -1235,13 +1235,13 @@ public sealed class SecNumCloudAuditEngine
         // is never folded into Skipped or Pass.
         int hostKeyRefusals = _hostKeyPins.Refusals.Count;
         string hostKeyNote = hostKeyRefusals > 0
-            ? " " + string.Format(_l("AuditCheckAcc01SummaryHostKeyMismatch"), hostKeyRefusals)
+            ? " " + _countLocalizer.FormatCount(hostKeyRefusals, "AuditCheckAcc01SummaryHostKeyMismatchOne", "AuditCheckAcc01SummaryHostKeyMismatch", hostKeyRefusals)
             : string.Empty;
 
         if (hostKeyRefusals > 0 && vulnerableCount == 0)
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = string.Format(_l("AuditCheckAcc01SummaryHostKeyMismatch"), hostKeyRefusals);
+            check.Summary = _countLocalizer.FormatCount(hostKeyRefusals, "AuditCheckAcc01SummaryHostKeyMismatchOne", "AuditCheckAcc01SummaryHostKeyMismatch", hostKeyRefusals);
             return;
         }
 
