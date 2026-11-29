@@ -54,6 +54,7 @@ public sealed class SessionFailureStageToLabelConverter : IValueConverter
             SessionFailureStage.SshHostKey => "SessionFailureStageSshHostKey",
             SessionFailureStage.SshPlinkFallback => "SessionFailureStageSshPlinkFallback",
             SessionFailureStage.SshPipeMode => "SessionFailureStageSshPipeMode",
+            SessionFailureStage.SshRemoteForward => "SessionFailureStageSshRemoteForward",
             _ => "SessionFailureStageGeneric",
         };
     }

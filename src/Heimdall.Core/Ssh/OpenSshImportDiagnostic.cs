@@ -54,7 +54,8 @@ public enum OpenSshDiagnosticCode
     IdentityFileTokenNotExpanded,
     IncludeRefused,
     IncludeNoMatch,
-    ProxyJumpNestedHopFlattened
+    ProxyJumpNestedHopFlattened,
+    RemoteForwardNeedsConsent
 }
 
 /// <summary>

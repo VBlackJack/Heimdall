@@ -679,7 +679,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             {
                 if (viaGateway)
                 {
-                    var outcome = await tunnelService!.SetupTunnelIfNeededAsync(server, targetPort, effectiveSettings, operationCt)
+                    var outcome = await tunnelService!.SetupTunnelIfNeededAsync(
+                            ProfileExecutionTrust.WithoutUnconfirmedRemoteForward(server), targetPort, effectiveSettings, operationCt)
                         .ConfigureAwait(false);
                     if (!outcome.Success)
                     {

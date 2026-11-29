@@ -596,7 +596,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 }
 
                 var tunnelOutcome = await tunnelService.SetupTunnelIfNeededAsync(
-                    _target,
+                    ProfileExecutionTrust.WithoutUnconfirmedRemoteForward(_target),
                     targetPort,
                     _settings,
                     ct).ConfigureAwait(true);
