@@ -712,7 +712,7 @@ public static partial class OpenSshConfigParser
                 var effectiveRemoteLocal = block.RemoteForwardLocalPort;
                 var effectiveLocalForwards = block.LocalForwards.ToList();
                 var effectiveForwardX11 = block.ForwardX11 ?? false;
-                var effectiveRemoteCommand = block.RemoteCommand;
+                var effectiveRemoteCommand = IsNoneValue(block.RemoteCommand) ? null : block.RemoteCommand;
                 var effectiveEnvironmentVariables = block.EnvironmentVariables.ToList();
 
                 var proxyJumpChain = BuildProxyJumpChain(
@@ -799,15 +799,15 @@ public static partial class OpenSshConfigParser
             merged.ForwardX11 ??= section.ForwardX11;
             merged.RemoteCommand ??= section.RemoteCommand;
 
-            if (merged.ProxyJumpValue is null && section.ProxyJumpValue is not null)
+            // ProxyJump and ProxyCommand share one slot: the first section that sets either one fills both
+            // (a section that sets both keeps them, so the same-block mix is still reported).
+            if (merged.ProxyJumpValue is null
+                && merged.ProxyCommandValue is null
+                && (section.ProxyJumpValue is not null || section.ProxyCommandValue is not null))
             {
                 merged.ProxyJumpValue = section.ProxyJumpValue;
                 merged.ProxyJumpLineNumber = section.ProxyJumpLineNumber;
                 merged.ProxyJumpWasQuoted = section.ProxyJumpWasQuoted;
-            }
-
-            if (merged.ProxyCommandValue is null && section.ProxyCommandValue is not null)
-            {
                 merged.ProxyCommandValue = section.ProxyCommandValue;
                 merged.ProxyCommandLineNumber = section.ProxyCommandLineNumber;
             }
@@ -909,6 +909,11 @@ public static partial class OpenSshConfigParser
         }
     }
 
+    private static bool IsNoneValue(string? value)
+    {
+        return value is not null && value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
+    }
+
     private const char TokenIntroducer = '%';
     private const char HostAliasToken = 'h';
 
@@ -965,11 +970,14 @@ public static partial class OpenSshConfigParser
         out bool skipCandidate)
     {
         skipCandidate = false;
+
+        // "none" takes the first-match slot but is no value: it disables the keyword.
+        var hasProxyCommand = !string.IsNullOrWhiteSpace(block.ProxyCommandValue) && !IsNoneValue(block.ProxyCommandValue);
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
-            if (!string.IsNullOrWhiteSpace(block.ProxyCommandValue))
+            if (hasProxyCommand)
             {
-                diagnostics.Add(new OpenSshImportDiagnostic(
+                AddUnique(diagnostics, new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     block.ProxyCommandLineNumber ?? block.SourceLineNumber,
                     OpenSshDiagnosticCode.ProxyCommandUnsupported,
@@ -979,9 +987,9 @@ public static partial class OpenSshConfigParser
             return [];
         }
 
-        if (!string.IsNullOrWhiteSpace(block.ProxyCommandValue))
+        if (hasProxyCommand)
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpMixedWithProxyCommand,
@@ -996,7 +1004,7 @@ public static partial class OpenSshConfigParser
 
         if (block.ProxyJumpValue.Contains('%', StringComparison.Ordinal))
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpTokenSubstitution,
@@ -1006,7 +1014,7 @@ public static partial class OpenSshConfigParser
 
         if (!TryParseProxyJump(block.ProxyJumpValue, block.ProxyJumpWasQuoted, out var rawHops))
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpUnrecognizedSyntax,
@@ -1066,15 +1074,7 @@ public static partial class OpenSshConfigParser
     {
         if (!blockByAlias.TryGetValue(raw.Host, out var hopBlock))
         {
-            hop = new OpenSshProxyJumpHop
-            {
-                Host = raw.Host,
-                HostName = raw.Host,
-                Port = raw.Port ?? globalOnly.ObtainedPort ?? HostBlockState.DefaultPort,
-                User = string.IsNullOrWhiteSpace(raw.User) ? globalOnly.User : raw.User,
-                SourceLineNumber = lineNumber
-            };
-            return true;
+            hopBlock = globalOnly;
         }
 
         string hopHostName = raw.Host;
