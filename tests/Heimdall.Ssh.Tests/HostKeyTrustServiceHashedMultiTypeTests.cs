@@ -120,8 +120,8 @@ public class HostKeyTrustServiceHashedMultiTypeTests
 
         _service.Trust(Host, Port, FpA, Ed25519, HostKeySource.UserConfirmed);
 
+        // The other twin is kept (not forgotten); the plain entry now decides trust alone.
         Assert.True(_store.GetAllEntries().ContainsKey($"{tokenB}:{Port}"));
-        Assert.True(_service.Verify(Host, Port, FpB, Ecdsa).Trusted);
         Assert.True(_service.Verify(Host, Port, FpA, Ed25519).Trusted);
     }
 
@@ -148,6 +148,6 @@ public class HostKeyTrustServiceHashedMultiTypeTests
         Assert.Equal([$"{Host}:{Port}"], trusted);
         Assert.Empty(replaced);
         Assert.NotNull(_store.GetAdditionalEntry(Host, Port, "ssh-rsa"));
-        Assert.True(_service.Verify(Host, Port, FpB, Ecdsa).Trusted);
+        Assert.Equal(2, _store.GetAllEntries().Count);
     }
 }

@@ -202,6 +202,13 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 StoredFingerprint: null);
         }
 
+        // A plain entry alone decides trust: hashed twins are consulted only for a host that
+        // has no plain entry (the direct lookup has always won over them).
+        if (string.Equals(matches[0].HostPort, HostKeyFormats.MakeKey(host, port), StringComparison.Ordinal))
+        {
+            matches = matches.GetRange(0, 1);
+        }
+
         // Compare against every match (no early exit) so the time taken does not tell
         // which stored entry the presented key equals.
         int matchedIndex = -1;
@@ -434,8 +441,13 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
         // Which match plays "existing": the one already carrying the new fingerprint, else the
         // one of the same key type, else the first (plain, then hashed in ordinal key order).
+        // A plain entry is the only candidate when there is one: a stale hashed twin holding
+        // the new fingerprint must not make a changed accept look unchanged.
+        bool plainFirst = matches.Count > 0
+            && string.Equals(matches[0].HostPort, hostPort, StringComparison.Ordinal);
+        int candidateCount = plainFirst ? 1 : matches.Count;
         int existingIndex = -1;
-        for (int i = 0; i < matches.Count; i++)
+        for (int i = 0; i < candidateCount; i++)
         {
             if (HostKeyStore.ConstantTimeEquals(matches[i].Entry.Fingerprint, fingerprint)
                 && existingIndex < 0)
@@ -449,7 +461,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         {
             var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
             existingIndex = 0;
-            for (int i = 0; i < matches.Count; i++)
+            for (int i = 0; i < candidateCount; i++)
             {
                 if (string.Equals(
                         KnownHostsParser.CanonicalizeKeyType(matches[i].Entry.Algorithm),
