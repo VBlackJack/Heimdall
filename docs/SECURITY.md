@@ -177,7 +177,7 @@ attested. The interactive Plink terminal loads the same clean session, plus the
 initial terminal size: nothing from "Default Settings" reaches it either. The
 profile's agent forwarding, compression and X11 flags still apply through
 `-A`, `-C` and `-X`. If that session cannot be written, the terminal still
-starts, without `-load`, at the default size.
+starts, without `-load`, at the default size and then reads "Default Settings" as before. Anything else set in PuTTY's "Default Settings" (proxy, key file, user name, keepalives, algorithm preferences, X11 forwarding) no longer applies to this terminal; set it on the profile.
 
 The interactive Plink launch passes `-no-antispoof`. The reason was not
 recorded when the flag was added (first release); the reconstructed one is that

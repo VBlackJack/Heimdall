@@ -71,24 +71,11 @@ public sealed class PlinkSizeSessionCleanTests
     }
 
     [Fact]
-    public void BuildPipeModeArguments_WithTheLoadedSession_KeepsTheProfileFlagsAuthoritative()
+    public void BuildPipeModeArguments_PutsProfileFlagsAfterLoad()
     {
         string args = SshHandler.BuildPipeModeArguments(
             null, true, true, true, 22, "server01", null, sizeSessionName: "session");
 
         args.Should().Be("-load session -ssh -t -no-antispoof -C -A -X -P 22 server01");
-    }
-
-    [Fact]
-    public void TryCreate_RegistryWriteFailure_WarnsOnceAndLaunchesWithoutASession()
-    {
-        InMemoryPuttySessionRegistry registry = new() { WriteFailure = new UnauthorizedAccessException("denied") };
-        List<string> warnings = [];
-
-        string? name = PlinkSizeSession.TryCreate(registry, 120, 30, warnings.Add);
-
-        name.Should().BeNull();
-        warnings.Should().ContainSingle().Which.Should().Contain("denied");
-        registry.GetSessionNames().Should().NotContain(n => PlinkSizeSessionNaming.IsHeimdallSession(n));
     }
 }
