@@ -2687,6 +2687,7 @@
   "ErrorPlinkNotConfigured": "No se encontr\u00f3 Plink. Establece la ruta en Ajustes.",
   "ErrorPlinkNotConfiguredWithReason": "SSH.NET fall\u00f3 ({0}), pero no se encontr\u00f3 Plink. Establece la ruta en Ajustes.",
   "ErrorPlinkPassphraseUnsupported": "El respaldo de Plink no puede desbloquear un archivo de clave protegido con contrase\u00f1a. Carga la clave en Pageant en su lugar.",
+  "ErrorPlinkCleanSessionUnavailable": "El respaldo de Plink no pudo preparar una sesi\u00f3n limpia de PuTTY en el registro, por lo que no se inici\u00f3 el t\u00fanel.",
   "ErrorPlinkOpenSshAgentUnsupported": "El respaldo de Plink no puede usar el agente OpenSSH de Windows. Carga la clave en Pageant o config\u00farala directamente en Heimdall.",
   "ErrorPlinkForwardingModeUnsupported": "El respaldo de Plink no puede proporcionar el proxy SOCKS o el reenv\u00edo de puerto remoto que este perfil necesita. Corrige el inicio de sesi\u00f3n de la pasarela para el cliente SSH integrado, o elimina esos reenv\u00edos del perfil.",
   "ErrorPuttyNotConfigured": "No se encontr\u00f3 PuTTY. Establece la ruta en Ajustes o instala PuTTY junto a Plink.",

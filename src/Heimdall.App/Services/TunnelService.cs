@@ -18,6 +18,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Heimdall.App.Localization;
+using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
@@ -48,6 +49,7 @@ public sealed class TunnelService : ITunnelService
     private readonly TunnelFailureLogCoalescer _failureLogCoalescer;
     private readonly TunnelFailureLogWriter _failureLogWriter;
     private readonly IDialogService? _dialogService;
+    private readonly IPuttySessionRegistry _puttySessionRegistry;
 
     private static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
 
@@ -62,7 +64,8 @@ public sealed class TunnelService : ITunnelService
         ConnectionStateMachine connectionSm,
         LocalizationManager localizer,
         IHostKeyVerifier hostKeyVerifier,
-        IDialogService? dialogService = null)
+        IDialogService? dialogService = null,
+        IPuttySessionRegistry? puttySessionRegistry = null)
         : this(
             tunnelManager,
             hostKeyStore,
@@ -72,7 +75,8 @@ public sealed class TunnelService : ITunnelService
             hostKeyVerifier,
             new DefaultPlinkHostKeyProbe(),
             TimeProvider.System,
-            dialogService: dialogService)
+            dialogService: dialogService,
+            puttySessionRegistry: puttySessionRegistry)
     {
     }
 
@@ -88,7 +92,8 @@ public sealed class TunnelService : ITunnelService
         Func<SshAgentPreference, SshAgentRegistry>? agentRegistryFactory = null,
         TunnelFailureLogCoalescer? failureLogCoalescer = null,
         TunnelFailureLogWriter? failureLogWriter = null,
-        IDialogService? dialogService = null)
+        IDialogService? dialogService = null,
+        IPuttySessionRegistry? puttySessionRegistry = null)
     {
         _tunnelManager = tunnelManager;
         _hostKeyStore = hostKeyStore;
@@ -102,6 +107,7 @@ public sealed class TunnelService : ITunnelService
         _failureLogCoalescer = failureLogCoalescer ?? new TunnelFailureLogCoalescer();
         _failureLogWriter = failureLogWriter ?? WriteTunnelFailureToFileLog;
         _dialogService = dialogService;
+        _puttySessionRegistry = puttySessionRegistry ?? new WindowsPuttySessionRegistry();
 
         // TunnelService and TunnelManager are both DI singletons living for the
         // application lifetime, so this subscription needs no explicit teardown.
@@ -799,6 +805,19 @@ public sealed class TunnelService : ITunnelService
                 $"Plink fallback tunnel for {serverId} cannot enforce SshCryptoPolicy.StrictModern; proceeding with Plink defaults.");
         }
 
+        // A clean saved session, loaded with -load: nothing of the user's PuTTY "Default Settings"
+        // reaches this unattended tunnel. Fail closed: without it plink would run on settings this
+        // application never chose.
+        string? cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
+        if (cleanSessionName is null)
+        {
+            _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
+            return Refuse(
+                _localizer[SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable],
+                SshFailureCode.Unknown,
+                SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable);
+        }
+
         PlinkTunnelRunner runner = new PlinkTunnelRunner(
             settings.PlinkPortCheckIntervalMs,
             settings.PlinkKillGracePeriodMs);
@@ -819,7 +838,8 @@ public sealed class TunnelService : ITunnelService
                     ct,
                     gatewayParams.KeyPassphrase,
                     _localizer[SshLocalizationKeys.ErrorPlinkPassphraseUnsupported],
-                    localBindHost)
+                    localBindHost,
+                    cleanSessionName)
                 .ConfigureAwait(false);
         }
         catch
@@ -830,6 +850,12 @@ public sealed class TunnelService : ITunnelService
             _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
             runner.Dispose();
             throw;
+        }
+        finally
+        {
+            // Consumed once StartAsync returns or throws: plink read it at launch, and on any
+            // failure it has been stopped. Exactly one deletion, whichever way this ends.
+            PlinkSizeSession.Delete(_puttySessionRegistry, cleanSessionName);
         }
 
         result = TunnelFailureMessageResolver.Localize(result, _localizer);

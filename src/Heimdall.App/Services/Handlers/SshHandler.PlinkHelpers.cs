@@ -502,6 +502,11 @@ internal sealed partial class SshHandler
             argParts.Add(sizeSessionName);
         }
 
+        // -no-antispoof: the reason was not recorded when the flag was added (first release).
+        // Reconstructed: in pipe mode Plink has no console on which to show its "Access granted.
+        // Press Return to begin session." banner and wait for Return, so without the flag the
+        // session would stall there. Residual risk: a server can print a line that imitates a
+        // local prompt. The password never travels through that channel, it goes through -pwfile.
         argParts.AddRange(["-ssh", "-t", "-no-antispoof"]);
         if (batchMode)
         {

@@ -162,6 +162,28 @@ with Heimdall's process however that ends, and a crash no longer leaves an
 authenticated forward on loopback with no owner. When the job cannot be set up,
 plink runs as before and the reason is logged.
 
+A Plink tunnel keeps the loopback-only promise whatever the user's PuTTY
+settings say. The forward is always written with its bind address
+(`-L 127.0.0.1:<port>:<host>:<port>`, or the `127.0.0.x` alias of the tunnel),
+`-a` and `-x` forbid agent and X11 forwarding, and plink loads a temporary clean
+saved session (`-load`) that copies nothing from "Default Settings" and writes
+only safe values (`LocalPortAcceptAll`, `AgentFwd`, `X11Forward`,
+`PortForwardings`, `ProxyMethod`, `RemoteCommand`, `LogType` and the other
+settings that could expose or redirect the tunnel). If that session cannot be
+written to `HKCU\Software\SimonTatham\PuTTY\Sessions`, the tunnel is refused
+and plink is not started. The ownership check is exact: a listener on `0.0.0.0`
+is never taken for the loopback endpoint, and the tunnel is refused as not
+attested. The interactive Plink terminal is not covered by this paragraph: it
+still loads a size session built from "Default Settings".
+
+The interactive Plink launch passes `-no-antispoof`. The reason was not
+recorded when the flag was added (first release); the reconstructed one is that
+in pipe mode plink has no console on which to show its "Access granted. Press
+Return to begin session." banner and wait for Return, so the session would stall
+there. The residual risk is that a server can print a line imitating a local
+prompt; the password never goes through that channel, it is handed over with
+`-pwfile`.
+
 ### SSH host-key trust model
 
 Host-key trust decisions are resolved **before** the real `Connect()` via a
