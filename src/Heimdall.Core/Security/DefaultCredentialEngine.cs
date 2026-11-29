@@ -71,6 +71,12 @@ public sealed class CredTestResultDto
     public required CredTestStatus Status { get; init; }
 
     public string? ErrorDetail { get; init; }
+
+    /// <summary>
+    /// The SHA-256 fingerprint of the SSH host key the scan saw (or refused), when the check ran
+    /// over SSH. Null for every other service.
+    /// </summary>
+    public string? HostKeyFingerprint { get; init; }
 }
 
 /// <summary>
@@ -473,7 +479,8 @@ public static class DefaultCredentialEngine
             L(localize, "ToolDefCredColUser"),
             L(localize, "ToolDefCredColPass"),
             L(localize, "ToolDefCredColStatus"),
-            L(localize, "ToolDefCredColDetail")));
+            L(localize, "ToolDefCredColDetail"),
+            L(localize, "ToolDefCredColHostKey")));
 
         foreach (var result in results)
         {
@@ -487,7 +494,8 @@ public static class DefaultCredentialEngine
                 EscapeCsv(result.Username),
                 EscapeCsv(result.Password),
                 EscapeCsv(StatusToLabel(result.Status, localize)),
-                EscapeCsv(detail)));
+                EscapeCsv(detail),
+                EscapeCsv(result.HostKeyFingerprint ?? string.Empty)));
         }
 
         return builder.ToString();

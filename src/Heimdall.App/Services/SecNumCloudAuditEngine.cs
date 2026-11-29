@@ -25,6 +25,8 @@ using Heimdall.Core.Discovery;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
 
 namespace Heimdall.App.Services;
 
@@ -56,6 +58,9 @@ public sealed class SecNumCloudAuditEngine
 
     private readonly ICountLocalizer _countLocalizer;
 
+    /// <summary>The SSH host keys this audit run pinned, and the hosts whose key it refused.</summary>
+    private readonly ScanHostKeyPins _hostKeyPins;
+
     /// <summary>
     /// Initializes a new instance with an optional localization delegate.
     /// When omitted, keys are returned as-is (passthrough).
@@ -65,12 +70,18 @@ public sealed class SecNumCloudAuditEngine
     /// Words the counts of the summaries and evidence in the language of <paramref name="localize"/>.
     /// When omitted, counts are worded through <paramref name="localize"/> under the English rule.
     /// </param>
+    /// <param name="hostKeyTrust">
+    /// The trust store the SSH default-credential check verifies host keys against, read-only.
+    /// When omitted, only the keys the audit itself pins are enforced.
+    /// </param>
     public SecNumCloudAuditEngine(
         Func<string, string>? localize = null,
-        ICountLocalizer? countLocalizer = null)
+        ICountLocalizer? countLocalizer = null,
+        IHostKeyTrustService? hostKeyTrust = null)
     {
         _l = localize ?? (key => key);
         _countLocalizer = countLocalizer ?? DelegateCountLocalizer.English(_l);
+        _hostKeyPins = new ScanHostKeyPins(hostKeyTrust);
     }
 
     /// <summary>The counted host fragment the inventory summaries are composed from.</summary>
@@ -1154,6 +1165,21 @@ public sealed class SecNumCloudAuditEngine
                     var success = await TestSshCredentialAsync(
                         host.IpAddress, svc.Port, user, pass, ct).ConfigureAwait(false);
 
+                    // The key was refused during key exchange: no credential reached this host, so
+                    // it is neither a weak nor a strong credential result, and it is not counted
+                    // as checked.
+                    if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is { } refusal)
+                    {
+                        checkedCount--;
+                        check.Evidence.Add(new AuditEvidence
+                        {
+                            Host = host.IpAddress,
+                            Detail = string.Format(
+                                _l("AuditEvidenceSshHostKeyRefused"), svc.Port, refusal.Algorithm, refusal.Fingerprint),
+                        });
+                        break;
+                    }
+
                     if (success)
                     {
                         vulnerableCount++;
@@ -1164,6 +1190,17 @@ public sealed class SecNumCloudAuditEngine
                         });
                         break; // One match is enough per host
                     }
+                }
+
+                // The key the audit pinned for this host, so the report names what was tested.
+                if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is null
+                    && _hostKeyPins.Recorded(host.IpAddress, svc.Port) is { } pinned)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceSshHostKey"), svc.Port, pinned.Algorithm, pinned.Fingerprint),
+                    });
                 }
             }
 
@@ -1814,7 +1851,7 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Tests SSH password authentication via SSH.NET (Renci).
     /// </summary>
-    private static async Task<bool> TestSshCredentialAsync(
+    private async Task<bool> TestSshCredentialAsync(
         string host, int port, string user, string pass, CancellationToken ct)
     {
         try
@@ -1825,6 +1862,7 @@ public sealed class SecNumCloudAuditEngine
             };
 
             using var client = new Renci.SshNet.SshClient(connInfo);
+            _hostKeyPins.Attach(client, host, port);
             await Task.Run(() => client.Connect(), ct).ConfigureAwait(false);
             client.Disconnect();
             return true;

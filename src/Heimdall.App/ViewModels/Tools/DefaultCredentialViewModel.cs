@@ -124,7 +124,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         IsScanning = true;
         ShowResults = true;
 
-        var scanner = _scanner ?? new DefaultCredentialScanner(_selectedGateway);
+        var scanner = _scanner ?? new DefaultCredentialScanner(_selectedGateway, localize: CreateLocalize());
         var ownsScanner = _scanner is null;
 
         try

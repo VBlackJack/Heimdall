@@ -797,6 +797,24 @@ Localization is injected into `SecNumCloudAuditEngine` through a
 `Func<string, string>` delegate. Keep audit output strings localizable and do
 not hardcode user-facing text in the engine.
 
+### SSH host keys during default-credential tests
+
+The `DEFAULTCREDS` scanner and the SSH default-credential check of the SecNumCloud
+audit (ACC-01) decide on the host key before any password is sent, through
+`ScanHostKeyPins` (`Heimdall.Ssh`), attached to `HostKeyReceived`:
+
+- A key that is revoked in the trust store, or that differs from the stored key
+  of the same type for the host, refuses the host. It is reported as a host key
+  mismatch (never as a rejected credential), the remaining credential pairs for
+  that host and port are skipped, and no password is sent.
+- An unknown host, or a key type the store does not hold yet, is pinned for the
+  duration of the scan: every later connection of the same scan to that host and
+  port must present the same key. The fingerprint is recorded in the scan result
+  (a trailing `Host key` column in the Default Credential Scanner CSV export, and
+  an evidence line in the audit report).
+- The trust store is only read. A scan never stores, trusts or prompts for a
+  key; to trust the host, connect to it normally.
+
 ## Diagram Editor
 
 The `DIAGRAM` tool embeds the draw.io editor in a WebView2 surface. The editor
