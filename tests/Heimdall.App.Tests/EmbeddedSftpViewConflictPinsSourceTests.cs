@@ -60,10 +60,23 @@ public sealed class EmbeddedSftpViewConflictPinsSourceTests
         string logic = SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs");
         string reload = SourceStatements.Method(logic, "private async Task<InlineReload?> ReloadInlineDocumentAsync(");
 
-        Assert.Contains("browser.TransferProgress += EnforceInlineEditDownloadLimit;", reload, StringComparison.Ordinal);
-        Assert.Contains("browser.TransferProgress -= EnforceInlineEditDownloadLimit;", reload, StringComparison.Ordinal);
-        Assert.Contains("downloadCancellation.Token", reload, StringComparison.Ordinal);
-        Assert.Contains("ShowInlineEditFileTooLarge(fileName);", reload, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(
+            reload,
+            "try",
+            "try",
+            "browser.TransferProgress += EnforceInlineEditDownloadLimit;",
+            "await browser.DownloadFileAsync(remotePath, localPath, overwrite: true, downloadCancellation.Token);");
+        SourceStatements.AssertStatementChain(
+            reload,
+            "try",
+            "try",
+            "finally",
+            "browser.TransferProgress -= EnforceInlineEditDownloadLimit;");
+        SourceStatements.AssertStatementChain(
+            reload,
+            "try",
+            "catch (OperationCanceledException) when (Volatile.Read(ref downloadExceededSizeLimit) != 0)",
+            "ShowInlineEditFileTooLarge(fileName);");
     }
 
     [Fact]
@@ -74,11 +87,23 @@ public sealed class EmbeddedSftpViewConflictPinsSourceTests
         string first = SourceStatements.Method(logic, "private async Task EditFileExternalAsync(");
         string open = SourceStatements.Method(logic, "private async Task<bool> OpenInExternalEditorAsync(");
 
-        Assert.Contains("OpenInExternalEditorAsync(remotePath, fileName)", reload, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(
+            reload,
+            "try",
+            "if (!isSudo)",
+            "if (!await OpenInExternalEditorAsync(remotePath, fileName))");
         Assert.DoesNotContain("editor.EditFileAsync(", reload, StringComparison.Ordinal);
-        Assert.Contains("OpenInExternalEditorAsync(file.FullPath, file.Name)", first, StringComparison.Ordinal);
-        Assert.Contains("_externalEditorRejectionKey", open, StringComparison.Ordinal);
-        Assert.Contains("IsPermissionDenied(ex)", open, StringComparison.Ordinal);
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(first, "_ = await OpenInExternalEditorAsync(file.FullPath, file.Name);"),
+            "the first open goes through the shared open");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(open, "if (_externalEditorRejectionKey is { } rejectionKey)"),
+            "the shared open refuses a shell as the editor");
+        SourceStatements.AssertStatementChain(
+            open,
+            "try",
+            "catch (Exception ex) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(ex))",
+            "await _viewModel.RequireSudoAsync(");
     }
 
     private static string Flatten(string text) => Regex.Replace(text, @"\s+", string.Empty);

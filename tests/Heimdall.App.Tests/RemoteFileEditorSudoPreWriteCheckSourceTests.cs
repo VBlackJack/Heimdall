@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using Heimdall.App.Tests.Views.EmbeddedRdp;
+
 namespace Heimdall.App.Tests;
 
 /// <summary>
@@ -34,19 +36,55 @@ public sealed class RemoteFileEditorSudoPreWriteCheckSourceTests
             SourceStatements.Logic("src", "Heimdall.Sftp", "RemoteFileEditor.cs"),
             UploadSignature);
 
-        string refused = SourceStatements.AssertStatementChain(
-            logic,
-            Connect,
-            "if (checkStamp)",
+        // The check is a step of the block the connection opens, and it refuses a change from inside.
+        string check = SourceStatements.AssertStatementChain(logic, Connect, "if (checkStamp)");
+        SourceStatements.AssertStatementChain(
+            check,
             "if (RemoteFileConflictCheck.IsConflict(expected, current))",
             "throw new RemoteFileChangedException();");
 
-        int stat = logic.IndexOf("PrivilegedFileCommands.BuildNoFollowStatBody(", StringComparison.Ordinal);
-        int throwAt = logic.IndexOf("throw new RemoteFileChangedException();", StringComparison.Ordinal);
-        int write = logic.IndexOf("PrivilegedFileTransfer.ExecuteAtomicWriteAsync(", StringComparison.Ordinal);
-        Assert.True(stat >= 0 && stat < throwAt, "the stamp is read before the change is refused");
-        Assert.True(throwAt < write, "the change is refused before anything is written");
-        Assert.False(string.IsNullOrEmpty(refused));
+        // Inside the check, the stamp is read first; after the check, the write follows.
+        string insideCheck = BlockText(check);
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                insideCheck,
+                "PrivilegedCommandResult before = await PrivilegedFileTransfer.ExecuteCommandAsync("),
+            "the stamp is read inside the check");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                AfterStatement(insideCheck, "PrivilegedCommandResult before = await PrivilegedFileTransfer.ExecuteCommandAsync("),
+                "if (RemoteFileConflictCheck.IsConflict(expected, current))"),
+            "the change is judged after the stamp was read");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                "{" + check[(check.IndexOf(insideCheck, StringComparison.Ordinal) + insideCheck.Length)..],
+                "await using var fileStream"),
+            "the write comes after the check");
+    }
+
+    /// <summary>The text of the first block of <paramref name="scope"/>, braces included.</summary>
+    private static string BlockText(string scope)
+    {
+        int start = scope.IndexOf('{');
+        int depth = 0;
+        for (int index = start; index < scope.Length; index++)
+        {
+            depth += scope[index] == '{' ? 1 : scope[index] == '}' ? -1 : 0;
+            if (depth == 0)
+            {
+                return scope[start..(index + 1)];
+            }
+        }
+
+        throw new InvalidOperationException("The block is not closed.");
+    }
+
+    /// <summary>The block text with everything up to the end of the named statement removed.</summary>
+    private static string AfterStatement(string block, string statement)
+    {
+        int at = block.IndexOf(statement, StringComparison.Ordinal);
+        Assert.True(at >= 0, "the statement is missing");
+        return "{" + block[(block.IndexOf(';', at) + 1)..];
     }
 
     [Fact]
@@ -56,9 +94,9 @@ public sealed class RemoteFileEditorSudoPreWriteCheckSourceTests
             SourceStatements.Logic("src", "Heimdall.Sftp", "RemoteFileEditor.cs"),
             SaveSignature);
 
-        Assert.Contains(
-            "UploadSudoAndReportAsync(session, checkStamp: session.Baseline is not null, ct)",
+        SourceStatements.AssertStatementChain(
             logic,
-            StringComparison.Ordinal);
+            "try",
+            "stamp = await UploadSudoAndReportAsync(session, checkStamp: session.Baseline is not null, ct)");
     }
 }
