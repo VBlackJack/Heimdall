@@ -373,6 +373,14 @@ public sealed class CommandGeneratorService : ICommandGeneratorService
                     continue;
                 }
 
+                if (IsOptionOrTraversal(parameter, value))
+                {
+                    errors.Add(_localizationService.GetFormattedString(
+                        MessageKeys.ValidationParameterOptionOrTraversal,
+                        parameter.Label));
+                    continue;
+                }
+
                 switch (parameter.Type.ToLowerInvariant())
                 {
                     case TemplateParameterTypes.Int:
@@ -508,6 +516,22 @@ public sealed class CommandGeneratorService : ICommandGeneratorService
             offered => string.Equals(offered?.Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// True when the parameter opted in to the rule and the value starts with <c>-</c> or
+    /// contains <c>..</c>. A choice is never refused here: membership of its offered set is
+    /// the check that applies to it.
+    /// </summary>
+    private static bool IsOptionOrTraversal(TemplateParameter parameter, string value)
+    {
+        if (!parameter.RefuseOptionOrTraversal || parameter.IsChoice)
+        {
+            return false;
+        }
+
+        return value.TrimStart().StartsWith('-')
+            || value.Contains("..", StringComparison.Ordinal);
+    }
+
     private bool ValidateParameterValue(CommandTemplate template, TemplateParameter parameter, string value, out string error)
     {
         error = string.Empty;
@@ -518,6 +542,14 @@ public sealed class CommandGeneratorService : ICommandGeneratorService
                 MessageKeys.ValidationParameterNotAnOfferedValue,
                 parameter.Label,
                 string.Join(", ", parameter.AllowedValues!));
+            return false;
+        }
+
+        if (IsOptionOrTraversal(parameter, value))
+        {
+            error = _localizationService.GetFormattedString(
+                MessageKeys.ValidationParameterOptionOrTraversal,
+                parameter.Label);
             return false;
         }
 

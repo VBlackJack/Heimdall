@@ -581,6 +581,7 @@ public partial class ServerDialog : Window
         DlgSrv_RemoteFwdSectionTitle.Text = _localizer["TunnelingRemoteSectionTitle"];
         DlgSrv_RemoteFwdDesc.Text = _localizer["TunnelingRemoteDesc"];
         DlgSrv_RemoteBindPortLabel.Text = _localizer["TunnelingRemoteBindPortLabel"];
+        DlgSrv_RemoteGatewayPortsHint.Text = _localizer["NewTunnelRemoteGatewayPortsHint"];
         DlgSrv_RemoteLocalPortLabel.Text = _localizer["TunnelingRemoteLocalPortLabel"];
         DlgSrv_RemoteLocalPortHint.Text = _localizer["TunnelingRemoteLocalPortHint"];
         System.Windows.Automation.AutomationProperties.SetName(DlgSrv_RemoteBindPortBox, _localizer["TunnelingRemoteBindPortLabel"]);

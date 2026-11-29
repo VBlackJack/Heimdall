@@ -127,7 +127,15 @@ public sealed partial class NewTunnelDialogViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowRemotePortField))]
     [NotifyPropertyChangedFor(nameof(RemotePortLabelText))]
     [NotifyPropertyChangedFor(nameof(LocalPortLabelText))]
+    [NotifyPropertyChangedFor(nameof(ShowGatewayPortsHint))]
     private TunnelForwardModeOption _selectedModeOption;
+
+    /// <summary>
+    /// True in remote (<c>-R</c>) mode, where the hint about the server's
+    /// <c>GatewayPorts</c> setting belongs: Heimdall asks for a loopback listener, but the server
+    /// decides where it listens.
+    /// </summary>
+    public bool ShowGatewayPortsHint => ForwardMode == TunnelForwardMode.Remote;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]

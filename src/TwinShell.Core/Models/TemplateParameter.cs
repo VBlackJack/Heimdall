@@ -102,4 +102,18 @@ public sealed class TemplateParameter
     /// </para>
     /// </remarks>
     public string? Flag { get; set; }
+
+    /// <summary>
+    /// True when a free-text value of this parameter must not start with <c>-</c> and must not
+    /// contain <c>..</c>.
+    /// </summary>
+    /// <remarks>
+    /// Opt-in per parameter, never a blanket rule: an argument list or a registered-task option
+    /// legitimately starts with a dash. It is for the parameters that name a file, an account
+    /// or a key inside a fixed command (a key name placed after <c>~/.ssh/</c>, a user name
+    /// placed before <c>@</c>), where a leading dash turns the value into an option of the tool
+    /// and <c>..</c> walks out of the directory the pattern chose. A choice parameter is exempt:
+    /// its values are checked against the offered set.
+    /// </remarks>
+    public bool RefuseOptionOrTraversal { get; set; }
 }

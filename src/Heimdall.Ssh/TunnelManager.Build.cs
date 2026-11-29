@@ -239,7 +239,7 @@ public sealed partial class TunnelManager
             EffectiveRemoteLocalPort = ResolveEffectiveRemoteLocalPort(
                 remoteBindPort,
                 remoteLocalPort),
-            LocalBindHost = LoopbackBinding.NormalizeHost(localBindHost),
+            LocalBindHost = LoopbackBinding.NormalizeForwardBindHost(localBindHost),
             Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
             GatewayChainKey = gatewayChainKey ?? string.Empty,
 

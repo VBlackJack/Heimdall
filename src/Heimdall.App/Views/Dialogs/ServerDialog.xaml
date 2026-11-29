@@ -3088,6 +3088,7 @@
                                                          Text="{Binding RemoteBindPort, UpdateSourceTrigger=PropertyChanged}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock x:Name="DlgSrv_RemoteGatewayPortsHint" Style="{StaticResource DialogHintTextStyle}" Margin="0,4,0,0"/>
                                             <Grid Margin="0,12,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="140"/>

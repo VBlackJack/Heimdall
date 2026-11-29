@@ -724,6 +724,13 @@
                                    FontSize="{StaticResource FontSizeCaption}"
                                    TextWrapping="Wrap" Margin="{StaticResource CmdLibRowMargin}"/>
 
+                        <TextBlock Text="{Binding BroadcastSkippedText}"
+                                   AutomationProperties.Name="{Binding BroadcastSkippedText}"
+                                   Visibility="{Binding HasBroadcastSkipped, Converter={StaticResource BoolToVisibilityConverter}}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   TextWrapping="Wrap" Margin="{StaticResource CmdLibRowMargin}"/>
+
                         <ScrollViewer MaxHeight="{StaticResource CmdLibBroadcastListMaxHeight}" VerticalScrollBarVisibility="Auto">
                             <ItemsControl ItemsSource="{Binding BroadcastTargets}"
                                           AutomationProperties.Name="{loc:Translate ToolCmdLibBroadcastHeader}">

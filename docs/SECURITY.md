@@ -139,7 +139,9 @@ genuinely occupied; retry is safe at any layer.
 Every local endpoint a tunnel opens - the local forward, the SOCKS proxy of a
 profile with `SocksProxyPort`, and the intermediate forwards of a gateway chain
 - listens on a loopback address only (`LoopbackBinding` refuses anything outside
-`127.0.0.1`-`127.0.0.254`), and none of them asks who is connecting. This is the
+`127.0.0.1`-`127.0.0.254`; a session forward or a profile `LocalForward` may also bind
+`::1`, the IPv6 loopback, and nothing else outside that range), and none of them asks who
+is connecting. This is the
 model of `ssh -L` and `ssh -D`: any process running on the same machine can
 connect to these ports for as long as the tunnel is open, and reach what the
 gateway reaches with the operator's authenticated session.
@@ -154,7 +156,9 @@ A remote forward (`-R`) is the reverse case: Heimdall asks the server for a
 listener on a loopback address and the forward ends on a loopback port of this
 machine, but the server decides where it listens. A server with `GatewayPorts yes`
 may still bind the port on all interfaces, and Heimdall cannot enforce otherwise;
-keep `GatewayPorts` at `no` on servers you use for remote forwards.
+keep `GatewayPorts` at `no` on servers you use for remote forwards. The new-tunnel
+dialog, the hot port forward dialog and the server dialog show a hint to that effect when
+a remote forward is being set up.
 
 A tunnel does not outlive what it serves. One whose connection to the gateway
 is lost, on any hop, is closed and its port released (`TunnelManager` checks

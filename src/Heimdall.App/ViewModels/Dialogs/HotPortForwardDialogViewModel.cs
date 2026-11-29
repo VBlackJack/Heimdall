@@ -51,7 +51,14 @@ public sealed partial class HotPortForwardDialogViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowRemotePortField))]
     [NotifyPropertyChangedFor(nameof(LocalPortLabelText))]
     [NotifyPropertyChangedFor(nameof(RemotePortLabelText))]
+    [NotifyPropertyChangedFor(nameof(ShowGatewayPortsHint))]
     private ModeOption _selectedModeOption;
+
+    /// <summary>
+    /// True in remote (<c>-R</c>) mode, where the hint about the server's
+    /// <c>GatewayPorts</c> setting belongs.
+    /// </summary>
+    public bool ShowGatewayPortsHint => SelectedModeOption.Kind == SshSessionForwardKind.Remote;
 
     [ObservableProperty]
     private string _remoteHost = "127.0.0.1";

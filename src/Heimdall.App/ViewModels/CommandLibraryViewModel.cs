@@ -1330,6 +1330,13 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
 
         RefreshDetailPanels();
         RegenerateCommand();
+
+        // The terminals a broadcast offers depend on the template's platform, so an open panel is
+        // re-read when the template changes rather than left describing the previous one.
+        if (IsBroadcastPanelOpen)
+        {
+            RefreshBroadcastTargets();
+        }
     }
 
     /// <summary>

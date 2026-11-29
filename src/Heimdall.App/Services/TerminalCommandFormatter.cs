@@ -100,6 +100,14 @@ internal static class TerminalCommandFormatter
         return builder.ToString();
     }
 
+    /// <summary>
+    /// True when the executable is positively recognised as cmd or a POSIX shell (bash, wsl), the
+    /// two kinds <see cref="FormatCd"/> and <see cref="FormatRun"/> quote differently from
+    /// PowerShell. False for PowerShell and for anything the detection falls back on.
+    /// </summary>
+    internal static bool IsCmdOrPosixShell(string? shellExecutable)
+        => DetectLocalShell(shellExecutable) != LocalShellKind.PowerShell;
+
     private static LocalShellKind DetectLocalShell(string? shellExecutable)
     {
         // The file name, not the whole path: matching anywhere in the path made

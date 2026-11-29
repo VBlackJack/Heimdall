@@ -68,7 +68,8 @@ public sealed record TunnelInfo(
     public int EffectiveRemoteLocalPort { get; init; }
 
     /// <summary>
-    /// Local IPv4 loopback address bound by the final local forward.
+    /// Local loopback address bound by the final local forward: an IPv4 address in the
+    /// 127.0.0.1-127.0.0.254 range, or <c>::1</c> for a session or profile forward.
     /// </summary>
     public string LocalBindHost { get; init; } = LoopbackBinding.DefaultHost;
 

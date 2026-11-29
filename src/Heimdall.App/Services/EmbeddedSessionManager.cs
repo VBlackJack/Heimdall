@@ -449,6 +449,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 localBundle.IsElevated,
                 endpoint: DescribeLocalShellEndpoint(localBundle.ShellExecutable),
                 sessionLoggingOverride: localBundle.SessionLoggingOverride);
+            termView.IsPowerShellShell = ClassifyLocalShell(localBundle.ShellExecutable);
 
             // Auto-attach local file browser panel in a vertical split
             var fileBrowser = new Views.LocalFileBrowserView(
@@ -751,7 +752,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         if (string.Equals(connectionType, "WINRM", StringComparison.OrdinalIgnoreCase)
             && session is TerminalSessionResult winRmResult)
         {
-            return CreateTerminalSshView(
+            var winRmView = CreateTerminalSshView(
                 sessionTab,
                 winRmResult.Session,
                 displayName,
@@ -761,6 +762,8 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 connectedStatus: "RemoteSessionHandedOff",
                 sessionLoggingOverride: winRmResult.SessionLoggingOverride,
                 trackWinRmLifecycle: true);
+            winRmView.IsPowerShellShell = true;
+            return winRmView;
         }
 
         return new DisposablePlaceholderView(displayName, connectionType, session);
@@ -2044,6 +2047,58 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             ? string.Empty
             : System.IO.Path.GetFileName(executable.Trim());
 
+    /// <summary>
+    /// What a local shell is, for the broadcast filter: <c>true</c> for PowerShell, <c>false</c>
+    /// for a shell the formatter positively recognises as cmd or a POSIX shell, <c>null</c> for
+    /// anything else (an elevation wrapper, an unknown program), which the broadcast then treats
+    /// as PowerShell.
+    /// </summary>
+    internal static bool? ClassifyLocalShell(string? shellExecutable)
+    {
+        if (string.IsNullOrWhiteSpace(shellExecutable))
+        {
+            return null;
+        }
+
+        if (Handlers.LocalShellHandler.IsPowerShellExecutable(shellExecutable))
+        {
+            return true;
+        }
+
+        return TerminalCommandFormatter.IsCmdOrPosixShell(shellExecutable) ? false : null;
+    }
+
+    /// <summary>
+    /// True when the pane is a PowerShell or WinRM terminal, judged from the pane's own
+    /// connection type and the tab's only when the pane has none.
+    /// </summary>
+    /// <remarks>
+    /// The pane, not the tab: a tab holds one connection type, but a split can put a WinRM
+    /// session beside an SSH one. A local shell is PowerShell unless its view says it is not.
+    /// </remarks>
+    internal static bool IsPowerShellBroadcastPane(SessionTabViewModel session, SessionPaneModel pane)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(pane);
+
+        string connectionType = string.IsNullOrWhiteSpace(pane.ConnectionType)
+            ? session.ConnectionType
+            : pane.ConnectionType;
+
+        if (string.Equals(connectionType, "WINRM", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(connectionType, "LOCAL", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        bool? shellIsPowerShell = (pane.HostControl as Views.EmbeddedSshView)?.IsPowerShellShell;
+        return shellIsPowerShell != false;
+    }
+
     internal static string DescribeBroadcastPane(
         SessionTabViewModel session, SessionPaneModel pane, bool sessionIsSplit)
     {
@@ -2171,7 +2226,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                     candidate.Pane.PaneId,
                     names[index],
                     candidate.Session.ConnectionType,
-                    ReferenceEquals(candidate.Pane, originPane)))
+                    ReferenceEquals(candidate.Pane, originPane))
+                {
+                    IsPowerShell = IsPowerShellBroadcastPane(candidate.Session, candidate.Pane)
+                })
             ];
         }
 

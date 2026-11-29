@@ -698,6 +698,13 @@ public partial class ParameterEntryVm : ObservableObject
     public string? Flag { get; init; }
 
     /// <summary>
+    /// Whether the parameter refuses a value starting with a dash or holding two dots in a row
+    /// (<see cref="TemplateParameter.RefuseOptionOrTraversal"/>). Carried through like
+    /// <see cref="Flag"/>: the editor shows no field for it.
+    /// </summary>
+    public bool RefuseOptionOrTraversal { get; init; }
+
+    /// <summary>
     /// The quoting override the parameter declares for itself (<see cref="TemplateParameter.Quoting"/>).
     /// The editor shows no field for it; it is carried through so that saving an action does
     /// not silently change how the generated command quotes this parameter's value.
@@ -732,7 +739,8 @@ public partial class ParameterEntryVm : ObservableObject
         Description = string.IsNullOrWhiteSpace(Description) ? null : Description.Trim(),
         AllowedValues = ParseAllowedValues(AllowedValues),
         Flag = Flag,
-        Quoting = Quoting
+        Quoting = Quoting,
+        RefuseOptionOrTraversal = RefuseOptionOrTraversal
     };
 
     /// <summary>
@@ -763,7 +771,8 @@ public partial class ParameterEntryVm : ObservableObject
         Description = p.Description ?? "",
         AllowedValues = p.AllowedValues is null ? "" : string.Join(", ", p.AllowedValues),
         Flag = p.Flag,
-        Quoting = p.Quoting
+        Quoting = p.Quoting,
+        RefuseOptionOrTraversal = p.RefuseOptionOrTraversal
     };
 }
 
