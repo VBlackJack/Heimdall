@@ -2456,7 +2456,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (!IsSessionConnected)
         {
-            Core.Logging.FileLogger.Warn("SSH keepalive skipped: session not connected");
+            // A transport that died without a word leaves the session looking alive until
+            // something asks it; the tick is that something, and the session ends itself.
+            bool transportLost = _session?.EndIfTransportLost() == true;
+            Core.Logging.FileLogger.Warn(transportLost
+                ? "SSH keepalive found the transport lost: ending the session"
+                : "SSH keepalive skipped: session not connected");
             StopKeepAliveTimer();
             return;
         }

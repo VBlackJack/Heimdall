@@ -458,8 +458,16 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 .ConfigureAwait(false);
             if (session.Client is { } connectedClient)
             {
-                connectedClient.KeepAliveInterval =
-                    TimeSpan.FromSeconds(settings.SshKeepAliveIntervalSeconds);
+                try
+                {
+                    connectedClient.KeepAliveInterval =
+                        TimeSpan.FromSeconds(settings.SshKeepAliveIntervalSeconds);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The connection was lost and torn down while the connect was finishing: the
+                    // session announces that itself, and there is no client left to configure.
+                }
             }
         }
         catch (HostKeyRejectedException ex)
