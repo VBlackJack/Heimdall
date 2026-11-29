@@ -475,7 +475,7 @@ public static class SshFleetAuthorizedKeysService
                     SshServerAuditEngine.SanitizeCsvCell(key.Options),
                     SshServerAuditEngine.SanitizeCsvCell(key.Comment),
                     string.Empty,
-                    SshServerAuditEngine.SanitizeCsvCell(AuthorizedKeysFileResolver.FormatDisplayPath(key.SourceFile)),
+                    SshServerAuditEngine.SanitizeCsvCell(key.DisplayFilePath),
                     SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
                     SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
             }
@@ -528,7 +528,7 @@ public static class SshFleetAuthorizedKeysService
             foreach (var key in host.MatchedEntries)
             {
                 sb.AppendLine(
-                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | `{EscapeMarkdown(AuthorizedKeysFileResolver.FormatDisplayPath(key.SourceFile))}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}` | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
+                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | `{EscapeMarkdown(key.DisplayFilePath)}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}` | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
             }
         }
 

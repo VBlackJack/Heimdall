@@ -1285,7 +1285,9 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   session's server port; the first `authorizedkeysfile` line is expanded for `%h`, `%u`,
   `%U` and `%%` only, must stay below the user's home, and is limited to four plain
   relative paths (no `.` or `..` segment, no quote, a strict character set). Anything
-  else falls back to `~/.ssh/authorized_keys` plus `~/.ssh/authorized_keys2`, and
+  else falls back to `~/.ssh/authorized_keys` plus `~/.ssh/authorized_keys2` (a non-root
+  `sshd -T` usually fails, as the host keys and the RHEL sshd configuration are root-only,
+  so this fallback is the common case for non-root logins), and
   `AuthorizedKeysFile none` refuses additions. New keys go to the first file; a
   symbolic link as the first file is refused as before and a symbolic link as a later
   file is reported as not inspected and never followed. The last-key guard counts the

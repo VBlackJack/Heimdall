@@ -1447,7 +1447,9 @@ d'éviter toute fuite DNS split-horizon.
   pour `%h`, `%u`, `%U` et `%%`, doit rester sous le répertoire personnel de l'utilisateur et
   est limitée à quatre chemins relatifs simples (aucun segment `.` ou `..`, aucun guillemet,
   jeu de caractères strict). Tout le reste retombe sur `~/.ssh/authorized_keys` et
-  `~/.ssh/authorized_keys2`, et `AuthorizedKeysFile none` refuse les ajouts. Les nouvelles
+  `~/.ssh/authorized_keys2` (un `sshd -T` sans privilège échoue en général : les clés d'hôte et
+  la configuration sshd de RHEL ne sont lisibles que par root, ce repli est donc le cas courant
+  pour une connexion non root), et `AuthorizedKeysFile none` refuse les ajouts. Les nouvelles
   clés vont dans le premier fichier ; un lien symbolique en premier fichier est refusé
   comme avant et un lien symbolique en fichier suivant est signalé comme non inspecté et
   jamais suivi. La garde de dernière clé ne compte les autres fichiers que si la

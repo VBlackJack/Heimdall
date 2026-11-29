@@ -40,6 +40,18 @@ public enum AuthorizedKeysFileSource
 /// <param name="Source">Where the list came from.</param>
 public sealed record AuthorizedKeysFileSet(IReadOnlyList<string> RelativePaths, AuthorizedKeysFileSource Source)
 {
+    private readonly IReadOnlyList<string>? _displayPaths;
+
+    /// <summary>
+    /// The same paths as they may be shown or exported: a <c>%u</c> of the server's setting stays unexpanded, so the
+    /// remote user name never appears. Defaults to <see cref="RelativePaths"/>.
+    /// </summary>
+    public IReadOnlyList<string> DisplayPaths
+    {
+        get => _displayPaths ?? RelativePaths;
+        init => _displayPaths = value;
+    }
+
     /// <summary>The files inspected when the effective configuration cannot be used.</summary>
     public static AuthorizedKeysFileSet Default { get; } = new(
         [AuthorizedKeysFileResolver.DefaultPrimaryPath, AuthorizedKeysFileResolver.DefaultSecondaryPath],
@@ -67,7 +79,7 @@ public static class AuthorizedKeysFileResolver
     internal const int MaxFilePatterns = 4;
 
     private static readonly Regex SafeRelativePath = new(
-        "^[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*$",
+        "^[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*\\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -190,9 +202,11 @@ public static class AuthorizedKeysFileResolver
         }
 
         var paths = new List<string>();
+        var displays = new List<string>();
         foreach (string token in tokens)
         {
-            if (!TryExpand(token, homeDir, user, uid, out string expanded))
+            if (!TryExpand(token, homeDir, user, uid, keepUserToken: false, out string expanded)
+                || !TryExpand(token, homeDir, user, uid, keepUserToken: true, out string displayExpanded))
             {
                 return AuthorizedKeysFileSet.Default;
             }
@@ -219,19 +233,23 @@ public static class AuthorizedKeysFileResolver
                 return AuthorizedKeysFileSet.Default;
             }
 
+            string displayRelative = displayExpanded.StartsWith(homeDir + "/", StringComparison.Ordinal)
+                ? displayExpanded[(homeDir.Length + 1)..]
+                : displayExpanded;
             if (!paths.Contains(relative, StringComparer.Ordinal))
             {
                 paths.Add(relative);
+                displays.Add(displayRelative);
             }
         }
 
-        return new AuthorizedKeysFileSet(paths, AuthorizedKeysFileSource.Effective);
+        return new AuthorizedKeysFileSet(paths, AuthorizedKeysFileSource.Effective) { DisplayPaths = displays };
     }
 
     /// <summary>Formats the inspected files the way the user sees them (<c>~/path</c>).</summary>
     public static string FormatDisplayPath(string relativePath) => "~/" + relativePath;
 
-    private static bool TryExpand(string token, string home, string user, string uid, out string expanded)
+    private static bool TryExpand(string token, string home, string user, string uid, bool keepUserToken, out string expanded)
     {
         var sb = new StringBuilder();
         for (int i = 0; i < token.Length; i++)
@@ -258,7 +276,7 @@ public static class AuthorizedKeysFileResolver
                     sb.Append(home);
                     break;
                 case 'u':
-                    sb.Append(user);
+                    sb.Append(keepUserToken ? "%u" : user);
                     break;
                 case 'U':
                     sb.Append(uid);

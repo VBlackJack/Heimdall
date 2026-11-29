@@ -7161,7 +7161,7 @@
   "SshAuthKeysFilesNotInspected": "Not inspected (symbolic link): {0}",
   "SshAuthKeysFileNoteMayBeIgnored": "may be ignored by sshd",
   "SshAuthKeysErrFilesDisabled": "The server reads no authorized_keys file, so nothing was written.",
-  "SshAuthKeysConfirmReplace": "The key {0} is already present with different options. Replace the existing lines that carry it with the restricted line ({1})? The change is written in one atomic step.",
+  "SshAuthKeysConfirmReplace": "The key {0} is already present with different options. Replace the existing lines that carry it with the restricted line ({1})? The existing options (for example from=) will be lost, and copies of the key in other inspected files are removed afterwards.",
   "SshAuthKeysBtnReplace": "Replace",
   "SshAuthKeysStatusReplaced": "The existing line was replaced by the restricted one in remote authorized_keys.",
   "SshAuthKeysStatusRemovedFrom": "Public key removed from {0}.",

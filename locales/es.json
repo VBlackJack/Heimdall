@@ -7161,7 +7161,7 @@
   "SshAuthKeysFilesNotInspected": "No inspeccionado (enlace simb\u00f3lico): {0}",
   "SshAuthKeysFileNoteMayBeIgnored": "puede ser ignorado por sshd",
   "SshAuthKeysErrFilesDisabled": "El servidor no lee ning\u00fan archivo authorized_keys, por lo que no se escribi\u00f3 nada.",
-  "SshAuthKeysConfirmReplace": "La clave {0} ya est\u00e1 presente con otras opciones. \u00bfReemplazar las l\u00edneas existentes que la contienen por la l\u00ednea restringida ({1})? El cambio se escribe en un \u00fanico paso at\u00f3mico.",
+  "SshAuthKeysConfirmReplace": "La clave {0} ya est\u00e1 presente con otras opciones. \u00bfReemplazar las l\u00edneas existentes que la contienen por la l\u00ednea restringida ({1})? Las opciones existentes (por ejemplo from=) se perder\u00e1n y las copias de la clave en otros archivos inspeccionados se eliminar\u00e1n despu\u00e9s.",
   "SshAuthKeysBtnReplace": "Reemplazar",
   "SshAuthKeysStatusReplaced": "La l\u00ednea existente se reemplaz\u00f3 por la l\u00ednea restringida en el archivo remoto authorized_keys.",
   "SshAuthKeysStatusRemovedFrom": "Clave p\u00fablica eliminada de {0}.",

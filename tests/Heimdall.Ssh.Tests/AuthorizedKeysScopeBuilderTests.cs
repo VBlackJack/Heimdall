@@ -133,14 +133,14 @@ public sealed class AuthorizedKeysScopeBuilderTests
     [Fact]
     public void ListCommand_ReadsEveryFileInASectionAndNeverFollowsALaterSymlink()
     {
-        string command = SshAuthorizedKeysService.BuildListCommand(AuthorizedKeysFileSet.Default);
+        string command = SshAuthorizedKeysService.BuildListCommand(AuthorizedKeysFileSet.Default, "ABCD1234");
 
         Assert.DoesNotContain('\n', command);
         Assert.Contains("ak=\"$HOME/\"'.ssh/authorized_keys'; ", command, StringComparison.Ordinal);
         Assert.Contains("ak=\"$HOME/\"'.ssh/authorized_keys2'; ", command, StringComparison.Ordinal);
-        Assert.Contains("echo HEIMDALL_AK_FILE 0; ", command, StringComparison.Ordinal);
-        Assert.Contains("echo HEIMDALL_AK_FILE 1; ", command, StringComparison.Ordinal);
-        Assert.Contains("echo 'HEIMDALL_AK_FILE 1 SYMLINK'", command, StringComparison.Ordinal);
+        Assert.Contains("echo HEIMDALL_AK_FILE_ABCD1234 0; ", command, StringComparison.Ordinal);
+        Assert.Contains("echo HEIMDALL_AK_FILE_ABCD1234 1; ", command, StringComparison.Ordinal);
+        Assert.Contains("echo 'HEIMDALL_AK_FILE_ABCD1234 1 SYMLINK'", command, StringComparison.Ordinal);
         // Only the first file stops the whole listing when it is a symbolic link.
         Assert.Equal(1, CountOf(command, "exit 1"));
     }
@@ -193,11 +193,11 @@ public sealed class AuthorizedKeysScopeBuilderTests
         var c = NewKey("c@host");
         var files = new AuthorizedKeysFileSet([".ssh/authorized_keys", ".ssh/authorized_keys2", "extra/keys"], AuthorizedKeysFileSource.Effective);
         string output =
-            "HEIMDALL_AK_FILE 0\n" + a.Line + "\n\n" +
-            "HEIMDALL_AK_FILE 1 SYMLINK\n" +
-            "HEIMDALL_AK_FILE 2\n" + b.Line + "\n" + c.Line + "\n\n";
+            "HEIMDALL_AK_FILE_ABCD1234 0\n" + a.Line + "\n\n" +
+            "HEIMDALL_AK_FILE_ABCD1234 1 SYMLINK\n" +
+            "HEIMDALL_AK_FILE_ABCD1234 2\n" + b.Line + "\n" + c.Line + "\n\n";
 
-        var result = SshAuthorizedKeysService.ParseListResponse(0, output, string.Empty, files);
+        var result = SshAuthorizedKeysService.ParseListResponse(0, output, string.Empty, files, "ABCD1234");
 
         Assert.True(result.Success);
         Assert.Equal(3, result.Entries.Count);
@@ -214,11 +214,11 @@ public sealed class AuthorizedKeysScopeBuilderTests
     public void ParseListResponse_APrimarySymlinkOrAFailureIsStillAFailure()
     {
         var symlink = SshAuthorizedKeysService.ParseListResponse(
-            1, SshAuthorizedKeysService.SymlinkRefusedMarker + "\n", string.Empty, AuthorizedKeysFileSet.Default);
+            1, SshAuthorizedKeysService.SymlinkRefusedMarker + "\n", string.Empty, AuthorizedKeysFileSet.Default, "ABCD1234");
         Assert.False(symlink.Success);
         Assert.Equal(SshAuthorizedKeysErrorCode.SymlinkRefused, symlink.ErrorCode);
 
-        var failed = SshAuthorizedKeysService.ParseListResponse(2, string.Empty, "boom", AuthorizedKeysFileSet.Default);
+        var failed = SshAuthorizedKeysService.ParseListResponse(2, string.Empty, "boom", AuthorizedKeysFileSet.Default, "ABCD1234");
         Assert.False(failed.Success);
         Assert.Equal(SshAuthorizedKeysErrorCode.RemoteCommandFailed, failed.ErrorCode);
     }
@@ -228,7 +228,7 @@ public sealed class AuthorizedKeysScopeBuilderTests
     {
         var a = NewKey("a@host");
 
-        var result = SshAuthorizedKeysService.ParseListResponse(0, a.Line + "\n", string.Empty, AuthorizedKeysFileSet.Default);
+        var result = SshAuthorizedKeysService.ParseListResponse(0, a.Line + "\n", string.Empty, AuthorizedKeysFileSet.Default, "ABCD1234");
 
         Assert.Single(result.Entries);
         Assert.Equal(".ssh/authorized_keys", result.Entries[0].SourceFile);

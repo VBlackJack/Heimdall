@@ -55,10 +55,19 @@ public sealed record AuthorizedKeyEntry(
     /// <summary>A short localized remark shown next to the file name (for example when sshd may ignore the file).</summary>
     public string? FileNote { get; init; }
 
+    /// <summary>
+    /// The file path as it may be shown or exported: a <c>%u</c> in the server's setting stays unexpanded so the remote
+    /// user name never appears in a screen or a report. <see langword="null"/> means the same as <see cref="SourceFile"/>.
+    /// </summary>
+    public string? SourceFileDisplay { get; init; }
+
+    /// <summary>The file path to show, for example <c>~/.ssh/authorized_keys</c>, without any remark.</summary>
+    public string DisplayFilePath => AuthorizedKeysFileResolver.FormatDisplayPath(SourceFileDisplay ?? SourceFile);
+
     /// <summary>The file as shown to the user, for example <c>~/.ssh/authorized_keys</c>.</summary>
     public string DisplayFile => string.IsNullOrEmpty(FileNote)
-        ? AuthorizedKeysFileResolver.FormatDisplayPath(SourceFile)
-        : $"{AuthorizedKeysFileResolver.FormatDisplayPath(SourceFile)} ({FileNote})";
+        ? DisplayFilePath
+        : $"{DisplayFilePath} ({FileNote})";
 }
 
 /// <summary>Outcome of listing keys from a remote <c>~/.ssh/authorized_keys</c>.</summary>
@@ -222,30 +231,39 @@ public static class SshAuthorizedKeysService
     /// <see cref="FileSectionMarker"/> line. A symbolic link as the first file stops everything (as before); a
     /// symbolic link as a later file is reported and never read.
     /// </summary>
-    internal static string BuildListCommand(AuthorizedKeysFileSet files)
+    internal static string BuildListCommand(AuthorizedKeysFileSet files, string nonce)
     {
         ArgumentNullException.ThrowIfNull(files);
+        if (string.IsNullOrEmpty(nonce) || nonce.Any(static c => !char.IsAsciiHexDigit(c)))
+        {
+            throw new ArgumentException("The section marker nonce must be hexadecimal.", nameof(nonce));
+        }
 
+        // The marker carries a per-call random nonce: a line inside a file can never forge it.
+        string marker = $"{FileSectionMarker}_{nonce}";
         var sb = new StringBuilder();
         for (int index = 0; index < files.RelativePaths.Count; index++)
         {
             string relative = RequireSafeRelativePath(files.RelativePaths[index]);
+            string read = $"head -c {MaxRemoteReadBytes} \"$ak\" || {{ echo; echo '{marker} {index} UNREADABLE'; }}; echo; ";
             sb.Append($"ak=\"$HOME/\"{InputValidator.EscapeShellArg(relative)}; ");
             if (index == 0)
             {
                 sb.Append($"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi; ");
-                sb.Append($"echo {FileSectionMarker} {index}; ");
-                sb.Append($"if [ -f \"$ak\" ]; then head -c {MaxRemoteReadBytes} \"$ak\"; echo; fi; ");
+                sb.Append($"echo {marker} {index}; ");
+                sb.Append($"if [ -f \"$ak\" ]; then {read}fi; ");
             }
             else
             {
-                sb.Append($"if [ -L \"$ak\" ]; then echo '{FileSectionMarker} {index} SYMLINK'; ");
-                sb.Append($"elif [ -f \"$ak\" ]; then echo {FileSectionMarker} {index}; head -c {MaxRemoteReadBytes} \"$ak\"; echo; fi; ");
+                sb.Append($"if [ -L \"$ak\" ]; then echo '{marker} {index} SYMLINK'; ");
+                sb.Append($"elif [ -f \"$ak\" ]; then echo {marker} {index}; {read}fi; ");
             }
         }
 
         return sb.ToString().TrimEnd();
     }
+
+    internal static string NewListNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
     internal static string BuildAddKeyCommand(
         string validatedPublicKeyLine,
@@ -779,16 +797,19 @@ public static class SshAuthorizedKeysService
     }
 
     /// <summary>
-    /// Parses the output of <see cref="BuildListCommand(AuthorizedKeysFileSet)"/>: every key line is attributed to the
-    /// file of its section, and a later file that is a symbolic link is reported instead of read.
+    /// Parses the output of <see cref="BuildListCommand(AuthorizedKeysFileSet, string)"/>: every key line is attributed to the
+    /// file of its section, a later file that is a symbolic link or cannot be read is reported instead of read, and
+    /// only a marker carrying this call's nonce counts: a line inside a file can never move a section.
     /// </summary>
     internal static SshAuthorizedKeysListResult ParseListResponse(
         int? exitStatus,
         string output,
         string error,
-        AuthorizedKeysFileSet files)
+        AuthorizedKeysFileSet files,
+        string nonce)
     {
         ArgumentNullException.ThrowIfNull(files);
+        ArgumentException.ThrowIfNullOrEmpty(nonce);
 
         if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal) || exitStatus != 0)
         {
@@ -798,13 +819,33 @@ public static class SshAuthorizedKeysService
         // Text before any section marker (a plain single-file answer) belongs to the first file.
         var contents = new Dictionary<int, StringBuilder> { [0] = new StringBuilder() };
         var symlinks = new HashSet<int>();
+        var unreadable = new HashSet<int>();
         int current = 0;
+        int last = -1;
         foreach (string rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            if (TryParseSectionLine(rawLine, out int index, out bool isSymlink))
+            if (TryParseSectionLine(rawLine, nonce, out int index, out string kind))
             {
+                bool inRange = index >= 0 && index < files.RelativePaths.Count;
+                bool repeatsUnreadable = kind == SectionUnreadable && index == current && contents.ContainsKey(index);
+                if (!inRange || (!repeatsUnreadable && index <= last))
+                {
+                    return new SshAuthorizedKeysListResult(
+                        false,
+                        [],
+                        "The remote listing is malformed.",
+                        SshAuthorizedKeysErrorCode.RemoteCommandFailed);
+                }
+
+                if (repeatsUnreadable)
+                {
+                    unreadable.Add(index);
+                    continue;
+                }
+
+                last = index;
                 current = index;
-                if (isSymlink)
+                if (kind == SectionSymlink)
                 {
                     symlinks.Add(index);
                 }
@@ -816,7 +857,7 @@ public static class SshAuthorizedKeysService
                 continue;
             }
 
-            if (current >= 0 && contents.TryGetValue(current, out StringBuilder? section))
+            if (contents.TryGetValue(current, out StringBuilder? section))
             {
                 section.Append(rawLine).Append('\n');
             }
@@ -828,13 +869,14 @@ public static class SshAuthorizedKeysService
         for (int index = 0; index < files.RelativePaths.Count; index++)
         {
             string relative = files.RelativePaths[index];
-            if (symlinks.Contains(index))
+            string display = index < files.DisplayPaths.Count ? files.DisplayPaths[index] : relative;
+            if (symlinks.Contains(index) || unreadable.Contains(index))
             {
-                notInspected.Add(relative);
+                notInspected.Add(display);
                 continue;
             }
 
-            inspected.Add(relative);
+            inspected.Add(display);
             if (!contents.TryGetValue(index, out StringBuilder? content))
             {
                 continue;
@@ -842,7 +884,7 @@ public static class SshAuthorizedKeysService
 
             foreach (AuthorizedKeyEntry parsed in ParseLines(content.ToString()))
             {
-                entries.Add(parsed with { SourceFile = relative });
+                entries.Add(parsed with { SourceFile = relative, SourceFileDisplay = display });
             }
         }
 
@@ -854,12 +896,16 @@ public static class SshAuthorizedKeysService
         };
     }
 
-    private static bool TryParseSectionLine(string line, out int index, out bool isSymlink)
+    private const string SectionPlain = "";
+    private const string SectionSymlink = "SYMLINK";
+    private const string SectionUnreadable = "UNREADABLE";
+
+    private static bool TryParseSectionLine(string line, string nonce, out int index, out string kind)
     {
         index = -1;
-        isSymlink = false;
+        kind = SectionPlain;
         string trimmed = line.TrimEnd();
-        string prefix = FileSectionMarker + " ";
+        string prefix = $"{FileSectionMarker}_{nonce} ";
         if (!trimmed.StartsWith(prefix, StringComparison.Ordinal))
         {
             return false;
@@ -874,12 +920,13 @@ public static class SshAuthorizedKeysService
 
         if (fields.Length == 2)
         {
-            if (!string.Equals(fields[1], "SYMLINK", StringComparison.Ordinal))
+            if (!string.Equals(fields[1], SectionSymlink, StringComparison.Ordinal)
+                && !string.Equals(fields[1], SectionUnreadable, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            isSymlink = true;
+            kind = fields[1];
         }
 
         return true;
@@ -1177,7 +1224,7 @@ public static class SshAuthorizedKeysService
 
                 var (exit, output, error) = await RunCommandOnClientAsync(
                     client,
-                    BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey: true, exactRawLine: null, relativePath: other),
+                    BuildRemoveKeyCommand(keyType, keyBase64, ReplaceMayEmptyOtherFile(files), exactRawLine: null, relativePath: other),
                     ct).ConfigureAwait(false);
                 var removal = ParseRemoveResponse(exit, output, error);
                 if (!removal.Success)
@@ -1204,6 +1251,12 @@ public static class SshAuthorizedKeysService
                 ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed), null);
         }
     }
+
+    // Removing the old copy from another file may leave that file empty. That is only fine when the server really
+    // reads every inspected file (the new line is in the first one); with a guessed file set the guard stays on and a
+    // refusal is reported as a partial result.
+    internal static bool ReplaceMayEmptyOtherFile(AuthorizedKeysFileSet files)
+        => files.Source == AuthorizedKeysFileSource.Effective;
 
     internal static SshAuthorizedKeysMutationResult ParseReplaceResponse(int? exitStatus, string output, string error)
     {
@@ -1251,9 +1304,10 @@ public static class SshAuthorizedKeysService
             };
         }
 
-        var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(files), ct)
+        string nonce = NewListNonce();
+        var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(files, nonce), ct)
             .ConfigureAwait(false);
-        return ParseListResponse(listExit, listOut, listErr, files);
+        return ParseListResponse(listExit, listOut, listErr, files, nonce);
     }
 
     // The files inspected next to the one being worked on, only when the server really reads them all.

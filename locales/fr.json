@@ -7161,7 +7161,7 @@
   "SshAuthKeysFilesNotInspected": "Non inspect\u00e9 (lien symbolique) : {0}",
   "SshAuthKeysFileNoteMayBeIgnored": "peut \u00eatre ignor\u00e9 par sshd",
   "SshAuthKeysErrFilesDisabled": "Le serveur ne lit aucun fichier authorized_keys : rien n'a \u00e9t\u00e9 \u00e9crit.",
-  "SshAuthKeysConfirmReplace": "La cl\u00e9 {0} est d\u00e9j\u00e0 pr\u00e9sente avec d'autres options. Remplacer la ou les lignes existantes qui la portent par la ligne restreinte ({1}) ? La modification est \u00e9crite en une seule \u00e9tape atomique.",
+  "SshAuthKeysConfirmReplace": "La cl\u00e9 {0} est d\u00e9j\u00e0 pr\u00e9sente avec d'autres options. Remplacer les lignes existantes qui la portent par la ligne restreinte ({1}) ? Les options existantes (par exemple from=) seront perdues, et les copies de la cl\u00e9 pr\u00e9sentes dans d'autres fichiers inspect\u00e9s seront retir\u00e9es ensuite.",
   "SshAuthKeysBtnReplace": "Remplacer",
   "SshAuthKeysStatusReplaced": "La ligne existante a \u00e9t\u00e9 remplac\u00e9e par la ligne restreinte dans authorized_keys distant.",
   "SshAuthKeysStatusRemovedFrom": "Cl\u00e9 publique retir\u00e9e de {0}.",

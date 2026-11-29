@@ -157,9 +157,24 @@ public sealed class AuthorizedKeysFileResolverTests
     [InlineData("a//b", false)]
     [InlineData("/abs", false)]
     [InlineData("a b", false)]
+    [InlineData("a\n", false)]
     public void IsSafeRelativePath_AcceptsOnlyPlainPathsBelowHome(string path, bool expected)
     {
         Assert.Equal(expected, AuthorizedKeysFileResolver.IsSafeRelativePath(path));
+    }
+
+    [Fact]
+    public void Parse_KeepsTheUserTokenUnexpandedInTheDisplayPathsOnly()
+    {
+        AuthorizedKeysFileSet set = AuthorizedKeysFileResolver.Parse(Output(".ssh/keys_%u %h/.ssh/id_%u"));
+
+        Assert.Equal(AuthorizedKeysFileSource.Effective, set.Source);
+        Assert.Equal([".ssh/keys_svc", ".ssh/id_svc"], set.RelativePaths);
+        Assert.Equal([".ssh/keys_%u", ".ssh/id_%u"], set.DisplayPaths);
+        Assert.DoesNotContain(set.DisplayPaths, p => p.Contains("svc", StringComparison.Ordinal));
+
+        // Without a user token the display paths are the real ones.
+        Assert.Equal(DefaultPaths, AuthorizedKeysFileSet.Default.DisplayPaths);
     }
 
     [Fact]
