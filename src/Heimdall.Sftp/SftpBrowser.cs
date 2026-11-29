@@ -520,9 +520,14 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             return null;
         }
 
-        var hostPortKey = HostKeyFormats.MakeKey(verifyHost, verifyPort);
+        // Counted over every spelling of the host name (case, trailing dot, IPv6 spelling): two
+        // spellings holding keys can disagree, and then only a full verification may decide.
+        var hostPortKey = HostKeyHostName.CanonicalKey(verifyHost, verifyPort);
         var hasMultipleAlgorithms = hostKeyStore.GetAllAlgorithmEntries()
-            .Count(item => string.Equals(item.HostPort, hostPortKey, StringComparison.Ordinal)) > 1;
+            .Count(item => string.Equals(
+                HostKeyHostName.CanonicalKeyOfStored(item.HostPort),
+                hostPortKey,
+                StringComparison.Ordinal)) > 1;
         if (hasMultipleAlgorithms)
         {
             return null;

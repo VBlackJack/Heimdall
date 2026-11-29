@@ -355,10 +355,14 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         {
             if (!string.IsNullOrEmpty(gateway.HostKeyFingerprint)
                 && gateway.Host is not null
-                && string.Equals(
-                    HostKeyFormats.MakeKey(gateway.Host, gateway.Port),
-                    hostPortKey,
-                    StringComparison.OrdinalIgnoreCase))
+                && (string.Equals(
+                        HostKeyFormats.MakeKey(gateway.Host, gateway.Port),
+                        hostPortKey,
+                        StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(
+                        HostKeyHostName.CanonicalKey(gateway.Host, gateway.Port),
+                        HostKeyHostName.CanonicalKeyOfStored(hostPortKey),
+                        StringComparison.Ordinal)))
             {
                 gateway.HostKeyFingerprint = null;
             }

@@ -142,6 +142,11 @@ public sealed class ScanHostKeyPins
                 return Refuse(slot, host, port, algorithm, fingerprint, ScanHostKeyRefusalReason.Revoked);
             }
 
+            if (_trust.FindSpellingConflict(host, port, fingerprint, algorithm) is not null)
+            {
+                return Refuse(slot, host, port, algorithm, fingerprint, ScanHostKeyRefusalReason.StoreMismatch);
+            }
+
             HostKeyEntry? stored = _trust.GetEntry(host, port, KnownHostsParser.CanonicalizeKeyType(algorithm));
             if (stored is not null)
             {

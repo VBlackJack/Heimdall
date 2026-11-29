@@ -256,6 +256,34 @@ entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys`
 l'entrée y est supprimée à chaque suppression, de sorte qu'un retour arrière
 retrouve les empreintes principales.
 
+Les noms d'hôte sont comparés sous une forme canonique lors de la recherche d'une
+clé d'hôte, jamais réécrits dans les données stockées. `WEB01.corp`, `web01.corp`
+et `web01.corp.` forment un seul hôte (les lettres ASCII sont mises en minuscules
+et un point final est retiré), de même que les écritures d'une même adresse IPv6
+(`::1` et `0:0:0:0:0:0:0:1`, avec ou sans crochets, une adresse IPv4 mappée se
+ramenant à sa forme décimale pointée) ; un identifiant de zone est conservé tel
+qu'écrit, et une écriture IPv4 qui n'est pas un quadruplet décimal strict (zéros
+initiaux, octal, hexadécimal, formes courtes) est un nom opaque, jamais une
+adresse. Auparavant, un profil écrit `WEB01.corp` face à une ligne `known_hosts`
+importée pour `web01.corp` était une première utilisation que Accepter épinglait,
+ce qui annulait l'import. Une ligne `known_hosts` hachée est comparée à chaque
+écriture de l'hôte (OpenSSH hache le nom en minuscules). Une révocation l'emporte
+sous toute écriture : la règle et la connexion sont comparées telles qu'écrites,
+sous chaque écriture et sous forme canonique, et les évaluations sont combinées
+par OU pour qu'un motif de négation ne puisse jamais en lever une. Les entrées
+stockées ne sont ni réécrites ni déplacées : une clé approuvée trouvée sous une
+autre écriture est rafraîchie là où elle est stockée, et un nouvel hôte est
+stocké sous l'écriture présentée. Quand deux écritures d'un même hôte détiennent
+des clés différentes du même type (ou une épingle ancienne de type inconnu), l'hôte
+est une clé modifiée : `Verify`, la décision Plink et OpenSSH natif, le
+connecteur d'outils de passerelle et le raccourci SFTP qui évite la sonde
+refusent tous de poursuivre sur l'une ou l'autre clé, `FindSpellingConflict`
+signale la clé en désaccord, et accepter une clé oublie toutes les autres
+épingles de l'hôte sous toutes les écritures. Les motifs `@cert-authority` restent
+comparés tels qu'écrits (une AC élargit la confiance, on ne l'élargit pas
+davantage). Limite connue : l'export `known_hosts` retrouve les lignes d'hôte
+entièrement gérées par leur écriture stockée.
+
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
 entrées de politique `@cert-authority` et `@revoked` persistées dans

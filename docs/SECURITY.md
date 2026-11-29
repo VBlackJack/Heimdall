@@ -231,6 +231,31 @@ dictionary (fingerprints only) is also rewritten on every upsert, and the entry
 is removed from it on every removal, so that a downgrade still finds the primary
 pins.
 
+Host names are compared in a canonical form when a host key is looked up, never
+rewritten in the stored data. `WEB01.corp`, `web01.corp` and `web01.corp.` are
+one host (ASCII letters are lowercased and one trailing dot is dropped), and so
+are the spellings of one IPv6 address (`::1` and `0:0:0:0:0:0:0:1`, with or
+without brackets, an IPv4-mapped address folding to its dotted form); a zone id
+is kept as written, and an IPv4 spelling that is not a strict dotted quad (leading
+zeros, octal, hexadecimal, short forms) is an opaque name, never an address.
+Before this, a profile spelled `WEB01.corp` against an imported `known_hosts`
+line for `web01.corp` was a first use that Accept would pin, which defeated the
+import. A hashed `known_hosts` line is matched against every spelling of the
+host (OpenSSH hashes the lowercased name). A revocation wins under any spelling:
+the rule and the connection are compared as written, under each spelling and in
+canonical form, and the evaluations are OR-ed so a negation pattern can never
+lift one. Stored entries are not rewritten or moved: a trusted key found under
+another spelling is refreshed where it is stored, and a new host is stored under
+the spelling presented. When two spellings of one host hold different keys of
+the same type (or a legacy pin of unknown type), the host is a changed key:
+`Verify`, the Plink and native OpenSSH decision, the gateway tool connector and
+the SFTP shortcut that skips the probe all refuse to proceed on either key,
+`FindSpellingConflict` reports the disagreeing key, and accepting a key forgets
+every other pin of the host under every spelling. `@cert-authority` patterns
+are still matched as written (a CA widens trust, so it is not widened further).
+Known residual: the `known_hosts` export finds fully managed host lines by their
+stored spelling.
+
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
 `@cert-authority` and `@revoked` policy entries persisted in `settings.json`

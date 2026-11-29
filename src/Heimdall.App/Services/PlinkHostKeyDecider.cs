@@ -141,12 +141,43 @@ internal static class PlinkHostKeyDecider
             : storedFingerprint;
         PlinkHostKeyPresentation? presentation = await presentationProvider(ct).ConfigureAwait(false);
 
+        // Trusted keys stored under two spellings of this host name that disagree are a changed
+        // key: no stored fingerprint may be proceeded on, and the user is shown the disagreeing one.
+        string? spellingConflict = trustService.FindSpellingConflict(
+            verificationHost,
+            verificationPort,
+            presentation?.Fingerprint,
+            presentation?.Algorithm);
+        normalizedStored ??= spellingConflict
+            ?? (presentation is null
+                ? null
+                : trustService.GetEntry(verificationHost, verificationPort, presentation.Algorithm)?.Fingerprint);
+
+        // A host known only by additional pins of other key types (the primary was removed) is a
+        // known host presenting a new key type, not a first use: route it to the new-type prompt.
+        if (normalizedStored is null
+            && presentation is not null
+            && trustService.ClassifyNewAlgorithm(
+                verificationHost,
+                verificationPort,
+                presentation.Fingerprint,
+                presentation.Algorithm) is { Count: > 0 })
+        {
+            string canonicalKey = HostKeyHostName.CanonicalKey(verificationHost, verificationPort);
+            normalizedStored = trustService.GetAllAlgorithmEntries()
+                .FirstOrDefault(item => string.Equals(
+                    HostKeyHostName.CanonicalKeyOfStored(item.HostPort),
+                    canonicalKey,
+                    StringComparison.Ordinal)).Entry?.Fingerprint;
+        }
+
         if (normalizedStored is not null)
         {
             return await DecideWithStoredFingerprintAsync(
                     verificationHost,
                     verificationPort,
                     normalizedStored,
+                    spellingConflict,
                     presentation,
                     isViaGateway,
                     verifier,
@@ -170,6 +201,7 @@ internal static class PlinkHostKeyDecider
         string host,
         int port,
         string storedFingerprint,
+        string? spellingConflict,
         PlinkHostKeyPresentation? presentation,
         bool isViaGateway,
         IHostKeyVerifier verifier,
@@ -187,6 +219,16 @@ internal static class PlinkHostKeyDecider
                     storedFingerprint);
             }
 
+            if (spellingConflict is not null)
+            {
+                // Nothing to ask the user about and the stored keys disagree: fail closed.
+                return Reject(
+                    SshFailureCode.HostKeyUnavailable,
+                    SshLocalizationKeys.ErrorSshHostKeyUnavailable,
+                    spellingConflict,
+                    null);
+            }
+
             Core.Logging.FileLogger.Warn(
                 $"Host-key probe returned no presentation for {host}:{port}; proceeding with stored Heimdall fingerprint.");
             return Proceed(storedFingerprint);
@@ -199,6 +241,30 @@ internal static class PlinkHostKeyDecider
                 SshLocalizationKeys.ErrorSshHostKeyRevoked,
                 storedFingerprint,
                 presentation.Fingerprint);
+        }
+
+        if (spellingConflict is not null)
+        {
+            // Neither an equal stored key nor a pinned key type nor the softer new-key-type
+            // prompt applies: the host is a changed key, shown with the disagreeing stored key.
+            HostKeyDecision conflictDecision = await verifier.VerifyAsync(
+                    host,
+                    port,
+                    presentation.Algorithm,
+                    presentation.Fingerprint,
+                    spellingConflict,
+                    DecodeBlob(presentation),
+                    isViaGateway,
+                    ct)
+                .ConfigureAwait(false);
+
+            return ApplyVerifierDecision(
+                host,
+                port,
+                presentation,
+                spellingConflict,
+                conflictDecision,
+                trustService);
         }
 
         if (ConstantTimeEquals(presentation.Fingerprint, storedFingerprint))
