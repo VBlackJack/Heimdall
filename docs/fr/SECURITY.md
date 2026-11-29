@@ -163,6 +163,13 @@ l'interface de bouclage. Sur un tel hôte, préférez une redirection simple ver
 la seule destination utile à un proxy SOCKS, et fermez les tunnels quand la
 session qui en avait besoin se termine.
 
+Une redirection distante (`-R`) est le cas inverse : Heimdall demande au serveur
+une écoute sur une adresse de bouclage et la redirection aboutit sur un port de
+bouclage de cette machine, mais c'est le serveur qui décide où il écoute. Un
+serveur avec `GatewayPorts yes` peut quand même lier le port sur toutes les
+interfaces, et Heimdall ne peut pas l'empêcher ; gardez `GatewayPorts` à `no` sur
+les serveurs où vous utilisez des redirections distantes.
+
 Un tunnel ne survit pas à ce qu'il sert. Un tunnel dont la connexion à la
 passerelle est perdue, sur n'importe quel saut, est fermé et son port libéré
 (`TunnelManager` vérifie toutes les 15 secondes et à chaque erreur d'un client
@@ -201,9 +208,10 @@ Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
 épingler plusieurs algorithmes de clé d'hôte simultanément, et les Paramètres
 permettent de révoquer un algorithme précis sans effacer les autres. La
 persistance est additive : `trustedHostKeysV2` dans `settings.json` contient les
-entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys` reste
-lisible pour la sûreté en cas de retour arrière et n'est jamais réécrit depuis
-le chemin V2.
+entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys`
+(empreintes seulement) est aussi réécrit à chaque ajout ou remplacement et vidé à
+chaque suppression, de sorte qu'un retour arrière retrouve les empreintes
+épinglées.
 
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
@@ -250,6 +258,9 @@ profondeur de récursion, le nombre de fichiers inclus et leur taille ; détecti
 de cycles ; rejet des directives incluses sous portée `Match`, des traversées de
 chemins hors des racines autorisées, des liens symboliques ou points d'analyse
 ancêtres et des chemins UNC (aussi bien `\\server\share` que `//server/share`).
+Un `Include` placé dans un bloc `Match` ou `Host` précis, ou au-delà de 4 niveaux,
+n'est pas suivi et est signalé dans l'aperçu d'import, comme un `Include` refusé
+et un `Include` qui ne correspond à aucun fichier.
 
 Sur une clé qui a changé, l'invite met par défaut et en focus **Refuser** : le
 réflexe Entrée appris sur l'invite de première utilisation, où Entrée accepte,
@@ -261,9 +272,13 @@ sans invite, et approuver un remplaçant passe par la suppression du
 certificat enregistré. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
 l'entrée porte la nouvelle empreinte avec le blob de l'appelant ou aucun, si
 bien que l'export known_hosts ne peut jamais réécrire une clé que
-l'utilisateur vient de rejeter. Une discordance résolue contre une entrée
-hachée remplace cette entrée au lieu de laisser l'ancienne empreinte effective
-à côté de la nouvelle.
+l'utilisateur vient de rejeter. Accepter une clé qui a changé enregistre la
+nouvelle clé sous l'entrée en clair `hôte:port` et supprime toutes les autres
+épingles d'algorithme de cet hôte et de ce port ainsi que chaque jumeau haché,
+si bien qu'une épingle d'un autre type de clé ne peut pas continuer à se porter
+garante de la clé qui vient d'être remplacée ; ces autres types de clé sont
+redemandés, avec la boîte de dialogue de clé d'hôte modifiée, la prochaine fois
+que le serveur les présente.
 
 La sonde d'accessibilité d'une console web (`HttpHealthProbe`) ne vérifie pas
 le certificat de la console. Elle demande la page racine de la console, jamais
@@ -377,11 +392,9 @@ sécurité. `RemoteFileEditor` lève séparément `HostKeyRotatedDuringUpload`
 lorsqu'une session d'édition sudo observe une clé d'hôte différente pendant une
 remontée automatique.
 
-L'ancienne surcharge sur tableau d'octets `HostKeyStore.Verify(byte[])`
-subsiste pour la compatibilité ascendante mais est marquée `[Obsolete]` ; le
-nouveau code doit utiliser les API de vérification tenant compte de l'hôte et
-du port, afin que les décisions de confiance restent cantonnées au bon point
-d'accès.
+Chaque vérification prend l'hôte et le port, de sorte que les décisions de
+confiance restent cantonnées au bon point d'accès ; l'ancienne surcharge sur
+tableau d'octets `HostKeyStore.Verify(byte[])` n'existe plus.
 
 ### Confiance envers le certificat de serveur RDP
 
@@ -1218,8 +1231,9 @@ jamais de handle IPC d'une requête à l'autre. Chaque appel à `GetIdentities`,
 `Sign` ou à la gestion active des clés ouvre un nouveau mapping de mémoire
 partagée (Pageant) ou une nouvelle connexion de tube nommé (agent OpenSSH), puis
 le libère avant de retourner. Les sondes de disponibilité ont un délai de
-250 ms ; les requêtes réelles ont un délai de 5 s. Un tube introuvable comme un
-dépassement de délai retournent "indisponible" sans lever d'exception. La
+250 ms ; les requêtes réelles ont un délai de 5 s. Un tube introuvable, un
+dépassement de délai et un serveur de tube non approuvé retournent
+"indisponible" sans lever d'exception. La
 préférence de l'utilisateur entre les agents est un réglage d'exécution
 (`AppSettings.SshAgentPreference`) ; les changements prennent effet à la
 prochaine tentative de connexion, sans redémarrage de l'application.
@@ -1256,12 +1270,26 @@ asynchrones (`NamedPipeClientStream` ouvert avec `PipeOptions.Asynchronous`) et
 sur un jeton lié de délai/annulation, en remplacement du `ReadTimeout` au
 mieux, que `NamedPipeClientStream` ignore silencieusement dans certains modes.
 
+`OpenSshPipeAgent` ouvre le tube au niveau d'emprunt d'identité "identification",
+si bien que l'agent peut lire qui se connecte mais ne peut pas agir au nom de
+l'utilisateur, et il vérifie qui sert le tube avant d'y écrire quoi que ce soit :
+le propriétaire du tube doit être LocalSystem (le service d'agent OpenSSH de
+Windows), `BUILTIN\Administrators` ou l'utilisateur courant. Tout autre
+propriétaire, ou un propriétaire illisible, échoue en mode fermé : l'agent
+apparaît comme indisponible et aucune requête n'est envoyée. Le refus est
+journalisé une fois par processus, par catégorie seulement (compte bien connu ou
+hors domaine, autre compte, propriétaire illisible), jamais avec un nom de compte.
+
 La confirmation opt-in par signature (`AppSettings.SshConfirmAgentSigning`)
 affiche sur le thread UI l'hôte cible (`hote:port`), le type de clé, l'empreinte
-`SHA256:` et le commentaire avant qu'un agent SSH ne signe un défi
-d'authentification sur les sessions SSH, SFTP, chaînes de tunnels multi-sauts,
-outils via passerelle, tunnels manuels, déploiement de clé publique et rotation de
-clé. Un refus lève `SshAgentSigningDeclinedException` (classé
+`SHA256:` et le commentaire avant qu'un agent SSH ne signe une
+connexion établie par le client SSH intégré de Heimdall, sur les sessions SSH,
+SFTP, chaînes de tunnels multi-sauts, outils via passerelle, tunnels manuels,
+déploiement de clé publique et rotation de clé. Les sessions qui passent par plink
+(toutes celles avec transfert d'agent activé, et le nouvel essai après un refus du
+client intégré), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont
+signées par l'agent sans cette confirmation ; utilisez la confirmation propre à
+l'agent s'il en a une. Un refus lève `SshAgentSigningDeclinedException` (classé
 `SshFailureCode.AgentSigningDeclined`) et interrompt l'authentification sans
 nouvelle tentative. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
 utilisent un délai de signature de 30 s (sans `SMTO_ABORTIFHUNG` sur Pageant pour
@@ -1295,7 +1323,8 @@ d'éviter toute fuite DNS split-horizon.
   les sessions SSH, SFTP, tunnels manuels, outils via passerelle
   (`ToolGatewayConnector` appliquant aussi `HostKeyStore`, `SshCryptoPolicy` et
   `@revoked`), déploiement de clé publique, rotation de clé et gestion distante
-  de `authorized_keys`. `ImportedProfileSanitizer` réinitialise toute surcharge
+  de `authorized_keys` (client SSH intégré seulement ; les sessions plink, PuTTY
+  externe et `ssh.exe` sont signées par l'agent sans elle). `ImportedProfileSanitizer` réinitialise toute surcharge
   `SshCryptoPolicy` autre que `StrictModern` (`LegacyCompatible` et `Standard`)
   sur les profils et passerelles importés pour empêcher tout affaiblissement
   silencieux d'un poste configuré en `StrictModern`, et `SettingsImportPreview`
@@ -1565,6 +1594,8 @@ une barrière unique afin que la suppression s'exécute exactement une fois, et 
 ### Profils importés qui exécutent quelque chose
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
+
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil importé, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui met à jour un profil existant n'active jamais un interrupteur que l'utilisateur avait désactivé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter.
 
 ### Durcissement des arguments de sous-processus
 

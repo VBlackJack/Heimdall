@@ -468,9 +468,13 @@ dialogue Importer les hôtes SSH de confiance, où elles sont décochées par d�
 dans l'éditeur des clés d'hôtes, qui demande confirmation. Pour lever une règle `@revoked` venue du
 fichier, supprimez-la du fichier et de la liste des clés d'hôtes de confiance.
 
-**Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Session) affiche l'hôte cible,
-le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe une authentification
-(sessions, SFTP, passerelles, tunnels, déploiement et rotation de clé). **Délai d'interrogation
+**Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Connexion) affiche l'hôte cible,
+le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe une connexion établie
+par le client SSH intégré de Heimdall (sessions, SFTP, passerelles, tunnels, déploiement et rotation
+de clé). Les sessions qui passent par plink (toutes celles avec transfert d'agent activé, et le
+nouvel essai après un refus du client intégré), par PuTTY externe ou par OpenSSH de Windows
+(`ssh.exe`) sont signées par l'agent sans cette confirmation ; utilisez la confirmation propre à
+l'agent s'il en a une. **Délai d'interrogation
 de l'agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
 
 **Politique cryptographique SSH** (SSH & SFTP > Session) permet de choisir globalement entre

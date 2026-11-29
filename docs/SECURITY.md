@@ -148,6 +148,12 @@ a jump box, the other users' processes share the loopback interface. On such a
 host, prefer a plain forward to the one destination over a SOCKS proxy, and
 close tunnels when the session that needed them ends.
 
+A remote forward (`-R`) is the reverse case: Heimdall asks the server for a
+listener on a loopback address and the forward ends on a loopback port of this
+machine, but the server decides where it listens. A server with `GatewayPorts yes`
+may still bind the port on all interfaces, and Heimdall cannot enforce otherwise;
+keep `GatewayPorts` at `no` on servers you use for remote forwards.
+
 A tunnel does not outlive what it serves. One whose connection to the gateway
 is lost, on any hop, is closed and its port released (`TunnelManager` checks
 every 15 seconds and on any SSH client error). A Plink tunnel process is placed
@@ -182,8 +188,8 @@ Trust entries carry metadata (`FirstSeen`, `LastSeen`, `Algorithm`, `Source`,
 algorithms concurrently, and Settings allows revoking a specific algorithm entry
 without clearing the others. Persistence is additive: `trustedHostKeysV2` in
 `settings.json` holds the enriched entries; the legacy `trustedHostKeys` string
-dictionary remains readable for downgrade safety and is never rewritten from the
-V2 path.
+dictionary (fingerprints only) is also rewritten on every upsert and cleared on
+every removal, so that a downgrade still finds the pins.
 
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against
@@ -225,7 +231,9 @@ expands recursive `Include` directives (with globbing) under strict security
 bounds: hard caps on recursion depth, included file count, and file size; cycle
 detection; rejection of `Match`-scoped includes, path traversal outside allowed
 roots, ancestor symlinks/reparse points, and UNC paths (both `\\server\share`
-and `//server/share`).
+and `//server/share`). An `Include` that sits inside a `Match` or a specific
+`Host` block, or deeper than 4 levels, is not followed and is reported in the
+import preview, as are a refused `Include` and one that matches no file.
 
 On a changed key the prompt defaults to and focuses **Reject**: the Enter
 reflex trained by the first-use prompt, where Enter accepts, must not connect
@@ -236,8 +244,11 @@ without a prompt, and trusting a replacement means removing the stored
 certificate first. Replacing a key never carries the previous
 public key blob over: the entry holds the new fingerprint with the caller's
 blob or none, so the known_hosts export can never write back a key the user
-just decided against. A mismatch resolved against a hashed entry replaces that
-entry instead of leaving the old fingerprint effective beside the new one.
+just decided against. Accepting a changed key stores the new key under the
+plain `host:port` entry and removes every other algorithm pin of that host and
+port and every hashed twin of it, so a pin of another key type cannot keep
+vouching for the key just replaced; those other key types are asked again, with
+the host key changed dialog, the next time the server offers them.
 
 The reachability probe of a web console (`HttpHealthProbe`) does not check the
 console's certificate. It asks for the console's root page, never the
@@ -342,10 +353,9 @@ auto-reconnect on host-key mismatch, and SFTP displays a security banner.
 `RemoteFileEditor` separately raises `HostKeyRotatedDuringUpload` when a
 sudo edit session observes a different host key during auto-upload.
 
-The legacy byte-array overload `HostKeyStore.Verify(byte[])` remains for
-backward compatibility but is `[Obsolete]`; new code must use the host/port
-aware verification APIs so trust decisions remain scoped to the correct
-endpoint.
+Every verification takes the host and the port, so trust decisions stay scoped
+to the correct endpoint; the old byte-array overload `HostKeyStore.Verify(byte[])`
+no longer exists.
 
 ### RDP server certificate trust
 
@@ -1085,8 +1095,8 @@ when enabled with Pageant compatibility) never hold IPC handles across requests.
 Every `GetIdentities`, `Sign`, and mutable key-management call opens a new
 shared-memory mapping (Pageant) or named-pipe connection (OpenSSH Agent) and
 disposes it before returning. Availability probes have a 250 ms timeout; real
-requests have a 5 s timeout. Pipe-not-found and timeout both return
-"unavailable" without raising. User preference between agents is a runtime
+requests have a 5 s timeout. Pipe-not-found, timeout and an untrusted pipe
+server all return "unavailable" without raising. User preference between agents is a runtime
 setting (`AppSettings.SshAgentPreference`); changes take effect on the next
 connection attempt without app restart.
 
@@ -1118,11 +1128,23 @@ mode with a chosen key is refused.
 linked timeout/cancellation token, replacing the best-effort `ReadTimeout`
 that `NamedPipeClientStream` silently ignores in some modes.
 
+`OpenSshPipeAgent` opens the pipe at the identification impersonation level, so
+the agent can read who connects but cannot act as the user, and it checks who
+serves the pipe before it writes anything: the owner of the pipe must be
+LocalSystem (the Windows OpenSSH agent service), `BUILTIN\Administrators` or the
+current user. Any other owner, or an owner that cannot be read, fails closed: the
+agent shows as unavailable and no request is sent. The refusal is logged once per
+process, by category only (a well-known or non-domain account, another account,
+an unreadable owner), never with an account name.
+
 Opt-in per-signature confirmation (`AppSettings.SshConfirmAgentSigning`) prompts
 on the UI thread with target `host:port`, key type, `SHA256:` fingerprint, and
-comment before any SSH agent signs an authentication challenge across SSH
-sessions, SFTP, multi-hop tunnel chains, tool gateways, manual tunnels, public-key
-deployment, and key rotation. Declining raises `SshAgentSigningDeclinedException`
+comment before an SSH agent signs a sign-in made by Heimdall's built-in SSH
+client, across SSH sessions, SFTP, multi-hop tunnel chains, tool gateways, manual
+tunnels, public-key deployment, and key rotation. Sessions that run through plink
+(every session with agent forwarding on, and the retry after the built-in client
+is refused), external PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent
+without this prompt; use the agent's own confirmation if it has one. Declining raises `SshAgentSigningDeclinedException`
 (classified as `SshFailureCode.AgentSigningDeclined`) and aborts authentication
 without retrying. Hardware FIDO2 (`sk-*`) keys and certificates use a 30 s signing
 timeout (omitting Win32 `SMTO_ABORTIFHUNG` on Pageant so touch waits are not
@@ -1152,7 +1174,9 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   returning `false` on dispatcher shutdown) wired across SSH sessions, SFTP,
   manual tunnels, tool gateways (`ToolGatewayConnector` also enforcing `HostKeyStore`,
   `SshCryptoPolicy`, and `@revoked`), public-key deployment, key rotation, and
-  remote `authorized_keys` management. `ImportedProfileSanitizer` strips any
+  remote `authorized_keys` management (built-in SSH client only; plink, external
+  PuTTY and `ssh.exe` sessions are signed by the agent without it).
+  `ImportedProfileSanitizer` strips any
   non-`StrictModern` `SshCryptoPolicy` override (`LegacyCompatible` and
   `Standard`) from imported profiles and gateways so an imported file cannot
   silently downgrade a `StrictModern` workstation, and `SettingsImportPreview`
@@ -1401,6 +1425,14 @@ deletion runs exactly once, and a launch that fails or is cancelled releases on 
 ### Imported profiles that run something
 
 A profile from a file can start a program on this computer (local shell executable, arguments, working directory, elevation; a web console's external program; a Citrix ICA file) or type post-connect commands into a session. Import sets `ExecutionConfirmed` to false, and while it is false Heimdall lists every value it would run, the post-connect commands included, as the dialog notice does (for a session whose only such value is a Citrix ICA file, it names that file in one sentence), and asks before running it. Accepting at connect saves the approval, and the default answer, which is also the one taken while Heimdall is closing, is "Do not run". Editing the profile does not change that: the session dialog shows a notice above its tabs listing every such value, the post-connect steps included even for a protocol whose dialog does not show them, and the profile is marked trusted only by the notice's "Allow to run" button followed by Save, or by accepting that prompt. A profile created in the dialog is trusted.
+
+Import also turns off the trust switches of `ImportedTrustFlags` on every
+imported profile, whatever the file says: SSH agent forwarding, SSH X11
+forwarding, RDP drive redirection and RDP USB redirection. The OpenSSH import
+reads `ForwardAgent` and `ForwardX11` and turns both off, the import report lists
+what was turned off, and an import that updates an existing profile never turns
+one on that the user had off. `RemoteCommand` and `SetEnv` are kept, but only the
+`ExecutionConfirmed` approval above lets them run.
 
 ### Subprocess argument hardening
 

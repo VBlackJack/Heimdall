@@ -176,8 +176,9 @@ public sealed class AppSettings
     public int SshAgentLookupTimeoutMs { get; set; } = DefaultSshAgentLookupTimeoutMs;
 
     /// <summary>
-    /// When true, prompts the user for interactive confirmation before any SSH agent signs
-    /// an authentication challenge.
+    /// When true, prompts the user for interactive confirmation before an SSH agent signs a sign-in
+    /// made by the built-in SSH client. Sessions that run through plink, external PuTTY or Windows
+    /// OpenSSH (ssh.exe) are signed by the agent without this confirmation.
     /// </summary>
     public bool SshConfirmAgentSigning { get; set; }
 

@@ -412,9 +412,12 @@ review them in the Import trusted SSH hosts dialog, where they are unticked by d
 in the Trusted host keys editor, which asks you to confirm. To lift a `@revoked` rule that came
 from the file, remove it from the file and from the Trusted host keys list.
 
-**Confirm before SSH agent signs authentication** (SSH & SFTP > Session) prompts with the target
-host, key type, fingerprint, and comment before any SSH agent signs an authentication challenge
-(sessions, SFTP, gateways, tunnels, key deployment, and rotation). **SSH agent lookup timeout**
+**Confirm before SSH agent signs authentication** (SSH & SFTP > Connection) prompts with the target
+host, key type, fingerprint, and comment before an SSH agent signs a sign-in made by Heimdall's
+built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Sessions that
+run through plink (every session with agent forwarding on, and the retry after the built-in client is
+refused), external PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
+use the agent's own confirmation if it has one. **SSH agent lookup timeout**
 bounds how long Heimdall waits when enumerating keys from local agents.
 
 **SSH cryptographic policy** (SSH & SFTP > Session) lets you choose between `Standard`,
