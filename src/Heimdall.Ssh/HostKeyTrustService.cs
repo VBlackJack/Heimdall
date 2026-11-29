@@ -49,7 +49,10 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     }
 
     public HostKeyEntry? GetEntry(string host, int port)
-        => TryFindStoredEntry(host, port, out _, out var entry) ? entry : null;
+    {
+        var matches = FindStoredEntries(host, port);
+        return matches.Count > 0 ? matches[0].Entry : null;
+    }
 
     public HostKeyEntry? GetEntry(string host, int port, string algorithm)
     {
@@ -59,7 +62,24 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         }
 
         var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
-        var primary = GetEntry(host, port);
+
+        // A host listed in a hashed known_hosts under several key types has one primary per
+        // line: prefer the line of the requested algorithm over the first one found.
+        var matches = DecidingCandidates(FindStoredEntries(host, port), host, port);
+        HostKeyEntry? primary = null;
+        foreach (var candidate in matches)
+        {
+            if (string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(candidate.Entry.Algorithm),
+                    canonical,
+                    StringComparison.Ordinal))
+            {
+                primary = candidate.Entry;
+                break;
+            }
+        }
+
+        primary ??= matches.Count > 0 ? matches[0].Entry : null;
         if (primary is not null)
         {
             var primaryCanonical = KnownHostsParser.CanonicalizeKeyType(primary.Algorithm);
@@ -77,18 +97,20 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     public HostKeyEntry? GetEffectiveEntry(string host, int port)
         => _store.GetSessionEntry(host, port) ?? GetEntry(host, port);
 
-    private bool TryFindStoredEntry(
-        string host,
-        int port,
-        out string hostPort,
-        out HostKeyEntry entry)
+    /// <summary>
+    /// Every stored entry that applies to <paramref name="host"/>:<paramref name="port"/>: the
+    /// plain entry first (when there is one), then each hashed known_hosts entry whose token
+    /// matches, in ordinal key order so the result never depends on the dictionary's
+    /// enumeration order. Each hashed line has its own salt, so a host listed under several
+    /// key types is several entries.
+    /// </summary>
+    private List<(string HostPort, HostKeyEntry Entry)> FindStoredEntries(string host, int port)
     {
-        hostPort = HostKeyFormats.MakeKey(host, port);
+        var matches = new List<(string HostPort, HostKeyEntry Entry)>();
         var direct = _store.GetEntry(host, port);
         if (direct is not null)
         {
-            entry = direct;
-            return true;
+            matches.Add((HostKeyFormats.MakeKey(host, port), direct));
         }
 
         // A hashed known_hosts token can only ever match the very same token, which the
@@ -98,11 +120,11 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         // every line, one HMAC per stored entry, for nothing.
         if (KnownHostsHash.IsHashedToken(host))
         {
-            entry = null!;
-            return false;
+            return matches;
         }
 
         string hashedHostCandidate = port == 22 ? host : $"[{host}]:{port}";
+        var hashed = new List<(string HostPort, HostKeyEntry Entry)>();
         foreach (KeyValuePair<string, HostKeyEntry> stored in _store.EnumerateEntries())
         {
             if (!HostKeyFormats.TryParseKey(stored.Key, out var storedHost, out _)
@@ -113,14 +135,29 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
             if (KnownHostsHash.TryMatches(storedHost, hashedHostCandidate))
             {
-                hostPort = stored.Key;
-                entry = stored.Value;
-                return true;
+                hashed.Add((stored.Key, stored.Value));
             }
         }
 
-        entry = null!;
-        return false;
+        hashed.Sort(static (x, y) => string.CompareOrdinal(x.HostPort, y.HostPort));
+        matches.AddRange(hashed);
+        return matches;
+    }
+
+    /// <summary>
+    /// The entries that may decide trust for <paramref name="host"/>:<paramref name="port"/>: the
+    /// plain entry alone when there is one (it has always won over hashed twins), otherwise every
+    /// hashed match in ordinal key order.
+    /// </summary>
+    private static List<(string HostPort, HostKeyEntry Entry)> DecidingCandidates(
+        List<(string HostPort, HostKeyEntry Entry)> matches,
+        string host,
+        int port)
+    {
+        return matches.Count > 0
+            && string.Equals(matches[0].HostPort, HostKeyFormats.MakeKey(host, port), StringComparison.Ordinal)
+                ? matches.GetRange(0, 1)
+                : matches;
     }
 
     public IReadOnlyList<(string HostPort, HostKeyEntry Entry)> GetAllEntries()
@@ -162,7 +199,19 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 sessionEntry.Fingerprint);
         }
 
-        if (!TryFindStoredEntry(host, port, out var hostPort, out var existing))
+        return DecideAgainstStore(host, port, presentedFingerprint, algorithm, sessionEntry, canRetry: true);
+    }
+
+    private HostKeyVerifyResult DecideAgainstStore(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm,
+        HostKeyEntry? sessionEntry,
+        bool canRetry)
+    {
+        var allMatches = FindStoredEntries(host, port);
+        if (allMatches.Count == 0)
         {
             if (sessionEntry is not null)
             {
@@ -180,20 +229,29 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 StoredFingerprint: null);
         }
 
-        var match = HostKeyStore.ConstantTimeEquals(existing.Fingerprint, presentedFingerprint);
-        if (!match)
+        // A plain entry alone decides trust: hashed twins are consulted only for a host that
+        // has no plain entry (the direct lookup has always won over them).
+        var matches = DecidingCandidates(allMatches, host, port);
+
+        // Compare against every match (no early exit) so the time taken does not tell
+        // which stored entry the presented key equals.
+        int matchedIndex = -1;
+        for (int i = 0; i < matches.Count; i++)
+        {
+            if (HostKeyStore.ConstantTimeEquals(matches[i].Entry.Fingerprint, presentedFingerprint)
+                && matchedIndex < 0)
+            {
+                matchedIndex = i;
+            }
+        }
+
+        if (matchedIndex < 0)
         {
             var additional = _store.GetAdditionalEntry(host, port, algorithm);
             if (additional is not null
-                && HostKeyStore.ConstantTimeEquals(additional.Fingerprint, presentedFingerprint))
+                && HostKeyStore.ConstantTimeEquals(additional.Fingerprint, presentedFingerprint)
+                && RefreshAdditionalOrConfirm(host, port, algorithm, additional, presentedFingerprint))
             {
-                _store.TrustAdditionalAlgorithm(
-                    host,
-                    port,
-                    additional.Fingerprint,
-                    NormalizeAlgorithm(algorithm, additional.Algorithm),
-                    additional.Source,
-                    additional.PublicKeyBase64);
                 return new HostKeyVerifyResult(
                     Trusted: true,
                     FirstUse: false,
@@ -205,23 +263,94 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 Trusted: false,
                 FirstUse: false,
                 presentedFingerprint,
-                existing.Fingerprint);
+                SelectStoredForReport(matches, algorithm).Fingerprint);
         }
 
-        _store.SetEntry(
-            hostPort,
-            existing with
+        var (hostPort, existing) = matches[matchedIndex];
+        var refreshed = existing with
+        {
+            LastSeen = DateTimeOffset.UtcNow,
+            Algorithm = NormalizeAlgorithm(algorithm, existing.Algorithm)
+        };
+
+        // Compare-and-set: a concurrent accept of a different key (or a removal) must not be
+        // overwritten by this LastSeen refresh. When the swap loses, the entry is read again and
+        // the presented key is trusted only if it is still the stored one.
+        if (!_store.TryRefreshEntry(hostPort, existing, refreshed, raiseEvent: true))
+        {
+            var current = _store.TryGetEntryByKey(hostPort);
+            if (current is null
+                || !HostKeyStore.ConstantTimeEquals(current.Fingerprint, presentedFingerprint))
             {
-                LastSeen = DateTimeOffset.UtcNow,
-                Algorithm = NormalizeAlgorithm(algorithm, existing.Algorithm)
-            },
-            raiseEvent: true);
+                if (canRetry)
+                {
+                    // The store changed under us: decide again, read-only, against what it holds now.
+                    return DecideAgainstStore(host, port, presentedFingerprint, algorithm, sessionEntry, canRetry: false);
+                }
+
+                return new HostKeyVerifyResult(
+                    Trusted: false,
+                    FirstUse: false,
+                    presentedFingerprint,
+                    current?.Fingerprint);
+            }
+        }
 
         return new HostKeyVerifyResult(
             Trusted: true,
             FirstUse: false,
             presentedFingerprint,
             existing.Fingerprint);
+    }
+
+    private bool RefreshAdditionalOrConfirm(
+        string host,
+        int port,
+        string algorithm,
+        HostKeyEntry additional,
+        string presentedFingerprint)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var refreshed = new HostKeyEntry(
+            additional.Fingerprint,
+            now,
+            now,
+            NormalizeAlgorithm(algorithm, additional.Algorithm),
+            additional.Source)
+        { PublicKeyBase64 = additional.PublicKeyBase64 };
+
+        if (_store.TryRefreshAdditionalEntry(host, port, algorithm, additional, refreshed))
+        {
+            return true;
+        }
+
+        // Lost the swap: the pin was refreshed, replaced or wiped meanwhile. Trust only what
+        // is still stored, and never write anything back.
+        var current = _store.GetAdditionalEntry(host, port, algorithm);
+        return current is not null
+            && HostKeyStore.ConstantTimeEquals(current.Fingerprint, presentedFingerprint);
+    }
+
+    private static HostKeyEntry SelectStoredForReport(
+        List<(string HostPort, HostKeyEntry Entry)> matches,
+        string algorithm)
+    {
+        if (!string.IsNullOrWhiteSpace(algorithm))
+        {
+            var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
+            foreach (var candidate in matches)
+            {
+                if (string.Equals(
+                        KnownHostsParser.CanonicalizeKeyType(candidate.Entry.Algorithm),
+                        canonical,
+                        StringComparison.Ordinal))
+                {
+                    return candidate.Entry;
+                }
+            }
+        }
+
+        return matches[0].Entry;
     }
 
     public void TrustForSession(
@@ -258,6 +387,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             host,
             port,
             fingerprint,
+            algorithm,
             publicKeyBase64,
             existing => new HostKeyEntry(
                 fingerprint,
@@ -282,6 +412,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             host,
             port,
             fingerprint,
+            algorithm,
             publicKeyBase64,
             existing => new HostKeyEntry(
                 fingerprint,
@@ -322,20 +453,57 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     /// unchanged: a replaced key gets the caller's blob or none, never the blob of
     /// the key the user just decided against, which the known_hosts export would
     /// otherwise write back out under the new fingerprint.
+    /// When the fingerprint changed, every additional-algorithm pin of the host and port is
+    /// forgotten first (as <c>ssh-keygen -R</c> forgets the host), and so is every hashed
+    /// twin: a pin of another key type must not keep vouching for the key the user just
+    /// replaced.
     /// </summary>
     private void Store(
         string host,
         int port,
         string fingerprint,
+        string algorithm,
         string? publicKeyBase64,
         Func<HostKeyEntry?, HostKeyEntry> build)
     {
         var hostPort = HostKeyFormats.MakeKey(host, port);
-        HostKeyEntry? existing = TryFindStoredEntry(host, port, out var existingHostPort, out var found)
-            ? found
-            : null;
-        bool fingerprintChanged = existing is not null
-            && !HostKeyStore.ConstantTimeEquals(existing.Fingerprint, fingerprint);
+        var matches = FindStoredEntries(host, port);
+
+        // Which match plays "existing": the one already carrying the new fingerprint, else the
+        // one of the same key type, else the first (plain, then hashed in ordinal key order).
+        // A plain entry is the only candidate when there is one: a stale hashed twin holding
+        // the new fingerprint must not make a changed accept look unchanged.
+        int candidateCount = DecidingCandidates(matches, host, port).Count;
+        int existingIndex = -1;
+        for (int i = 0; i < candidateCount; i++)
+        {
+            if (HostKeyStore.ConstantTimeEquals(matches[i].Entry.Fingerprint, fingerprint)
+                && existingIndex < 0)
+            {
+                existingIndex = i;
+            }
+        }
+
+        bool fingerprintChanged = matches.Count > 0 && existingIndex < 0;
+        if (fingerprintChanged)
+        {
+            var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
+            existingIndex = 0;
+            for (int i = 0; i < candidateCount; i++)
+            {
+                if (string.Equals(
+                        KnownHostsParser.CanonicalizeKeyType(matches[i].Entry.Algorithm),
+                        canonical,
+                        StringComparison.Ordinal))
+                {
+                    existingIndex = i;
+                    break;
+                }
+            }
+        }
+
+        HostKeyEntry? existing = existingIndex >= 0 ? matches[existingIndex].Entry : null;
+        string existingHostPort = existingIndex >= 0 ? matches[existingIndex].HostPort : hostPort;
 
         var entry = build(existing) with
         {
@@ -344,11 +512,35 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 : publicKeyBase64 ?? existing?.PublicKeyBase64
         };
 
+        if (fingerprintChanged)
+        {
+            // Before the new pin is written: a window between the two steps must fail closed.
+            _store.RemoveAdditionalAlgorithms(hostPort);
+            foreach (var match in matches)
+            {
+                if (!string.Equals(match.HostPort, hostPort, StringComparison.Ordinal))
+                {
+                    _store.RemoveAdditionalAlgorithms(match.HostPort);
+                }
+            }
+        }
+
         _store.SetEntry(host, port, entry, raiseEvent: true);
 
-        bool matchedHashedEntry = existing is not null
-            && !string.Equals(existingHostPort, hostPort, StringComparison.Ordinal);
-        if (matchedHashedEntry && _store.RemoveKey(existingHostPort))
+        if (fingerprintChanged)
+        {
+            foreach (var match in matches)
+            {
+                if (!string.Equals(match.HostPort, hostPort, StringComparison.Ordinal)
+                    && _store.RemoveKey(match.HostPort))
+                {
+                    EntryRemoved?.Invoke(match.HostPort);
+                }
+            }
+        }
+        else if (existing is not null
+            && !string.Equals(existingHostPort, hostPort, StringComparison.Ordinal)
+            && _store.RemoveKey(existingHostPort))
         {
             // The plain entry now carries the trust; leaving the hashed one behind
             // would resurrect the old fingerprint as soon as the plain row is removed.
