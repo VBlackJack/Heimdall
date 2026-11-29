@@ -44,10 +44,17 @@ internal sealed record SshKeyOtherUser(
     bool IsShared);
 
 /// <summary>The other users of the old key found on the rotated server.</summary>
-internal sealed record SshKeyOtherUsers(IReadOnlyList<SshKeyOtherUser> Items)
+/// <param name="Items">The saved entries that use the old key.</param>
+/// <param name="TargetUnidentified">
+/// The rotated profile names no host or no account, so nobody can tell who else uses the old key.
+/// </param>
+internal sealed record SshKeyOtherUsers(IReadOnlyList<SshKeyOtherUser> Items, bool TargetUnidentified = false)
 {
     /// <summary>Nobody else uses the old key.</summary>
     public static SshKeyOtherUsers None { get; } = new([]);
+
+    /// <summary>The target has no host or account: the check cannot run, so the old key must stay.</summary>
+    public static SshKeyOtherUsers Unidentified { get; } = new([], TargetUnidentified: true);
 
     public bool Any => Items.Count > 0;
 
@@ -91,6 +98,12 @@ internal static class SshKeyRotationOtherUsersMatcher
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(groupDefaults);
+
+        ServerProfileDto effectiveTarget = Effective(target, groupDefaults);
+        if (NormalizeHost(effectiveTarget.RemoteServer) is null || NormalizeUser(effectiveTarget.SshUsername) is null)
+        {
+            return SshKeyOtherUsers.Unidentified;
+        }
 
         var items = new List<SshKeyOtherUser>();
         items.AddRange(FindProfiles(target, oldKeyPath, oldPublicKeyLine, localProfiles, groupDefaults, isShared: false));
@@ -245,6 +258,22 @@ internal static class SshKeyRotationOtherUsersMatcher
         }
     }
 
+    internal static void ApplyNewKey(ServerProfileDto profile, string newKeyPath, string? encryptedPassphrase)
+    {
+        profile.SshKeyPath = newKeyPath;
+        profile.SshKeyPassphraseEncrypted = encryptedPassphrase;
+        profile.SshCertificatePath = null;
+        profile.SshAgentKeyFingerprint = null;
+    }
+
+    internal static void ApplyNewKey(SshGatewayDto gateway, string newKeyPath, string? encryptedPassphrase)
+    {
+        gateway.KeyPath = newKeyPath;
+        gateway.SshKeyPassphraseEncrypted = encryptedPassphrase;
+        gateway.SshCertificatePath = null;
+        gateway.SshAgentKeyFingerprint = null;
+    }
+
     private static ServerProfileDto Effective(
         ServerProfileDto profile,
         IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults)
@@ -355,5 +384,112 @@ internal static class SshKeyRotationOtherUsersMatcher
             return candidateIdentity is not null
                 && string.Equals(candidateIdentity, Identity, StringComparison.Ordinal);
         }
+    }
+}
+
+/// <summary>
+/// The writes of a rotation, as pure functions over the stored data: they run inside the
+/// configuration lock, so they look for the old key's users again and move only those the user
+/// confirmed. A user that appeared since the question is flagged, never moved.
+/// </summary>
+internal static class SshKeyRotationSaves
+{
+    /// <summary>Points the target and the confirmed other profiles to the new key.</summary>
+    public static ProfileSaveResult MoveConfirmedProfiles(
+        IList<ServerProfileDto> inventory,
+        string targetId,
+        string? oldKeyPath,
+        string? oldPublicKeyLine,
+        IReadOnlySet<string> confirmed,
+        bool removalPlanned,
+        IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults,
+        string newKeyPath,
+        string? encryptedPassphrase)
+    {
+        ArgumentNullException.ThrowIfNull(inventory);
+        ArgumentNullException.ThrowIfNull(confirmed);
+        ArgumentNullException.ThrowIfNull(groupDefaults);
+
+        ServerProfileDto? profile = inventory.FirstOrDefault(s =>
+            string.Equals(s.Id, targetId, StringComparison.Ordinal));
+        if (profile is null)
+        {
+            return new ProfileSaveResult(false, 0, false);
+        }
+
+        IReadOnlyList<SshKeyOtherUser> stillUsing = confirmed.Count > 0 || removalPlanned
+            ? SshKeyRotationOtherUsersMatcher.FindProfiles(
+                profile,
+                oldKeyPath,
+                oldPublicKeyLine,
+                inventory,
+                groupDefaults,
+                isShared: false)
+            : [];
+
+        SshKeyRotationOtherUsersMatcher.ApplyNewKey(profile, newKeyPath, encryptedPassphrase);
+        var movedIds = new List<string>();
+        bool unconfirmed = false;
+        foreach (SshKeyOtherUser user in stillUsing)
+        {
+            if (!confirmed.Contains(user.Id))
+            {
+                unconfirmed = true;
+                continue;
+            }
+
+            ServerProfileDto? other = inventory.FirstOrDefault(s =>
+                string.Equals(s.Id, user.Id, StringComparison.Ordinal));
+            if (other is not null)
+            {
+                SshKeyRotationOtherUsersMatcher.ApplyNewKey(other, newKeyPath, encryptedPassphrase);
+                movedIds.Add(other.Id);
+            }
+        }
+
+        return new ProfileSaveResult(true, movedIds.Count, unconfirmed, movedIds);
+    }
+
+    /// <summary>Points the confirmed gateways to the new key.</summary>
+    public static GatewaySaveResult MoveConfirmedGateways(
+        AppSettings settings,
+        ServerProfileDto target,
+        string? oldKeyPath,
+        string? oldPublicKeyLine,
+        IReadOnlySet<string> confirmed,
+        string newKeyPath,
+        string? encryptedPassphrase)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(confirmed);
+
+        IReadOnlyList<SshKeyOtherUser> stillUsing = SshKeyRotationOtherUsersMatcher.FindGateways(
+            target,
+            oldKeyPath,
+            oldPublicKeyLine,
+            settings.SshGateways,
+            settings.GroupDefaults,
+            isShared: false);
+        int moved = 0;
+        bool unconfirmed = false;
+        foreach (SshKeyOtherUser user in stillUsing)
+        {
+            if (!confirmed.Contains(user.Id))
+            {
+                unconfirmed = true;
+                continue;
+            }
+
+            SshGatewayDto? gateway = settings.SshGateways.FirstOrDefault(g =>
+                string.Equals(g.Id, user.Id, StringComparison.Ordinal));
+            if (gateway is not null)
+            {
+                SshKeyRotationOtherUsersMatcher.ApplyNewKey(gateway, newKeyPath, encryptedPassphrase);
+                moved++;
+            }
+        }
+
+        return new GatewaySaveResult(true, moved, unconfirmed);
     }
 }

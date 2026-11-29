@@ -53,7 +53,12 @@ internal enum SshKeyRotationOutcomeKind
 /// <param name="Saved">The target profile now points to the new key.</param>
 /// <param name="OthersMoved">How many confirmed other profiles were moved to the new key.</param>
 /// <param name="UnconfirmedUsers">A profile that uses the old key appeared that the user did not confirm.</param>
-internal readonly record struct ProfileSaveResult(bool Saved, int OthersMoved, bool UnconfirmedUsers);
+/// <param name="MovedProfileIds">The identifiers of the other profiles that were moved; null when none.</param>
+internal readonly record struct ProfileSaveResult(
+    bool Saved,
+    int OthersMoved,
+    bool UnconfirmedUsers,
+    IReadOnlyList<string>? MovedProfileIds = null);
 
 /// <summary>What the gateway write did.</summary>
 /// <param name="Saved">The write completed.</param>
@@ -69,6 +74,7 @@ internal readonly record struct GatewaySaveResult(bool Saved, int Moved, bool Un
 /// <param name="ProfilesMoved">Other profiles moved to the new key.</param>
 /// <param name="GatewaysMoved">Gateways moved to the new key.</param>
 /// <param name="OldKeyRemoved">The old key was removed from the server.</param>
+/// <param name="MovedProfileIds">The identifiers of the other profiles moved to the new key; null when none.</param>
 internal sealed record SshKeyRotationOutcome(
     SshKeyRotationOutcomeKind Kind,
     SshKeyRotationFailedStep FailedStep,
@@ -76,7 +82,8 @@ internal sealed record SshKeyRotationOutcome(
     bool NewKeyReferenced,
     int ProfilesMoved,
     int GatewaysMoved,
-    bool OldKeyRemoved);
+    bool OldKeyRemoved,
+    IReadOnlyList<string>? MovedProfileIds = null);
 
 /// <summary>The side effects of a rotation, each one a step the workflow orders.</summary>
 internal interface ISshKeyRotationSteps
@@ -158,7 +165,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
 
         // From here the new key is referenced: nothing below may throw or report a failure.
         int gatewaysMoved = 0;
-        bool anyUnconfirmed = profiles.UnconfirmedUsers;
+        // A target without a host or account cannot be checked: the old key stays, like an unconfirmed user.
+        bool anyUnconfirmed = profiles.UnconfirmedUsers || users.TargetUnidentified;
         if (updateOthers && users.GatewayIds.Count > 0)
         {
             GatewaySaveResult gateways;
@@ -178,7 +186,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
                     null,
                     profiles.OthersMoved,
                     0,
-                    oldKeyRemoved: false);
+                    oldKeyRemoved: false,
+                    profiles.MovedProfileIds);
             }
 
             gatewaysMoved = gateways.Moved;
@@ -187,7 +196,13 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
 
         if (!removeOldKey)
         {
-            return Rotated(SshKeyRotationOutcomeKind.Rotated, null, profiles.OthersMoved, gatewaysMoved, false);
+            return Rotated(
+                SshKeyRotationOutcomeKind.Rotated,
+                null,
+                profiles.OthersMoved,
+                gatewaysMoved,
+                false,
+                profiles.MovedProfileIds);
         }
 
         if (users.Any && !updateOthers)
@@ -197,7 +212,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
                 null,
                 profiles.OthersMoved,
                 gatewaysMoved,
-                false);
+                false,
+                profiles.MovedProfileIds);
         }
 
         if (anyUnconfirmed)
@@ -207,7 +223,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
                 null,
                 profiles.OthersMoved,
                 gatewaysMoved,
-                false);
+                false,
+                profiles.MovedProfileIds);
         }
 
         if (cancellationToken.IsCancellationRequested)
@@ -217,7 +234,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
                 null,
                 profiles.OthersMoved,
                 gatewaysMoved,
-                false);
+                false,
+                profiles.MovedProfileIds);
         }
 
         SshKeyRotationStepResult removal;
@@ -232,7 +250,8 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
                 null,
                 profiles.OthersMoved,
                 gatewaysMoved,
-                false);
+                false,
+                profiles.MovedProfileIds);
         }
         catch (Exception ex)
         {
@@ -243,13 +262,20 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
         }
 
         return removal.Success
-            ? Rotated(SshKeyRotationOutcomeKind.Rotated, null, profiles.OthersMoved, gatewaysMoved, true)
+            ? Rotated(
+                SshKeyRotationOutcomeKind.Rotated,
+                null,
+                profiles.OthersMoved,
+                gatewaysMoved,
+                true,
+                profiles.MovedProfileIds)
             : Rotated(
                 SshKeyRotationOutcomeKind.RotatedRemovalFailed,
                 removal,
                 profiles.OthersMoved,
                 gatewaysMoved,
-                false);
+                false,
+                profiles.MovedProfileIds);
     }
 
     private static SshKeyRotationOutcome Failed(SshKeyRotationFailedStep step, SshKeyRotationStepResult? result) =>
@@ -260,6 +286,15 @@ internal sealed class SshKeyRotationWorkflow(ISshKeyRotationSteps steps)
         SshKeyRotationStepResult? result,
         int profilesMoved,
         int gatewaysMoved,
-        bool oldKeyRemoved) =>
-        new(kind, SshKeyRotationFailedStep.None, result, true, profilesMoved, gatewaysMoved, oldKeyRemoved);
+        bool oldKeyRemoved,
+        IReadOnlyList<string>? movedProfileIds = null) =>
+        new(
+            kind,
+            SshKeyRotationFailedStep.None,
+            result,
+            true,
+            profilesMoved,
+            gatewaysMoved,
+            oldKeyRemoved,
+            movedProfileIds);
 }

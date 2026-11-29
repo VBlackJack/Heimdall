@@ -56,6 +56,8 @@ public sealed partial class SshKeyRotationDialogViewModel
 
         private SshConnectionParams? _deployParams;
         private SshConnectionParams? _isolatedVerifyParams;
+        private IReadOnlyDictionary<string, GroupDefaultsDto> _groupDefaults =
+            new Dictionary<string, GroupDefaultsDto>();
 
         private ServerProfileDto Target => owner._target;
 
@@ -191,6 +193,7 @@ public sealed partial class SshKeyRotationDialogViewModel
             ISharedSessionProvider? shared = owner._services.GetService<IProfileLookup>()?.SharedSessions;
             IReadOnlyList<ServerProfileDto> sharedProfiles = shared?.Profiles ?? [];
             IReadOnlyList<SshGatewayDto> sharedGateways = shared?.Gateways ?? [];
+            _groupDefaults = settings.GroupDefaults;
 
             return await Task.Run(
                 () => SshKeyRotationOtherUsersMatcher.Find(
@@ -237,89 +240,37 @@ public sealed partial class SshKeyRotationDialogViewModel
             string? encryptedPassphrase = ProtectedPassphrase();
             HashSet<string> confirmed = new(otherProfileIds, StringComparer.Ordinal);
             bool removalPlanned = owner.RemoveOldKeyFromServer && owner._oldPublicKeyLine is not null;
-            IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults = owner._settings.GroupDefaults;
 
             return await context.ConfigManager.MutateServersAsync(inventory =>
-            {
-                var profile = inventory.FirstOrDefault(s =>
-                    string.Equals(s.Id, Target.Id, StringComparison.Ordinal));
-                if (profile is null)
-                {
-                    return new ProfileSaveResult(false, 0, false);
-                }
-
-                IReadOnlyList<SshKeyOtherUser> stillUsing = confirmed.Count > 0 || removalPlanned
-                    ? SshKeyRotationOtherUsersMatcher.FindProfiles(
-                        profile,
-                        Target.SshKeyPath,
-                        owner._oldPublicKeyLine,
-                        inventory,
-                        groupDefaults,
-                        isShared: false)
-                    : [];
-
-                MoveToNewKey(profile, encryptedPassphrase);
-                int moved = 0;
-                bool unconfirmed = false;
-                foreach (SshKeyOtherUser user in stillUsing)
-                {
-                    if (!confirmed.Contains(user.Id))
-                    {
-                        unconfirmed = true;
-                        continue;
-                    }
-
-                    var other = inventory.FirstOrDefault(s => string.Equals(s.Id, user.Id, StringComparison.Ordinal));
-                    if (other is not null)
-                    {
-                        MoveToNewKey(other, encryptedPassphrase);
-                        moved++;
-                    }
-                }
-
-                return new ProfileSaveResult(true, moved, unconfirmed);
-            }).ConfigureAwait(true);
+                SshKeyRotationSaves.MoveConfirmedProfiles(
+                    inventory,
+                    Target.Id,
+                    Target.SshKeyPath,
+                    owner._oldPublicKeyLine,
+                    confirmed,
+                    removalPlanned,
+                    _groupDefaults,
+                    context.FullNewPrivatePath,
+                    encryptedPassphrase)).ConfigureAwait(true);
         }
 
         public async Task<GatewaySaveResult> SaveGatewaysAsync(IReadOnlyList<string> gatewayIds)
         {
             string? encryptedPassphrase = ProtectedPassphrase();
             HashSet<string> confirmed = new(gatewayIds, StringComparer.Ordinal);
-            int moved = 0;
-            bool unconfirmed = false;
+            GatewaySaveResult result = new(true, 0, false);
 
             await context.ConfigManager.MergeSettingAsync(settings =>
-            {
-                moved = 0;
-                unconfirmed = false;
-                IReadOnlyList<SshKeyOtherUser> stillUsing = SshKeyRotationOtherUsersMatcher.FindGateways(
+                result = SshKeyRotationSaves.MoveConfirmedGateways(
+                    settings,
                     Target,
                     Target.SshKeyPath,
                     owner._oldPublicKeyLine,
-                    settings.SshGateways,
-                    settings.GroupDefaults,
-                    isShared: false);
-                foreach (SshKeyOtherUser user in stillUsing)
-                {
-                    if (!confirmed.Contains(user.Id))
-                    {
-                        unconfirmed = true;
-                        continue;
-                    }
+                    confirmed,
+                    context.FullNewPrivatePath,
+                    encryptedPassphrase)).ConfigureAwait(true);
 
-                    var gateway = settings.SshGateways.FirstOrDefault(g => string.Equals(g.Id, user.Id, StringComparison.Ordinal));
-                    if (gateway is not null)
-                    {
-                        gateway.KeyPath = context.FullNewPrivatePath;
-                        gateway.SshKeyPassphraseEncrypted = encryptedPassphrase;
-                        gateway.SshCertificatePath = null;
-                        gateway.SshAgentKeyFingerprint = null;
-                        moved++;
-                    }
-                }
-            }).ConfigureAwait(true);
-
-            return new GatewaySaveResult(true, moved, unconfirmed);
+            return result;
         }
 
         public async Task<SshKeyRotationStepResult> RemoveOldKeyAsync(CancellationToken cancellationToken)
@@ -338,13 +289,5 @@ public sealed partial class SshKeyRotationDialogViewModel
         private string? ProtectedPassphrase() => string.IsNullOrEmpty(context.NewKeyPassphrase)
             ? null
             : CredentialProtector.Protect(context.NewKeyPassphrase);
-
-        private void MoveToNewKey(ServerProfileDto profile, string? encryptedPassphrase)
-        {
-            profile.SshKeyPath = context.FullNewPrivatePath;
-            profile.SshKeyPassphraseEncrypted = encryptedPassphrase;
-            profile.SshCertificatePath = null;
-            profile.SshAgentKeyFingerprint = null;
-        }
     }
 }

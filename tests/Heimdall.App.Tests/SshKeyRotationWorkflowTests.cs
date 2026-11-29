@@ -280,6 +280,33 @@ public sealed class SshKeyRotationWorkflowTests
         Assert.DoesNotContain("saveProfiles", steps.Calls);
     }
 
+    [Fact]
+    public async Task ATargetThatCannotBeIdentifiedKeepsTheOldKey()
+    {
+        var steps = new RecordingSteps { Users = SshKeyOtherUsers.Unidentified };
+
+        SshKeyRotationOutcome outcome = await Run(steps);
+
+        Assert.Equal(SshKeyRotationOutcomeKind.RotatedOldKeyKeptSaveIncomplete, outcome.Kind);
+        Assert.False(outcome.OldKeyRemoved);
+        Assert.DoesNotContain("remove", steps.Calls);
+    }
+
+    [Fact]
+    public async Task TheMovedProfilesAreReportedToTheCaller()
+    {
+        var steps = new RecordingSteps
+        {
+            Users = new SshKeyOtherUsers([OtherProfile]),
+            UpdateOthers = true,
+            ProfileSave = new ProfileSaveResult(true, 1, false, ["p2"])
+        };
+
+        SshKeyRotationOutcome outcome = await Run(steps);
+
+        Assert.Equal(["p2"], outcome.MovedProfileIds);
+    }
+
     private static Task<SshKeyRotationOutcome> Run(RecordingSteps steps) =>
         new SshKeyRotationWorkflow(steps).RunAsync(removeOldKey: true, CancellationToken.None);
 

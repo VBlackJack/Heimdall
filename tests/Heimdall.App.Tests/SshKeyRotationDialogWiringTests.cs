@@ -77,8 +77,8 @@ public sealed class SshKeyRotationDialogWiringTests
         Assert.Contains("SshKeyFileWriter.WritePrivateKey(fullNewPrivatePath,", start, StringComparison.Ordinal);
         Assert.DoesNotContain("WritePrivateKey(privateKeyPath", start, StringComparison.Ordinal);
         Assert.Contains("context.FullNewPrivatePath,", steps, StringComparison.Ordinal);
-        Assert.Contains("profile.SshKeyPath = context.FullNewPrivatePath;", steps, StringComparison.Ordinal);
-        Assert.Contains("gateway.KeyPath = context.FullNewPrivatePath;", steps, StringComparison.Ordinal);
+        Assert.Contains("SshKeyRotationSaves.MoveConfirmedProfiles(", steps, StringComparison.Ordinal);
+        Assert.Contains("SshKeyRotationSaves.MoveConfirmedGateways(", steps, StringComparison.Ordinal);
     }
 
     [Fact]

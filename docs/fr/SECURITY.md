@@ -1344,7 +1344,11 @@ d'éviter toute fuite DNS split-horizon.
   passe ni certificat), demande que faire des autres profils enregistrés et passerelles SSH qui
   utilisent la même ancienne clé sur le même serveur et le même compte (les
   passer à la nouvelle clé, ou garder l'ancienne clé sur le serveur ; une entrée
-  partagée en lecture seule ne peut que la conserver), enregistre les profils et
+  partagée en lecture seule ne peut que la conserver ; la détection se fait par
+  chemin de clé, par le fichier `.pub` voisin de la clé ou par une empreinte d'agent
+  épinglée, donc un profil qui utilise un agent non épinglé, une copie de la clé
+  sans son `.pub` ou un autre nom d'hôte ou une autre IP pour le même serveur n'est
+  pas détecté), enregistre les profils et
   passerelles mis à jour avant toute modification de `authorized_keys`, puis retire l'ancienne clé de façon atomique (`mktemp` +
   `mv -f` avec nettoyage de `$tmp` en cas d'échec) par le script de suppression
   partagé décrit ci-dessous, en refusant les liens symboliques (`-L`), en ne

@@ -130,6 +130,9 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
     public bool Succeeded { get; private set; }
 
+    /// <summary>The other profiles the rotation moved to the new key; their rows need a refresh.</summary>
+    internal IReadOnlyList<string> MovedProfileIds { get; private set; } = [];
+
     public event Action<bool>? CloseRequested;
 
     public void CancelActiveRotation()
@@ -321,6 +324,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
             newKeyReferenced = outcome.NewKeyReferenced;
             Succeeded = outcome.NewKeyReferenced;
+            MovedProfileIds = outcome.MovedProfileIds ?? [];
             ApplyOutcome(outcome, pair.Fingerprint);
         }
         catch (OperationCanceledException)

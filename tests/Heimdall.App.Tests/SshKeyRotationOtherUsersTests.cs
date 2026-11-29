@@ -129,11 +129,11 @@ public sealed class SshKeyRotationOtherUsersTests : IDisposable
     }
 
     [Fact]
-    public void ARelativeKeyPathIsNormalizedBeforeTheComparison()
+    public void ANonNormalizedKeyPathIsNormalizedBeforeTheComparison()
     {
         string key = KeyPath("old");
-        string relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), key);
-        var other = Profile("p2", key: relative);
+        string dotted = Path.Combine(_dir, "sub", "..", "OLD");
+        var other = Profile("p2", key: dotted);
 
         Assert.Single(Profiles(Target(key), key, other));
     }
@@ -161,13 +161,36 @@ public sealed class SshKeyRotationOtherUsersTests : IDisposable
         string key = KeyPath("old");
         var other = Profile("p2", user: null, port: 0, key: key);
         other.Group = "prod";
-        var defaults = new Dictionary<string, GroupDefaultsDto>
+
+        var sameAsTarget = new Dictionary<string, GroupDefaultsDto>
+        {
+            ["prod"] = new() { SshUsername = "root", SshPort = 22 }
+        };
+        Assert.Single(SshKeyRotationOtherUsersMatcher.FindProfiles(
+            Target(key), key, OldLine, [other], sameAsTarget, isShared: false));
+
+        var otherPort = new Dictionary<string, GroupDefaultsDto>
         {
             ["prod"] = new() { SshUsername = "root", SshPort = 2200 }
         };
-
         Assert.Empty(SshKeyRotationOtherUsersMatcher.FindProfiles(
-            Target(key), key, OldLine, [other], defaults, isShared: false));
+            Target(key), key, OldLine, [other], otherPort, isShared: false));
+    }
+
+    [Theory]
+    [InlineData(" ", "root")]
+    [InlineData("host.example", " ")]
+    public void ATargetWithoutHostOrAccountIsReportedUnidentifiedNotAsNobody(string host, string user)
+    {
+        string key = KeyPath("old");
+        ServerProfileDto target = Profile("target", host: host, user: user, key: key);
+        var other = Profile("p2", host: host, user: user, key: key);
+
+        SshKeyOtherUsers users = SshKeyRotationOtherUsersMatcher.Find(
+            target, key, OldLine, [other], [], [], [], NoDefaults);
+
+        Assert.True(users.TargetUnidentified);
+        Assert.False(users.Any);
     }
 
     [Fact]
