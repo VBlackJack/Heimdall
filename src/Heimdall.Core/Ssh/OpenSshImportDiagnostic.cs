@@ -53,7 +53,8 @@ public enum OpenSshDiagnosticCode
     DynamicForwardExtraIgnored,
     IdentityFileTokenNotExpanded,
     IncludeRefused,
-    IncludeNoMatch
+    IncludeNoMatch,
+    ProxyJumpNestedHopFlattened
 }
 
 /// <summary>

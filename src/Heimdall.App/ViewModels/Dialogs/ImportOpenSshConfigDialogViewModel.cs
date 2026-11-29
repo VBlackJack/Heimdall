@@ -89,6 +89,7 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IdentityFileTokenNotExpanded => "DiagIdentityFileTokenNotExpanded",
             OpenSshDiagnosticCode.IncludeRefused => "DiagIncludeRefused",
             OpenSshDiagnosticCode.IncludeNoMatch => "DiagIncludeNoMatch",
+            OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened => "WarnProxyJumpNestedHopFlattened",
             _ => null
         };
 

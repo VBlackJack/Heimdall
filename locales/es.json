@@ -1695,6 +1695,7 @@
   "DiagIdentityFileTokenNotExpanded": "La ruta de clave conserva un token de OpenSSH que Heimdall no expande (como %d o %u); revise la ruta importada: {0}",
   "DiagIncludeRefused": "Include rechazado (ruta de red, fuera de la carpeta de configuraci\u00f3n o de la carpeta personal, v\u00ednculo o uni\u00f3n, o l\u00edmite de tama\u00f1o o de n\u00famero alcanzado): {0}",
   "DiagIncludeNoMatch": "Include sin archivos coincidentes: {0}",
+  "WarnProxyJumpNestedHopFlattened": "Cadena ProxyJump importada sin anidar: el ProxyJump propio del salto no se importa; a\u00f1ada su puerta de enlace padre a mano ({0})",
   "LabelImportDiagnosticLine": "L\u00ednea {0}: {1}",
   "LabelImportDiagnosticFileLine": "{0}, l\u00ednea {1}: {2}",
   "LabelImportPuttyHostNameMissing": "(sin host)",
