@@ -1373,9 +1373,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ResolveHostOwner(_main.Connection.AllOpenSessions, createdFor, pane);
         if (oneOfSeveral)
         {
-            // The tab-level request recorded for an SSH host is not used by a pane reconnect.
-            _ = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
-            OnReconnectPaneRequested(owner, pane!);
+            // The tab-level request recorded for an SSH host says whether the application asked for
+            // this reconnect itself; the pane reconnect keeps that, so it asks nothing either.
+            ReconnectRequestContext paneContext = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
+            OnReconnectPaneRequested(owner, pane!, paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null);
             return;
         }
 
@@ -1404,6 +1405,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     }
 
     private void OnReconnectPaneRequested(SessionTabViewModel tab, SessionPaneModel pane)
+        => OnReconnectPaneRequested(tab, pane, backgroundPrompts: null);
+
+    private void OnReconnectPaneRequested(
+        SessionTabViewModel tab,
+        SessionPaneModel pane,
+        BackgroundPromptRecorder? backgroundPrompts)
     {
         if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
         {
@@ -1418,7 +1425,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return;
         }
 
-        _main.Split.ReconnectPaneAsync(tab, pane.PaneId).SafeFireAndForget();
+        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts).SafeFireAndForget();
     }
 
     /// <summary>
@@ -2033,7 +2040,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             && BackgroundPrompts.DescribeNeed(
                 backgroundPrompts,
                 _localizer,
-                ExecutionTrustDescriber.Visible(runtimeProfile.DisplayName)) is { } needMessage)
+                BackgroundPrompts.NameFor(runtimeProfile)) is { } needMessage)
         {
             SessionTabViewModel failedTab = _main.Connection.AddSession(
                 runtimeProfile.Id,
@@ -2201,7 +2208,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     && BackgroundPrompts.DescribeNeed(
                         companionPrompts,
                         _localizer,
-                        ExecutionTrustDescriber.Visible(server.DisplayName)) is { } needMessage)
+                        BackgroundPrompts.NameFor(server)) is { } needMessage)
                 {
                     // The pane stays, failed, with the reason and its own Reconnect: that one is
                     // interactive and is the moment the question may open.
@@ -2210,7 +2217,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                         if (placeholder is not null)
                         {
                             placeholder.IsPendingCompanion = false;
-                            placeholder.Status = SessionStatusTokens.Error;
+                            placeholder.Status = needMessage;
                             placeholder.FailureDetails = BackgroundPrompts.Diagnose(companionPrompts, needMessage);
                             keptAsFailed = true;
                         }

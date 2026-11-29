@@ -16,6 +16,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.App.ViewModels;
 using Heimdall.App.Views;
@@ -699,7 +700,18 @@ public sealed class SplitService : ISplitService
             Detail: detail);
     }
 
-    public async Task ReconnectPaneAsync(SessionTabViewModel session, string paneId)
+    public Task ReconnectPaneAsync(SessionTabViewModel session, string paneId)
+        => ReconnectPaneAsync(session, paneId, backgroundPrompts: null);
+
+    /// <param name="backgroundPrompts">
+    /// Set when the application reconnects the pane on its own: the connection then asks nothing
+    /// (sign-in, agent confirmation, host key), notes the question here and the pane fails with
+    /// the reason and its own interactive Reconnect. Null keeps every dialog.
+    /// </param>
+    internal async Task ReconnectPaneAsync(
+        SessionTabViewModel session,
+        string paneId,
+        BackgroundPromptRecorder? backgroundPrompts)
     {
         var ct = GetSessionToken(session);
         var pane = SplitTreeHelper.FindPane(session.RootContent, paneId);
@@ -780,6 +792,10 @@ public sealed class SplitService : ISplitService
                 serverDto,
                 oldServerId,
                 effectiveConnectionType);
+            if (backgroundPrompts is not null)
+            {
+                BackgroundConnectGate.Set(paneScopedServerDto, backgroundPrompts);
+            }
 
             if (ForceEmbeddedMode(paneScopedServerDto))
             {
@@ -798,6 +814,18 @@ public sealed class SplitService : ISplitService
                 // Protocol handlers own transport rollback before returning failure.
                 // Remove only the pane state key to avoid releasing a shared tunnel twice.
                 TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane failure");
+                if (backgroundPrompts is not null
+                    && BackgroundPrompts.DescribeNeed(
+                        backgroundPrompts,
+                        _localizer,
+                        BackgroundPrompts.NameFor(paneScopedServerDto)) is { } needMessage)
+                {
+                    pane.Status = needMessage;
+                    pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
+                    SetStatusText?.Invoke(needMessage);
+                    return;
+                }
+
                 if (result.Failure is not null)
                 {
                     pane.Status = SessionStatusTokens.Error;

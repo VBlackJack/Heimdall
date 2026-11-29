@@ -160,6 +160,29 @@ public sealed class TunnelReconnectPromptTests : IDisposable
         Assert.Equal(TunnelLifecycleState.Degraded, rig.ViewModel.GetSupervisedState(45405));
     }
 
+    // Both refusers now live in BackgroundPrompts, so the test above can no longer tell them
+    // apart by their owner. This one names the owners: the background dial's confirm callback is
+    // built by BackgroundPrompts (positive control), the click's by the interactive helper.
+    // Mutant: the click's dial is given the background refuser.
+    [Fact]
+    public async Task TheReconnectClick_ConfirmComesFromTheInteractiveHelper_NotTheBackgroundRefuser()
+    {
+        Rig rig = await CreateRigAsync(dialog: null, DialPrompts.AgentConfirm, confirmAgentSigning: true);
+        await LoseTheTunnelAsync(rig, 45480);
+        TunnelInfo degraded = Assert.Single(rig.ViewModel.List);
+
+        await rig.ViewModel.ReconnectCommand.ExecuteAsync(degraded);
+
+        Assert.Equal(2, rig.Dials);
+        Func<ISshAgentKey, bool> background = Assert.IsType<Func<ISshAgentKey, bool>>(rig.Captured[0].ConfirmAgentSign);
+        Func<ISshAgentKey, bool> click = Assert.IsType<Func<ISshAgentKey, bool>>(rig.Captured[1].ConfirmAgentSign);
+        Assert.Equal(typeof(BackgroundPrompts), OwnerOf(background));
+        Assert.Equal(typeof(SshAgentSignConfirmHelper), OwnerOf(click));
+    }
+
+    private static Type? OwnerOf(Delegate callback)
+        => callback.Method.DeclaringType?.DeclaringType ?? callback.Method.DeclaringType;
+
     // The click keeps the interactive host-key rules of a manual open. The background attempt stops
     // on the unknown key without asking; the click asks the interactive verifier once, which
     // accepts. Mutant: the click uses the background verifier (calls 0, the tunnel stays Degraded).

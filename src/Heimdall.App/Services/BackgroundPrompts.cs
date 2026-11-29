@@ -138,6 +138,17 @@ internal static class BackgroundPrompts
         return key is null ? null : localizer.Format(key, displayName);
     }
 
+    /// <summary>
+    /// The profile name as a status sentence shows it: the display name, or the host when the
+    /// profile has none (as the connected status does).
+    /// </summary>
+    internal static string NameFor(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        return ExecutionTrustDescriber.Visible(
+            string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.RemoteServer : profile.DisplayName);
+    }
+
     /// <summary>The diagnostic a failed tab carries when an attempt stopped on a question.</summary>
     internal static SessionDiagnostic Diagnose(BackgroundPromptRecorder recorder, string message)
     {
