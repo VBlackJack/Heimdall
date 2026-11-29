@@ -44,6 +44,9 @@ public static class FailureClassifier
     /// </summary>
     private const string TooManyAuthFailuresText = "too many authentication failures";
 
+    /// <summary>The message of a session the library reported as disconnected or lost.</summary>
+    internal const string SessionDisconnectedMessage = "SSH session was disconnected.";
+
     /// <summary>
     /// Classify an exception into a structured failure code.
     /// SSH.NET provides typed exceptions for auth, connection, timeout, and proxy errors.
@@ -381,7 +384,7 @@ public static class FailureClassifier
 
             case DisconnectReason.ConnectionLost:
             case DisconnectReason.ByApplication:
-                return new SshFailureInfo(SshFailureCode.SessionDisconnected, "SSH session was disconnected.", true, ex);
+                return new SshFailureInfo(SshFailureCode.SessionDisconnected, SessionDisconnectedMessage, true, ex);
 
             case DisconnectReason.NoMoreAuthenticationMethodsAvailable:
                 return new SshFailureInfo(SshFailureCode.NoSupportedAuth, "No supported authentication method available.", true, ex);

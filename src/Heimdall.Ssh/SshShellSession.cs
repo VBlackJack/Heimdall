@@ -1762,7 +1762,7 @@ public sealed class SshShellSession : IDisposable
         {
             return SshSessionDisconnectInfo.FromFailure(new SshFailureInfo(
                 SshFailureCode.SessionDisconnected,
-                "SSH session was disconnected.",
+                FailureClassifier.SessionDisconnectedMessage,
                 IsFatal: false,
                 cause));
         }
@@ -1777,7 +1777,12 @@ public sealed class SshShellSession : IDisposable
     /// </summary>
     private void AnnounceTransportLoss(SshSessionDisconnectInfo? disconnect, TransportLoss loss)
     {
-        if (disconnect is null || _disposed || Volatile.Read(ref _disconnectNotified) != 0)
+        // The read loop always announces once it owns the end, and it knows whether the shell
+        // exited cleanly: a loss that lost the race to it must not announce a failure first.
+        if (disconnect is null
+            || _disposed
+            || Volatile.Read(ref _transportLossState) == TransportLossReadLoop
+            || Volatile.Read(ref _disconnectNotified) != 0)
         {
             return;
         }

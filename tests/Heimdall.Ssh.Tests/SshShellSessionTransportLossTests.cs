@@ -538,6 +538,79 @@ public sealed class SshShellSessionTransportLossTests
         Assert.True(info.IsClean);
     }
 
+    [Theory]
+    [InlineData(SocketError.NetworkReset)]
+    [InlineData(SocketError.NotConnected)]
+    public async Task ALostConnectionOverFurtherSocketErrors_IsAlsoTransient(SocketError error)
+    {
+        using Rig rig = await Rig.ConnectAsync();
+        rig.Client.Connected = false;
+
+        rig.Stream.Raise(new SshConnectionException("lost", DisconnectReason.ConnectionLost, new SocketException((int)error)));
+        await rig.FirstDisconnect.WaitAsync(Backstop);
+
+        SshSessionDisconnectInfo info = Assert.Single(rig.Disconnects);
+        Assert.Equal(SshFailureCode.SessionDisconnected, info.Failure?.Code);
+        Assert.True(SshReconnectPolicy.AllowsAutoReconnect(info));
+    }
+
+    [Fact]
+    public async Task AConnectionFailureThatIsNotALostConnection_KeepsItsUnknownClassification()
+    {
+        using Rig rig = await Rig.ConnectAsync();
+        rig.Client.Connected = false;
+
+        rig.Stream.Raise(new SshConnectionException(
+            "protocol",
+            DisconnectReason.ProtocolError,
+            new SocketException((int)SocketError.ConnectionAborted)));
+        await rig.FirstDisconnect.WaitAsync(Backstop);
+
+        SshSessionDisconnectInfo info = Assert.Single(rig.Disconnects);
+        Assert.Equal(SshFailureCode.Unknown, info.Failure?.Code);
+        Assert.False(SshReconnectPolicy.AllowsAutoReconnect(info));
+    }
+
+    [Fact]
+    public async Task ALossRacingTheReadLoopsOwnEnd_NeverAnnouncesAFailureBeforeTheCleanExit()
+    {
+        for (int round = 0; round < 15; round++)
+        {
+            using Rig rig = await Rig.ConnectAsync();
+            using ManualResetEventSlim closeGate = new(false);
+            using ManualResetEventSlim disposeGate = new(false);
+            rig.Stream.CloseGate = closeGate;
+            rig.Client.DisposeGate = disposeGate;
+
+            rig.Stream.EndRead();
+            await rig.Stream.CloseEntered.WaitAsync(Backstop);
+            Task loss = Task.Run(() => EndSessionAfterTransportLoss(rig.Session, rig.Client, null));
+            await Task.Delay(20);
+            closeGate.Set();
+            await Task.WhenAny(loss, Task.Delay(200));
+            disposeGate.Set();
+            await loss.WaitAsync(Backstop);
+            await rig.FirstDisconnect.WaitAsync(Backstop);
+            await Task.Delay(50);
+
+            SshSessionDisconnectInfo info = Assert.Single(rig.Disconnects);
+            Assert.True(info.IsClean);
+        }
+    }
+
+    [Fact]
+    public async Task TheAnnouncementItself_IsRaisedOnlyOncePerConnection()
+    {
+        using Rig rig = await Rig.ConnectAsync();
+        MethodInfo? notify = typeof(SshShellSession).GetMethod("NotifyDisconnected", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(notify);
+
+        notify!.Invoke(rig.Session, [SshSessionDisconnectInfo.Clean()]);
+        notify.Invoke(rig.Session, [SshSessionDisconnectInfo.Clean()]);
+
+        Assert.Single(rig.Disconnects);
+    }
+
     private static bool TryBeginTransportLoss(SshShellSession session, ISshShellStream? source, Exception? cause)
     {
         MethodInfo? method = typeof(SshShellSession).GetMethod(
