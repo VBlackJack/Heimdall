@@ -57,6 +57,12 @@ public sealed class SshServerAuditDropInTests
         Assert.Equal("# /etc/ssh/sshd_config.d/00-heimdall-hardening.conf", lines[0]);
         Assert.DoesNotContain(lines, l => l.Contains("99-heimdall", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.StartsWith("# sshd keeps the first value it obtains", StringComparison.Ordinal));
+        Assert.Contains(
+            "# Requires /etc/ssh/sshd_config to Include sshd_config.d/*.conf before it sets these keywords (Debian, Ubuntu, RHEL 9 default).",
+            lines);
+        Assert.Contains(
+            "# KexAlgorithms, Ciphers and MACs list only the recommended algorithms this server offered when audited.",
+            lines);
     }
 
     [Fact]
@@ -109,6 +115,22 @@ public sealed class SshServerAuditDropInTests
         Assert.DoesNotContain(lines, l => l.Contains("kex-strict", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("ext-info", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("made-up-kex", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DropIn_NeverCopiesAHostileServerAlgorithmName()
+    {
+        string[] lines = DropInLines(
+            ["curve25519-sha256"],
+            ["ssh-ed25519"],
+            ["aes256-ctr,evil\nPermitRootLogin yes"],
+            ["aes256-ctr,evil\nPermitRootLogin yes"],
+            ["hmac-sha2-512-etm@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"]);
+
+        Assert.DoesNotContain(lines, l => l.StartsWith("PermitRootLogin", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("evil", StringComparison.Ordinal));
+        Assert.Contains("# Ciphers not set: none of the recommended algorithms is offered by this server", lines);
     }
 
     [Fact]
@@ -178,6 +200,7 @@ public sealed class SshServerAuditDropInTests
         }
 
         Assert.Equal(required.Length, names.Length);
+        Assert.DoesNotContain("ssh-rsa", names);
     }
 
     [Fact]
