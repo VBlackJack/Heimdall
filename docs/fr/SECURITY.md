@@ -1965,6 +1965,21 @@ remplacer la destination.
 
 **Copier la sortie, secrets masqués** (Ctrl+Shift+M) copie le texte d'une session de terminal après un masquage par motifs, pour pouvoir le coller dans un ticket ou une discussion. Tout s'exécute sur la machine : pas de réseau, pas de service extérieur, rien d'écrit sur le disque. La fonction échoue de façon fermée : si une règle dépasse son délai, rien n'est copié, et le texte n'arrive dans le presse-papiers que lorsque vous appuyez sur **Copier** dans l'aperçu. Les règles sont des motifs et ratent ce qu'elles ne décrivent pas (noms d'utilisateur, chemins, un mot de passe tapé sans invite devant) ; les journaux de session ne sont pas masqués.
 
+### Enregistrement de macros et variables d'environnement de démarrage
+
+Une macro enregistrée conserve ce que vous avez tapé : deux protections s'appliquent.
+
+- **Les invites de mot de passe ne sont pas enregistrées.** Le shell distant coupe l'écho sans prévenir le client, donc Heimdall lit l'invite : quand la ligne en cours d'écriture se termine par une invite de mot de passe (`password`, `passphrase` et leurs équivalents français, allemands et espagnols, avec un éventuel `for <utilisateur>`), ce que vous tapez est écarté de la macro jusqu'à Entrée, Ctrl+C ou Ctrl+D. Une saisie faite avant que l'invite soit affichée est retenue jusqu'à la sortie suivante, qui décide si elle répondait à une invite de mot de passe ; une saisie encore retenue à l'arrêt de l'enregistrement est écartée. Une seule garde couvre le client SSH intégré, `ssh.exe` natif et Plink.
+- **Le fichier de macro est réservé à son propriétaire.** Les macros sont enregistrées par l'écrivain restreint : le dossier des macros et chaque fichier ne sont lisibles que par l'utilisateur courant, les administrateurs et SYSTEM, et un enregistrement remplace le fichier de façon atomique. Un fichier enregistré par une version antérieure garde ses anciens droits jusqu'au prochain enregistrement de la macro.
+- **Les variables d'environnement de démarrage arrivent dans le shell sur une ligne précédée d'une espace.** Le client SSH intégré tape la ligne `export` avec une espace en tête, que bash (`HISTCONTROL=ignorespace` ou `ignoreboth`) et zsh (`HIST_IGNORE_SPACE`) laissent hors de l'historique du shell. Le canal d'environnement SSH n'est **pas** encore utilisé : la bibliothèque SSH employée n'expose pas cette requête, donc le client intégré prend toujours la ligne précédée d'une espace. `ssh.exe` natif transmet déjà `SetEnv` par le protocole ; Plink n'envoie aucune variable.
+
+Limites résiduelles, dites franchement :
+
+- Une invite sans écho qui ne contient aucun mot d'invite (un code PIN, `read -s -p "Secret?"`) n'est pas détectée, et ce qui s'y tape est enregistré.
+- Un shell qui garde les lignes préfixées d'une espace dans son historique (bash sans `ignorespace`, zsh sans `HIST_IGNORE_SPACE`) enregistre quand même la ligne `export`.
+- La ligne `export` est renvoyée par le terminal distant : elle reste dans le défilement, dans une transcription automatique de session et dans un enregistrement `.cast` en cours à la connexion.
+- Avec `ssh.exe` natif, les valeurs de `SetEnv` figurent sur la ligne de commande locale du processus `ssh.exe`.
+
 ## Tests de sécurité
 
 - Tests unitaires de la vérification TOFU :

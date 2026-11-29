@@ -29,6 +29,12 @@ public static partial class SshStartupCommandPolicy
     public const int MaxValueLength = 1024;
     public const int MaxStartupCommandLength = 1024;
 
+    /// <summary>
+    /// Leading blank that makes bash (<c>HISTCONTROL=ignorespace</c>/<c>ignoreboth</c>) and zsh
+    /// (<c>HIST_IGNORE_SPACE</c>) leave a line out of the shell history.
+    /// </summary>
+    public const string HistoryIgnorePrefix = " ";
+
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex ValidEnvNameRegex();
 
@@ -138,6 +144,22 @@ public static partial class SshStartupCommandPolicy
     public static string? BuildInitialShellInput(
         IReadOnlyList<string>? envAssignments,
         string? startupCommand)
+        => Compose(string.Empty, envAssignments, startupCommand);
+
+    /// <summary>
+    /// Same payload as <see cref="BuildInitialShellInput"/>, but the export line starts with
+    /// <see cref="HistoryIgnorePrefix"/> so a shell that ignores space-prefixed lines keeps the
+    /// environment values out of its history. The startup command line is not prefixed.
+    /// </summary>
+    public static string? BuildHistorySafeInitialShellInput(
+        IReadOnlyList<string>? envAssignments,
+        string? startupCommand)
+        => Compose(HistoryIgnorePrefix, envAssignments, startupCommand);
+
+    private static string? Compose(
+        string exportPrefix,
+        IReadOnlyList<string>? envAssignments,
+        string? startupCommand)
     {
         string? exportLine = BuildPosixExportLine(envAssignments);
         bool hasCmd = TryNormalizeStartupCommand(startupCommand, out string cmd);
@@ -150,7 +172,7 @@ public static partial class SshStartupCommandPolicy
         var sb = new StringBuilder();
         if (exportLine is not null)
         {
-            sb.Append(exportLine).Append('\n');
+            sb.Append(exportPrefix).Append(exportLine).Append('\n');
         }
 
         if (hasCmd)
