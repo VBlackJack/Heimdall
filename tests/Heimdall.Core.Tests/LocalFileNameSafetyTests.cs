@@ -27,6 +27,9 @@ public sealed class LocalFileNameSafetyTests
     [InlineData("a>b")]
     [InlineData("a\"b")]
     [InlineData("a|b")]
+    [InlineData("a/b")]
+    [InlineData(@"a\b")]
+    [InlineData("../x")]
     [InlineData("a?b")]
     [InlineData("a*b")]
     [InlineData("foo.")]
@@ -75,6 +78,7 @@ public sealed class LocalFileNameSafetyTests
     [Theory]
     [InlineData("x:y.txt", "x_y.txt")]
     [InlineData("a<b>c", "a_b_c")]
+    [InlineData("../x", ".._x")]
     [InlineData("foo.", "foo._")]
     [InlineData("foo ", "foo _")]
     [InlineData("CON", "CON_")]
@@ -94,6 +98,7 @@ public sealed class LocalFileNameSafetyTests
     [InlineData("CONIN$")]
     [InlineData("nul:")]
     [InlineData("..")]
+    [InlineData("../x")]
     [InlineData("*")]
     public void Sanitize_AlwaysYieldsASafeName(string name)
     {

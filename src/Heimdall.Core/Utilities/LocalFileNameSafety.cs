@@ -33,7 +33,7 @@ public static class LocalFileNameSafety
 
     private const int MaxDeviceNameDigit = 9;
 
-    private const string ForbiddenChars = "<>:\"|?*";
+    private const string ForbiddenChars = "<>:\"/\\|?*";
 
     private const string SuperscriptDigits = "\u00B9\u00B2\u00B3";
 
