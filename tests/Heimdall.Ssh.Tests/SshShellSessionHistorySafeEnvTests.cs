@@ -27,7 +27,7 @@ namespace Heimdall.Ssh.Tests;
 /// The environment variables of a profile reach the shell on a line that starts with a space, so
 /// a shell that ignores space-prefixed lines keeps the values out of its history.
 /// </summary>
-[Collection("SshShellSessionFileLogger")]
+[Collection(PlinkStderrLogCollection.Name)]
 public sealed class SshShellSessionHistorySafeEnvTests : IDisposable
 {
     private const string SecretValue = "zqsentinel-env-value";
