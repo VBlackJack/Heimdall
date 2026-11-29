@@ -877,6 +877,7 @@ via `ScanHostKeyPins` (`Heimdall.Ssh`), rattaché à `HostKeyReceived` :
   vers cet hôte et ce port doit présenter la même clé. L'empreinte est consignée
   dans le résultat (une colonne finale `Clé d'hôte` dans l'export CSV du scanner
   d'identifiants par défaut, et une ligne de preuve dans le rapport d'audit).
+- Un refus de clé d'hôte est consigné pour le reste de l'analyse, y compris quand la vérification elle-même échoue (l'hôte est alors refusé, jamais traité comme un identifiant rejeté). Dans l'audit, ACC-01 passe en avertissement (ou reste en échec) avec une note indiquant qu'une clé d'hôte ne correspondait pas au magasin de confiance.
 - Le magasin de confiance n'est que lu. Une analyse n'enregistre, n'approuve ni ne
   demande jamais de clé ; pour faire confiance à l'hôte, connectez-vous-y
   normalement.

@@ -32,6 +32,9 @@ public enum ScanHostKeyRefusalReason
 
     /// <summary>An earlier connection of the same scan saw another key from the host.</summary>
     PinMismatch,
+
+    /// <summary>The check itself failed (for example the trust store threw), so the key was not trusted.</summary>
+    CheckFailed,
 }
 
 /// <summary>A host key a scanner refused, kept so the scan can report it.</summary>
@@ -105,9 +108,32 @@ public sealed class ScanHostKeyPins
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(hostKey);
 
+        string slot = Slot(host, port);
+        try
+        {
+            return EvaluateCore(slot, host, port, hostKeyName, hostKey);
+        }
+        catch (Exception ex)
+        {
+            // A failed check never trusts the key: the host is refused and the scan says so.
+            Heimdall.Core.Logging.FileLogger.Warn($"Scan host key check failed: {ex.GetType().Name}");
+            return Refuse(slot, host, port, "unknown", string.Empty, ScanHostKeyRefusalReason.CheckFailed);
+        }
+    }
+
+    /// <summary>Every refusal recorded so far by this scan.</summary>
+    public IReadOnlyCollection<ScanHostKeyRefusal> Refusals => _refusals.Values.ToArray();
+
+    private bool EvaluateCore(string slot, string host, int port, string? hostKeyName, byte[] hostKey)
+    {
+        // A refusal sticks for the rest of the scan, even for a key type the store does not hold.
+        if (_refusals.ContainsKey(slot))
+        {
+            return false;
+        }
+
         string fingerprint = HostKeyFormats.ComputeSha256Fingerprint(hostKey);
         string algorithm = SshConnectionFactory.ExtractKeyAlgorithm(hostKeyName, hostKey);
-        string slot = Slot(host, port);
 
         if (_trust is not null)
         {

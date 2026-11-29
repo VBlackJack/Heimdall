@@ -28,7 +28,8 @@ namespace Heimdall.App.Tests;
 /// A loopback SSH server that goes as far as the host key of the key exchange (ecdh-sha2-nistp256
 /// with an ecdsa-sha2-nistp256 host key) and then drops the connection. A client therefore reaches
 /// its host key decision and never gets as far as authentication, which is what a scanner test
-/// needs: the decision is observable, and the server proves that no credential arrived.
+/// needs: the decision is observable, the connection count proves no further pair was attempted,
+/// and SSH.NET semantics guarantee the decision precedes authentication.
 /// </summary>
 internal sealed class FakeSshHostKeyServer : IDisposable
 {

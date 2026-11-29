@@ -812,6 +812,7 @@ audit (ACC-01) decide on the host key before any password is sent, through
   port must present the same key. The fingerprint is recorded in the scan result
   (a trailing `Host key` column in the Default Credential Scanner CSV export, and
   an evidence line in the audit report).
+- A host key refusal is recorded for the rest of the scan, also when the check itself fails (the host is then refused, never treated as a rejected credential). In the audit, ACC-01 becomes a Warning (or stays a Fail) with a note that a host key did not match the trust store.
 - The trust store is only read. A scan never stores, trusts or prompts for a
   key; to trust the host, connect to it normally.
 

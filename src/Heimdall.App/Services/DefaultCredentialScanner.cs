@@ -73,6 +73,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>The locale key of the detail reported for a host whose key was refused.</summary>
     internal const string HostKeyRefusedDetailKey = "ToolDefCredHostKeyMismatch";
 
+    /// <summary>The locale key of the detail reported when the host key check itself failed.</summary>
+    internal const string HostKeyCheckFailedDetailKey = "ToolDefCredHostKeyCheckFailed";
+
     /// <param name="gateway">The gateway the scan goes through, if any.</param>
     /// <param name="hostKeyTrust">
     /// The trust store the SSH checks verify host keys against, read-only. When omitted the
@@ -86,8 +89,10 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     {
         _gateway = gateway;
         _localize = localize ?? (key => key);
+        // With an application, a missing trust service registration must throw rather than
+        // silently drop the store check; only a run without an application (tests) has none.
         _hostKeyPins = new ScanHostKeyPins(
-            hostKeyTrust ?? (System.Windows.Application.Current as App)?.Services?.GetService<IHostKeyTrustService>());
+            hostKeyTrust ?? (System.Windows.Application.Current as App)?.Services?.GetRequiredService<IHostKeyTrustService>());
         if (gateway is not null)
         {
             _commandLock = new SemaphoreSlim(1, 1);
@@ -225,10 +230,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             Username = user,
             Password = pass,
             Status = CredTestStatus.Error,
-            ErrorDetail = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                _localize(HostKeyRefusedDetailKey),
-                refusal.Fingerprint),
+            ErrorDetail = refusal.Reason == ScanHostKeyRefusalReason.CheckFailed
+                ? _localize(HostKeyCheckFailedDetailKey)
+                : string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    _localize(HostKeyRefusedDetailKey),
+                    refusal.Fingerprint),
             HostKeyFingerprint = refusal.Fingerprint,
         };
     }

@@ -321,7 +321,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         _engine = new SecNumCloudAuditEngine(
             key => L(key),
             _localizer,
-            (Application.Current as App)?.Services?.GetService<Heimdall.Core.Ssh.IHostKeyTrustService>());
+            (Application.Current as App)?.Services?.GetRequiredService<Heimdall.Core.Ssh.IHostKeyTrustService>());
 
         _engine.PhaseProgress += (phaseName, completed, total) =>
         {

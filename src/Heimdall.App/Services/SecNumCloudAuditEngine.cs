@@ -1231,20 +1231,34 @@ public sealed class SecNumCloudAuditEngine
             }
         }
 
-        if (checkedCount == 0)
+        // A host whose key did not match the trust store was not tested: that must stand out, so it
+        // is never folded into Skipped or Pass.
+        int hostKeyRefusals = _hostKeyPins.Refusals.Count;
+        string hostKeyNote = hostKeyRefusals > 0
+            ? " " + string.Format(_l("AuditCheckAcc01SummaryHostKeyMismatch"), hostKeyRefusals)
+            : string.Empty;
+
+        if (hostKeyRefusals > 0 && vulnerableCount == 0)
+        {
+            check.Status = AuditStatus.Warning;
+            check.Summary = string.Format(_l("AuditCheckAcc01SummaryHostKeyMismatch"), hostKeyRefusals);
+            return;
+        }
+
+        if (vulnerableCount > 0)
+        {
+            check.Status = AuditStatus.Fail;
+            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount) + hostKeyNote;
+        }
+        else if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
             check.Summary = _l("AuditCheckAcc01SummarySkip");
         }
-        else if (vulnerableCount == 0)
+        else
         {
             check.Status = AuditStatus.Pass;
             check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc01SummaryPassOne", "AuditCheckAcc01SummaryPass", checkedCount);
-        }
-        else
-        {
-            check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount);
         }
     }
 
