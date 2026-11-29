@@ -38,6 +38,10 @@ public class LogPathMaskerTests
     [InlineData(@"C:\Users\bob, retry", @"C:\Users\<user>, retry")]
     [InlineData(@"C:\users\all users\x", @"C:\users\all users\x")]
     [InlineData(@"C:\Users\DEFAULT USER\x", @"C:\Users\DEFAULT USER\x")]
+    [InlineData(@"copied C:\Users\bob to the folder\sub", @"copied C:\Users\<user> to the folder\sub")]
+    [InlineData("C:\\Users\\bob is missing from conf/x", "C:\\Users\\<user> is missing from conf/x")]
+    [InlineData("C:\\Users\\bob is on/x", "C:\\Users\\<user> is on/x")]
+    [InlineData(@"C:\users\all users", @"C:\users\all users")]
     [InlineData("mac:/Users/bob/x", "mac:~/x")]
     [InlineData("denied for /home/bob, retry", "denied for ~, retry")]
     [InlineData(@"C:\Users\Public\x", @"C:\Users\Public\x")]
@@ -142,6 +146,34 @@ public class LogPathMaskerTests
     public void Mask_MasksTheUserNameInAQuotedDrivePath()
     {
         Assert.Equal("open \"D:\\data\\%USERNAME%\\x\"", LogPathMasker.Mask($"open \"D:\\data\\{Environment.UserName}\\x\""));
+    }
+
+    [Fact]
+    public void Mask_MasksTheUserNameWhenAPrefixPrecedesTheDrivePath()
+    {
+        var name = Environment.UserName;
+
+        Assert.Equal("path=D:\\data\\%USERNAME%\\x", LogPathMasker.Mask($"path=D:\\data\\{name}\\x"));
+        Assert.Equal("(D:\\data\\%USERNAME%\\x)", LogPathMasker.Mask($"(D:\\data\\{name}\\x)"));
+        Assert.Equal("a.txt,D:\\data\\%USERNAME%\\x", LogPathMasker.Mask($"a.txt,D:\\data\\{name}\\x"));
+        Assert.Equal("url=file:///D:/data/%USERNAME%", LogPathMasker.Mask($"url=file:///D:/data/{name}"));
+    }
+
+    [Fact]
+    public void Mask_MasksTheUserNameWhenASpaceSitsBeforeIt()
+    {
+        var name = Environment.UserName;
+
+        Assert.Equal("\"\\\\nas\\Team Share\\%USERNAME%\\x\"", LogPathMasker.Mask($"\"\\\\nas\\Team Share\\{name}\\x\""));
+        Assert.Equal("D:\\My Data\\%USERNAME%\\x", LogPathMasker.Mask($"D:\\My Data\\{name}\\x"));
+    }
+
+    [Fact]
+    public void Mask_LeavesAUrlAfterADrivePathAlone()
+    {
+        var text = $"copied C:\\a then https://api.example.com/{Environment.UserName}/1";
+
+        Assert.Equal(text, LogPathMasker.Mask(text));
     }
 
     [Fact]

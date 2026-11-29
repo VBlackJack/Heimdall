@@ -48,6 +48,7 @@ public static class LogPathMasker
     private const string HomeToken = "~";
     private const int MinProfileLength = 4;
     private const int MinUserNameLength = 2;
+    private const int MaxRootDistance = 1024;
     private const int PatternTimeoutMilliseconds = 250;
     private const string NameChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-";
 
@@ -55,8 +56,8 @@ public static class LogPathMasker
 
     // A "Users" segment directly after a drive, an administrative share or a UNC share root.
     private static readonly Regex OtherAccount = new(
-        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users[\\/])"
-        + @"(?<seg>[^\\/\s""'<>|:*?,;]+(?: [^\\/\s""'<>|:*?,;]+)*(?=[\\/])|[^\\/\s""'<>|:*?,;]+)",
+        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users(?<sep>[\\/]))"
+        + @"(?<seg>[^\\/\s""'<>|:*?,;]+(?: [^\\/\s""'<>|:*?,;]+){0,2}(?=\k<sep>)|[^\\/\s""'<>|:*?,;]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
 
@@ -197,33 +198,61 @@ public static class LogPathMasker
     /// </summary>
     private static bool IsInsideLocalPath(string text, int index)
     {
-        var start = index;
-        while (start > 0 && !char.IsWhiteSpace(text[start - 1]) && text[start - 1] != '"' && text[start - 1] != '\'')
+        var lowest = Math.Max(0, index - MaxRootDistance);
+        for (var i = index - 1; i >= lowest; i--)
         {
-            start--;
+            var c = text[i];
+            if (c is '"' or '\'' or '<' or '>' or '|' or '\r' or '\n')
+            {
+                return false;
+            }
+
+            char rootSeparator;
+            int rootEnd;
+            if (c == '\\' && i + 1 < index && text[i + 1] == '\\' && (i == 0 || text[i - 1] != '\\'))
+            {
+                rootSeparator = '\\';
+                rootEnd = i + 2;
+            }
+            else if (char.IsAsciiLetter(c)
+                && i + 2 <= index
+                && text[i + 1] == ':'
+                && (text[i + 2] == '\\' || text[i + 2] == '/')
+                && (i == 0 || !char.IsAsciiLetterOrDigit(text[i - 1])))
+            {
+                rootSeparator = text[i + 2];
+                rootEnd = i + 3;
+            }
+            else
+            {
+                continue;
+            }
+
+            var between = text.AsSpan(Math.Min(rootEnd, index), Math.Max(0, index - rootEnd));
+            if (between.Contains("://", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return rootSeparator == '\\'
+                ? !between.Contains('/')
+                : !HasWhitespace(between);
         }
 
-        var token = text.AsSpan(start, index - start);
-        if (token.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+        return false;
+    }
+
+    private static bool HasWhitespace(ReadOnlySpan<char> span)
+    {
+        foreach (var c in span)
         {
-            token = token[8..];
-        }
-        else if (token.Contains("://", StringComparison.Ordinal))
-        {
-            return false;
+            if (char.IsWhiteSpace(c))
+            {
+                return true;
+            }
         }
 
-        if (token.StartsWith("\\\\", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (token.Length > 0 && token[0] == '/')
-        {
-            token = token[1..];
-        }
-
-        return token.Length >= 3 && char.IsAsciiLetter(token[0]) && token[1] == ':' && (token[2] == '\\' || token[2] == '/');
+        return false;
     }
 
     private static string ReplaceOtherAccount(string source, Match match)
