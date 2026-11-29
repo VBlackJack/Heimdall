@@ -295,6 +295,10 @@ remote machine on the other.
   an edit session asks once. Settings, SFTP, **retry refused operations as root** offers
   **Ask first** (the default), **Automatic (no question)** (a delete still asks) and **Never**. Your
   organisation may have limited this choice.
+- The remote account's login shell must not be fish. When it is, Heimdall refuses, with a
+  message, the operations that send a path through that shell (server-side copy, recursive
+  delete, replacing or no-overwrite uploads, and every action done as root); browsing, plain
+  uploads and downloads keep working.
 - When Heimdall does an action as root, a **root** badge appears
   next to the **sudo** toggle and stays until you close the pane. Click it, or press Enter on it,
   to see the latest actions attempted as root and whether they worked.

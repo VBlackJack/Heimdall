@@ -32,7 +32,7 @@ public sealed class PrivilegedHeldMkdirRenameTextTests
 
     // The SHA-256 of the delete command of the two kinds for Target, taken before the shared start
     // of the entry scripts was moved into its own constant.
-    private const string DeleteFolderHash = "DD54C2B55017464BB3B77E7B6E23605B8DADFF8184FF586259A09F9A4DCA5D30";
+    private const string DeleteFolderHash = "7854C09688E072425FD1618D4FAE43CDCC652B5A9726607A1A40185CB83CEF97";
 
     private const string DeleteFileHash = "54933BD0A2097057E2DC62931F7E94E914E46419D25243D86AEB53314C220A4A";
 

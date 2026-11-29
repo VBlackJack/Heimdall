@@ -111,6 +111,10 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     // Emits operation records for the SFTP sudo fallbacks (which bypass the decorated browser).
     private SessionOperationEmitter _sudoEmitter = SessionOperationEmitter.Disabled;
     private SshConnectionParams? _sshParams;
+
+    // The login shell of the sudo connections: probed once, then remembered; every sudo operation
+    // sends quoted paths through it, and fish is refused (see LoginShellQuotingProbe).
+    private readonly LoginShellCheck _sudoLoginShellCheck = new();
     private HostKeyStore _hostKeyStore = null!;
     private IHostKeyVerifier _hostKeyVerifier = null!;
     private LocalizationManager? _localizer;
@@ -461,6 +465,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         RefreshSudoModeAvailability();
         _dialogService = dialogService;
         _sshParams = sshParams;
+        _sudoLoginShellCheck.Reset();
         _hostKeyStore = hostKeyStore;
         _hostKeyVerifier = hostKeyVerifier;
         SetEndpointKey(RemoteClipboardEndpointKey.FromConnection(browser, endpoint, sshParams));
@@ -1235,6 +1240,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (ex is SudoToolingUnavailableException)
         {
             return L10n("SftpErrorSudoToolingUnavailable");
+        }
+
+        if (ex is RemoteLoginShellUnsupportedException)
+        {
+            return L10n("SftpErrorLoginShellUnsupported");
         }
 
         if (ex is PrivilegedTransferRefusedException transferRefusal)
@@ -2176,6 +2186,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             // Not Task.Run around Connect(): its token is checked once, before the handshake, and
             // never again. This one reaches the handshake.
             await PrivilegedFileTransfer.ConnectAsync(ssh, ct).ConfigureAwait(false);
+
+            // Every sudo operation writes quoted paths for the login shell; a fish one is refused
+            // before any of them is sent, and the client is disposed below.
+            await _sudoLoginShellCheck.EnsureSupportedAsync(
+                    async (probe, token) =>
+                    {
+                        using Renci.SshNet.SshCommand probeCommand = ssh.CreateCommand(probe);
+                        probeCommand.CommandTimeout = SudoCommandTimeout;
+                        await probeCommand.ExecuteAsync(token).ConfigureAwait(false);
+                        return probeCommand.ExitStatus;
+                    },
+                    ct)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -3278,6 +3301,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 $"EmbeddedSFTP recursive deletion refused for '{file.FullPath}' ({ex.Reason}).");
             return new DeleteEntryFailure(file.Name, ex.Reason);
         }
+        catch (RemoteLoginShellUnsupportedException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP deletion refused for '{file.FullPath}': the login shell is not supported.");
+            return new DeleteEntryFailure(file.Name, null, LoginShellUnsupported: true);
+        }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
@@ -3363,6 +3392,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 return DescribeTransferError(sudoGuard.StoppingFailure!);
             }
+        }
+
+        if (failures.Any(failure => failure.LoginShellUnsupported))
+        {
+            return L10n("SftpErrorLoginShellUnsupported");
         }
 
         DeleteEntryFailure firstFailure = failures[0];
@@ -4076,7 +4110,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         RemoteRecursiveDeleteFailureReason? Reason,
         bool IsProtectedRoot = false,
         bool SudoNotAttempted = false,
-        EntryRefusalReason? Refusal = null);
+        EntryRefusalReason? Refusal = null,
+        bool LoginShellUnsupported = false);
 
     private string L10n(string key) => _localizer?.GetString(key) ?? key;
 

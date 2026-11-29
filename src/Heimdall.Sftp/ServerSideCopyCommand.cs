@@ -105,7 +105,7 @@ internal static class ServerSideCopyCommand
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
 
         // The scripts below are constants run by sh with the paths as positional parameters: the
-        // remote account's login shell (csh, tcsh, zsh, old fish) only parses the sh -c word and
+        // remote account's login shell (csh, tcsh, zsh) only parses the sh -c word and
         // quoted arguments, never the umask, $?, { } or if of the script itself.
         string source = PathEscaper.EscapeForLoginShell(sourcePath);
         string destination = PathEscaper.EscapeForLoginShell(destinationPath);

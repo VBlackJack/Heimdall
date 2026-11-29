@@ -466,7 +466,22 @@ public static class PrivilegedFileCommands
         "if [ -L \"./$name\" ]; then :; elif [ -d \"./$name\" ]; then refuse "
         + RefusalReasonChanged + " 'the entry is a folder now.'; fi; rm -f -- \"./$name\"";
 
-    private const string HeldDeleteFolderTail = "rm -rf -- \"./$name\"";
+    // The tail of the delete of a folder. A link at the name is removed itself (rm does not follow it).
+    // A real folder is first checked as a whole tree: it must not be a mount point and no folder
+    // inside may be on another device, so nothing is deleted when a mount is found. The flag
+    // --one-file-system stays as a second barrier. GNU find is needed for the check (-printf); a
+    // find without it fails the check and the delete is refused.
+    private const string HeldDeleteFolderTail =
+        "if [ -L \"./$name\" ]; then :; elif [ -d \"./$name\" ]; then "
+        + "command -v find >/dev/null 2>&1 || { printf '%s\\n' 'Refusing: find is not available on the server.' >&2; exit "
+        + ToolingUnavailableExitStatusText + "; }; "
+        + "edev=$(stat -c %d -- \"./$name\" 2>/dev/null) || refuse " + RefusalReasonChanged + " 'the entry changed during the check.'; "
+        + "[ \"$(stat -c %d . 2>/dev/null)\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable + " 'the folder is a mount point.'; "
+        + "devs=$(find \"./$name\" -type d -printf '%D\\n' 2>/dev/null) || refuse " + RefusalReasonUnverifiable
+        + " 'the folder could not be checked for mount points.'; "
+        + "for d in $devs; do [ \"$d\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable
+        + " 'a folder inside is on another file system.'; done; fi; "
+        + "rm -rf --one-file-system -- \"./$name\"";
 
     /// <summary>
     /// The script root runs to change the permissions of one entry without following a link.

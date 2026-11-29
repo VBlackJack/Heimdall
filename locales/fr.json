@@ -1415,6 +1415,7 @@
   "SftpErrorConnectionLostDuringTransfer": "Connexion perdue pendant le transfert ({0} fichiers sur {1} termin\u00e9s).",
   "SftpErrorLocalAccessDenied": "L'acc\u00e8s au dossier local a \u00e9t\u00e9 refus\u00e9. Choisissez un autre dossier ou v\u00e9rifiez ses droits.",
   "SftpErrorLocalDiskFull": "Le disque local est plein. Lib\u00e9rez de l'espace puis r\u00e9essayez.",
+  "SftpErrorLoginShellUnsupported": "Le shell de connexion distant est fish, que Heimdall ne prend pas en charge pour cette op\u00e9ration. Utilisez un shell de connexion POSIX pour ce compte.",
   "WarnRemoteNamesSkippedUnsafe": "{0} entr\u00e9es ignor\u00e9es : leur nom ne peut pas \u00eatre enregistr\u00e9 en toute s\u00e9curit\u00e9 sur cet ordinateur. Voir le journal pour le d\u00e9tail.",
   "WarnRemoteNamesSkippedUnsafeOne": "{0} entr\u00e9e ignor\u00e9e : son nom ne peut pas \u00eatre enregistr\u00e9 en toute s\u00e9curit\u00e9 sur cet ordinateur. Voir le journal pour le d\u00e9tail.",
   "SftpStatusDeleting": "Suppression de {0} ({1}/{2})...",

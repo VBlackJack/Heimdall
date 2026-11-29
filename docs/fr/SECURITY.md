@@ -1144,10 +1144,19 @@ commande ne peut pas être utilisée, la copie est refusée et la raison est
 rapportée ; il n'existe pas de seconde voie.
 
 Les commandes du navigateur SFTP sur le canal exec sont lues par le shell de connexion
-du compte, qui peut être csh, tcsh, zsh ou fish. Elles fixent la locale C avec
-`env LC_ALL=C` et non avec une affectation `LC_ALL=C` en tête, les scripts de copie et
-de publication passent par `sh -c` avec les chemins en paramètres, et un `!` dans un
-chemin est écrit de façon que csh et tcsh ne puissent pas le développer.
+du compte, qui peut être csh, tcsh ou zsh ; fish n'est pas pris en charge. Elles fixent la
+locale C avec `env LC_ALL=C` et non avec une affectation `LC_ALL=C` en tête, les scripts de
+copie et de publication passent par `sh -c` avec les chemins en paramètres, et un `!` dans un
+chemin est écrit de façon que csh et tcsh ne puissent pas le développer. fish lit une
+barre oblique inverse entre apostrophes comme un échappement : un nom qui se termine par
+une barre oblique inverse sortirait de la citation. Avant la première de ces commandes d'une
+connexion, Heimdall lance une courte sonde par le shell de connexion, et quand ce shell est
+fish il refuse toute opération qui lui envoie un chemin cité : la réservation et la
+publication du téléversement sans écrasement, le contrôle des métadonnées d'un
+téléversement qui remplace, la copie côté serveur, la suppression récursive par le canal
+exec, et toute opération sudo (suppression tenue, chmod, mkdir, renommage, téléchargement,
+téléversement, listage). La navigation, le téléversement et le téléchargement SFTP simples
+continuent de fonctionner. Une sonde sans réponse claire ne refuse jamais rien.
 
 La commande de copie s'exécute sous `umask 077` : le fichier en attente est privé au compte
 dès sa création, jusqu'à ce que `cp -p` applique le mode de la source à la fin ; une

@@ -74,6 +74,7 @@ internal sealed class SudoBatchGuard
                 or PrivilegedWriteFailureKind.NotPermitted
                 or PrivilegedWriteFailureKind.SudoMissing,
             SudoToolingUnavailableException => true,
+            RemoteLoginShellUnsupportedException => true,
             SshAuthenticationException => true,
             HostKeyRejectedException => true,
             _ => false,
