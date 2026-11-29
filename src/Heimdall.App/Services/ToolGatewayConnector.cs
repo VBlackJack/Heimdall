@@ -128,7 +128,10 @@ internal static class ToolGatewayConnector
         Dictionary<(string Host, int Port), string> fingerprints = [];
         foreach (SshConnectionParams hop in chain)
         {
-            string fingerprint = trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
+            // Keys stored under two spellings of the hop's name that disagree are not a pin.
+            string fingerprint = (trust.FindSpellingConflict(hop.Host, hop.Port, null, null) is null
+                    ? trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
+                    : null)
                 ?? throw new InvalidOperationException(localizer.Format("ErrorGatewayHostKeyNotTrusted", hop.Host, hop.Port));
             if (trust.IsRevoked(hop.Host, hop.Port, fingerprint))
             {

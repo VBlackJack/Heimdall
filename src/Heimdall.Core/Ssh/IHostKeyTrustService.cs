@@ -58,6 +58,16 @@ public interface IHostKeyTrustService
     /// </summary>
     bool TrustNewAlgorithm(string host, int port, string fingerprint, string algorithm, HostKeySource source, string? publicKeyBase64 = null) => false;
 
+    /// <summary>
+    /// Pure check (no store write): when the trusted keys stored for <paramref name="host"/>:<paramref name="port"/>
+    /// under different spellings of the host name (case, trailing dot, IPv6 spelling) disagree, returns
+    /// the fingerprint of the disagreeing key (never the presented one when another is available), else
+    /// null. A caller that decides trust without <see cref="Verify"/> must then neither proceed on an
+    /// equal stored key nor offer the softer new-key-type prompt: the host is a changed key. The default
+    /// is null; <see cref="GetEntry(string, int)"/> never returns null while a conflict exists.
+    /// </summary>
+    string? FindSpellingConflict(string host, int port, string? presentedFingerprint, string? algorithm) => null;
+
     void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null);
 
     void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null);

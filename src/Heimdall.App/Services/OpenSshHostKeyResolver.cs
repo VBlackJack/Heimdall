@@ -378,10 +378,10 @@ internal sealed class OpenSshHostKeyResolver
 
         AddDistinct(_trustService.GetEffectiveEntry(host, port));
         AddDistinct(_trustService.GetEntry(host, port));
-        string hostPortKey = HostKeyFormats.MakeKey(host, port);
+        string hostPortKey = HostKeyHostName.CanonicalKey(host, port);
         foreach ((string hostPort, HostKeyEntry entry, bool isAdditional) in _trustService.GetAllAlgorithmEntries())
         {
-            if (isAdditional && string.Equals(hostPort, hostPortKey, StringComparison.Ordinal))
+            if (isAdditional && IsSameHostKey(hostPort, hostPortKey))
             {
                 AddDistinct(entry);
             }
@@ -389,6 +389,16 @@ internal sealed class OpenSshHostKeyResolver
 
         return entries;
     }
+
+    /// <summary>
+    /// Whether a stored <c>host:port</c> key is the same host as <paramref name="canonicalHostPortKey"/>
+    /// under canonical spelling (case, trailing dot, IPv6 spelling). A hashed key is never equal.
+    /// </summary>
+    private static bool IsSameHostKey(string storedHostPort, string canonicalHostPortKey)
+        => string.Equals(
+            HostKeyHostName.CanonicalKeyOfStored(storedHostPort),
+            canonicalHostPortKey,
+            StringComparison.Ordinal);
 
     /// <summary>
     /// When the decider matched a stored pin that never kept its blob, stores the blob the server

@@ -38,7 +38,9 @@ internal static class GatewayDiagnosticService
                 // Authentication material is prepared off the dispatcher and never enters report models.
                 List<SshConnectionParams> chain = BuildChainParams(route, settings, localizer, ct);
                 return await GatewayRouteDiagnostic.RunAsync(chain,
-                    hop => trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint,
+                    hop => trust.FindSpellingConflict(hop.Host, hop.Port, null, null) is null
+                        ? trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
+                        : null,
                     ResolveStepTimeout(chain),
                     host, port, progress, ct,
                     isRevoked: (hop, pin) => trust.IsRevoked(hop.Host, hop.Port, pin)).ConfigureAwait(false);

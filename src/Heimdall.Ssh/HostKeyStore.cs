@@ -95,7 +95,8 @@ public sealed class HostKeyStore
     /// Called at startup before any connections are made.
     /// </summary>
     /// <remarks>
-    /// Seeds only hosts the store does not already trust. A gateway fingerprint is a field of
+    /// Seeds only hosts the store does not already trust under any spelling of the host name
+    /// (<c>JUMP.corp</c> is not seeded next to a stored <c>jump.corp</c>). A gateway fingerprint is a field of
     /// the inventory, which a profile import writes, while the trusted key list is what the user
     /// accepted: letting the first overwrite the second replaced a pinned key with whatever a
     /// shared file declared for the same host and port.
@@ -107,7 +108,8 @@ public sealed class HostKeyStore
 
         foreach (var (host, port, fingerprint) in entries)
         {
-            if (!string.IsNullOrWhiteSpace(fingerprint))
+            if (!string.IsNullOrWhiteSpace(fingerprint)
+                && FindPrimarySpellings(host, port).Count == 0)
             {
                 _trustedKeys.TryAdd(HostKeyFormats.MakeKey(host, port), CreateLegacyEntry(fingerprint));
             }
@@ -151,12 +153,13 @@ public sealed class HostKeyStore
 
     /// <summary>
     /// Get the session-only metadata entry for a host, or null if none was
-    /// trusted for this process lifetime.
+    /// trusted for this process lifetime. Session trust is kept under the canonical
+    /// spelling of the host name, so it applies to every spelling of that host.
     /// </summary>
     public HostKeyEntry? GetSessionEntry(string host, int port)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return _sessionTrustedKeys.TryGetValue(HostKeyFormats.MakeKey(host, port), out var entry)
+        return _sessionTrustedKeys.TryGetValue(HostKeyHostName.CanonicalKey(host, port), out var entry)
             ? entry
             : null;
     }
@@ -189,7 +192,7 @@ public sealed class HostKeyStore
             DateTimeOffset.UtcNow,
             string.IsNullOrWhiteSpace(algorithm) ? UnknownAlgorithm : algorithm,
             source);
-        _sessionTrustedKeys.TryRemove(key, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(key), out _);
         HostKeyEvent?.Invoke(key, fingerprint, true);
     }
 
@@ -208,7 +211,7 @@ public sealed class HostKeyStore
         ArgumentNullException.ThrowIfNull(fingerprint);
 
         var now = DateTimeOffset.UtcNow;
-        var key = HostKeyFormats.MakeKey(host, port);
+        var key = HostKeyHostName.CanonicalKey(host, port);
         _sessionTrustedKeys[key] = new HostKeyEntry(
             fingerprint,
             now,
@@ -229,7 +232,7 @@ public sealed class HostKeyStore
         var normalized = NormalizeEntry(entry);
         var key = HostKeyFormats.MakeKey(host, port);
         _trustedKeys[key] = normalized;
-        _sessionTrustedKeys.TryRemove(key, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(key), out _);
         HostKeyEvent?.Invoke(key, normalized.Fingerprint, true);
     }
 
@@ -240,7 +243,7 @@ public sealed class HostKeyStore
     {
         ArgumentNullException.ThrowIfNull(host);
         var key = HostKeyFormats.MakeKey(host, port);
-        _sessionTrustedKeys.TryRemove(key, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(key), out _);
         RemoveAdditionalAlgorithms(key);
         return _trustedKeys.TryRemove(key, out _);
     }
@@ -408,7 +411,7 @@ public sealed class HostKeyStore
         promotedPrimary = null;
 
         var hostPort = HostKeyFormats.MakeKey(host, port);
-        _sessionTrustedKeys.TryRemove(hostPort, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(hostPort), out _);
 
         var prefix = hostPort + "|";
         KeyValuePair<string, HostKeyEntry>? firstAdditional = null;
@@ -620,10 +623,37 @@ public sealed class HostKeyStore
             return false;
         }
 
+        // A revocation can only narrow what is trusted, so it wins under any spelling of the
+        // host name: the rule and the connection are compared as written, under every spelling
+        // a hashed token or pattern may have been written with, and in canonical form. The
+        // evaluations are OR-ed on purpose: a negation pattern can never lift a revocation
+        // another evaluation found.
+        IReadOnlyList<string> spellings = HostKeyHostName.MatchSpellings(host);
+        string canonicalHost = HostKeyHostName.Canonicalize(host);
         foreach (var (_, rule) in _revokedKeys)
         {
-            if (ConstantTimeEquals(rule.Fingerprint, fingerprint)
-                && OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, port))
+            if (!ConstantTimeEquals(rule.Fingerprint, fingerprint))
+            {
+                continue;
+            }
+
+            if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, port))
+            {
+                return true;
+            }
+
+            foreach (string spelling in spellings)
+            {
+                if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, spelling, port))
+                {
+                    return true;
+                }
+            }
+
+            if (OpenSshHostPatternMatcher.Matches(
+                    HostKeyHostName.CanonicalizePatternList(rule.HostPatterns),
+                    canonicalHost,
+                    port))
             {
                 return true;
             }
@@ -636,6 +666,113 @@ public sealed class HostKeyStore
         $"{hostPortKey}|{canonicalAlgorithm}";
 
     /// <summary>
+    /// Every plain primary entry whose host name is the same host as <paramref name="host"/> under
+    /// canonical spelling (case, trailing dot, IPv6 spelling): the entry stored under exactly
+    /// <c>host:port</c> first, then the others in ordinal key order. Hashed known_hosts entries
+    /// are not plain and never appear here. Read-only: nothing is rewritten.
+    /// </summary>
+    internal List<(string HostPort, HostKeyEntry Entry)> FindPrimarySpellings(string host, int port)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        string exactKey = HostKeyFormats.MakeKey(host, port);
+        string canonicalKey = HostKeyHostName.CanonicalKey(host, port);
+        var found = new List<(string HostPort, HostKeyEntry Entry)>();
+        foreach (KeyValuePair<string, HostKeyEntry> stored in _trustedKeys)
+        {
+            if (IsPlainSpelling(stored.Key, canonicalKey))
+            {
+                found.Add((stored.Key, stored.Value));
+            }
+        }
+
+        found.Sort((x, y) => CompareSpellingOrder(x.HostPort, y.HostPort, exactKey));
+        return found;
+    }
+
+    /// <summary>
+    /// Every additional algorithm entry stored under a plain spelling of <paramref name="host"/>,
+    /// orphans (no primary left under that spelling) included, with its composite
+    /// <c>host:port|algorithm</c> key. The exact <c>host:port</c> spelling first, then ordinal key order.
+    /// </summary>
+    internal List<(string CompositeKey, string HostPort, HostKeyEntry Entry)> FindAdditionalSpellings(string host, int port)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        string exactKey = HostKeyFormats.MakeKey(host, port);
+        string canonicalKey = HostKeyHostName.CanonicalKey(host, port);
+        var found = new List<(string CompositeKey, string HostPort, HostKeyEntry Entry)>();
+        foreach (KeyValuePair<string, HostKeyEntry> stored in _additionalAlgorithmKeys)
+        {
+            int separator = stored.Key.LastIndexOf('|');
+            if (separator <= 0)
+            {
+                continue;
+            }
+
+            string hostPort = stored.Key[..separator];
+            if (IsPlainSpelling(hostPort, canonicalKey))
+            {
+                found.Add((stored.Key, hostPort, stored.Value));
+            }
+        }
+
+        found.Sort((x, y) =>
+        {
+            int byHost = CompareSpellingOrder(x.HostPort, y.HostPort, exactKey);
+            return byHost != 0 ? byHost : string.CompareOrdinal(x.CompositeKey, y.CompositeKey);
+        });
+        return found;
+    }
+
+    /// <summary>The additional entry stored under exactly <paramref name="compositeKey"/> (<c>host:port|algorithm</c>).</summary>
+    internal HostKeyEntry? TryGetAdditionalByKey(string compositeKey)
+        => _additionalAlgorithmKeys.TryGetValue(compositeKey, out var entry) ? entry : null;
+
+    /// <summary>
+    /// Replaces the additional entry stored under exactly <paramref name="compositeKey"/> only
+    /// while it still holds <paramref name="expected"/>, so a pin wiped meanwhile is never brought back.
+    /// </summary>
+    internal bool TryRefreshAdditionalEntryByKey(string compositeKey, HostKeyEntry expected, HostKeyEntry updated)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(compositeKey);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(updated);
+
+        if (!_additionalAlgorithmKeys.TryUpdate(compositeKey, updated, expected))
+        {
+            return false;
+        }
+
+        AdditionalKeyTrusted?.Invoke(compositeKey, updated);
+        return true;
+    }
+
+    /// <summary>Enumerates the additional entries without copying them.</summary>
+    internal IEnumerable<KeyValuePair<string, HostKeyEntry>> EnumerateAdditionalEntries() => _additionalAlgorithmKeys;
+
+    private static bool IsPlainSpelling(string storedHostPort, string canonicalKey)
+        => !HostKeyFormats.TryParseKey(storedHostPort, out string storedHost, out _)
+            ? string.Equals(storedHostPort, canonicalKey, StringComparison.Ordinal)
+            : !KnownHostsHash.IsHashedToken(storedHost)
+                && string.Equals(
+                    HostKeyHostName.CanonicalKeyOfStored(storedHostPort),
+                    canonicalKey,
+                    StringComparison.Ordinal);
+
+    private static int CompareSpellingOrder(string x, string y, string exactKey)
+    {
+        bool xExact = string.Equals(x, exactKey, StringComparison.Ordinal);
+        bool yExact = string.Equals(y, exactKey, StringComparison.Ordinal);
+        if (xExact != yExact)
+        {
+            return xExact ? -1 : 1;
+        }
+
+        return string.CompareOrdinal(x, y);
+    }
+
+    /// <summary>
     /// Remove a trusted entry by its stored key, which for a hashed known_hosts
     /// entry is the <c>|1|salt|hash:port</c> form that cannot be rebuilt from a
     /// plain host name.
@@ -643,7 +780,7 @@ public sealed class HostKeyStore
     internal bool RemoveKey(string hostPortKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(hostPortKey);
-        _sessionTrustedKeys.TryRemove(hostPortKey, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(hostPortKey), out _);
         bool removed = _trustedKeys.TryRemove(hostPortKey, out _);
         if (removed)
         {
@@ -700,7 +837,7 @@ public sealed class HostKeyStore
             return false;
         }
 
-        _sessionTrustedKeys.TryRemove(hostPortKey, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(hostPortKey), out _);
         if (raiseEvent)
         {
             HostKeyEvent?.Invoke(hostPortKey, normalized.Fingerprint, true);
@@ -754,7 +891,7 @@ public sealed class HostKeyStore
         var normalized = NormalizeEntry(entry);
         var key = hostPort;
         _trustedKeys[key] = normalized;
-        _sessionTrustedKeys.TryRemove(key, out _);
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(key), out _);
         if (raiseEvent)
         {
             HostKeyEvent?.Invoke(key, normalized.Fingerprint, true);
