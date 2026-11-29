@@ -2054,7 +2054,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             : TimeSpan.Zero;
         bool suppressAutoReconnect = TerminalReconnectPolicy.SuppressesConnectTimeProcessExit(
             _sessionTab?.ConnectionType,
-            _terminalSession is Heimdall.Terminal.PipeModeSession,
+            _terminalSession is not null,
             _terminalSessionHasInput,
             runtime,
             TerminalReconnectPolicy.ResolveConnectTimeExitWindow(
@@ -2070,10 +2070,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         // The window is the one that decides auto-reconnect suppression, so the hint and the
         // suppression agree. Consumed here so a late second exit event cannot write it twice.
+        // The hint advises Pageant or a stored password, which only applies to a plink pipe
+        // session: a native ssh.exe session is suppressed too but gets no such advice.
         string? credentialFreeKey = TerminalReconnectPolicy.ResolveCredentialFreeExitMessageKey(
             _credentialFreeLaunch,
             exitCode,
-            suppressAutoReconnect,
+            suppressAutoReconnect && _terminalSession is Heimdall.Terminal.PipeModeSession,
             _userInitiatedDisconnect);
         _credentialFreeLaunch = false;
         string? panelReason = null;
