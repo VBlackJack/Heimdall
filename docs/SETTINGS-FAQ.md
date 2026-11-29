@@ -418,7 +418,8 @@ built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rota
 run through plink (every session with agent forwarding on, and the retry through plink after the
 built-in client is refused, for a session or for a single SSH gateway), external PuTTY or Windows
 OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
-use the agent's own confirmation if it has one. **SSH agent lookup timeout**
+use the agent's own confirmation if it has one. While the setting is on, a profile that uses one
+of these paths shows a warning in its editor and at connect; the connection is never refused. **SSH agent lookup timeout**
 bounds how long Heimdall waits when enumerating keys from local agents.
 
 **SSH cryptographic policy** (SSH & SFTP > Session) lets you choose between `Standard`,

@@ -34,6 +34,7 @@ internal static class SshAgentErrorLocalizer
         {
             SshAgentOperationErrorCode.NoWritableAgent => L("ToolSshAgentErrNoWritableAgent"),
             SshAgentOperationErrorCode.LifetimeNotSupported => L("ToolSshAgentErrLifetimeNotSupported"),
+            SshAgentOperationErrorCode.LifetimeRefused => L("ToolSshAgentErrLifetimeRefused"),
             SshAgentOperationErrorCode.KeyRefused => L("ToolSshAgentErrKeyRefused"),
             SshAgentOperationErrorCode.RemoveRefused => L("ToolSshAgentErrRemoveRefused"),
             SshAgentOperationErrorCode.KeyNotFound => L("ToolSshAgentErrKeyNotFound"),

@@ -1201,7 +1201,10 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   `SshCryptoPolicy`, and `@revoked`), public-key deployment, key rotation, and
   remote `authorized_keys` management (built-in SSH client only; plink sessions and the
   plink retry of a single SSH gateway, external PuTTY and `ssh.exe` are signed by
-  the agent without it).
+  the agent without it). When the setting is on and a profile uses Plink, external
+  PuTTY, native OpenSSH (`ssh.exe`) or agent forwarding, the profile editor shows a
+  warning and the connected status repeats it; nothing is refused. The plink retry of
+  a single SSH gateway is covered by the documentation only (no per-connection warning).
   `ImportedProfileSanitizer` strips any
   non-`StrictModern` `SshCryptoPolicy` override (`LegacyCompatible` and
   `Standard`) from imported profiles and gateways so an imported file cannot

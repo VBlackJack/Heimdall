@@ -1067,7 +1067,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
             else
             {
-                _main.StatusText = _localizer.Format("StatusConnected", displayName);
+                _main.StatusText = ComposeConnectedStatus(sessionId, displayName);
             }
 
             return;
@@ -1169,6 +1169,17 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// The connected status with the warning the connection ended on (certificate, port forward,
+    /// agent confirmation not applied), which a plain status would overwrite.
+    /// </summary>
+    private string ComposeConnectedStatus(string sessionId, string displayName)
+    {
+        string connected = _localizer.Format("StatusConnected", displayName);
+        string? warning = _main.ServerList.ConnectionService.TakeConnectWarning(sessionId);
+        return string.IsNullOrEmpty(warning) ? connected : connected + " " + warning;
+    }
+
     private void CompleteReadySession(
         SessionTabViewModel tab,
         string sessionId,
@@ -1183,7 +1194,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         _main.StatusText = string.Equals(connectionType, "RDP", StringComparison.OrdinalIgnoreCase)
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
-            : _localizer.Format("StatusConnected", displayName);
+            : ComposeConnectedStatus(sessionId, displayName);
 
         // Taken whether or not a pane opens: the passwords are not kept past this session's start.
         _sharedSshConnectionInputs.TryRemove(sessionId, out SshConnectionInputs? sharedConnection);

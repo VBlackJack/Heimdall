@@ -43,7 +43,10 @@ public enum SshAgentOperationErrorCode
     LifetimeNotSupported,
     RemoveRefused,
     KeyNotFound,
-    Exception
+    Exception,
+
+    /// <summary>The agent supports lifetime constraints but refused the timed key addition.</summary>
+    LifetimeRefused
 }
 
 /// <summary>Result of an active SSH agent management operation.</summary>
@@ -93,8 +96,11 @@ public static class SshAgentManager
                 return new SshAgentOperationResult(true, targetAgent.Name);
             }
 
-            var refusalCode = lifetimeSeconds is > 0 && !targetAgent.SupportsLifetimeConstraint
-                ? SshAgentOperationErrorCode.LifetimeNotSupported
+            // A refused timed add is reported as such; it is never retried without the lifetime.
+            var refusalCode = lifetimeSeconds is > 0
+                ? (targetAgent.SupportsLifetimeConstraint
+                    ? SshAgentOperationErrorCode.LifetimeRefused
+                    : SshAgentOperationErrorCode.LifetimeNotSupported)
                 : SshAgentOperationErrorCode.KeyRefused;
             return new SshAgentOperationResult(false, targetAgent.Name, null, refusalCode);
         }
