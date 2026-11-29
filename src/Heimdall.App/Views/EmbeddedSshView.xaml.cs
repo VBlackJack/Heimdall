@@ -355,6 +355,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     // on Kerberos or a Pageant key. Set on every attach and cleared when the session is torn down.
     private bool _credentialFreeLaunch;
     private bool _terminalSessionHasInput;
+    private bool _terminalReportLogged;
+    private bool _firstEscapeInputLogged;
+    private const byte EscapeByte = 0x1B;
+    private const int MaxLoggedEscapeLength = 16;
     private string? _pendingSecurityDisconnectMessage;
     private DateTimeOffset? _terminalSessionAttachedAtUtc;
     private DateTimeOffset? _shellSessionAttachedAtUtc;
@@ -1299,16 +1303,24 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             try
             {
                 byte[] bytes = Convert.FromBase64String(base64);
-                WriteToSession(bytes);
+                bool isReport = TerminalReportClassifier.IsTerminalGeneratedReport(bytes, out TerminalReportKind reportKind);
+                LogFirstInputShape(bytes, isReport, reportKind);
+
+                // A reply the terminal generated on its own is written to the session (the program
+                // asked for it) but is not typed input: not counted, recorded or broadcast.
+                WriteToSession(bytes, marksTerminalInput: !isReport);
 
                 // Broadcast to other terminals when broadcast mode is active
-                try
+                if (!isReport)
                 {
-                    BroadcastInput?.Invoke(bytes);
-                }
-                catch (Exception ex)
-                {
-                    Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.Message}");
+                    try
+                    {
+                        BroadcastInput?.Invoke(bytes);
+                    }
+                    catch (Exception ex)
+                    {
+                        Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.Message}");
+                    }
                 }
             }
             catch (FormatException ex)
@@ -2059,6 +2071,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             runtime,
             TerminalReconnectPolicy.ResolveConnectTimeExitWindow(
                 TerminalSettings?.SshConnectTimeExitWindowSeconds));
+        Core.Logging.FileLogger.Info(
+            $"EmbeddedSSH terminal process exited: exitCode={exitCode} runtimeMs={(long)runtime.TotalMilliseconds} "
+            + $"processBacked={_terminalSession is not null} hasInput={_terminalSessionHasInput} "
+            + $"suppressed={suppressAutoReconnect}");
         string? notEnteredKey = TerminalReconnectPolicy.ResolveWinRmNotEnteredMessageKey(
             _sessionTab?.ConnectionType,
             exitCode);
@@ -2207,6 +2223,48 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 $"EmbeddedSSH {transport} input dropped, transport unavailable: {ex.GetType().Name}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Logs, once per view and without content, what the first counted escape input and the first
+    /// terminal-generated report looked like, so a connect-time loop can be traced to its source.
+    /// Plain text is never logged; an escape sequence is described by length, introducer and, for
+    /// short CSI and SS3 keys, the final byte.
+    /// </summary>
+    private void LogFirstInputShape(byte[] bytes, bool isReport, TerminalReportKind reportKind)
+    {
+        if (isReport)
+        {
+            if (!_terminalReportLogged)
+            {
+                _terminalReportLogged = true;
+                Core.Logging.FileLogger.Debug(
+                    $"EmbeddedSSH terminal report not counted as input: {reportKind} length={bytes.Length}");
+            }
+
+            return;
+        }
+
+        if (_firstEscapeInputLogged || bytes.Length == 0 || bytes[0] != EscapeByte)
+        {
+            return;
+        }
+
+        _firstEscapeInputLogged = true;
+        string introducer = bytes.Length < 2
+            ? "ESC"
+            : bytes[1] switch
+            {
+                (byte)'[' => "CSI",
+                (byte)'O' => "SS3",
+                (byte)']' => "OSC",
+                (byte)'P' => "DCS",
+                _ => "other",
+            };
+        bool showFinal = bytes.Length <= MaxLoggedEscapeLength && introducer is "CSI" or "SS3";
+        string final = showFinal ? $" final={(char)bytes[^1]}" : string.Empty;
+        Core.Logging.FileLogger.Debug(
+            $"EmbeddedSSH first escape input counted: {introducer} length={bytes.Length}{final}");
     }
 
     private void WriteToSession(byte[] data, bool marksTerminalInput = true)
