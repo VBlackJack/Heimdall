@@ -55,10 +55,23 @@ public sealed partial class SessionCoordinatorPreMountTests
 
     private static async Task<SessionTabViewModel> WaitForTabWithStatusAsync(TestHarness harness, string status)
     {
-        await WaitUntilAsync(() => harness.Main.Connection.ActiveSessions
-            .Any(tab => string.Equals(tab.Status, status, StringComparison.Ordinal)));
-        return harness.Main.Connection.ActiveSessions
-            .First(tab => string.Equals(tab.Status, status, StringComparison.Ordinal));
+        // The coordinator adds the tab from another thread, so the live collection can change
+        // under an enumeration: take the snapshot inside the poll and retry until the timeout.
+        SessionTabViewModel? found = null;
+        await WaitUntilAsync(() =>
+        {
+            try
+            {
+                found = harness.Main.Connection.ActiveSessions.ToArray()
+                    .FirstOrDefault(tab => string.Equals(tab.Status, status, StringComparison.Ordinal));
+                return found is not null;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        });
+        return found!;
     }
 
     // Mutants: no recorder on an automatic attempt (the gate is not set); the chain goes on after
