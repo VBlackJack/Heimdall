@@ -328,7 +328,13 @@ public sealed class PlinkTunnelRunner : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or FileNotFoundException or ArgumentOutOfRangeException)
         {
-            return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown);
+            // The exception texts carry no value, and the key is chosen by the parameter that was
+            // rejected, never by the text, so the application can localize the sentence.
+            return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown)
+            {
+                MessageKey = ClassifyValidationFailure(ex),
+                MessageArguments = ex is FileNotFoundException ? [keyPath] : []
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -786,6 +792,29 @@ public sealed class PlinkTunnelRunner : IDisposable
             : $"{localBindHost}:{localPort}:{remoteHost}:{remotePort}";
     }
 
+    private static string ClassifyValidationFailure(Exception ex)
+    {
+        // ArgumentOutOfRangeException derives from ArgumentException: it is matched first.
+        if (ex is ArgumentOutOfRangeException)
+        {
+            return TunnelMessageKeys.MessageKeyPlinkInvalidPort;
+        }
+
+        if (ex is FileNotFoundException)
+        {
+            return TunnelMessageKeys.MessageKeyPlinkKeyFileNotFound;
+        }
+
+        return (ex as ArgumentException)?.ParamName switch
+        {
+            "gatewayHost" => TunnelMessageKeys.MessageKeyPlinkInvalidGatewayHost,
+            "username" => TunnelMessageKeys.MessageKeyPlinkInvalidUsername,
+            "remoteHost" => TunnelMessageKeys.MessageKeyPlinkInvalidRemoteHost,
+            "keyPath" => TunnelMessageKeys.MessageKeyPlinkInvalidKeyPath,
+            _ => TunnelMessageKeys.MessageKeyPlinkValidationFailed
+        };
+    }
+
     internal static void ValidateConnectionInputs(
         string gatewayHost,
         int gatewayPort,
@@ -798,17 +827,17 @@ public sealed class PlinkTunnelRunner : IDisposable
     {
         if (!IsValidHost(gatewayHost))
         {
-            throw new ArgumentException($"Invalid gateway host: {gatewayHost}", nameof(gatewayHost));
+            throw new ArgumentException("Invalid gateway host.", nameof(gatewayHost));
         }
 
         if (!InputValidator.Validate(username, "SshUser"))
         {
-            throw new ArgumentException($"Invalid SSH username: {username}", nameof(username));
+            throw new ArgumentException("Invalid SSH username.", nameof(username));
         }
 
         if (!IsValidHost(remoteHost))
         {
-            throw new ArgumentException($"Invalid remote host: {remoteHost}", nameof(remoteHost));
+            throw new ArgumentException("Invalid remote host.", nameof(remoteHost));
         }
 
         if (!InputValidator.ValidatePortRange(gatewayPort))
@@ -839,17 +868,17 @@ public sealed class PlinkTunnelRunner : IDisposable
 
         if (keyPath.Contains('\0') || keyPath.Contains('"'))
         {
-            throw new ArgumentException($"Invalid SSH key path: {keyPath}", nameof(keyPath));
+            throw new ArgumentException("Invalid SSH key path.", nameof(keyPath));
         }
 
         if (!Path.IsPathRooted(keyPath))
         {
-            throw new ArgumentException($"SSH key path must be absolute: {keyPath}", nameof(keyPath));
+            throw new ArgumentException("SSH key path must be absolute.", nameof(keyPath));
         }
 
         if (!File.Exists(keyPath))
         {
-            throw new FileNotFoundException($"SSH key file not found: {keyPath}", keyPath);
+            throw new FileNotFoundException("SSH key file not found.");
         }
     }
 
@@ -898,6 +927,14 @@ public sealed class PlinkTunnelRunner : IDisposable
         @"(?i)-pw(?:file)?\s+\S+",
         RegexOptions.Compiled);
 
+    /// <summary>
+    /// Match the line plink prints on every start (<c>Using username "name".</c>): the name is the
+    /// account the user signs in with and does not belong in a log.
+    /// </summary>
+    private static readonly Regex PlinkUsernameLinePattern = new(
+        @"(?i)(Using username\s+"")[^""]*("")",
+        RegexOptions.Compiled);
+
     private const string RedactedMarker = "[REDACTED]";
 
     internal static string SanitizeForLog(string? line)
@@ -924,6 +961,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         // Redact known secret-bearing patterns. Done after the control-char
         // pass so attackers cannot smuggle a regex break via embedded \0 etc.
         var redacted = PlinkCredentialFlagPattern.Replace(builder.ToString(), RedactedMarker);
+        redacted = PlinkUsernameLinePattern.Replace(redacted, "$1" + RedactedMarker + "$2");
         redacted = EndOfLineCredentialPattern.Replace(redacted, RedactedMarker);
         redacted = SingleTokenCredentialPattern.Replace(redacted, RedactedMarker);
 

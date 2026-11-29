@@ -2692,6 +2692,7 @@
   "ErrorPlinkProcessStartFailed": "Impossible de d\u00e9marrer le processus plink : {0}",
   "ErrorPlinkExitedBeforeTunnel": "Plink s'est arr\u00eat\u00e9 (code {0}) avant d'ouvrir le tunnel : {1}",
   "ErrorPlinkExecutableNotFound": "Ex\u00e9cutable plink introuvable : {0}",
+  "ErrorPlinkInvalidKeyPath": "Le chemin de la cl\u00e9 SSH est invalide ou n'est pas absolu.",
   "ErrorUnhandledTitle": "Erreur Heimdall",
   "EditorBtnSave": "Enregistrer",
   "EditorBtnClose": "Fermer",
