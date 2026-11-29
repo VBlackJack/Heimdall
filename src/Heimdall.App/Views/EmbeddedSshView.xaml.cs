@@ -328,8 +328,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private ServerHealthMonitor? _healthMonitor;
     private WinRmEarlyOutputDiagnostic? _winRmEarlyOutputDiagnostic;
     private MacroExpectObserver? _activeMacroExpectObserver;
-    private readonly List<MacroEntry> _macroEntries = [];
-    private readonly Stopwatch _macroStopwatch = new();
+    // Holds what a recording captured, and leaves out what was typed at a password prompt.
+    private readonly MacroRecordingBuffer _macroEntries = new();
 
     private readonly TerminalBufferReadCoordinator _bufferReads = new();
     private bool _healthPanelVisible;
@@ -1779,6 +1779,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         ForwardToActiveMacroExpect(data);
+        _macroEntries.ObserveOutput(data);
         Volatile.Read(ref _castRecorder)?.WriteOutput(data);
 
         if (SessionLogService is not null && _sessionLogKey is not null)
@@ -2285,16 +2286,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // would replay a phantom Enter.
         if (_isRecording && marksTerminalInput)
         {
-            int delayMs = (int)_macroStopwatch.ElapsedMilliseconds;
-            _macroStopwatch.Restart();
-
-            _macroEntries.Add(new MacroEntry
-            {
-                // Safe: data is a single complete xterm.js onData message posted in one chunk;
-                // boundaries cannot fall mid-character. No stateful decoder needed.
-                Input = Encoding.UTF8.GetString(data),
-                DelayMs = delayMs
-            });
+            // data is a single complete xterm.js onData message; the buffer drops it when it
+            // answers a password prompt.
+            _macroEntries.Add(data);
         }
 
         if (_session is not null)

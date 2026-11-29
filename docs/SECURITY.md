@@ -1763,6 +1763,25 @@ caller refuses: there is no fallback to a primitive that could replace the desti
 
 **Copy output, secrets masked** (Ctrl+Shift+M) copies the text of a terminal session after pattern-based masking, so it can be pasted into a ticket or a chat. It runs entirely on the machine: no network, no outside service, nothing written to disk. It fails closed: if a rule times out, nothing is copied, and the text reaches the clipboard only when you press **Copy** in the preview. The rules are patterns and miss what they do not describe (user names, paths, a password typed where no prompt precedes it); session logs are not masked.
 
+### Macro recording and startup environment variables
+
+A recorded macro stores what you typed, so two protections apply.
+
+- **Password prompts are not recorded.** The remote shell turns echo off without telling the client, so Heimdall reads the prompt instead: when the line being written ends with a password prompt (`password`, `passphrase` and their French, German and Spanish equivalents, with an optional `for <user>`), what you type is left out of the macro until you press Enter, Ctrl+C or Ctrl+D. Input typed while a command is still running is held, and released one line per fresh shell prompt: a prompt is a line that starts after the command was sent, ends in `$`, `#` or a heavy angle followed by a blank, and has no password word on it (`%` and `>` count only when the line on screen when you started recording ended with them). A line on screen that is not a shell prompt taints the hold, and a tainted hold drops what it holds at the next prompt; a password prompt drops it at once. Nothing is ever recorded on a timer, and typeahead still held when you stop the recording is dropped. One guard covers the embedded SSH client, native `ssh.exe` and Plink.
+- **The macro file is owner-only.** Macros are saved through the restricted writer: the macros folder and each file are readable only by the current user, Administrators and SYSTEM, and a save replaces the file atomically. A file saved by an earlier version keeps its old permissions until the macro is saved again, and a macros folder created by an earlier version keeps its existing permissions (the folder is restricted only when Heimdall creates it).
+- **Startup environment variables reach the shell on a space-prefixed line.** The embedded SSH client types the `export` line with a leading space, which bash (`HISTCONTROL=ignorespace` or `ignoreboth`) and zsh (`HIST_IGNORE_SPACE`) leave out of the shell history. The SSH env channel is **not** used yet: the SSH library in use does not expose that request, so the embedded client always takes the space-prefixed line. Native `ssh.exe` already passes `SetEnv` through the protocol; Plink sends no variables.
+
+Residuals, stated plainly:
+
+- Accepted costs of that rule, which fails closed by design: right-hand prompts (powerlevel10k one-line, fish right prompt, starship right format, zsh `RPROMPT`) and any prompt that does not end in `$`, `#` or the character the recording started on are not recognised, so after the first Enter nothing more is recorded. Typeahead echoed during a long command, and input in vim, a REPL or any program Heimdall does not recognise, is dropped. After a tainted drop the recording may run one prompt behind. A password typed ahead that runs as a shell command (a cached `sudo`) cannot be detected.
+- A no-echo prompt that has no prompt word (a PIN, `read -s -p "Secret?"`) is not detected, and what is typed there is recorded when the prompt appears with no Enter pressed since the last shell prompt; a PIN prompt that appears while a command is running taints the hold and is dropped.
+- A prompt line that contains a password word (for example a current directory such as `~/.password-store`) is never recognised as a shell prompt.
+- Typed-ahead lines dropped as tainted can still run in the shell after the prompt; if one of them asks for a password, what is typed between the shell prompt and that password prompt is recorded.
+- An output line that ends like a shell prompt (`$`, `#` or the character the recording started on, followed by a blank, with no password word on it) counts as one, so what is typed after it is recorded.
+- A shell that keeps space-prefixed lines in its history (bash without `ignorespace`, zsh without `HIST_IGNORE_SPACE`) still records the `export` line.
+- The `export` line is echoed by the remote terminal, so it stays in the scrollback, in an automatic session transcript and in a `.cast` recording that is running at connect time.
+- With native `ssh.exe`, `SetEnv` values appear on the local command line of the `ssh.exe` process.
+
 ## Security testing
 
 - Unit tests for TOFU verification:

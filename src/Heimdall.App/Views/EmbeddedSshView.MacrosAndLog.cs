@@ -264,8 +264,7 @@ public partial class EmbeddedSshView
     /// <summary>Clears any previous recording state and begins capturing terminal input.</summary>
     public void StartRecording()
     {
-        _macroEntries.Clear();
-        _macroStopwatch.Restart();
+        _macroEntries.Start();
         _isRecording = true;
         Core.Logging.FileLogger.Info("Macro recording started");
     }
@@ -277,9 +276,9 @@ public partial class EmbeddedSshView
     public List<MacroEntry> StopRecording()
     {
         _isRecording = false;
-        _macroStopwatch.Stop();
-        Core.Logging.FileLogger.Info($"Macro recording stopped ({_macroEntries.Count} entries)");
-        return new List<MacroEntry>(_macroEntries);
+        List<MacroEntry> entries = _macroEntries.Stop();
+        Core.Logging.FileLogger.Info($"Macro recording stopped ({entries.Count} entries)");
+        return entries;
     }
 
     /// <summary>

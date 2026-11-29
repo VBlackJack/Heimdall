@@ -350,7 +350,7 @@ public sealed class SshShellSession : IDisposable
         _readCts = readCts;
         _readLoopTask = Task.Run(() => ReadLoopAsync(readCts.Token), readCts.Token);
 
-        string? initialInput = SshStartupCommandPolicy.BuildInitialShellInput(
+        string? initialInput = SshStartupCommandPolicy.BuildHistorySafeInitialShellInput(
             connectionParams.EnvironmentVariables,
             connectionParams.StartupCommand);
         if (!string.IsNullOrEmpty(initialInput))
