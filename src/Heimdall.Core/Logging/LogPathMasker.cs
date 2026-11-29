@@ -1,0 +1,298 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Heimdall.Core.Logging;
+
+/// <summary>
+/// Masks the account segment of the paths found in a log line: a home directory names the
+/// person who owns it, and the no-username rule of the logs covers paths too. The rest of the
+/// path is kept, so the line stays useful for diagnosis.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Local Windows paths (case-insensitive): the current profile becomes
+/// <c>%USERPROFILE%</c>, the account segment of any other <c>X:\Users\name</c> (or UNC form)
+/// becomes <c>&lt;user&gt;</c>, and a path segment equal to the current user name becomes
+/// <c>%USERNAME%</c>. Remote POSIX paths (case-sensitive): <c>/home/name</c>,
+/// <c>/Users/name</c> and <c>~name</c> become <c>~</c>. <c>/root</c> is not a personal name and
+/// stays.
+/// </para>
+/// <para>
+/// Never throws and never drops a line. The pattern rules run under a match timeout; if one
+/// fails, the line keeps the result of the literal (non-regex) rules, and if even those fail
+/// a plain case-insensitive replace of the profile and the user name is applied. The masker
+/// never adds a line break.
+/// </para>
+/// </remarks>
+public static class LogPathMasker
+{
+    private const string ProfileToken = "%USERPROFILE%";
+    private const string UserNameToken = "%USERNAME%";
+    private const string OtherUserToken = "<user>";
+    private const string HomeToken = "~";
+    private const int MinProfileLength = 4;
+    private const int MinUserNameLength = 2;
+    private const int PatternTimeoutMilliseconds = 250;
+    private const string NameChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-";
+
+    private static readonly TimeSpan PatternTimeout = TimeSpan.FromMilliseconds(PatternTimeoutMilliseconds);
+
+    // A "Users" segment directly after a drive, an administrative share or a UNC share root.
+    private static readonly Regex OtherAccount = new(
+        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users[\\/])(?<seg>[^\\/\s""'<>|:*?]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    private const string PosixLeft = @"(?<![^\s""'(\[=:,;<])";
+    private const string PosixSeg = @"[^/\s""'<>)\]]+";
+
+    private static readonly Regex PosixHome = new(
+        PosixLeft + @"(?:/(?:var|usr|export|data|nfs|mnt)|/net/[^/\s]+)?/home\d*/" + PosixSeg,
+        RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    private static readonly Regex MacHome = new(
+        @"(?<![A-Za-z]:)(?<![A-Za-z]\$)" + PosixLeft + "/Users/" + PosixSeg,
+        RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    private static readonly Regex TildeUser = new(
+        PosixLeft + @"~[A-Za-z_][A-Za-z0-9._-]*(?=/)",
+        RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    private static readonly string[] ProfileNeedles = BuildProfileNeedles();
+    private static readonly string UserName = ReadUserName();
+
+    /// <summary>Returns <paramref name="text"/> with the account segment of every path masked.</summary>
+    public static string Mask(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text ?? string.Empty;
+        }
+
+        string current;
+        try
+        {
+            current = MaskLiteral(text);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                current = MaskPlainReplace(text);
+            }
+            catch (Exception)
+            {
+                return text;
+            }
+        }
+
+        try
+        {
+            return MaskPatterns(current);
+        }
+        catch (Exception)
+        {
+            return current;
+        }
+    }
+
+    private static string MaskLiteral(string text)
+    {
+        var result = text;
+        foreach (var needle in ProfileNeedles)
+        {
+            result = ReplaceBounded(result, needle, ProfileToken);
+        }
+
+        if (UserName.Length >= MinUserNameLength
+            && (result.Contains(":\\", StringComparison.Ordinal)
+                || result.Contains(":/", StringComparison.Ordinal)
+                || result.Contains("\\\\", StringComparison.Ordinal)))
+        {
+            result = ReplaceBounded(result, "\\" + UserName, "\\" + UserNameToken);
+            result = ReplaceBounded(result, "/" + UserName, "/" + UserNameToken);
+        }
+
+        return result;
+    }
+
+    private static string MaskPlainReplace(string text)
+    {
+        var result = text;
+        foreach (var needle in ProfileNeedles)
+        {
+            result = result.Replace(needle, ProfileToken, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (UserName.Length >= MinUserNameLength)
+        {
+            result = result.Replace("\\" + UserName, "\\" + UserNameToken, StringComparison.OrdinalIgnoreCase);
+            result = result.Replace("/" + UserName, "/" + UserNameToken, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return result;
+    }
+
+    private static string MaskPatterns(string text)
+    {
+        var result = text;
+        if (result.Contains("Users", StringComparison.OrdinalIgnoreCase))
+        {
+            var source = result;
+            result = OtherAccount.Replace(result, match => ReplaceOtherAccount(source, match));
+        }
+
+        if (result.Contains("/home", StringComparison.Ordinal))
+        {
+            result = PosixHome.Replace(result, HomeToken);
+        }
+
+        if (result.Contains("/Users/", StringComparison.Ordinal))
+        {
+            result = MacHome.Replace(result, HomeToken);
+        }
+
+        if (result.Contains('~'))
+        {
+            result = TildeUser.Replace(result, HomeToken);
+        }
+
+        return result;
+    }
+
+    private static string ReplaceOtherAccount(string source, Match match)
+    {
+        var seg = match.Groups["seg"].Value;
+        var isShared = seg.Equals("Public", StringComparison.OrdinalIgnoreCase)
+            || seg.Equals("Default", StringComparison.OrdinalIgnoreCase)
+            || (seg.Equals("All", StringComparison.OrdinalIgnoreCase)
+                && string.CompareOrdinal(source, match.Index + match.Length, " Users", 0, 6) == 0);
+        return isShared ? match.Value : match.Groups["pre"].Value + OtherUserToken;
+    }
+
+    /// <summary>
+    /// Replaces each occurrence of <paramref name="needle"/> that is not the start of a longer
+    /// name, so <c>C:\Users\jo</c> never matches inside <c>C:\Users\john</c>.
+    /// </summary>
+    private static string ReplaceBounded(string text, string needle, string replacement)
+    {
+        if (needle.Length == 0)
+        {
+            return text;
+        }
+
+        var index = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+        if (index < 0)
+        {
+            return text;
+        }
+
+        var sb = new StringBuilder(text.Length);
+        var last = 0;
+        while (index >= 0)
+        {
+            var end = index + needle.Length;
+            if (end >= text.Length || NameChars.IndexOf(text[end]) < 0)
+            {
+                sb.Append(text, last, index - last).Append(replacement);
+                last = end;
+            }
+
+            index = text.IndexOf(needle, end, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return sb.Append(text, last, text.Length - last).ToString();
+    }
+
+    private static string[] BuildProfileNeedles()
+    {
+        try
+        {
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                .TrimEnd('\\', '/');
+            var needles = new List<string>();
+            AddProfileForms(needles, profile);
+            AddProfileForms(needles, ShortFormOf(profile));
+            return [.. needles];
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    private static void AddProfileForms(List<string> needles, string? profile)
+    {
+        if (string.IsNullOrEmpty(profile) || profile.Length < MinProfileLength)
+        {
+            return;
+        }
+
+        foreach (var form in new[] { profile, profile.Replace('\\', '/') })
+        {
+            if (!needles.Contains(form, StringComparer.OrdinalIgnoreCase))
+            {
+                needles.Add(form);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The 8.3 alias of the profile (<c>X:\Users\RUNNER~1</c>) when the temp path exposes one,
+    /// read from the string without any native call.
+    /// </summary>
+    private static string? ShortFormOf(string profile)
+    {
+        var temp = Path.GetTempPath();
+        const string usersMarker = @"\Users\";
+        var usersAt = temp.IndexOf(usersMarker, StringComparison.OrdinalIgnoreCase);
+        if (usersAt < 0)
+        {
+            return null;
+        }
+
+        var segStart = usersAt + usersMarker.Length;
+        var segEnd = temp.IndexOf('\\', segStart);
+        if (segEnd < 0)
+        {
+            return null;
+        }
+
+        var alias = temp[..segEnd];
+        return alias.Contains('~', StringComparison.Ordinal)
+            && !alias.Equals(profile, StringComparison.OrdinalIgnoreCase)
+            ? alias
+            : null;
+    }
+
+    private static string ReadUserName()
+    {
+        try
+        {
+            return Environment.UserName ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+}
