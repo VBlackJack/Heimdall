@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
 using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
@@ -31,6 +32,12 @@ namespace Heimdall.App.Services;
 public sealed class ConnectionService : IConnectionService
 {
     private bool _disposed;
+
+    /// <summary>
+    /// The warning each successful connection ended with, by session id, until the session shell
+    /// takes it to show beside the connected status (which would otherwise overwrite it).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, string> _connectWarnings = new(StringComparer.Ordinal);
 
     private readonly IConfigManager _configManager;
     private readonly LocalizationManager _localizer;
@@ -327,6 +334,21 @@ public sealed class ConnectionService : IConnectionService
         CancellationToken ct = default)
         => DispatchAsync("WINRM", server, settings, ct);
 
+    /// <summary>The status text followed by the connection warning, when there is one.</summary>
+    internal static string WithConnectWarning(string status, string? warning)
+        => string.IsNullOrEmpty(warning) ? status : status + " " + warning;
+
+    /// <summary>
+    /// Returns, and forgets, the warning the connection of this session ended with; null when
+    /// there is none. Single use: a second call for the same session returns null.
+    /// </summary>
+    internal string? TakeConnectWarning(string sessionId)
+    {
+        return !string.IsNullOrEmpty(sessionId) && _connectWarnings.TryRemove(sessionId, out string? warning)
+            ? warning
+            : null;
+    }
+
     private async Task<ConnectionResult> DispatchAsync(
         string protocol,
         ServerProfileDto server,
@@ -390,11 +412,34 @@ public sealed class ConnectionService : IConnectionService
             var result = preResolvedHostKeyVerifier is not null && handler is SftpHandler sftpHandler
                 ? await sftpHandler.ConnectCompanionAsync(server, settings, preResolvedHostKeyVerifier, ct)
                 : await handler.ConnectAsync(server, settings, ct, rdpModeOverride);
+            if (result.Success
+                && string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
+                && AgentConfirmCoverage.IsUncovered(
+                    settings.SshConfirmAgentSigning,
+                    server.ConnectionType,
+                    AgentConfirmCoverage.ConnectedPath(server.SshMode, result.Session),
+                    server.SshAgentForwarding))
+            {
+                string notApplied = _localizer["StatusSshAgentConfirmNotApplied"];
+                result = result with
+                {
+                    Warning = string.IsNullOrEmpty(result.Warning)
+                        ? notApplied
+                        : result.Warning + " " + notApplied,
+                };
+                Core.Logging.FileLogger.Warn("SSH agent signing confirmation does not apply to this connection.");
+            }
+
             if (result.Success && !string.IsNullOrEmpty(result.Warning))
             {
                 _setStatusText?.Invoke(result.Warning);
                 Core.Logging.FileLogger.Warn(
                     $"Connection warning for {server.DisplayName}: {result.Warning}");
+                if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrEmpty(server.Id))
+                {
+                    _connectWarnings[server.Id] = result.Warning;
+                }
             }
 
             return result;

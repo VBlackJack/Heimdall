@@ -151,6 +151,8 @@ public partial class ServerDialogViewModel : ObservableValidator
                 OnPropertyChanged(nameof(SshUsernameLabel));
                 OnPropertyChanged(nameof(SshAuthHint));
                 OnPropertyChanged(nameof(ShowsVaultEntryName));
+                OnPropertyChanged(nameof(ShowAgentConfirmCoverageWarning));
+                OnPropertyChanged(nameof(AgentConfirmCoverageWarningText));
                 RefreshAgentChipIfNeeded();
             });
         }
@@ -491,6 +493,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     private string _group = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private string _connectionType = "RDP";
 
     [ObservableProperty]
@@ -699,6 +703,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAgentKeyForwardingWarning))]
     [NotifyPropertyChangedFor(nameof(AgentKeyForwardingWarningText))]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private bool _sshAgentForwarding;
 
     [ObservableProperty]
@@ -895,6 +901,20 @@ public partial class ServerDialogViewModel : ObservableValidator
     public string AgentKeyForwardingWarningText =>
         ShowAgentKeyForwardingWarning ? L("ServerDialogSshAgentKeyForwardingWarning") : "";
 
+    /// <summary>
+    /// The "confirm agent signing" setting is on but this profile signs without it: Plink, PuTTY,
+    /// native OpenSSH or agent forwarding. Never blocks saving or connecting.
+    /// </summary>
+    public bool ShowAgentConfirmCoverageWarning => AgentConfirmCoverage.IsUncovered(
+        _noticeSettings?.SshConfirmAgentSigning == true,
+        ConnectionType,
+        AgentConfirmCoverage.PredictPath(SshMode, SshAgentForwarding),
+        SshAgentForwarding);
+
+    /// <summary>The coverage warning text, empty while it does not apply (see the key-forwarding text).</summary>
+    public string AgentConfirmCoverageWarningText =>
+        ShowAgentConfirmCoverageWarning ? L("ServerDialogAgentConfirmCoverageWarning") : "";
+
     /// <summary>Whether a specific key is chosen, so the hint describing its effect applies.</summary>
     public bool HasChosenSshAgentKey => !string.IsNullOrWhiteSpace(SshAgentKeyFingerprint);
 
@@ -1004,6 +1024,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RequiresSshUsername))]
     [NotifyPropertyChangedFor(nameof(SshUsernameLabel))]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private string _sshMode = "Embedded";
 
     [ObservableProperty]
@@ -2103,6 +2125,8 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(HasChosenSshAgentKey),
         nameof(SshAgentKeyHelpText),
         nameof(AgentKeyForwardingWarningText),
+        nameof(ShowAgentConfirmCoverageWarning),
+        nameof(AgentConfirmCoverageWarningText),
     };
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)

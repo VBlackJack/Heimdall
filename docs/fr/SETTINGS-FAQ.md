@@ -475,7 +475,8 @@ de clé). Les connexions qui passent par plink (toutes les sessions avec transfe
 nouvel essai par plink après un refus du client intégré, pour une session ou pour une passerelle
 SSH unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
 cette confirmation ; utilisez la confirmation propre à
-l'agent s'il en a une. **Délai d'interrogation
+l'agent s'il en a une. Tant que le réglage est activé, un profil qui utilise l'un de ces chemins
+affiche un avertissement dans son éditeur et à la connexion ; la connexion n'est jamais refusée. **Délai d'interrogation
 de l'agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
 
 **Politique cryptographique SSH** (SSH & SFTP > Session) permet de choisir globalement entre

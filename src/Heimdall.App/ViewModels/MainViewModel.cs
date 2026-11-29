@@ -1150,6 +1150,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             _ => await connectionService.ConnectSshAsync(dto, settings),
         };
 
+        string? connectWarning = connectionService.TakeConnectWarning(dto.Id);
+
         if (result.Success && result.Session is not null)
         {
             var tab = Connection.AddSession(
@@ -1163,8 +1165,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             tab.HostControl = _embeddedSessionManager.CreateHostControl(
                 tab, dto.DisplayName, connType, result.Session, settings);
             tab.Status = SessionStatusTokens.Connected;
-            StatusText = _localizer.Format("StatusConnected",
-                !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer);
+            StatusText = ConnectionService.WithConnectWarning(
+                _localizer.Format(
+                    "StatusConnected",
+                    !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer),
+                connectWarning);
         }
         else if (result.Success)
         {

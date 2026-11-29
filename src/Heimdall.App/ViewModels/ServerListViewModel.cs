@@ -1835,6 +1835,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         finally
         {
             sessionStartCts?.Dispose();
+
+            // SessionReady is raised synchronously, so anything still stored for this session was
+            // never shown (cancelled placeholder, discarded or failed materialization): drop it.
+            _connectionService.TakeConnectWarning(sessionId);
             serverDto.Id = originalId;
             if (!lifecycleHandedOff)
             {

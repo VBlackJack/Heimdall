@@ -2200,6 +2200,19 @@
                                         <StackPanel Margin="0,14,0,0">
                                             <CheckBox x:Name="DlgSrv_SshCompressionCb" TabIndex="81" AutomationProperties.Name="{loc:Translate A11yServerSshCompression}" IsChecked="{Binding SshCompression}" Style="{StaticResource DialogFormCheckBoxStyle}"/>
                                             <CheckBox x:Name="DlgSrv_SshAgentFwdCb" TabIndex="82" AutomationProperties.Name="{loc:Translate A11yServerSshAgentForwarding}" IsChecked="{Binding SshAgentForwarding}" Style="{StaticResource DialogFormCheckBoxStyle}" Margin="0,6,0,0"/>
+                                            <Border x:Name="DlgSrv_AgentConfirmCoverageNotice"
+                                                    Margin="0,8,0,0"
+                                                    CornerRadius="{StaticResource CornerRadiusSm}"
+                                                    Padding="8,4"
+                                                    BorderBrush="{DynamicResource WarningIndicatorBrush}"
+                                                    BorderThickness="1"
+                                                    Visibility="{Binding ShowAgentConfirmCoverageWarning, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock Text="{Binding AgentConfirmCoverageWarningText, NotifyOnTargetUpdated=True}"
+                                                           AutomationProperties.LiveSetting="Polite"
+                                                           behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextWrapping="Wrap"/>
+                                            </Border>
                                             <CheckBox x:Name="DlgSrv_SshX11Cb"
                                                       TabIndex="83"
                                                       AutomationProperties.Name="{loc:Translate A11yServerSshX11Forwarding}"

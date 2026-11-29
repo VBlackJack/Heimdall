@@ -1352,7 +1352,11 @@ d'éviter toute fuite DNS split-horizon.
   `@revoked`), déploiement de clé publique, rotation de clé et gestion distante
   de `authorized_keys` (client SSH intégré seulement ; les sessions plink et le
   nouvel essai plink d'une passerelle SSH unique, PuTTY externe et `ssh.exe` sont
-  signés par l'agent sans elle). `ImportedProfileSanitizer` réinitialise toute surcharge
+  signés par l'agent sans elle). Quand le réglage est activé et qu'un profil utilise
+  Plink, PuTTY externe, OpenSSH natif (`ssh.exe`) ou le transfert d'agent, l'éditeur de
+  profil affiche un avertissement et le statut de connexion le répète ; rien n'est
+  refusé. Le nouvel essai plink d'une passerelle SSH unique n'est couvert que par la
+  documentation (pas d'avertissement par connexion). `ImportedProfileSanitizer` réinitialise toute surcharge
   `SshCryptoPolicy` autre que `StrictModern` (`LegacyCompatible` et `Standard`)
   sur les profils et passerelles importés pour empêcher tout affaiblissement
   silencieux d'un poste configuré en `StrictModern`, et `SettingsImportPreview`
