@@ -158,6 +158,12 @@ public sealed class PrivilegedHeldDeleteMountTests
     {
         private const int ProcessTimeoutSeconds = 60;
 
+        private const string FakesVariable = "HEIMDALL_TEST_FAKES";
+
+        private const string PrependFakes =
+            "f=$" + FakesVariable + "; command -v cygpath >/dev/null 2>&1 && f=$(cygpath -u \"$f\"); "
+            + "PATH=$f:$PATH; export PATH; exec \"$@\"";
+
         private readonly string root;
 
         private readonly string fakes;
@@ -168,6 +174,24 @@ public sealed class PrivilegedHeldDeleteMountTests
             fakes = Path.Combine(root, "fakebin");
             Directory.CreateDirectory(Path.Combine(root, "srv"));
             Directory.CreateDirectory(fakes);
+        }
+
+        // The Git for Windows launcher bin\sh.exe puts its own tool directory first in the search path; the
+        // shell it starts, usrin\sh.exe, leaves the search path as given.
+        private static string RealShell(string found)
+        {
+            string? directory = Path.GetDirectoryName(found);
+            if (OperatingSystem.IsWindows() && directory is not null
+                && string.Equals(Path.GetFileName(directory), "bin", StringComparison.OrdinalIgnoreCase))
+            {
+                string inner = Path.Combine(directory, "..", "usr", "bin", Path.GetFileName(found));
+                if (File.Exists(inner))
+                {
+                    return Path.GetFullPath(inner);
+                }
+            }
+
+            return found;
         }
 
         public bool Exists(string relative)
@@ -191,7 +215,8 @@ public sealed class PrivilegedHeldDeleteMountTests
 
         private async Task<Run> StartAsync(string[] arguments, string? target)
         {
-            var start = new ProcessStartInfo(PosixShellFactAttribute.FindShell()!)
+            string shell = RealShell(PosixShellFactAttribute.FindShell()!);
+            var start = new ProcessStartInfo(shell)
             {
                 WorkingDirectory = root,
                 RedirectStandardInput = true,
@@ -200,6 +225,25 @@ public sealed class PrivilegedHeldDeleteMountTests
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+
+            // The fake tools only apply to the script run, not to the set-up shell commands. They are put
+            // first in the search path by a tiny outer shell, in the shell's own path syntax, so neither
+            // the conversion of a Windows search path nor a launcher that prepends its own tool
+            // directory (Git for Windows bin\sh.exe) can let a real tool win.
+            string basePath = string.Join(
+                Path.PathSeparator,
+                Path.GetDirectoryName(shell),
+                Environment.GetEnvironmentVariable("PATH"));
+            start.Environment["PATH"] = basePath;
+            if (target is not null)
+            {
+                start.Environment[FakesVariable] = fakes;
+                start.ArgumentList.Add("-c");
+                start.ArgumentList.Add(PrependFakes);
+                start.ArgumentList.Add("sh");
+                start.ArgumentList.Add(shell);
+            }
+
             foreach (string argument in arguments)
             {
                 start.ArgumentList.Add(argument);
@@ -209,13 +253,6 @@ public sealed class PrivilegedHeldDeleteMountTests
             {
                 start.ArgumentList.Add(target);
             }
-
-            // The fake tools only apply to the script run, not to the set-up shell commands.
-            string basePath = string.Join(
-                Path.PathSeparator,
-                Path.GetDirectoryName(start.FileName),
-                Environment.GetEnvironmentVariable("PATH"));
-            start.Environment["PATH"] = target is not null ? fakes + Path.PathSeparator + basePath : basePath;
 
             using Process process = Process.Start(start)!;
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
