@@ -1440,6 +1440,25 @@ d'éviter toute fuite DNS split-horizon.
   Limites connues : une ligne dont les bords portent une espace non ASCII ne
   correspond jamais (échec fermé), et une dernière ligne sans saut de ligne final
   en reçoit un à la réécriture du fichier.
+  Les fichiers traités sont ceux que sshd lit pour l'utilisateur. Un script de
+  résolution fixe (rien d'interpolé, jamais `sudo`) lance le `sshd -T -C user=...,host=...,addr=...`
+  simple avec les valeurs propres à la session et n'est cru que si son `port` correspond au
+  port du serveur de la session ; la première ligne `authorizedkeysfile` n'est développée que
+  pour `%h`, `%u`, `%U` et `%%`, doit rester sous le répertoire personnel de l'utilisateur et
+  est limitée à quatre chemins relatifs simples (aucun segment `.` ou `..`, aucun guillemet,
+  jeu de caractères strict). Tout le reste retombe sur `~/.ssh/authorized_keys` et
+  `~/.ssh/authorized_keys2`, et `AuthorizedKeysFile none` refuse les ajouts. Les nouvelles
+  clés vont dans le premier fichier ; un lien symbolique en premier fichier est refusé
+  comme avant et un lien symbolique en fichier suivant est signalé comme non inspecté et
+  jamais suivi. La garde de dernière clé ne compte les autres fichiers que si la
+  configuration effective a été lue. Les clés fournies par `AuthorizedKeysCommand` ne sont
+  pas inspectées. Quand la clé est déjà présente avec d'autres options, la remplacer est un
+  seul script atomique (la suppression et la nouvelle ligne partagent un fichier préparé et
+  un seul `mv -f`) ; une copie dans un autre fichier n'est retirée qu'après ce succès.
+  Une ligne qui contient un octet qui n'est pas de l'UTF-8 valide ne peut jamais être
+  retrouvée octet pour octet : après l'échec de la tentative exacte, l'interface propose un
+  "supprimer toutes les lignes avec cette clé" explicite derrière une confirmation qui
+  indique le nombre de lignes, jamais automatiquement.
 - **Audit cryptographique serveur SSH** (`SshKexInitProbe`, `SshServerAuditEngine`) :
   lit uniquement la bannière RFC 4253 et le paquet `SSH_MSG_KEXINIT` sans
   authentification, avec plafonds stricts anti-DoS (`MaxPreBannerLines`,
@@ -1540,7 +1559,7 @@ d'éviter toute fuite DNS split-horizon.
   les gardes atomiques anti-symlink et anti-verrouillage de dernière clé et
   neutralise les formules CSV à l'export. Les révocations sont sérialisées par hôte
   distant (nom d'hôte ou IP normalisé et port, l'utilisateur étant exclu) et non
-  par profil ; seules les sélections identiques (profil, ligne) ne s'exécutent
+  par profil ; seules les sélections identiques (profil, ligne, fichier) ne s'exécutent
   qu'une fois, un autre utilisateur ou profil à la même adresse a sa propre suppression ; les alias DNS et un nom face à son adresse IP ne sont pas détectés. Le
   scan et la révocation de parc respectent "confirmer la signature de l'agent" :
   l'invite nomme l'hôte et le port du profil (jamais l'extrémité locale d'un

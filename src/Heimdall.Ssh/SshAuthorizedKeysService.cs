@@ -16,6 +16,7 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
 using Renci.SshNet;
 
@@ -34,7 +35,8 @@ public enum SshAuthorizedKeysErrorCode
     KeyNotFound,
     NoAwk,
     InvalidTarget,
-    NoRemoteResult
+    NoRemoteResult,
+    FilesDisabled
 }
 
 /// <summary>One parsed key line from a remote <c>~/.ssh/authorized_keys</c> file.</summary>
@@ -45,14 +47,36 @@ public sealed record AuthorizedKeyEntry(
     string KeyBase64,
     string Fingerprint,
     string Comment,
-    string RawLine);
+    string RawLine)
+{
+    /// <summary>The file (relative to the remote home) the line was read from.</summary>
+    public string SourceFile { get; init; } = AuthorizedKeysFileResolver.DefaultPrimaryPath;
+
+    /// <summary>A short localized remark shown next to the file name (for example when sshd may ignore the file).</summary>
+    public string? FileNote { get; init; }
+
+    /// <summary>The file as shown to the user, for example <c>~/.ssh/authorized_keys</c>.</summary>
+    public string DisplayFile => string.IsNullOrEmpty(FileNote)
+        ? AuthorizedKeysFileResolver.FormatDisplayPath(SourceFile)
+        : $"{AuthorizedKeysFileResolver.FormatDisplayPath(SourceFile)} ({FileNote})";
+}
 
 /// <summary>Outcome of listing keys from a remote <c>~/.ssh/authorized_keys</c>.</summary>
 public sealed record SshAuthorizedKeysListResult(
     bool Success,
     IReadOnlyList<AuthorizedKeyEntry> Entries,
     string? ErrorMessage = null,
-    SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None);
+    SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None)
+{
+    /// <summary>Files (relative to the remote home) that were inspected; the default file when nothing else is known.</summary>
+    public IReadOnlyList<string> InspectedFiles { get; init; } = [AuthorizedKeysFileResolver.DefaultPrimaryPath];
+
+    /// <summary>Where the inspected file list came from.</summary>
+    public AuthorizedKeysFileSource FilesSource { get; init; } = AuthorizedKeysFileSource.Default;
+
+    /// <summary>Files that exist but were not read (a symbolic link is never followed).</summary>
+    public IReadOnlyList<string> NotInspected { get; init; } = [];
+}
 
 /// <summary>Outcome of adding or removing a key in a remote <c>~/.ssh/authorized_keys</c>.</summary>
 public sealed record SshAuthorizedKeysMutationResult(
@@ -60,7 +84,14 @@ public sealed record SshAuthorizedKeysMutationResult(
     bool AlreadyPresent = false,
     string? ErrorMessage = null,
     SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None,
-    int? ExitStatus = null);
+    int? ExitStatus = null)
+{
+    /// <summary>The key is already there with other options than the requested ones; nothing was written.</summary>
+    public bool PresentWithOtherOptions { get; init; }
+
+    /// <summary>Files (relative to the remote home) a line was removed from.</summary>
+    public IReadOnlyList<string> RemovedFrom { get; init; } = [];
+}
 
 /// <summary>
 /// Pure parser and safe remote CRUD manager for OpenSSH <c>~/.ssh/authorized_keys</c>.
@@ -76,6 +107,8 @@ public static class SshAuthorizedKeysService
     internal const string KeyAddedMarker = "HEIMDALL_AK_ADDED";
     internal const string KeyExistsMarker = "HEIMDALL_AK_EXISTS";
     internal const string KeyRemovedMarker = "HEIMDALL_AK_REMOVED";
+    internal const string KeyReplacedMarker = "HEIMDALL_AK_REPLACED";
+    internal const string FileSectionMarker = "HEIMDALL_AK_FILE";
     internal const int MaxOptionsLength = 512;
     private const int MaxRemoteReadBytes = 512 * 1024;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
@@ -184,7 +217,40 @@ public static class SshAuthorizedKeysService
         $"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi; " +
         $"if [ -f \"$ak\" ]; then head -c {MaxRemoteReadBytes} \"$ak\"; fi";
 
-    internal static string BuildAddKeyCommand(string validatedPublicKeyLine, string? validatedOptions)
+    /// <summary>
+    /// Builds the listing command for the given file set: one section per file, each introduced by a
+    /// <see cref="FileSectionMarker"/> line. A symbolic link as the first file stops everything (as before); a
+    /// symbolic link as a later file is reported and never read.
+    /// </summary>
+    internal static string BuildListCommand(AuthorizedKeysFileSet files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        var sb = new StringBuilder();
+        for (int index = 0; index < files.RelativePaths.Count; index++)
+        {
+            string relative = RequireSafeRelativePath(files.RelativePaths[index]);
+            sb.Append($"ak=\"$HOME/\"{InputValidator.EscapeShellArg(relative)}; ");
+            if (index == 0)
+            {
+                sb.Append($"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi; ");
+                sb.Append($"echo {FileSectionMarker} {index}; ");
+                sb.Append($"if [ -f \"$ak\" ]; then head -c {MaxRemoteReadBytes} \"$ak\"; echo; fi; ");
+            }
+            else
+            {
+                sb.Append($"if [ -L \"$ak\" ]; then echo '{FileSectionMarker} {index} SYMLINK'; ");
+                sb.Append($"elif [ -f \"$ak\" ]; then echo {FileSectionMarker} {index}; head -c {MaxRemoteReadBytes} \"$ak\"; echo; fi; ");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    internal static string BuildAddKeyCommand(
+        string validatedPublicKeyLine,
+        string? validatedOptions,
+        IReadOnlyList<string>? files = null)
     {
         string fullLine = string.IsNullOrWhiteSpace(validatedOptions)
             ? validatedPublicKeyLine
@@ -194,6 +260,11 @@ public static class SshAuthorizedKeysService
 
         string payloadB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(fullLine));
         string identityB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(keyIdentity));
+
+        if (files is not null)
+        {
+            return BuildAddKeyCommandForFiles(payloadB64, identityB64, files);
+        }
 
         return
             $"key=$(printf '%s' '{payloadB64}' | base64 -d) && " +
@@ -207,11 +278,61 @@ public static class SshAuthorizedKeysService
             $"printf '%s\\n' \"$key\" >> \"$ak\" && echo {KeyAddedMarker}))";
     }
 
+    // Adds to the first file; the "already there" check covers every inspected file (a symbolic link among the
+    // later ones is skipped, never read).
+    private static string BuildAddKeyCommandForFiles(string payloadB64, string identityB64, IReadOnlyList<string> files)
+    {
+        if (files.Count == 0)
+        {
+            throw new ArgumentException("At least one authorized_keys file is required.", nameof(files));
+        }
+
+        string primary = RequireSafeRelativePath(files[0]);
+        int slash = primary.LastIndexOf('/');
+        string directory = slash > 0 ? primary[..slash] : string.Empty;
+        string prepareDirectory = directory.Length == 0
+            ? string.Empty
+            : string.Equals(directory, ".ssh", StringComparison.Ordinal)
+                ? "mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\" && "
+                : $"mkdir -p \"$HOME/\"{InputValidator.EscapeShellArg(directory)} && ";
+
+        var others = new StringBuilder();
+        for (int index = 1; index < files.Count; index++)
+        {
+            others.Append($" \"$HOME/\"{InputValidator.EscapeShellArg(RequireSafeRelativePath(files[index]))}");
+        }
+
+        return
+            $"key=$(printf '%s' '{payloadB64}' | base64 -d) && " +
+            $"key_id=$(printf '%s' '{identityB64}' | base64 -d) && " +
+            prepareDirectory +
+            $"ak=\"$HOME/\"{InputValidator.EscapeShellArg(primary)} && " +
+            $"if [ -L \"$ak\" ]; then echo {SymlinkRefusedMarker}; exit 1; fi && " +
+            "touch \"$ak\" && chmod 600 \"$ak\" && " +
+            "(({ for f in \"$ak\"" + others + "; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then " +
+            "grep -Ev '^[[:space:]]*(#|$)' \"$f\"; fi; done; } | grep -Fq -- \"$key_id\") " +
+            $"&& echo {KeyExistsMarker} || " +
+            $"((! [ -s \"$ak\" ] || [ -z \"$(tail -c 1 \"$ak\")\" ] || printf '\\n' >> \"$ak\") && " +
+            $"printf '%s\\n' \"$key\" >> \"$ak\" && echo {KeyAddedMarker}))";
+    }
+
+    private static string RequireSafeRelativePath(string relativePath)
+    {
+        if (!AuthorizedKeysFileResolver.IsSafeRelativePath(relativePath))
+        {
+            throw new ArgumentException("The authorized_keys file path is not usable.", nameof(relativePath));
+        }
+
+        return relativePath;
+    }
+
     internal static string BuildRemoveKeyCommand(
         string keyType,
         string keyBase64,
         bool allowRemoveLastKey,
-        string? exactRawLine = null)
+        string? exactRawLine = null,
+        string? relativePath = null,
+        IReadOnlyList<string>? effectiveOtherFiles = null)
     {
         if (string.IsNullOrWhiteSpace(keyType)
             || !SupportedKeyTypes.Contains(keyType)
@@ -223,10 +344,7 @@ public static class SshAuthorizedKeysService
         _ = Convert.FromBase64String(keyBase64);
 
         // The guard runs on the staged file: refuse to leave authorized_keys without any usable key line.
-        string lastKeyGuard = allowRemoveLastKey
-            ? string.Empty
-            : "if ! grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"; then " +
-              $"rm -f \"$tmp\"; echo {LastKeyRefusedMarker}; exit 1; fi; ";
+        string lastKeyGuard = allowRemoveLastKey ? string.Empty : BuildLastKeyGuard(effectiveOtherFiles);
 
         return AuthorizedKeysRemovalScript.Build(
             keyType,
@@ -234,7 +352,58 @@ public static class SshAuthorizedKeysService
             exactRawLine,
             lastKeyGuard,
             SymlinkRefusedMarker,
-            KeyRemovedMarker);
+            KeyRemovedMarker,
+            relativePath);
+    }
+
+    // Replaces every line carrying this key in one file by the new restricted line, in one atomic swap.
+    internal static string BuildReplaceKeyCommand(
+        string keyType,
+        string keyBase64,
+        string replacementLine,
+        string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(keyType)
+            || !SupportedKeyTypes.Contains(keyType)
+            || string.IsNullOrWhiteSpace(keyBase64))
+        {
+            throw new ArgumentException("Valid key type and base64 blob are required.");
+        }
+
+        _ = Convert.FromBase64String(keyBase64);
+
+        return AuthorizedKeysRemovalScript.Build(
+            keyType,
+            keyBase64,
+            exactRawLine: null,
+            guardShell: string.Empty,
+            SymlinkRefusedMarker,
+            KeyReplacedMarker,
+            relativePath,
+            appendLine: replacementLine);
+    }
+
+    // Without other files the text is the historical guard. With other files (the server really reads them) the
+    // key list is only considered empty when none of them holds a usable line either.
+    private static string BuildLastKeyGuard(IReadOnlyList<string>? effectiveOtherFiles)
+    {
+        const string stagedHasKey = "if ! grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"; then ";
+        if (effectiveOtherFiles is null || effectiveOtherFiles.Count == 0)
+        {
+            return stagedHasKey + $"rm -f \"$tmp\"; echo {LastKeyRefusedMarker}; exit 1; fi; ";
+        }
+
+        var list = new StringBuilder();
+        foreach (string other in effectiveOtherFiles)
+        {
+            list.Append($" \"$HOME/\"{InputValidator.EscapeShellArg(RequireSafeRelativePath(other))}");
+        }
+
+        return stagedHasKey +
+               "others=0; for o in" + list + "; do " +
+               "if [ -f \"$o\" ] && [ ! -L \"$o\" ] && grep -Eq '^[[:space:]]*[^[:space:]#]' \"$o\"; then others=1; break; fi; done; " +
+               "if [ \"$others\" -eq 0 ]; then " +
+               $"rm -f \"$tmp\"; echo {LastKeyRefusedMarker}; exit 1; fi; fi; ";
     }
 
     /// <summary>Connects and reads the remote user's <c>~/.ssh/authorized_keys</c>.</summary>
@@ -250,35 +419,9 @@ public static class SshAuthorizedKeysService
 
         try
         {
-            var (exitStatus, output, error) = await ExecuteRemoteCommandAsync(
-                connParams,
-                BuildListCommand(),
-                hostKeyStore,
-                verifier,
-                ct).ConfigureAwait(false);
-
-            if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysListResult(
-                    false,
-                    [],
-                    "Remote authorized_keys is a symbolic link.",
-                    SshAuthorizedKeysErrorCode.SymlinkRefused);
-            }
-
-            if (exitStatus != 0)
-            {
-                string err = string.IsNullOrWhiteSpace(error)
-                    ? $"Remote command exited with status {exitStatus}."
-                    : error.Trim();
-                return new SshAuthorizedKeysListResult(
-                    false,
-                    [],
-                    err,
-                    SshAuthorizedKeysErrorCode.RemoteCommandFailed);
-            }
-
-            return new SshAuthorizedKeysListResult(true, ParseLines(output));
+            using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+            return await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -321,39 +464,18 @@ public static class SshAuthorizedKeysService
 
         try
         {
-            var (exitStatus, output, error) = await ExecuteRemoteCommandAsync(
-                connParams,
-                BuildAddKeyCommand(normalizedKey, normalizedOptions),
-                hostKeyStore,
-                verifier,
+            using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+            if (files.PrimaryPath is null)
+            {
+                return FilesDisabledMutation();
+            }
+
+            var (exitStatus, output, error) = await RunCommandOnClientAsync(
+                client,
+                BuildAddKeyCommand(normalizedKey, normalizedOptions, files.RelativePaths),
                 ct).ConfigureAwait(false);
-
-            if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(
-                    false,
-                    ErrorMessage: "Remote authorized_keys is a symbolic link.",
-                    ErrorCode: SshAuthorizedKeysErrorCode.SymlinkRefused);
-            }
-
-            if (exitStatus == 0 && output.Contains(KeyExistsMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(true, AlreadyPresent: true);
-            }
-
-            if (exitStatus == 0 && output.Contains(KeyAddedMarker, StringComparison.Ordinal))
-            {
-                return new SshAuthorizedKeysMutationResult(true, AlreadyPresent: false);
-            }
-
-            string err = string.IsNullOrWhiteSpace(error)
-                ? $"Remote command exited with status {exitStatus}."
-                : error.Trim();
-            return new SshAuthorizedKeysMutationResult(
-                false,
-                ErrorMessage: err,
-                ErrorCode: SshAuthorizedKeysErrorCode.RemoteCommandFailed,
-                ExitStatus: exitStatus);
+            return ParseAddResponse(exitStatus, output, error);
         }
         catch (OperationCanceledException)
         {
@@ -374,7 +496,8 @@ public static class SshAuthorizedKeysService
         HostKeyStore hostKeyStore,
         IHostKeyVerifier verifier,
         CancellationToken ct = default,
-        string? exactRawLine = null)
+        string? exactRawLine = null,
+        string? authorizedKeysFile = null)
     {
         ArgumentNullException.ThrowIfNull(connParams);
         ArgumentNullException.ThrowIfNull(hostKeyStore);
@@ -385,6 +508,8 @@ public static class SshAuthorizedKeysService
                 keyBase64,
                 allowRemoveLastKey,
                 exactRawLine,
+                authorizedKeysFile,
+                null,
                 out string commandText,
                 out SshAuthorizedKeysMutationResult? invalid))
         {
@@ -393,14 +518,29 @@ public static class SshAuthorizedKeysService
 
         try
         {
-            var (exitStatus, output, error) = await ExecuteRemoteCommandAsync(
-                connParams,
-                commandText,
-                hostKeyStore,
-                verifier,
-                ct).ConfigureAwait(false);
+            using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            if (authorizedKeysFile is not null)
+            {
+                // The file to work on was named: count the other files the server reads before the last-key guard.
+                AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+                IReadOnlyList<string>? others = OtherEffectiveFiles(files, authorizedKeysFile);
+                if (others is not null
+                    && !TryBuildRemoveCommand(
+                        keyType,
+                        keyBase64,
+                        allowRemoveLastKey,
+                        exactRawLine,
+                        authorizedKeysFile,
+                        others,
+                        out commandText,
+                        out invalid))
+                {
+                    return invalid!;
+                }
+            }
 
-            return ParseRemoveResponse(exitStatus, output, error);
+            var (exitStatus, output, error) = await RunCommandOnClientAsync(client, commandText, ct).ConfigureAwait(false);
+            return WithRemovedFrom(ParseRemoveResponse(exitStatus, output, error), authorizedKeysFile);
         }
         catch (OperationCanceledException)
         {
@@ -417,6 +557,8 @@ public static class SshAuthorizedKeysService
         string keyBase64,
         bool allowRemoveLastKey,
         string? exactRawLine,
+        string? authorizedKeysFile,
+        IReadOnlyList<string>? effectiveOtherFiles,
         out string commandText,
         out SshAuthorizedKeysMutationResult? failure)
     {
@@ -424,7 +566,13 @@ public static class SshAuthorizedKeysService
         failure = null;
         try
         {
-            commandText = BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey, exactRawLine);
+            commandText = BuildRemoveKeyCommand(
+                keyType,
+                keyBase64,
+                allowRemoveLastKey,
+                exactRawLine,
+                authorizedKeysFile,
+                effectiveOtherFiles);
             return true;
         }
         catch (InvalidRemovalTargetException ex)
@@ -552,17 +700,6 @@ public static class SshAuthorizedKeysService
         return line[start..pos];
     }
 
-    private static async Task<(int? ExitStatus, string Output, string Error)> ExecuteRemoteCommandAsync(
-        SshConnectionParams connParams,
-        string commandText,
-        HostKeyStore hostKeyStore,
-        IHostKeyVerifier verifier,
-        CancellationToken ct)
-    {
-        using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
-        return await RunCommandOnClientAsync(client, commandText, ct).ConfigureAwait(false);
-    }
-
     internal static async Task<SshClient> OpenConnectedClientAsync(
         SshConnectionParams connParams,
         HostKeyStore hostKeyStore,
@@ -639,6 +776,113 @@ public static class SshAuthorizedKeysService
         }
 
         return new SshAuthorizedKeysListResult(true, ParseLines(output));
+    }
+
+    /// <summary>
+    /// Parses the output of <see cref="BuildListCommand(AuthorizedKeysFileSet)"/>: every key line is attributed to the
+    /// file of its section, and a later file that is a symbolic link is reported instead of read.
+    /// </summary>
+    internal static SshAuthorizedKeysListResult ParseListResponse(
+        int? exitStatus,
+        string output,
+        string error,
+        AuthorizedKeysFileSet files)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
+        if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal) || exitStatus != 0)
+        {
+            return ParseListResponse(exitStatus, output, error);
+        }
+
+        // Text before any section marker (a plain single-file answer) belongs to the first file.
+        var contents = new Dictionary<int, StringBuilder> { [0] = new StringBuilder() };
+        var symlinks = new HashSet<int>();
+        int current = 0;
+        foreach (string rawLine in output.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            if (TryParseSectionLine(rawLine, out int index, out bool isSymlink))
+            {
+                current = index;
+                if (isSymlink)
+                {
+                    symlinks.Add(index);
+                }
+                else
+                {
+                    contents[index] = new StringBuilder();
+                }
+
+                continue;
+            }
+
+            if (current >= 0 && contents.TryGetValue(current, out StringBuilder? section))
+            {
+                section.Append(rawLine).Append('\n');
+            }
+        }
+
+        var entries = new List<AuthorizedKeyEntry>();
+        var inspected = new List<string>();
+        var notInspected = new List<string>();
+        for (int index = 0; index < files.RelativePaths.Count; index++)
+        {
+            string relative = files.RelativePaths[index];
+            if (symlinks.Contains(index))
+            {
+                notInspected.Add(relative);
+                continue;
+            }
+
+            inspected.Add(relative);
+            if (!contents.TryGetValue(index, out StringBuilder? content))
+            {
+                continue;
+            }
+
+            foreach (AuthorizedKeyEntry parsed in ParseLines(content.ToString()))
+            {
+                entries.Add(parsed with { SourceFile = relative });
+            }
+        }
+
+        return new SshAuthorizedKeysListResult(true, entries)
+        {
+            InspectedFiles = inspected,
+            FilesSource = files.Source,
+            NotInspected = notInspected
+        };
+    }
+
+    private static bool TryParseSectionLine(string line, out int index, out bool isSymlink)
+    {
+        index = -1;
+        isSymlink = false;
+        string trimmed = line.TrimEnd();
+        string prefix = FileSectionMarker + " ";
+        if (!trimmed.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] fields = trimmed[prefix.Length..].Split(' ');
+        if (fields.Length is < 1 or > 2
+            || !int.TryParse(fields[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out index))
+        {
+            return false;
+        }
+
+        if (fields.Length == 2)
+        {
+            if (!string.Equals(fields[1], "SYMLINK", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            isSymlink = true;
+        }
+
+        return true;
     }
 
     private static SshAuthorizedKeysMutationResult ParseAddResponse(int? exitStatus, string output, string error)
@@ -766,9 +1010,31 @@ public static class SshAuthorizedKeysService
         try
         {
             using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+            if (files.PrimaryPath is null)
+            {
+                return (FilesDisabledMutation(), null);
+            }
+
+            // Look first, on this same connection: a key that is already there is never appended a second time,
+            // and one that is there with other options is reported instead of silently kept.
+            SshAuthorizedKeysListResult before = await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false);
+            if (!before.Success)
+            {
+                return (MutationFromListFailure(before), null);
+            }
+
+            switch (AuthorizedKeysAddPlanner.Classify(before.Entries, normalizedKey, normalizedOptions))
+            {
+                case AuthorizedKeysAddClassification.AlreadyPresent:
+                    return (new SshAuthorizedKeysMutationResult(true, AlreadyPresent: true), before);
+                case AuthorizedKeysAddClassification.PresentWithOtherOptions:
+                    return (new SshAuthorizedKeysMutationResult(true) { PresentWithOtherOptions = true }, before);
+            }
+
             var (exitStatus, output, error) = await RunCommandOnClientAsync(
                 client,
-                BuildAddKeyCommand(normalizedKey, normalizedOptions),
+                BuildAddKeyCommand(normalizedKey, normalizedOptions, files.RelativePaths),
                 ct).ConfigureAwait(false);
             var mutation = ParseAddResponse(exitStatus, output, error);
             if (!mutation.Success)
@@ -776,9 +1042,7 @@ public static class SshAuthorizedKeysService
                 return (mutation, null);
             }
 
-            var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(), ct)
-                .ConfigureAwait(false);
-            return (mutation, ParseListResponse(listExit, listOut, listErr));
+            return (mutation, await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException)
         {
@@ -794,6 +1058,231 @@ public static class SshAuthorizedKeysService
     }
 
     /// <summary>
+    /// Replaces the lines that carry a key by one restricted line (the requested options), over a single connection.
+    /// The first file is rewritten in one atomic swap; a copy of the key in any other inspected file is removed
+    /// only after that succeeded. A key that is absent is simply added; one that already has exactly these
+    /// options is left alone.
+    /// </summary>
+    public static async Task<(SshAuthorizedKeysMutationResult Mutation, SshAuthorizedKeysListResult? List)> ReplaceKeyAndListAsync(
+        SshConnectionParams connParams,
+        string publicKeyLine,
+        string? options,
+        HostKeyStore hostKeyStore,
+        IHostKeyVerifier verifier,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(connParams);
+        ArgumentNullException.ThrowIfNull(hostKeyStore);
+        ArgumentNullException.ThrowIfNull(verifier);
+
+        if (!SshPublicKeyDeployer.TryValidatePublicKeyLine(publicKeyLine, out string normalizedKey))
+        {
+            return (new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "Invalid OpenSSH public key line.",
+                ErrorCode: SshAuthorizedKeysErrorCode.InvalidPublicKey), null);
+        }
+
+        if (!TryValidateOptions(options, out string normalizedOptions) || normalizedOptions.Length == 0)
+        {
+            return (new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: "Invalid authorized_keys options.",
+                ErrorCode: SshAuthorizedKeysErrorCode.InvalidOptions), null);
+        }
+
+        try
+        {
+            using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+            if (files.PrimaryPath is null)
+            {
+                return (FilesDisabledMutation(), null);
+            }
+
+            SshAuthorizedKeysListResult before = await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false);
+            if (!before.Success)
+            {
+                return (MutationFromListFailure(before), null);
+            }
+
+            AuthorizedKeysAddClassification plan = AuthorizedKeysAddPlanner.Classify(before.Entries, normalizedKey, normalizedOptions);
+            if (plan == AuthorizedKeysAddClassification.AlreadyPresent)
+            {
+                return (new SshAuthorizedKeysMutationResult(true, AlreadyPresent: true), before);
+            }
+
+            string[] parts = normalizedKey.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            string keyType = parts[0];
+            string keyBase64 = parts[1];
+            string newLine = $"{normalizedOptions} {normalizedKey}";
+            string primary = files.PrimaryPath;
+
+            if (plan == AuthorizedKeysAddClassification.Absent)
+            {
+                var (addExit, addOut, addErr) = await RunCommandOnClientAsync(
+                    client,
+                    BuildAddKeyCommand(normalizedKey, normalizedOptions, files.RelativePaths),
+                    ct).ConfigureAwait(false);
+                var added = ParseAddResponse(addExit, addOut, addErr);
+                return (added, added.Success ? await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false) : null);
+            }
+
+            List<string> removedFrom = [];
+            bool inPrimary = before.Entries.Any(e =>
+                string.Equals(e.SourceFile, primary, StringComparison.Ordinal)
+                && string.Equals(e.KeyType, keyType, StringComparison.Ordinal)
+                && string.Equals(e.KeyBase64, keyBase64, StringComparison.Ordinal));
+
+            SshAuthorizedKeysMutationResult firstStep;
+            if (inPrimary)
+            {
+                var (exit, output, error) = await RunCommandOnClientAsync(
+                    client,
+                    BuildReplaceKeyCommand(keyType, keyBase64, newLine, primary),
+                    ct).ConfigureAwait(false);
+                firstStep = ParseReplaceResponse(exit, output, error);
+                if (firstStep.Success)
+                {
+                    removedFrom.Add(primary);
+                }
+            }
+            else
+            {
+                // The key is only in other files: the "already there" check looks at the first file alone, or it
+                // would find the old copy and write nothing before that copy is removed.
+                var (exit, output, error) = await RunCommandOnClientAsync(
+                    client,
+                    BuildAddKeyCommand(normalizedKey, normalizedOptions, [primary]),
+                    ct).ConfigureAwait(false);
+                firstStep = ParseAddResponse(exit, output, error);
+            }
+
+            if (!firstStep.Success)
+            {
+                return (firstStep, null);
+            }
+
+            // The new line is in place: the same key may now leave the other files, where it would still be read.
+            foreach (string other in files.RelativePaths.Skip(1))
+            {
+                bool inOther = before.Entries.Any(e =>
+                    string.Equals(e.SourceFile, other, StringComparison.Ordinal)
+                    && string.Equals(e.KeyType, keyType, StringComparison.Ordinal)
+                    && string.Equals(e.KeyBase64, keyBase64, StringComparison.Ordinal));
+                if (!inOther)
+                {
+                    continue;
+                }
+
+                var (exit, output, error) = await RunCommandOnClientAsync(
+                    client,
+                    BuildRemoveKeyCommand(keyType, keyBase64, allowRemoveLastKey: true, exactRawLine: null, relativePath: other),
+                    ct).ConfigureAwait(false);
+                var removal = ParseRemoveResponse(exit, output, error);
+                if (!removal.Success)
+                {
+                    return (removal with { RemovedFrom = removedFrom }, await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
+                }
+
+                removedFrom.Add(other);
+            }
+
+            return (
+                new SshAuthorizedKeysMutationResult(true) { RemovedFrom = removedFrom },
+                await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (new SshAuthorizedKeysMutationResult(
+                false,
+                ErrorMessage: ex.Message,
+                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed), null);
+        }
+    }
+
+    internal static SshAuthorizedKeysMutationResult ParseReplaceResponse(int? exitStatus, string output, string error)
+    {
+        if (exitStatus == 0
+            && output.Contains(KeyReplacedMarker, StringComparison.Ordinal)
+            && !output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
+        {
+            return new SshAuthorizedKeysMutationResult(true);
+        }
+
+        // Every refusal marker maps exactly as for a removal; only the success marker differs.
+        return ParseRemoveResponse(exitStatus, output.Replace(KeyReplacedMarker, string.Empty, StringComparison.Ordinal), error);
+    }
+
+    /// <summary>Resolves the files sshd reads for this user on an open connection; any doubt falls back to the defaults.</summary>
+    internal static async Task<AuthorizedKeysFileSet> ResolveFilesAsync(SshClient client, CancellationToken ct)
+    {
+        try
+        {
+            var (_, output, _) = await RunCommandOnClientAsync(client, AuthorizedKeysFileResolver.ResolveCommand, ct)
+                .ConfigureAwait(false);
+            return AuthorizedKeysFileResolver.Parse(output);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is Renci.SshNet.Common.SshException or InvalidOperationException or IOException or ObjectDisposedException)
+        {
+            return AuthorizedKeysFileSet.Default;
+        }
+    }
+
+    internal static async Task<SshAuthorizedKeysListResult> ListFilesOnClientAsync(
+        SshClient client,
+        AuthorizedKeysFileSet files,
+        CancellationToken ct)
+    {
+        if (files.RelativePaths.Count == 0)
+        {
+            return new SshAuthorizedKeysListResult(true, [])
+            {
+                InspectedFiles = [],
+                FilesSource = files.Source
+            };
+        }
+
+        var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(files), ct)
+            .ConfigureAwait(false);
+        return ParseListResponse(listExit, listOut, listErr, files);
+    }
+
+    // The files inspected next to the one being worked on, only when the server really reads them all.
+    internal static IReadOnlyList<string>? OtherEffectiveFiles(AuthorizedKeysFileSet files, string currentFile)
+    {
+        if (files.Source != AuthorizedKeysFileSource.Effective || !files.RelativePaths.Contains(currentFile))
+        {
+            return null;
+        }
+
+        List<string> others = files.RelativePaths.Where(p => !string.Equals(p, currentFile, StringComparison.Ordinal)).ToList();
+        return others.Count == 0 ? null : others;
+    }
+
+    private static SshAuthorizedKeysMutationResult WithRemovedFrom(SshAuthorizedKeysMutationResult mutation, string? file)
+        => mutation.Success
+            ? mutation with { RemovedFrom = [file ?? AuthorizedKeysFileResolver.DefaultPrimaryPath] }
+            : mutation;
+
+    private static SshAuthorizedKeysMutationResult FilesDisabledMutation()
+        => new(
+            false,
+            ErrorMessage: "The server does not read any authorized_keys file (AuthorizedKeysFile is none).",
+            ErrorCode: SshAuthorizedKeysErrorCode.FilesDisabled);
+
+    private static SshAuthorizedKeysMutationResult MutationFromListFailure(SshAuthorizedKeysListResult failed)
+        => new(false, ErrorMessage: failed.ErrorMessage, ErrorCode: failed.ErrorCode);
+
+    /// <summary>
     /// Removes a key and refreshes the remote key list over a single SSH connection.
     /// </summary>
     public static async Task<(SshAuthorizedKeysMutationResult Mutation, SshAuthorizedKeysListResult? List)> RemoveKeyAndListAsync(
@@ -804,7 +1293,8 @@ public static class SshAuthorizedKeysService
         HostKeyStore hostKeyStore,
         IHostKeyVerifier verifier,
         CancellationToken ct = default,
-        string? exactRawLine = null)
+        string? exactRawLine = null,
+        string? authorizedKeysFile = null)
     {
         ArgumentNullException.ThrowIfNull(connParams);
         ArgumentNullException.ThrowIfNull(hostKeyStore);
@@ -815,6 +1305,8 @@ public static class SshAuthorizedKeysService
                 keyBase64,
                 allowRemoveLastKey,
                 exactRawLine,
+                authorizedKeysFile,
+                null,
                 out string commandText,
                 out SshAuthorizedKeysMutationResult? invalid))
         {
@@ -824,19 +1316,35 @@ public static class SshAuthorizedKeysService
         try
         {
             using var client = await OpenConnectedClientAsync(connParams, hostKeyStore, verifier, ct).ConfigureAwait(false);
+            AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
+            if (authorizedKeysFile is not null)
+            {
+                IReadOnlyList<string>? others = OtherEffectiveFiles(files, authorizedKeysFile);
+                if (others is not null
+                    && !TryBuildRemoveCommand(
+                        keyType,
+                        keyBase64,
+                        allowRemoveLastKey,
+                        exactRawLine,
+                        authorizedKeysFile,
+                        others,
+                        out commandText,
+                        out invalid))
+                {
+                    return (invalid!, null);
+                }
+            }
+
             var (exitStatus, output, error) = await RunCommandOnClientAsync(client, commandText, ct)
                 .ConfigureAwait(false);
-            var mutation = ParseRemoveResponse(exitStatus, output, error);
+            var mutation = WithRemovedFrom(ParseRemoveResponse(exitStatus, output, error), authorizedKeysFile);
             if (!mutation.Success && mutation.ErrorCode != SshAuthorizedKeysErrorCode.KeyNotFound)
             {
                 return (mutation, null);
             }
 
             // A key that was not there still gets a fresh list: the caller's view of the file is stale.
-
-            var (listExit, listOut, listErr) = await RunCommandOnClientAsync(client, BuildListCommand(), ct)
-                .ConfigureAwait(false);
-            return (mutation, ParseListResponse(listExit, listOut, listErr));
+            return (mutation, await ListFilesOnClientAsync(client, files, ct).ConfigureAwait(false));
         }
         catch (OperationCanceledException)
         {

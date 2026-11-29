@@ -15,6 +15,7 @@
  */
 
 using System.Text;
+using Heimdall.Core.Security;
 
 namespace Heimdall.Ssh;
 
@@ -94,15 +95,47 @@ internal static class AuthorizedKeysRemovalScript
     /// <param name="guardShell">Shell fragment run on the staged file before it replaces the original; it must refuse with its own marker and <c>exit 1</c>.</param>
     /// <param name="symlinkMarker">Marker printed when authorized_keys is a symbolic link.</param>
     /// <param name="removedMarker">Marker printed once the file was replaced.</param>
+    /// <param name="relativePath">
+    /// File to work on, relative to the remote home. <see langword="null"/> (or the default
+    /// <c>.ssh/authorized_keys</c>) keeps the historical script text byte for byte.
+    /// </param>
+    /// <param name="appendLine">
+    /// When non-null, one line appended to the staged file after the removal, so a single <c>mv</c> swaps the old
+    /// content for the new one (an atomic replace).
+    /// </param>
     internal static string Build(
         string keyType,
         string keyBase64,
         string? exactRawLine,
         string guardShell,
         string symlinkMarker,
-        string removedMarker)
+        string removedMarker,
+        string? relativePath = null,
+        string? appendLine = null)
     {
         ArgumentNullException.ThrowIfNull(guardShell);
+
+        bool customFile = relativePath is not null
+            && !string.Equals(relativePath, AuthorizedKeysFileResolver.DefaultPrimaryPath, StringComparison.Ordinal);
+        if (customFile && !AuthorizedKeysFileResolver.IsSafeRelativePath(relativePath))
+        {
+            throw new InvalidRemovalTargetException("The authorized_keys file to work on is not usable.");
+        }
+
+        string? appended = null;
+        if (appendLine is not null)
+        {
+            string trimmedAppend = appendLine.Trim();
+            if (trimmedAppend.Length == 0
+                || appendLine.Contains('\r')
+                || appendLine.Contains('\n')
+                || appendLine.Contains('\0'))
+            {
+                throw new InvalidRemovalTargetException("The authorized_keys line to add is not usable.");
+            }
+
+            appended = trimmedAppend;
+        }
 
         string mode;
         string target = string.Empty;
@@ -129,16 +162,30 @@ internal static class AuthorizedKeysRemovalScript
             identityBlob = keyBase64;
         }
 
+        string akAssign = customFile
+            ? $"ak=\"$HOME/\"{InputValidator.EscapeShellArg(relativePath!)}; "
+            : "ak=\"$HOME/.ssh/authorized_keys\"; ";
+        string tmpAssign = customFile
+            ? "tmp=$(mktemp \"${ak%/*}/.authorized_keys.heimdall.XXXXXX\") || exit 1; "
+            : "tmp=$(mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\") || exit 1; ";
+        string appendDecode = appended is null
+            ? string.Empty
+            : $"nl=$(printf '%s' '{Encode(appended)}' | base64 -d); ";
+        string appendStep = appended is null
+            ? string.Empty
+            : "printf '%s\\n' \"$nl\" >> \"$tmp\" || { rm -f \"$tmp\"; exit 1; }; ";
+
         string script =
             $"command -v awk >/dev/null 2>&1 || {{ echo {NoAwkMarker}; exit 1; }}; " +
             $"mode={mode}; " +
             $"target=$(printf '%s' '{Encode(target)}' | base64 -d); " +
             $"ktype=$(printf '%s' '{Encode(identityType)}' | base64 -d); " +
             $"kblob=$(printf '%s' '{Encode(identityBlob)}' | base64 -d); " +
-            "ak=\"$HOME/.ssh/authorized_keys\"; " +
+            appendDecode +
+            akAssign +
             $"if [ -L \"$ak\" ]; then echo {symlinkMarker}; exit 1; fi; " +
             $"if [ ! -f \"$ak\" ]; then echo {KeyNotFoundMarker}; exit 1; fi; " +
-            "tmp=$(mktemp \"$HOME/.ssh/.authorized_keys.heimdall.XXXXXX\") || exit 1; " +
+            tmpAssign +
             "chmod 600 \"$tmp\" || { rm -f \"$tmp\"; exit 1; }; " +
             // awk's stdout is the staged file; its stderr (captured) carries the number of lines it printed, so a
             // write that failed silently (disk full on a BusyBox awk that still exits 0) is caught below.
@@ -148,6 +195,7 @@ internal static class AuthorizedKeysRemovalScript
             "if [ \"$rc\" -ne 0 ]; then rm -f \"$tmp\"; printf '%s\\n' \"$cnt\" >&2; exit 1; fi; " +
             "lines=$(wc -l < \"$tmp\" | tr -d ' '); " +
             "if [ \"$cnt\" != \"$lines\" ]; then rm -f \"$tmp\"; printf '%s\\n' \"$cnt\" >&2; exit 1; fi; " +
+            appendStep +
             guardShell +
             "mv -f \"$tmp\" \"$ak\" || { rm -f \"$tmp\"; exit 1; }; " +
             // The file is replaced: report it before the permission touch-up, whose failure must not turn a

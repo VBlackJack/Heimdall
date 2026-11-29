@@ -250,6 +250,8 @@ Les changements du magasin de confiance atteignent `settings.json` par `HostKeyP
 
 `FailureClassifier` associe les exceptions SSH.NET (et les motifs de stderr de Plink) à 29 valeurs structurées `SshFailureCode`. Cela permet à l'interface d'afficher des messages d'erreur ciblés et localisés (par exemple `ErrorSshKeyRejected`, `ErrorSshNetworkTimedOut`, `ErrorSshHostKeyUnavailable`) plutôt que le texte brut de l'exception.
 
+La gestion distante de `authorized_keys` (`SshAuthorizedKeysService`, `SshFleetAuthorizedKeysService`) travaille sur un ensemble de fichiers : `AuthorizedKeysFileResolver` exécute sur la même connexion une requête `sshd -T` fixe et sans privilège, et la transforme en `AuthorizedKeysFileSet` (effectif, repli par défaut, non pris en charge ou désactivé). Le listage, l'ajout, le remplacement et la révocation utilisent cet ensemble ; chaque entrée porte son `SourceFile` et les boîtes de dialogue comme les exports du parc l'affichent. `AuthorizedKeysAddPlanner` et `AuthorizedKeysScopeRules` portent les décisions pures (déjà présente, présente avec d'autres options, portée de la dernière clé, proposition de suppression par identité). Les clés fournies par `AuthorizedKeysCommand` ne sont pas inspectées.
+
 ### 8. Intégration Citrix StoreBrowse
 
 **Problème** : les applications et bureaux publiés Citrix exigent une authentification StoreFront et la génération d'un fichier ICA avant de lancer une session.

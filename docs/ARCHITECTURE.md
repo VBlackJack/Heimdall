@@ -249,6 +249,8 @@ Trust store changes reach `settings.json` through `HostKeyPersistenceCoalescer` 
 
 `FailureClassifier` maps SSH.NET exceptions (and Plink stderr patterns) to 29 structured `SshFailureCode` values. This enables the UI to display targeted, localized error messages (e.g., `ErrorSshKeyRejected`, `ErrorSshNetworkTimedOut`, `ErrorSshHostKeyUnavailable`) instead of raw exception text.
 
+Remote `authorized_keys` management (`SshAuthorizedKeysService`, `SshFleetAuthorizedKeysService`) works on a file set: `AuthorizedKeysFileResolver` runs a fixed, unprivileged `sshd -T` query on the same connection and parses it into an `AuthorizedKeysFileSet` (effective, default fallback, unsupported, or disabled). Listing, adding, replacing and revoking use that set; every entry carries its `SourceFile`, and the dialogs and fleet exports display it. `AuthorizedKeysAddPlanner` and `AuthorizedKeysScopeRules` hold the pure decisions (already present, present with other options, last-key scope, identity-removal offer). Keys supplied by `AuthorizedKeysCommand` are not inspected.
+
 ### 8. Citrix StoreBrowse Integration
 
 **Problem**: Citrix published applications and desktops require StoreFront authentication and ICA file generation before launching a session.
