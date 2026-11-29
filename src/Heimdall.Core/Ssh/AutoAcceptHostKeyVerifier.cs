@@ -18,9 +18,8 @@ namespace Heimdall.Core.Ssh;
 
 /// <summary>
 /// Verifier that always accepts the presented host key.
-/// This implementation is unsafe for production and must only be used in tests
-/// or as a temporary compatibility fallback while dependency injection is being
-/// migrated to a real verifier.
+/// This implementation is unsafe for production and is reserved for explicit tests:
+/// no production code path may select it.
 /// </summary>
 public sealed class AutoAcceptHostKeyVerifier : IHostKeyVerifier
 {
