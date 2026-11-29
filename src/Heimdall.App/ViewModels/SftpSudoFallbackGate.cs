@@ -177,13 +177,14 @@ internal sealed class SftpSudoFallbackGate
     }
 
     /// <summary>
-    /// The effective mode, read live on each call. A gate that was never wired runs Automatic, so a
-    /// view model built without a session keeps the behaviour it had before the setting existed.
+    /// The effective mode, read live on each call. A gate that was never wired runs Never: root is
+    /// used only where the application handed the gate the user's setting, so a pane built without
+    /// one can never escalate by omission.
     /// </summary>
     public SftpSudoFallbackMode Mode
-        => Volatile.Read(ref _modeProvider)?.Invoke() ?? SftpSudoFallbackMode.Automatic;
+        => Volatile.Read(ref _modeProvider)?.Invoke() ?? SftpSudoFallbackMode.Never;
 
-    /// <summary>Wires the live mode; null leaves the gate Automatic.</summary>
+    /// <summary>Wires the live mode; null leaves the gate on Never.</summary>
     public void SetModeProvider(Func<SftpSudoFallbackMode>? provider)
         => Volatile.Write(ref _modeProvider, provider);
 

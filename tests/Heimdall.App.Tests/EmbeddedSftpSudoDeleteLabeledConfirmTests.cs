@@ -100,6 +100,7 @@ public sealed class EmbeddedSftpSudoDeleteLabeledConfirmTests
             viewModel,
             "_sshParams",
             new SshConnectionParams { Host = "example.test", Username = "tester" });
+        viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
         SetField(
             viewModel,
             "_sudoDeleteCommandExecutor",

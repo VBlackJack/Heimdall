@@ -640,6 +640,21 @@ The sudo password offered is the session's SSH password; it is never typed
 again and never written to a log or a command line. Without a stored password
 (a key or an agent), the command runs only where sudo needs no password.
 
+A pane that was never given the setting runs **Never**: root is used only where the
+application handed the gate the user's choice, so an omission cannot escalate.
+
+Editing a remote file does not overwrite a change made on the server. Both editors record the
+size and the modification time of the file before reading it, and read them again before each
+save; a difference asks Overwrite, Reload or Cancel (Enter reloads), and no answer means nothing
+is sent. A privileged edit reads the stamp with `stat` on the connection that writes, and reads it
+again after the write, never derived from the local file. Residuals, stated and not hidden: a
+change that keeps the size and the time is not seen; the time is in whole seconds (minutes over
+FTP); and a change landing between the check and the write cannot be caught, because SFTP has no
+compare-and-swap. A privileged edit also asks the sudo setting again at every save, reusing the
+answer given at the open: a setting moved to Never refuses the save, and both privileged editor
+connections refuse a fish login shell before any command is sent. A file created as root is
+published with mode 0644 by design.
+
 These escalations are not hidden: from the first one, a "root" badge stays in
 the pane's toolbar until the pane closes, and its list names the latest
 operations attempted as root with their outcome and time; directory listings as

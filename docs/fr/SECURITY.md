@@ -716,6 +716,22 @@ jamais ressaisi, ni écrit dans un journal ou sur une ligne de commande. Sans
 mot de passe enregistré (une clé ou un agent), la commande ne réussit que là où
 sudo ne demande pas de mot de passe.
 
+Un volet à qui le réglage n'a jamais été donné fonctionne en **Jamais** : le root n'est utilisé que
+là où l'application a transmis le choix de l'utilisateur, donc un oubli ne peut pas escalader.
+
+L'édition d'un fichier distant n'écrase pas un changement fait sur le serveur. Les deux éditeurs
+enregistrent la taille et la date de modification du fichier avant de le lire, et les relisent avant
+chaque enregistrement ; une différence demande Écraser, Recharger ou Annuler (Entrée recharge), et
+sans réponse rien n'est envoyé. Une édition privilégiée lit l'empreinte avec `stat` sur la connexion qui
+écrit, et la relit après l'écriture, jamais déduite du fichier local. Limites résiduelles, dites et non
+cachées : un changement qui garde la taille et la date n'est pas vu ; la date est en secondes entières
+(minutes en FTP) ; et un changement qui tombe entre la vérification et l'écriture ne peut pas être
+rattrapé, car SFTP n'a pas de compare-and-swap. Une édition privilégiée relit aussi le réglage sudo à
+chaque enregistrement, en réutilisant la réponse donnée à l'ouverture : un réglage passé à Jamais
+refuse l'enregistrement, et les deux connexions privilégiées de l'éditeur refusent un shell de
+connexion fish avant l'envoi de toute commande. Un fichier créé en root est publié en mode 0644, par
+conception.
+
 Ces escalades ne sont pas cachées : dès la première, un badge "root" reste dans
 la barre d'outils du volet jusqu'à sa fermeture, et sa liste nomme les dernières
 opérations tentées en root avec leur résultat et leur heure ; les listages de

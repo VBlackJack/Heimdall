@@ -166,6 +166,7 @@ public sealed class EmbeddedSftpSudoRenameConflictTests
                 Host = "test.example",
                 Username = "tester",
             });
+        viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
         viewModel.SetDialogService(new RenameInputDialogService("new.txt"));
         viewModel.SetSudoRenameCommandExecutor(executor.ExecuteAsync);
         return viewModel;

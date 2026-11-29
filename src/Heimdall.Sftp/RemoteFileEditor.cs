@@ -81,6 +81,28 @@ public sealed class RemoteFileEditor : IDisposable
     public event Action<string, Exception>? FileUploadRefused;
 
     /// <summary>
+    /// Raised when the user chose to reload a file that changed on the server: the editor sent
+    /// nothing, and the application reopens the file through its normal path. Parameters: remote
+    /// path, whether the session saved the file as root.
+    /// </summary>
+    /// <remarks>
+    /// Raised after the upload that asked has returned and released its lock, so the handler may
+    /// close this session without waiting on itself.
+    /// </remarks>
+    public event Action<string, bool>? ReloadRequested;
+
+    /// <summary>
+    /// Asks the user what to do when a saved file differs on the server from the one that was
+    /// opened. With no resolver the answer is <see cref="RemoteEditConflictChoice.Cancel"/>: a
+    /// save is never sent over a change nobody was asked about.
+    /// </summary>
+    /// <remarks>
+    /// Assigned by the application after construction. The resolver runs while the file's upload
+    /// lock is held, so one question is open per file at a time.
+    /// </remarks>
+    public Func<RemoteEditConflict, CancellationToken, Task<RemoteEditConflictChoice>>? ConflictResolver { get; set; }
+
+    /// <summary>
     /// Creates a new <see cref="RemoteFileEditor"/> backed by the given SFTP browser.
     /// </summary>
     /// <param name="browser">Connected SFTP browser used for file transfers.</param>
@@ -125,9 +147,13 @@ public sealed class RemoteFileEditor : IDisposable
         CloseEdit(remotePath);
 
         string localPath = CreateTempFilePath(remotePath);
+        RemoteFileBaseline baseline;
 
         try
         {
+            // Read before the download: a change that lands between the two reads as a conflict at
+            // the first save, and never as a miss.
+            baseline = new RemoteFileBaseline(await ReadStampAsync(remotePath, ct).ConfigureAwait(false));
             await _browser.DownloadFileAsync(remotePath, localPath, ct).ConfigureAwait(false);
         }
         catch
@@ -141,6 +167,7 @@ public sealed class RemoteFileEditor : IDisposable
             RemotePath = remotePath,
             LocalPath = localPath,
             IsSudo = false,
+            Baseline = baseline,
             LastUploadTime = DateTime.UtcNow
         };
 
@@ -154,18 +181,28 @@ public sealed class RemoteFileEditor : IDisposable
     /// </summary>
     /// <param name="remotePath">Full remote path to the privileged file.</param>
     /// <param name="sshParams">SSH connection parameters for the sudo SSH session.</param>
+    /// <param name="saveAuthorizer">
+    /// Asked at every save, before anything is sent as root, whether the save may run as root now.
+    /// The consent given when the file was opened is not carried over: the setting is read again.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     public Task EditFileSudoAsync(
         string remotePath,
         SshConnectionParams sshParams,
+        Func<CancellationToken, Task<RemoteEditSudoAuthorization>> saveAuthorizer,
         CancellationToken ct = default)
-        => RunOpeningAsync(token => EditFileSudoCoreAsync(remotePath, sshParams, token), ct);
+        => RunOpeningAsync(token => EditFileSudoCoreAsync(remotePath, sshParams, saveAuthorizer, token), ct);
 
-    private async Task EditFileSudoCoreAsync(string remotePath, SshConnectionParams sshParams, CancellationToken ct)
+    private async Task EditFileSudoCoreAsync(
+        string remotePath,
+        SshConnectionParams sshParams,
+        Func<CancellationToken, Task<RemoteEditSudoAuthorization>> saveAuthorizer,
+        CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
         ArgumentNullException.ThrowIfNull(sshParams);
+        ArgumentNullException.ThrowIfNull(saveAuthorizer);
 
         // Close previous edit session for this file if one exists
         CloseEdit(remotePath);
@@ -173,6 +210,7 @@ public sealed class RemoteFileEditor : IDisposable
         string localPath = CreateTempFilePath(remotePath);
 
         PinnedFingerprintVerifier pinnedVerifier;
+        RemoteFileBaseline baseline;
 
         try
         {
@@ -197,6 +235,26 @@ public sealed class RemoteFileEditor : IDisposable
 
             try
             {
+                // Every command below is written for the login shell: a fish one is refused first.
+                await EnsureLoginShellSupportedAsync(sshClient, ct).ConfigureAwait(false);
+
+                // Read before the read body, on the same connection: a change that lands between
+                // the two reads as a conflict at the first save, and never as a miss.
+                PrivilegedCommandResult statResult = await PrivilegedFileTransfer.ExecuteCommandAsync(
+                        sshClient,
+                        PrivilegedFileCommands.BuildNoFollowStatBody(remotePath),
+                        sshParams.Password,
+                        ct)
+                    .ConfigureAwait(false);
+                RemoteFileStamp? openedStamp = null;
+                if (statResult.ExitStatus == 0
+                    && PrivilegedFileCommands.TryParseStamp(statResult.Result, out RemoteFileStamp parsedStamp))
+                {
+                    openedStamp = parsedStamp;
+                }
+
+                baseline = new RemoteFileBaseline(openedStamp);
+
                 string readBody = PrivilegedFileCommands.BuildNoFollowBase64ReadBody(
                     remotePath,
                     MaxSudoEditFileBytes);
@@ -250,6 +308,8 @@ public sealed class RemoteFileEditor : IDisposable
             IsSudo = true,
             SshParams = sshParams,
             Verifier = pinnedVerifier,
+            SudoAuthorizer = saveAuthorizer,
+            Baseline = baseline,
             LastUploadTime = DateTime.UtcNow
         };
 
@@ -530,10 +590,29 @@ public sealed class RemoteFileEditor : IDisposable
             TaskScheduler.Default);
     }
 
+    private enum SaveOutcome
+    {
+        /// <summary>The local copy was sent and the remote stamp was read again.</summary>
+        Uploaded,
+
+        /// <summary>The user answered Cancel: nothing was sent and the local copy is left alone.</summary>
+        Cancelled,
+
+        /// <summary>The user answered Reload: nothing was sent and the application reopens the file.</summary>
+        Reload,
+    }
+
     private async Task OnFileChangedAsync(EditSession session, CancellationToken ct)
     {
         var enteredSemaphore = false;
         session.IsRetryArmed = false;
+
+        // A save the user already answered with Cancel is not asked again until the file is saved
+        // again: the watcher raises several events for one save, and the timer would ask on each.
+        if (session.IsLocalCopySuppressed())
+        {
+            return;
+        }
 
         if (!session.ShouldUpload)
         {
@@ -543,9 +622,11 @@ public sealed class RemoteFileEditor : IDisposable
 
         bool success;
         Exception? refusal = null;
+        SaveOutcome outcome = SaveOutcome.Uploaded;
         try
         {
-            // Serialize uploads per file - prevents concurrent saves from overlapping
+            // Serialize uploads per file - prevents concurrent saves from overlapping. The question
+            // of a conflict is asked inside this lock, so one is open per file at a time.
             if (!await session.UploadSemaphore.WaitAsync(0, ct).ConfigureAwait(false))
             {
                 ArmDebounceTimer(session);
@@ -555,32 +636,18 @@ public sealed class RemoteFileEditor : IDisposable
             enteredSemaphore = true;
             ct.ThrowIfCancellationRequested();
 
-            if (session.IsSudo && session.SshParams is not null)
+            // Read before anything is asked or sent: this is the content the user's answer covers.
+            LocalCopyStamp? attempted = session.ReadLocalCopyStamp();
+
+            outcome = session.IsSudo && session.SshParams is not null
+                ? await SaveSudoAsync(session, attempted, ct).ConfigureAwait(false)
+                : await SaveDirectAsync(session, attempted, ct).ConfigureAwait(false);
+
+            if (outcome == SaveOutcome.Uploaded)
             {
-                try
-                {
-                    await UploadWithSudoAsync(session, ct).ConfigureAwait(false);
-                    SudoSaveCompleted?.Invoke(new RemoteEditorSudoSaveCompleted(
-                        session.RemotePath, session.LocalPath, Success: true));
-                }
-                catch
-                {
-                    // Signal the failure (the App layer records it), then rethrow so the existing
-                    // FileUploaded / HostKeyRotatedDuringUpload handling below runs unchanged.
-                    SudoSaveCompleted?.Invoke(new RemoteEditorSudoSaveCompleted(
-                        session.RemotePath, session.LocalPath, Success: false));
-                    throw;
-                }
-            }
-            else
-            {
-                await _browser.UploadFileAsync(
-                    session.LocalPath,
-                    session.RemotePath,
-                    ct).ConfigureAwait(false);
+                session.LastUploadTime = DateTime.UtcNow;
             }
 
-            session.LastUploadTime = DateTime.UtcNow;
             success = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -646,7 +713,174 @@ public sealed class RemoteFileEditor : IDisposable
             return;
         }
 
+        switch (outcome)
+        {
+            case SaveOutcome.Cancelled:
+                return;
+            case SaveOutcome.Reload:
+                ReloadRequested?.Invoke(session.RemotePath, session.IsSudo);
+                return;
+        }
+
         FileUploaded?.Invoke(session.RemotePath, success);
+    }
+
+    /// <summary>Saves a session that writes as root: authorize, check the file, write, read its stamp again.</summary>
+    private async Task<SaveOutcome> SaveSudoAsync(EditSession session, LocalCopyStamp? attempted, CancellationToken ct)
+    {
+        // Before any connection: the setting is read again, whatever was agreed when the file opened.
+        await AuthorizeSudoSaveAsync(session, ct).ConfigureAwait(false);
+
+        RemoteFileStamp? stamp;
+        try
+        {
+            stamp = await UploadSudoAndReportAsync(session, checkStamp: session.Baseline is not null, ct)
+                .ConfigureAwait(false);
+        }
+        catch (RemoteFileChangedException)
+        {
+            switch (await ResolveConflictAsync(session, ct).ConfigureAwait(false))
+            {
+                case RemoteEditConflictChoice.Overwrite:
+                    stamp = await UploadSudoAndReportAsync(session, checkStamp: false, ct).ConfigureAwait(false);
+                    break;
+                case RemoteEditConflictChoice.Reload:
+                    return SaveOutcome.Reload;
+                default:
+                    session.SuppressLocalCopy(attempted, ArmDebounceTimer);
+                    return SaveOutcome.Cancelled;
+            }
+        }
+
+        session.RecordUploaded(stamp);
+        return SaveOutcome.Uploaded;
+    }
+
+    /// <summary>Saves a session that writes through the browser: stat, ask on a change, write, stat again.</summary>
+    private async Task<SaveOutcome> SaveDirectAsync(EditSession session, LocalCopyStamp? attempted, CancellationToken ct)
+    {
+        if (session.Baseline is not null)
+        {
+            RemoteFileStamp? current = await ReadStampAsync(session.RemotePath, ct).ConfigureAwait(false);
+            if (RemoteFileConflictCheck.IsConflict(session.Baseline, current))
+            {
+                switch (await ResolveConflictAsync(session, ct).ConfigureAwait(false))
+                {
+                    case RemoteEditConflictChoice.Overwrite:
+                        break;
+                    case RemoteEditConflictChoice.Reload:
+                        return SaveOutcome.Reload;
+                    default:
+                        session.SuppressLocalCopy(attempted, ArmDebounceTimer);
+                        return SaveOutcome.Cancelled;
+                }
+            }
+        }
+
+        await _browser.UploadFileAsync(
+            session.LocalPath,
+            session.RemotePath,
+            ct).ConfigureAwait(false);
+
+        // Read again, never derived from the local file: the upload keeps the old modification
+        // time, so a stamp computed here would call our own save a change at the next one.
+        RemoteFileStamp? written = session.Baseline is not null
+            ? await ReadStampAsync(session.RemotePath, ct).ConfigureAwait(false)
+            : null;
+        session.RecordUploaded(written);
+        return SaveOutcome.Uploaded;
+    }
+
+    private static async Task AuthorizeSudoSaveAsync(EditSession session, CancellationToken ct)
+    {
+        Func<CancellationToken, Task<RemoteEditSudoAuthorization>>? authorizer = session.SudoAuthorizer;
+        RemoteEditSudoAuthorization authorization = authorizer is null
+            ? RemoteEditSudoAuthorization.Declined
+            : await authorizer(ct).ConfigureAwait(false);
+
+        if (authorization != RemoteEditSudoAuthorization.Allowed)
+        {
+            throw new RemoteEditSudoNotAuthorizedException(authorization);
+        }
+    }
+
+    /// <summary>
+    /// Runs the privileged write and signals its outcome. A refusal because the file changed is not a
+    /// completed save and is not signalled: nothing was written, and the caller asks what to do.
+    /// </summary>
+    private async Task<RemoteFileStamp?> UploadSudoAndReportAsync(EditSession session, bool checkStamp, CancellationToken ct)
+    {
+        try
+        {
+            RemoteFileStamp? stamp = await UploadWithSudoAsync(session, ct, session.Baseline, checkStamp)
+                .ConfigureAwait(false);
+            SudoSaveCompleted?.Invoke(new RemoteEditorSudoSaveCompleted(
+                session.RemotePath, session.LocalPath, Success: true));
+            return stamp;
+        }
+        catch (RemoteFileChangedException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Signal the failure (the App layer records it), then rethrow so the existing
+            // FileUploaded / HostKeyRotatedDuringUpload handling runs unchanged.
+            SudoSaveCompleted?.Invoke(new RemoteEditorSudoSaveCompleted(
+                session.RemotePath, session.LocalPath, Success: false));
+            throw;
+        }
+    }
+
+    /// <summary>Asks the resolver; no resolver, or one that fails, is a Cancel: nothing is sent over a doubt.</summary>
+    private async Task<RemoteEditConflictChoice> ResolveConflictAsync(EditSession session, CancellationToken ct)
+    {
+        Func<RemoteEditConflict, CancellationToken, Task<RemoteEditConflictChoice>>? resolver = ConflictResolver;
+        if (resolver is null)
+        {
+            return RemoteEditConflictChoice.Cancel;
+        }
+
+        try
+        {
+            RemoteEditConflictChoice choice = await resolver(
+                    new RemoteEditConflict(session.RemotePath, session.IsSudo),
+                    ct)
+                .ConfigureAwait(false);
+
+            // A session closed during the question drops the answer: there is nothing left to send to.
+            ct.ThrowIfCancellationRequested();
+            return choice;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor conflict question failed for {session.RemotePath}: {ex.GetType().Name}");
+            return RemoteEditConflictChoice.Cancel;
+        }
+    }
+
+    /// <summary>Reads the remote stamp; a file that cannot be read has no stamp, and that compares as a change.</summary>
+    private async Task<RemoteFileStamp?> ReadStampAsync(string remotePath, CancellationToken ct)
+    {
+        try
+        {
+            return await _browser.GetFileStampAsync(remotePath, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor could not read the remote stamp of {remotePath}: {ex.GetType().Name}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -665,6 +899,8 @@ public sealed class RemoteFileEditor : IDisposable
             or PrivilegedWriteFailedException { Kind: not PrivilegedWriteFailureKind.StagingFailed }
             or RemoteUploadTargetUnsupportedException
             or PrivilegedTransferRefusedException
+            or RemoteEditSudoNotAuthorizedException
+            or RemoteLoginShellUnsupportedException
             or Renci.SshNet.Common.SftpPermissionDeniedException;
 
     private static void ArmDebounceTimer(EditSession session)
@@ -735,7 +971,23 @@ public sealed class RemoteFileEditor : IDisposable
     internal static bool ShouldReplaceTrackedUpload(Task? current) =>
         current is null || current.IsCompleted;
 
-    internal static async Task UploadWithSudoAsync(EditSession session, CancellationToken ct = default)
+    /// <summary>
+    /// Writes the local copy as root and returns the remote stamp read after the write, on the same
+    /// connection, when the session tracks one.
+    /// </summary>
+    /// <param name="session">The privileged edit session.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="expected">What the session recorded, or null when it records nothing.</param>
+    /// <param name="checkStamp">
+    /// Whether to read the remote stamp before the write and refuse it when it differs from
+    /// <paramref name="expected"/>.
+    /// </param>
+    /// <exception cref="RemoteFileChangedException">The file changed; nothing was written.</exception>
+    internal static async Task<RemoteFileStamp?> UploadWithSudoAsync(
+        EditSession session,
+        CancellationToken ct = default,
+        RemoteFileBaseline? expected = null,
+        bool checkStamp = false)
     {
         if (session.SshParams is null)
         {
@@ -760,6 +1012,33 @@ public sealed class RemoteFileEditor : IDisposable
 
         try
         {
+            // No cache: each save asks the connection it is about to use.
+            await EnsureLoginShellSupportedAsync(sshClient, ct).ConfigureAwait(false);
+
+            // On the connection that writes, so no other change can slip in between the two on a
+            // second one. SFTP has no compare-and-swap: a change landing after this read and before
+            // the rename is a residual window, documented in the user guide.
+            if (checkStamp)
+            {
+                PrivilegedCommandResult before = await PrivilegedFileTransfer.ExecuteCommandAsync(
+                        sshClient,
+                        PrivilegedFileCommands.BuildNoFollowStatBody(session.RemotePath),
+                        session.SshParams.Password,
+                        ct)
+                    .ConfigureAwait(false);
+                RemoteFileStamp? current = null;
+                if (before.ExitStatus == 0
+                    && PrivilegedFileCommands.TryParseStamp(before.Result, out RemoteFileStamp beforeStamp))
+                {
+                    current = beforeStamp;
+                }
+
+                if (RemoteFileConflictCheck.IsConflict(expected, current))
+                {
+                    throw new RemoteFileChangedException();
+                }
+            }
+
             await using var fileStream = new FileStream(
                 session.LocalPath,
                 FileMode.Open,
@@ -778,12 +1057,44 @@ public sealed class RemoteFileEditor : IDisposable
 
             ct.ThrowIfCancellationRequested();
             EnsureSudoWriteSucceeded(result, session.RemotePath);
+
+            if (expected is null)
+            {
+                return null;
+            }
+
+            // Read again, never derived locally: the replacement keeps the old modification time.
+            PrivilegedCommandResult after = await PrivilegedFileTransfer.ExecuteCommandAsync(
+                    sshClient,
+                    PrivilegedFileCommands.BuildNoFollowStatBody(session.RemotePath),
+                    session.SshParams.Password,
+                    ct)
+                .ConfigureAwait(false);
+            return after.ExitStatus == 0
+                && PrivilegedFileCommands.TryParseStamp(after.Result, out RemoteFileStamp writtenStamp)
+                    ? writtenStamp
+                    : null;
         }
         finally
         {
             sshClient.Disconnect();
         }
     }
+
+    /// <summary>
+    /// Refuses a fish login shell on this connection before any command line is sent through it.
+    /// A new check each time: the answer is never kept past the connection that gave it.
+    /// </summary>
+    private static Task EnsureLoginShellSupportedAsync(SshClient sshClient, CancellationToken ct)
+        => new LoginShellCheck().EnsureSupportedAsync(
+            async (probe, token) =>
+            {
+                using SshCommand probeCommand = sshClient.CreateCommand(probe);
+                probeCommand.CommandTimeout = PrivilegedFileTransfer.ControlCommandTimeout;
+                await probeCommand.ExecuteAsync(token).ConfigureAwait(false);
+                return probeCommand.ExitStatus;
+            },
+            ct);
 
     /// <summary>
     /// Turns a failed privileged write into its exception. A failure of the stages before the
@@ -959,6 +1270,9 @@ public sealed class SudoEditFileTooLargeException : InvalidOperationException
     public long MaxSizeBytes { get; }
 }
 
+/// <summary>The length and the write time of a local staged copy.</summary>
+internal readonly record struct LocalCopyStamp(long Length, DateTime LastWriteTimeUtc);
+
 /// <summary>
 /// Tracks state for a single remote file editing session.
 /// </summary>
@@ -985,6 +1299,24 @@ internal sealed class EditSession : IDisposable
     /// Non-null for sudo sessions; null for direct-browser sessions.
     /// </summary>
     public PinnedFingerprintVerifier? Verifier { get; init; }
+
+    /// <summary>
+    /// Asked at every save of a privileged session whether root may be used now. Null for a
+    /// non-sudo session, and for a session built without one, which refuses.
+    /// </summary>
+    public Func<CancellationToken, Task<RemoteEditSudoAuthorization>>? SudoAuthorizer { get; init; }
+
+    /// <summary>
+    /// What was recorded about the remote file when it was opened, and after each save. Null means
+    /// the session records nothing and no change is looked for.
+    /// </summary>
+    public RemoteFileBaseline? Baseline { get; set; }
+
+    /// <summary>
+    /// The local copy as it was when the user answered Cancel to a conflict. While the copy still
+    /// looks like this, its watcher events are ignored: the answer covers that content.
+    /// </summary>
+    internal LocalCopyStamp? SuppressedLocalCopy { get; set; }
 
     /// <summary>File system watcher for auto-upload on save.</summary>
     public FileSystemWatcher? Watcher { get; set; }
@@ -1040,6 +1372,57 @@ internal sealed class EditSession : IDisposable
 
     /// <summary>Timestamp of the last successful upload (UTC).</summary>
     public DateTime LastUploadTime { get; set; }
+
+    /// <summary>Reads the length and the write time of the local copy; null when it cannot be read.</summary>
+    internal LocalCopyStamp? ReadLocalCopyStamp()
+    {
+        try
+        {
+            FileInfo info = new(LocalPath);
+            return info.Exists ? new LocalCopyStamp(info.Length, info.LastWriteTimeUtc) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether the local copy is still the one the user answered Cancel for.</summary>
+    internal bool IsLocalCopySuppressed()
+        => SuppressedLocalCopy is { } suppressed && ReadLocalCopyStamp() == suppressed;
+
+    /// <summary>
+    /// Remembers that the user cancelled the save of <paramref name="attempted"/> and stops the retry
+    /// timer. A save made while the question was open changes the copy: that one is still owed an
+    /// answer, so the timer is armed again for it.
+    /// </summary>
+    internal void SuppressLocalCopy(LocalCopyStamp? attempted, Action<EditSession> armRetry)
+    {
+        SuppressedLocalCopy = attempted;
+        IsRetryArmed = false;
+        try
+        {
+            DebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        if (ReadLocalCopyStamp() != attempted)
+        {
+            armRetry(this);
+        }
+    }
+
+    /// <summary>Records the remote stamp read after a successful save and forgets any cancelled one.</summary>
+    internal void RecordUploaded(RemoteFileStamp? written)
+    {
+        SuppressedLocalCopy = null;
+        if (Baseline is not null)
+        {
+            Baseline = new RemoteFileBaseline(written);
+        }
+    }
 
     /// <summary>
     /// Returns true if enough time has elapsed since the last upload to allow

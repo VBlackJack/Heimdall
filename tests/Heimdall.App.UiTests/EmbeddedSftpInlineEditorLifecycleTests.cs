@@ -919,6 +919,13 @@ public sealed class EmbeddedSftpInlineEditorLifecycleTests
             _releaseUpload.TrySetResult();
         }
 
+        // A stable stamp: the file reads the same at the open and at every save, so the conflict
+        // check finds nothing changed and the save reaches the upload.
+        public Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+        {
+            return Task.FromResult<RemoteFileStamp?>(new RemoteFileStamp(Size: 7, MtimeUnixSeconds: 1_700_000_000));
+        }
+
         public Task<IReadOnlyList<SftpFileInfo>> ListDirectoryAsync(
             string? path = null,
             CancellationToken ct = default)

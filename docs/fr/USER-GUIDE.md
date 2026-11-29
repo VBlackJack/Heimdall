@@ -318,6 +318,19 @@ machine d'un côté, la machine distante de l'autre.
   enregistrement ; fermer le volet pendant qu'un fichier y est encore ouvert vous demande d'abord.
   Si le serveur refuse un envoi (permission refusée, par exemple), le volet le dit une fois et
   réessaie au prochain enregistrement.
+- **Quand le fichier a changé sur le serveur depuis son ouverture**, un enregistrement demande avant
+  d'envoyer quoi que ce soit : **Écraser** remplace la version du serveur par la vôtre, **Recharger**
+  abandonne votre modification et rouvre la version du serveur (dans l'éditeur externe, comme une
+  nouvelle fenêtre ; l'ancienne n'est plus surveillée), et **Annuler** n'envoie rien et laisse votre
+  modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
+  de modification, lues à l'ouverture puis après chacun de vos enregistrements. Limites : un
+  changement qui garde la taille et la date est invisible ; la date a une granularité d'une seconde (une
+  minute en FTP) ; et un changement qui tombe entre la vérification et l'envoi ne peut pas être
+  rattrapé, car SFTP n'a pas de compare-and-swap.
+- **Un fichier modifié en root (sudo)** relit le réglage à chaque enregistrement : s'il est passé à
+  Jamais depuis l'ouverture, l'enregistrement est refusé avec un message et rien n'est envoyé ; s'il est
+  passé à Demander d'abord, la question est posée une fois. Un nouveau fichier créé via sudo garde le mode 0644,
+  par conception.
 - Quand le serveur refuse une action, Heimdall demande avant de la relancer en root (sudo). La
   question nomme l'acte et le chemin, et **Entrée** refuse. Un transfert, une suppression multiple
   ou une session d'édition demande une fois. Paramètres, SFTP, **réessayer en root les opérations

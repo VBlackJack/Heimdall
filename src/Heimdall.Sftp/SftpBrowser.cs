@@ -702,6 +702,40 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     }
 
     /// <summary>
+    /// Reads the size and modification time of one remote file with a single attribute query.
+    /// </summary>
+    /// <param name="path">Remote path of the file.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The stamp, or null when the server reports no such file.</returns>
+    public async Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        await _clientLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var client = GetConnectedClient();
+            return await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    SftpFileAttributes attributes = client.GetAttributes(path);
+                    return (RemoteFileStamp?)RemoteFileStamp.From(attributes.Size, attributes.LastWriteTimeUtc);
+                }
+                catch (Renci.SshNet.Common.SftpPathNotFoundException)
+                {
+                    return null;
+                }
+            }, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _clientLock.Release();
+        }
+    }
+
+    /// <summary>
     /// Changes the current directory to <paramref name="path"/> and raises
     /// <see cref="DirectoryChanged"/>.
     /// </summary>

@@ -75,6 +75,17 @@ public sealed class EmbeddedSftpSudoConsentTests
 
         await harness.ViewModel.RenameEntryAsync(File("old.txt", "/srv/old.txt"));
 
+        if (mode is null)
+        {
+            // A pane with no wired setting runs Never: root is not tried and nobody is asked.
+            Assert.Empty(harness.Dialog.Questions);
+            Assert.DoesNotContain(
+                PrivilegedFileCommands.BuildHeldRenameBody("/srv/old.txt", "new.txt", replace: false),
+                harness.SudoRenameCommands);
+            Assert.True(harness.ViewModel.IsErrorStatus);
+            return;
+        }
+
         Assert.Equal(expectedQuestions, harness.Dialog.Questions.Count);
         Assert.Contains(
             PrivilegedFileCommands.BuildHeldRenameBody("/srv/old.txt", "new.txt", replace: false),
@@ -127,7 +138,7 @@ public sealed class EmbeddedSftpSudoConsentTests
     [InlineData(SftpSudoFallbackMode.Ask, false, 1, 0)]
     [InlineData(SftpSudoFallbackMode.Ask, true, 1, 1)]
     [InlineData(SftpSudoFallbackMode.Automatic, false, 0, 1)]
-    [InlineData(null, false, 0, 1)]
+    [InlineData(null, false, 0, 0)]
     public async Task CreateFolder_FollowsTheGate(
         SftpSudoFallbackMode? mode,
         bool answer,
@@ -145,7 +156,7 @@ public sealed class EmbeddedSftpSudoConsentTests
         if (expectedRootTries == 0)
         {
             Assert.Contains(
-                harness.Localizer[ExpectedNoteKey(mode ?? SftpSudoFallbackMode.Automatic, answer)],
+                harness.Localizer[ExpectedNoteKey(mode ?? SftpSudoFallbackMode.Never, answer)],
                 harness.ViewModel.StatusText,
                 StringComparison.Ordinal);
         }
@@ -158,7 +169,7 @@ public sealed class EmbeddedSftpSudoConsentTests
     [InlineData(SftpSudoFallbackMode.Ask, false, 1, 0)]
     [InlineData(SftpSudoFallbackMode.Ask, true, 1, 2)]
     [InlineData(SftpSudoFallbackMode.Automatic, false, 0, 2)]
-    [InlineData(null, false, 0, 2)]
+    [InlineData(null, false, 0, 0)]
     public async Task Chmod_FollowsTheGate_AndAsksOncePerBatch(
         SftpSudoFallbackMode? mode,
         bool answer,
@@ -191,6 +202,14 @@ public sealed class EmbeddedSftpSudoConsentTests
         harness.Scripted.DeleteHandler = (_, _) => throw new SftpPermissionDeniedException("denied");
 
         await harness.ViewModel.DeleteEntriesAsync([File("a", "/srv/a"), File("b", "/srv/b")]);
+
+        if (mode is null)
+        {
+            // A pane with no wired setting runs Never: not even a delete asks, and nothing runs as root.
+            Assert.Empty(harness.Dialog.Questions);
+            Assert.Empty(harness.SudoDeleteCommands);
+            return;
+        }
 
         LabeledQuestion question = Assert.Single(harness.Dialog.Questions);
         Assert.Equal(harness.Localizer["SftpConfirmSudoDeleteTitle"], question.Title);
