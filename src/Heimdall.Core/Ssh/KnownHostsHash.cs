@@ -44,6 +44,53 @@ public static class KnownHostsHash
                 expectedHash);
     }
 
+    /// <summary>
+    /// The texts a hashed known_hosts token of <paramref name="host"/>:<paramref name="port"/> may
+    /// have been computed from, one per spelling of the host name: OpenSSH hashes the lowercased
+    /// name (bare for port 22, <c>[name]:port</c> otherwise).
+    /// </summary>
+    public static IReadOnlyList<string> HashedTexts(string host, int port)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        var texts = new List<string>();
+        foreach (string spelling in HostKeyHostName.MatchSpellings(host))
+        {
+            texts.Add(port == 22 ? spelling : $"[{spelling}]:{port}");
+        }
+
+        return texts;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="hashedToken"/> is the hash of <paramref name="host"/>:<paramref name="port"/>
+    /// under any spelling of the host name. The token is decoded once.
+    /// </summary>
+    public static bool MatchesHost(string hashedToken, string host, int port)
+        => MatchesAny(hashedToken, HashedTexts(host, port));
+
+    /// <summary>Whether <paramref name="hashedToken"/> is the hash of any of <paramref name="plainTexts"/>. The token is decoded once.</summary>
+    public static bool MatchesAny(string hashedToken, IReadOnlyList<string> plainTexts)
+    {
+        ArgumentNullException.ThrowIfNull(hashedToken);
+        ArgumentNullException.ThrowIfNull(plainTexts);
+
+        if (!TryParse(hashedToken, out var salt, out var expectedHash))
+        {
+            return false;
+        }
+
+        foreach (string text in plainTexts)
+        {
+            if (CryptographicOperations.FixedTimeEquals(ComputeHash(salt, text), expectedHash))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool TryParse(string hashedHost, out byte[] salt, out byte[] hash)
     {
         salt = [];

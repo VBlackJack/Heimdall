@@ -33,7 +33,8 @@ public enum KnownHostsDiagnosticCode
     DuplicateFingerprintInSourceMerged,
     IntraFileFingerprintConflict,
     FileTooLarge,
-    FileReadError
+    FileReadError,
+    HashedCrossCheckSkipped
 }
 
 /// <summary>

@@ -69,6 +69,19 @@ public interface IHostKeyTrustService
     /// </summary>
     string? FindSpellingConflict(string host, int port, string? presentedFingerprint, string? algorithm) => null;
 
+    /// <summary>
+    /// Adds <paramref name="host"/>:<paramref name="port"/> as a new host only when nothing is stored
+    /// for it under any spelling of the host name (plain or hashed, primary or additional pin), so an
+    /// import can never replace or wipe a trusted key. Never goes through the changed-key path.
+    /// Returns <see cref="HostKeyImportStatus.Imported"/> after a write,
+    /// <see cref="HostKeyImportStatus.AlreadyTrusted"/> when what is stored already holds
+    /// <paramref name="fingerprint"/> (nothing written), and <see cref="HostKeyImportStatus.Refused"/> otherwise
+    /// (nothing written). The default refuses, so an implementation that does not know about the
+    /// verdict fails closed.
+    /// </summary>
+    HostKeyImportResult TryImportNew(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null)
+        => new(HostKeyImportStatus.Refused, null);
+
     void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null);
 
     void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null);

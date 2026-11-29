@@ -91,6 +91,16 @@ public static class KnownHostsParser
             && SupportedKeyTypes.Contains(CanonicalizeKeyType(algorithm));
     }
 
+    /// <summary>
+    /// Whether two host key types stand for the same pin slot of a host: they canonicalize to the
+    /// same type, or either one is unknown or unsupported (it cannot be told apart from any other).
+    /// Two keys of conflicting types under one host with different fingerprints are a changed key.
+    /// </summary>
+    public static bool KeyTypesConflict(string? first, string? second)
+        => !IsSupportedKeyType(first)
+            || !IsSupportedKeyType(second)
+            || string.Equals(CanonicalizeKeyType(first), CanonicalizeKeyType(second), StringComparison.Ordinal);
+
     public static KnownHostsParseResult Parse(string content)
     {
         ArgumentNullException.ThrowIfNull(content);

@@ -161,7 +161,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             return matches;
         }
 
-        var candidates = HashedCandidates(host, port);
+        var candidates = KnownHostsHash.HashedTexts(host, port);
         var hashed = new List<(string HostPort, HostKeyEntry Entry)>();
         foreach (KeyValuePair<string, HostKeyEntry> stored in _store.EnumerateEntries())
         {
@@ -171,7 +171,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 continue;
             }
 
-            if (MatchesHashedToken(storedHost, candidates))
+            if (KnownHostsHash.MatchesAny(storedHost, candidates))
             {
                 hashed.Add((stored.Key, stored.Value));
             }
@@ -180,35 +180,6 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         hashed.Sort(static (x, y) => string.CompareOrdinal(x.HostPort, y.HostPort));
         matches.AddRange(hashed);
         return matches;
-    }
-
-    /// <summary>
-    /// The texts a hashed known_hosts token of <paramref name="host"/>:<paramref name="port"/> may
-    /// have been computed from, one per spelling of the host name: OpenSSH hashes the lowercased
-    /// name (bare for port 22, <c>[name]:port</c> otherwise).
-    /// </summary>
-    private static List<string> HashedCandidates(string host, int port)
-    {
-        var candidates = new List<string>();
-        foreach (string spelling in HostKeyHostName.MatchSpellings(host))
-        {
-            candidates.Add(port == 22 ? spelling : $"[{spelling}]:{port}");
-        }
-
-        return candidates;
-    }
-
-    private static bool MatchesHashedToken(string token, List<string> candidates)
-    {
-        foreach (string candidate in candidates)
-        {
-            if (KnownHostsHash.TryMatches(token, candidate))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -286,7 +257,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 GroupPin b = group[j];
                 if (string.Equals(a.HostPort, b.HostPort, StringComparison.Ordinal)
                     || HostKeyStore.ConstantTimeEquals(a.Entry.Fingerprint, b.Entry.Fingerprint)
-                    || !TypesConflict(a.Entry.Algorithm, b.Entry.Algorithm))
+                    || !KnownHostsParser.KeyTypesConflict(a.Entry.Algorithm, b.Entry.Algorithm))
                 {
                     continue;
                 }
@@ -306,14 +277,6 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
         return other ?? firstParticipant;
     }
-
-    private static bool TypesConflict(string? first, string? second)
-        => !KnownHostsParser.IsSupportedKeyType(first)
-            || !KnownHostsParser.IsSupportedKeyType(second)
-            || string.Equals(
-                KnownHostsParser.CanonicalizeKeyType(first),
-                KnownHostsParser.CanonicalizeKeyType(second),
-                StringComparison.Ordinal);
 
     private static string AlgorithmOfCompositeKey(string compositeKey)
         => compositeKey[(compositeKey.LastIndexOf('|') + 1)..];
@@ -673,14 +636,14 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             return found;
         }
 
-        var candidates = HashedCandidates(host, port);
+        var candidates = KnownHostsHash.HashedTexts(host, port);
         foreach (KeyValuePair<string, HostKeyEntry> stored in _store.EnumerateAdditionalEntries())
         {
             int separator = stored.Key.LastIndexOf('|');
             if (separator <= 0
                 || !HostKeyFormats.TryParseKey(stored.Key[..separator], out string storedHost, out _)
                 || !KnownHostsHash.IsHashedToken(storedHost)
-                || !MatchesHashedToken(storedHost, candidates))
+                || !KnownHostsHash.MatchesAny(storedHost, candidates))
             {
                 continue;
             }
@@ -820,6 +783,101 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 importedAt,
                 NormalizeAlgorithm(algorithm, existing?.Algorithm),
                 HostKeySource.ImportedKnownHosts));
+    }
+
+    public HostKeyImportResult TryImportNew(
+        string host,
+        int port,
+        string fingerprint,
+        string algorithm,
+        DateTimeOffset importedAt,
+        string? publicKeyBase64 = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // A revoked key is never imported, whatever the store holds.
+        if (_store.IsRevoked(host, port, fingerprint))
+        {
+            return new HostKeyImportResult(HostKeyImportStatus.Refused);
+        }
+
+        // Never goes through Store(): an import must not take the changed-key path, which forgets
+        // every other pin of the host. Anything stored for the host, under any spelling, is a refusal
+        // (or "already trusted" when it holds this very key).
+        var matches = FindStoredEntries(host, port);
+        var plainAdditional = _store.FindAdditionalSpellings(host, port);
+        var hashedAdditional = HashedAdditionalEntries(host, port);
+        var exactEntries = _store.GetEntries(host, port);
+
+        if (matches.Count == 0 && plainAdditional.Count == 0 && hashedAdditional.Count == 0 && exactEntries.Count == 0)
+        {
+            var added = new HostKeyEntry(
+                fingerprint,
+                importedAt,
+                importedAt,
+                NormalizeAlgorithm(algorithm),
+                HostKeySource.ImportedKnownHosts)
+            { PublicKeyBase64 = publicKeyBase64 };
+
+            if (_store.TryAddEntry(host, port, added, raiseEvent: true))
+            {
+                EntryTrusted?.Invoke(HostKeyFormats.MakeKey(host, port), added);
+                return new HostKeyImportResult(HostKeyImportStatus.Imported);
+            }
+
+            // Lost the race with a concurrent writer: decide again against what it stored.
+            var winner = _store.GetEntry(host, port);
+            return winner is not null && HostKeyStore.ConstantTimeEquals(winner.Fingerprint, fingerprint)
+                ? new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted)
+                : new HostKeyImportResult(HostKeyImportStatus.Refused, winner?.Fingerprint);
+        }
+
+        string? conflicting = FindConflictFingerprint(host, port, fingerprint);
+        if (conflicting is null && matches.Count > 0)
+        {
+            var deciding = DecidingCandidates(matches, host, port);
+            var other = deciding.FirstOrDefault(match =>
+                !HostKeyStore.ConstantTimeEquals(match.Entry.Fingerprint, fingerprint));
+            if (other.Entry is null)
+            {
+                return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
+            }
+
+            conflicting = other.Entry.Fingerprint;
+        }
+
+        if (conflicting is null && matches.Count == 0)
+        {
+            var presentedType = KnownHostsParser.CanonicalizeKeyType(algorithm);
+            var sameType = plainAdditional
+                .Where(item => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(item.Entry.Algorithm),
+                    presentedType,
+                    StringComparison.Ordinal))
+                .Select(static item => item.Entry)
+                .ToList();
+            if (sameType.Count > 0
+                && hashedAdditional.Count == 0
+                && sameType.All(entry => HostKeyStore.ConstantTimeEquals(entry.Fingerprint, fingerprint)))
+            {
+                return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
+            }
+
+            if (sameType.Count > 0)
+            {
+                conflicting = sameType[0].Fingerprint;
+            }
+        }
+
+        conflicting ??= matches.Count > 0
+            ? matches[0].Entry.Fingerprint
+            : (plainAdditional.Count > 0
+                ? plainAdditional[0].Entry.Fingerprint
+                : (hashedAdditional.Count > 0
+                    ? hashedAdditional[0].Entry.Fingerprint
+                    : exactEntries[0].Fingerprint));
+        return new HostKeyImportResult(HostKeyImportStatus.Refused, conflicting);
     }
 
     public void TrustAdditionalAlgorithm(

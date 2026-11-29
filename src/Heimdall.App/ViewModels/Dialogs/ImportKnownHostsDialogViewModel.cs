@@ -153,12 +153,23 @@ public partial class ImportKnownHostsDialogViewModel(
             var notes = row.Status switch
             {
                 KnownHostsCandidateStatus.Existing => _localizer["NotesExistingSameFingerprint"],
+                KnownHostsCandidateStatus.Conflict when !string.IsNullOrWhiteSpace(row.ExistingFingerprint)
+                    && !string.IsNullOrWhiteSpace(row.ExistingHostPort) =>
+                    _localizer.Format(
+                        "NotesConflictVsStoredSpelling",
+                        KnownHostItemViewModel.GetFingerprintDisplay(row.ExistingFingerprint),
+                        row.ExistingHostPort),
                 KnownHostsCandidateStatus.Conflict when !string.IsNullOrWhiteSpace(row.ExistingFingerprint) =>
                     _localizer.Format("NotesConflictVsStore", KnownHostItemViewModel.GetFingerprintDisplay(row.ExistingFingerprint)),
+                KnownHostsCandidateStatus.Conflict when row.HashedCrossCheckSkipped => _localizer["NotesConflictHashedCrossCheckSkipped"],
                 KnownHostsCandidateStatus.Conflict => _localizer["NotesConflictIntraFile"],
                 _ => string.Empty
             };
 
+            // A hashed entry has no port of its own to show: the parser's placeholder is not the port.
+            var portDisplay = KnownHostsHash.IsHashedToken(row.Candidate.Host)
+                ? _localizer["LabelKnownHostPortHashed"]
+                : row.Candidate.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var item = new KnownHostItemViewModel(
                 row.Candidate,
                 row.Candidate.Host,
@@ -170,8 +181,9 @@ public partial class ImportKnownHostsDialogViewModel(
                 _localizer.Format(
                     "A11yImportKnownHostRow",
                     row.Candidate.Host,
-                    row.Candidate.Port,
-                    GetStatusDisplay(row.Status)));
+                    portDisplay,
+                    GetStatusDisplay(row.Status)),
+                portDisplay);
             item.PropertyChanged += OnItemPropertyChanged;
             Items.Add(item);
         }
@@ -293,6 +305,7 @@ public partial class ImportKnownHostsDialogViewModel(
             KnownHostsDiagnosticCode.LegacyKeyType => "DiagKnownHostsLegacyKeyType",
             KnownHostsDiagnosticCode.FileTooLarge => "DiagKnownHostsFileTooLarge",
             KnownHostsDiagnosticCode.FileReadError => "DiagKnownHostsFileReadError",
+            KnownHostsDiagnosticCode.HashedCrossCheckSkipped => "DiagKnownHostsHashedCrossCheckSkipped",
             _ => null
         };
 
@@ -301,7 +314,8 @@ public partial class ImportKnownHostsDialogViewModel(
         var message = key switch
         {
             "DiagKnownHostsFileTooLarge" or
-            "DiagKnownHostsFileReadError" =>
+            "DiagKnownHostsFileReadError" or
+            "DiagKnownHostsHashedCrossCheckSkipped" =>
                 _localizer.Format(key, diagnostic.Context ?? string.Empty),
             "DiagKnownHostsUnsupportedHostPattern" or
             "DiagKnownHostsUnsupportedKeyType" or
@@ -370,11 +384,13 @@ public sealed partial class KnownHostItemViewModel : ObservableObject, IAccessib
         KnownHostsCandidateStatus status,
         string statusDisplay,
         string notes,
-        string accessibleName)
+        string accessibleName,
+        string? portDisplay = null)
     {
         Candidate = candidate;
         Host = host;
         Port = port;
+        PortDisplay = portDisplay ?? port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Fingerprint = fingerprint;
         FingerprintDisplay = GetFingerprintDisplay(fingerprint);
         Status = status;
@@ -392,6 +408,9 @@ public sealed partial class KnownHostItemViewModel : ObservableObject, IAccessib
     public string Host { get; }
 
     public int Port { get; }
+
+    /// <summary>The port as shown: the number, or a localized text for a hashed entry, whose port is inside the hash.</summary>
+    public string PortDisplay { get; }
 
     public string Fingerprint { get; }
 

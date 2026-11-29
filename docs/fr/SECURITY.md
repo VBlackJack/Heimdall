@@ -286,6 +286,31 @@ comparés tels qu'écrits (une AC élargit la confiance, on ne l'élargit pas
 davantage). Limite connue : l'export `known_hosts` retrouve les lignes d'hôte
 entièrement gérées par leur écriture stockée.
 
+L'import `known_hosts` traite un hôte comme un seul hôte quelle que soit son
+écriture. L'aperçu et l'import partagent un même classificateur. Deux clés
+différentes du même type pour un hôte (`localhost` et `LOCALHOST.`, avec ou sans
+crochets) sont toutes deux en conflit et rien n'est écrit ; une clé d'un autre
+type devient une épingle supplémentaire et jamais un second primaire ; une clé
+qui diffère d'une clé stockée sous une autre écriture (primaire, épingle
+supplémentaire, épingle orpheline ou épingle héritée des paramètres de type
+inconnu) est un conflit qui nomme l'écriture stockée ; une clé révoquée n'est
+jamais écrite. Un hôte n'est ajouté que si rien n'est stocké pour lui sous
+aucune écriture (`TryImportNew`) : l'import ne passe jamais par le chemin de la
+clé modifiée, il ne peut donc pas effacer les épingles d'un hôte, et une ligne
+des paramètres que le magasin refuse est retirée. Une entrée hachée est hachée
+contre chaque hôte en clair du fichier et du magasin comme le fait OpenSSH :
+une autre clé est un conflit, la même clé est fusionnée dans la ligne en clair ;
+la comparaison est bornée (4 millions de hachages) et, au-delà, les lignes
+hachées sont des conflits et un avertissement le dit. La synchronisation au
+démarrage et l'import des paramètres appliquent les mêmes règles. Limites
+connues : deux entrées hachées d'un même hôte avec des clés différentes ne se
+distinguent pas à l'import ; les paramètres et le magasin ne sont pas écrits de
+façon atomique, donc une confiance concurrente du même hôte sous une autre
+écriture fait refuser cet hôte par l'import (l'échec est bruyant, jamais
+silencieux) ; un arrêt brutal entre la fusion des paramètres et son retrait
+laisse un conflit bruyant. Le choix Remplacer du dialogue de conflit est une
+décision explicite et remplace toujours la clé sous toutes les écritures.
+
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
 entrées de politique `@cert-authority` et `@revoked` persistées dans

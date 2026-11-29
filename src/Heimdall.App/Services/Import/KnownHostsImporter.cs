@@ -29,6 +29,14 @@ namespace Heimdall.App.Services.Import;
 /// </summary>
 public sealed class KnownHostsImporter
 {
+    private const string UnknownAlgorithm = "unknown";
+
+    /// <summary>
+    /// The most hashes the comparison of the hashed entries of a file with the plain ones may compute
+    /// (one HMAC per spelling of each plain host and each hashed entry): past it the hashed rows are refused.
+    /// </summary>
+    private const long HashedCrossCheckBudget = 4_000_000;
+
     private readonly IConfigManager _config;
     private readonly IHostKeyTrustService _hostKeyTrustService;
 
@@ -118,38 +126,71 @@ public sealed class KnownHostsImporter
         ct.ThrowIfCancellationRequested();
         var settings = await _config.LoadSettingsAsync().ConfigureAwait(false);
         var diagnostics = parseResult.Diagnostics.ToList();
-        var rows = new List<KnownHostsPreviewRow>();
 
-        var indexedCandidates = parseResult.Entries
-            .Select((entry, index) => new IndexedCandidate(
-                index,
-                new KnownHostsImportCandidate
-                {
-                    Host = entry.Host,
-                    Port = entry.Port,
-                    Fingerprint = HostKeyFormats.ComputeSha256Fingerprint(entry.Base64Key),
-                    Algorithm = entry.KeyType,
-                    PublicKeyBase64 = Convert.ToBase64String(entry.Base64Key),
-                    SourceLineNumber = entry.SourceLineNumber
-                }))
+        var candidates = parseResult.Entries
+            .Select(entry => new KnownHostsImportCandidate
+            {
+                Host = entry.Host,
+                Port = entry.Port,
+                Fingerprint = HostKeyFormats.ComputeSha256Fingerprint(entry.Base64Key),
+                Algorithm = entry.KeyType,
+                PublicKeyBase64 = Convert.ToBase64String(entry.Base64Key),
+                SourceLineNumber = entry.SourceLineNumber
+            })
             .ToList();
 
-        foreach (var group in indexedCandidates.GroupBy(
-                     candidate => (
-                         HostPort: HostKeyFormats.MakeKey(candidate.Candidate.Host, candidate.Candidate.Port),
-                         Algorithm: KnownHostsParser.CanonicalizeKeyType(candidate.Candidate.Algorithm)),
-                     EqualityComparer<(string HostPort, string Algorithm)>.Default))
-        {
-            var orderedGroup = group.OrderBy(candidate => candidate.Index).ToList();
-            var distinctFingerprints = orderedGroup
-                .Select(candidate => candidate.Candidate.Fingerprint)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+        var classification = Classify(candidates, settings, diagnostics);
+        var rows = classification.Decisions
+            .Select(decision => new KnownHostsPreviewRow(
+                decision.Candidate,
+                decision.Status,
+                decision.ExistingFingerprint,
+                decision.ExistingHostPort,
+                decision.BudgetRefused))
+            .ToList();
 
-            if (distinctFingerprints.Count == 1)
+        return new KnownHostsImportPreview(
+            rows,
+            diagnostics,
+            parseResult.PolicyEntries,
+            BuildRuleRows(parseResult.PolicyEntries));
+    }
+
+    /// <summary>
+    /// The one classifier of the preview and of the import. A host is one host whatever its spelling
+    /// (case, trailing dot, IPv6 form): candidates are grouped by the canonical host and key type, a host
+    /// listed with two different keys of the same type is a conflict, and so is a host whose stored keys
+    /// (every spelling, additional pins included) hold another key of a conflicting type. Hashed entries
+    /// are compared with the plain ones through their hash.
+    /// </summary>
+    private Classification Classify(
+        IReadOnlyList<KnownHostsImportCandidate> candidates,
+        AppSettings settings,
+        List<KnownHostsImportDiagnostic> diagnostics)
+    {
+        var storedPlain = BuildStoredPlain(settings);
+        var decisions = new List<Decision>();
+
+        var groups = candidates
+            .Select((candidate, index) => new IndexedCandidate(index, candidate))
+            .GroupBy(
+                item => (
+                    HostKey: HostKeyHostName.CanonicalKey(item.Candidate.Host, item.Candidate.Port),
+                    Algorithm: KnownHostsParser.CanonicalizeKeyType(item.Candidate.Algorithm)),
+                EqualityComparer<(string HostKey, string Algorithm)>.Default);
+
+        foreach (var group in groups)
+        {
+            var ordered = group.OrderBy(item => item.Index).ToList();
+            var distinctFingerprints = ordered
+                .Select(item => item.Candidate.Fingerprint)
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+
+            if (distinctFingerprints == 1)
             {
-                var primary = orderedGroup[0].Candidate;
-                foreach (var duplicate in orderedGroup.Skip(1))
+                var primary = ordered[0].Candidate;
+                foreach (var duplicate in ordered.Skip(1))
                 {
                     diagnostics.Add(new KnownHostsImportDiagnostic(
                         KnownHostsDiagnosticLevel.Info,
@@ -157,44 +198,448 @@ public sealed class KnownHostsImporter
                         KnownHostsDiagnosticCode.DuplicateFingerprintInSourceMerged));
                 }
 
-                var storedFingerprint = ResolveStoredFingerprint(settings, primary.Host, primary.Port, primary.Algorithm);
-                if (storedFingerprint is not null)
-                {
-                    rows.Add(new KnownHostsPreviewRow(
-                        primary,
-                        string.Equals(storedFingerprint, primary.Fingerprint, StringComparison.Ordinal)
-                            ? KnownHostsCandidateStatus.Existing
-                            : KnownHostsCandidateStatus.Conflict,
-                        storedFingerprint));
-                }
-                else
-                {
-                    rows.Add(new KnownHostsPreviewRow(primary, KnownHostsCandidateStatus.New, null));
-                }
-
+                decisions.Add(new Decision(primary, group.Key.HostKey, group.Key.Algorithm));
                 continue;
             }
 
             diagnostics.Add(new KnownHostsImportDiagnostic(
                 KnownHostsDiagnosticLevel.Warning,
-                orderedGroup[0].Candidate.SourceLineNumber,
+                ordered[0].Candidate.SourceLineNumber,
                 KnownHostsDiagnosticCode.IntraFileFingerprintConflict,
-                $"{distinctFingerprints.Count} distinct fingerprints for {group.Key.HostPort}"));
+                DescribeCandidates(ordered.Select(item => item.Candidate))));
 
-            foreach (var item in orderedGroup)
+            foreach (var item in ordered)
             {
-                rows.Add(new KnownHostsPreviewRow(
-                    item.Candidate,
-                    KnownHostsCandidateStatus.Conflict,
-                    null));
+                decisions.Add(new Decision(item.Candidate, group.Key.HostKey, group.Key.Algorithm)
+                {
+                    Status = KnownHostsCandidateStatus.Conflict
+                });
             }
         }
 
-        return new KnownHostsImportPreview(
-            rows,
-            diagnostics,
-            parseResult.PolicyEntries,
-            BuildRuleRows(parseResult.PolicyEntries));
+        MarkConflictsAcrossKeyTypes(decisions, diagnostics);
+
+        foreach (var decision in decisions.Where(item => item.Status != KnownHostsCandidateStatus.Conflict))
+        {
+            if (decision.IsHashed)
+            {
+                ResolveHashedAgainstStore(decision, settings);
+            }
+            else
+            {
+                ResolvePlainAgainstStore(decision, storedPlain);
+            }
+        }
+
+        CrossCheckHashed(decisions, storedPlain, diagnostics);
+        decisions.RemoveAll(static decision => decision.Dropped);
+        return new Classification(decisions, storedPlain);
+    }
+
+    /// <summary>
+    /// Two different keys listed for one host under key types that cannot be told apart (an unknown or
+    /// unsupported type against any other) are a conflict, whichever way the host is spelled.
+    /// </summary>
+    private static void MarkConflictsAcrossKeyTypes(List<Decision> decisions, List<KnownHostsImportDiagnostic> diagnostics)
+    {
+        foreach (var hostGroup in decisions.GroupBy(static decision => decision.CanonicalHost, StringComparer.Ordinal))
+        {
+            var members = hostGroup.ToList();
+            if (members.Count < 2)
+            {
+                continue;
+            }
+
+            var newlyConflicting = new List<Decision>();
+            for (var i = 0; i < members.Count; i++)
+            {
+                for (var j = i + 1; j < members.Count; j++)
+                {
+                    var first = members[i];
+                    var second = members[j];
+                    if (string.Equals(first.Candidate.Fingerprint, second.Candidate.Fingerprint, StringComparison.Ordinal)
+                        || !KnownHostsParser.KeyTypesConflict(first.Algorithm, second.Algorithm))
+                    {
+                        continue;
+                    }
+
+                    foreach (var member in new[] { first, second })
+                    {
+                        if (member.Status != KnownHostsCandidateStatus.Conflict)
+                        {
+                            member.Status = KnownHostsCandidateStatus.Conflict;
+                            newlyConflicting.Add(member);
+                        }
+                    }
+                }
+            }
+
+            if (newlyConflicting.Count > 0)
+            {
+                diagnostics.Add(new KnownHostsImportDiagnostic(
+                    KnownHostsDiagnosticLevel.Warning,
+                    newlyConflicting.Min(static decision => decision.Candidate.SourceLineNumber),
+                    KnownHostsDiagnosticCode.IntraFileFingerprintConflict,
+                    DescribeCandidates(members.Select(static decision => decision.Candidate))));
+            }
+        }
+    }
+
+    private static string DescribeCandidates(IEnumerable<KnownHostsImportCandidate> candidates)
+    {
+        var list = candidates.ToList();
+        var spellings = list
+            .Select(static candidate => HostKeyFormats.MakeKey(candidate.Host, candidate.Port))
+            .Distinct(StringComparer.Ordinal);
+        var lines = list
+            .Select(static candidate => candidate.SourceLineNumber)
+            .Distinct()
+            .OrderBy(static line => line);
+        return $"{string.Join(", ", spellings)} ({string.Join(", ", lines)})";
+    }
+
+    /// <summary>
+    /// Every plain trusted key (primaries, additional pins and orphans, store and settings) by the
+    /// canonical host it belongs to. A settings entry of the legacy fingerprint-only list counts, as a key
+    /// of unknown type, only while neither the metadata list nor the store holds the same host key.
+    /// </summary>
+    private Dictionary<string, List<StoredPin>> BuildStoredPlain(AppSettings settings)
+    {
+        var pins = new Dictionary<string, List<StoredPin>>(StringComparer.Ordinal);
+        var storePrimaryKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(string hostPort, string fingerprint, string? algorithm)
+        {
+            if (string.IsNullOrWhiteSpace(fingerprint) || IsHashedStoredKey(hostPort))
+            {
+                return;
+            }
+
+            var canonical = HostKeyHostName.CanonicalKeyOfStored(hostPort);
+            if (!pins.TryGetValue(canonical, out var list))
+            {
+                list = [];
+                pins[canonical] = list;
+            }
+
+            var pin = new StoredPin(
+                hostPort,
+                fingerprint,
+                string.IsNullOrWhiteSpace(algorithm) ? UnknownAlgorithm : KnownHostsParser.CanonicalizeKeyType(algorithm));
+            if (!list.Contains(pin))
+            {
+                list.Add(pin);
+            }
+        }
+
+        foreach (var (hostPort, entry, isAdditional) in _hostKeyTrustService.GetAllAlgorithmEntries())
+        {
+            if (!isAdditional)
+            {
+                storePrimaryKeys.Add(hostPort);
+            }
+
+            Add(hostPort, entry.Fingerprint, entry.Algorithm);
+        }
+
+        foreach (var (hostPort, entry) in settings.TrustedHostKeysV2)
+        {
+            Add(hostPort, entry.Fingerprint, entry.Algorithm);
+        }
+
+        foreach (var (compositeKey, entry) in settings.TrustedHostKeysAdditional)
+        {
+            var separator = compositeKey.LastIndexOf('|');
+            if (separator > 0)
+            {
+                Add(compositeKey[..separator], entry.Fingerprint, entry.Algorithm);
+            }
+        }
+
+        foreach (var (hostPort, fingerprint) in settings.TrustedHostKeys)
+        {
+            if (!settings.TrustedHostKeysV2.ContainsKey(hostPort) && !storePrimaryKeys.Contains(hostPort))
+            {
+                Add(hostPort, fingerprint, UnknownAlgorithm);
+            }
+        }
+
+        return pins;
+    }
+
+    private static bool IsHashedStoredKey(string hostPort)
+        => HostKeyFormats.TryParseKey(hostPort, out var host, out _) && KnownHostsHash.IsHashedToken(host);
+
+    /// <summary>
+    /// Decides a plain candidate against the stored keys of its host under every spelling: another key of a
+    /// conflicting type is a conflict (whatever spelling it is stored under), so is a host whose stored
+    /// spellings disagree among themselves, the same key is already trusted, anything else is new.
+    /// </summary>
+    private void ResolvePlainAgainstStore(Decision decision, Dictionary<string, List<StoredPin>> storedPlain)
+    {
+        var candidate = decision.Candidate;
+        var exactKey = HostKeyFormats.MakeKey(candidate.Host, candidate.Port);
+
+        if (storedPlain.TryGetValue(decision.CanonicalHost, out var pins))
+        {
+            var ordered = pins
+                .OrderBy(pin => string.Equals(pin.HostPort, exactKey, StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(static pin => pin.HostPort, StringComparer.Ordinal)
+                .ToList();
+
+            var conflicting = ordered.FirstOrDefault(pin =>
+                !string.Equals(pin.Fingerprint, candidate.Fingerprint, StringComparison.Ordinal)
+                && KnownHostsParser.KeyTypesConflict(pin.Algorithm, decision.Algorithm));
+            if (conflicting is not null)
+            {
+                MarkConflict(decision, conflicting.Fingerprint, conflicting.HostPort, exactKey);
+                return;
+            }
+
+            var disagreeing = _hostKeyTrustService.FindSpellingConflict(
+                candidate.Host,
+                candidate.Port,
+                candidate.Fingerprint,
+                decision.Algorithm);
+            if (disagreeing is not null)
+            {
+                var holder = ordered.FirstOrDefault(pin =>
+                    string.Equals(pin.Fingerprint, disagreeing, StringComparison.Ordinal));
+                MarkConflict(decision, disagreeing, holder?.HostPort, exactKey);
+                return;
+            }
+
+            if (ordered.Any(pin => string.Equals(pin.Fingerprint, candidate.Fingerprint, StringComparison.Ordinal)))
+            {
+                decision.Status = KnownHostsCandidateStatus.Existing;
+                decision.ExistingFingerprint = candidate.Fingerprint;
+                return;
+            }
+        }
+
+        // A hashed known_hosts entry of the store that stands for this host (the settings never hold it).
+        var hashedEntry = string.IsNullOrWhiteSpace(decision.Algorithm)
+            ? _hostKeyTrustService.GetEntry(candidate.Host, candidate.Port)
+            : _hostKeyTrustService.GetEntry(candidate.Host, candidate.Port, decision.Algorithm);
+        if (hashedEntry is not null)
+        {
+            if (string.Equals(hashedEntry.Fingerprint, candidate.Fingerprint, StringComparison.Ordinal))
+            {
+                decision.Status = KnownHostsCandidateStatus.Existing;
+                decision.ExistingFingerprint = hashedEntry.Fingerprint;
+            }
+            else
+            {
+                MarkConflict(decision, hashedEntry.Fingerprint, null, exactKey);
+            }
+        }
+    }
+
+    private void ResolveHashedAgainstStore(Decision decision, AppSettings settings)
+    {
+        var candidate = decision.Candidate;
+        var stored = ResolveStoredFingerprint(settings, candidate.Host, candidate.Port, decision.Algorithm);
+        if (stored is null)
+        {
+            return;
+        }
+
+        if (string.Equals(stored, candidate.Fingerprint, StringComparison.Ordinal))
+        {
+            decision.Status = KnownHostsCandidateStatus.Existing;
+            decision.ExistingFingerprint = stored;
+        }
+        else
+        {
+            MarkConflict(decision, stored, null, HostKeyFormats.MakeKey(candidate.Host, candidate.Port));
+        }
+    }
+
+    private static void MarkConflict(Decision decision, string existingFingerprint, string? existingHostPort, string exactKey)
+    {
+        decision.Status = KnownHostsCandidateStatus.Conflict;
+        decision.ExistingFingerprint = existingFingerprint;
+        decision.ExistingHostPort = existingHostPort is not null
+            && !string.Equals(existingHostPort, exactKey, StringComparison.Ordinal)
+                ? existingHostPort
+                : null;
+    }
+
+    private static bool StoredTargetIsRelevant(List<StoredPin> pins, Decision hashedDecision)
+        => pins.Any(pin =>
+            !string.Equals(pin.Fingerprint, hashedDecision.Candidate.Fingerprint, StringComparison.Ordinal)
+            && KnownHostsParser.KeyTypesConflict(pin.Algorithm, hashedDecision.Algorithm));
+
+    /// <summary>
+    /// A hashed entry names its host only through a hash, so it is compared with the plain entries (of the
+    /// file and of the store) by hashing each plain host the way OpenSSH does. Two different keys for one
+    /// host are a conflict, the same key twice is merged into the plain entry. Bounded: past
+    /// <see cref="HashedCrossCheckBudget"/> hashes the hashed rows are not compared and are refused.
+    /// </summary>
+    private static void CrossCheckHashed(
+        List<Decision> decisions,
+        Dictionary<string, List<StoredPin>> storedPlain,
+        List<KnownHostsImportDiagnostic> diagnostics)
+    {
+        var hashed = decisions
+            .Where(static decision => decision.IsHashed && decision.Status == KnownHostsCandidateStatus.New)
+            .ToList();
+        if (hashed.Count == 0)
+        {
+            return;
+        }
+
+        var textCache = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        IReadOnlyList<string> TextsOf(string host, int port)
+        {
+            var key = HostKeyFormats.MakeKey(host, port);
+            if (!textCache.TryGetValue(key, out var texts))
+            {
+                texts = KnownHostsHash.HashedTexts(host, port);
+                textCache[key] = texts;
+            }
+
+            return texts;
+        }
+
+        var inFileTargets = decisions
+            .Where(static decision => !decision.IsHashed)
+            .Select(decision => (Decision: decision, TextCount: TextsOf(decision.Candidate.Host, decision.Candidate.Port).Count))
+            .ToList();
+        var storedTargets = new List<(string Host, int Port, List<StoredPin> Pins, int TextCount)>();
+        foreach (var (canonicalKey, pins) in storedPlain)
+        {
+            if (HostKeyFormats.TryParseKey(canonicalKey, out var storedHost, out var storedPort))
+            {
+                storedTargets.Add((storedHost, storedPort, pins, TextsOf(storedHost, storedPort).Count));
+            }
+        }
+
+        // First pass: how many hashes the comparison would take, without building the pairs. It stops as soon as
+        // the budget is exceeded, so the cost of this pass is bounded too.
+        long estimate = 0;
+        var overBudget = false;
+        foreach (var hashedDecision in hashed)
+        {
+            foreach (var target in inFileTargets)
+            {
+                if (KnownHostsParser.KeyTypesConflict(target.Decision.Algorithm, hashedDecision.Algorithm))
+                {
+                    estimate += target.TextCount;
+                    if (estimate > HashedCrossCheckBudget)
+                    {
+                        overBudget = true;
+                        break;
+                    }
+                }
+            }
+
+            if (overBudget)
+            {
+                break;
+            }
+
+            foreach (var target in storedTargets)
+            {
+                if (StoredTargetIsRelevant(target.Pins, hashedDecision))
+                {
+                    estimate += target.TextCount;
+                    if (estimate > HashedCrossCheckBudget)
+                    {
+                        overBudget = true;
+                        break;
+                    }
+                }
+            }
+
+            if (overBudget)
+            {
+                break;
+            }
+        }
+
+        if (overBudget)
+        {
+            diagnostics.Add(new KnownHostsImportDiagnostic(
+                KnownHostsDiagnosticLevel.Warning,
+                SourceLineNumber: 0,
+                KnownHostsDiagnosticCode.HashedCrossCheckSkipped,
+                HashedCrossCheckBudget.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            foreach (var hashedDecision in hashed)
+            {
+                hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.BudgetRefused = true;
+            }
+
+            return;
+        }
+
+        var pairs = new List<(Decision Hashed, Decision? InFile, (string Host, int Port, List<StoredPin> Pins)? Stored)>();
+        foreach (var hashedDecision in hashed)
+        {
+            foreach (var target in inFileTargets)
+            {
+                if (KnownHostsParser.KeyTypesConflict(target.Decision.Algorithm, hashedDecision.Algorithm))
+                {
+                    pairs.Add((hashedDecision, target.Decision, null));
+                }
+            }
+
+            foreach (var target in storedTargets)
+            {
+                if (StoredTargetIsRelevant(target.Pins, hashedDecision))
+                {
+                    pairs.Add((hashedDecision, null, (target.Host, target.Port, target.Pins)));
+                }
+            }
+        }
+
+        foreach (var (hashedDecision, inFile, stored) in pairs)
+        {
+            if (hashedDecision.Dropped || hashedDecision.Status != KnownHostsCandidateStatus.New)
+            {
+                continue;
+            }
+
+            var token = hashedDecision.Candidate.Host;
+            if (inFile is not null)
+            {
+                if (!KnownHostsHash.MatchesAny(token, TextsOf(inFile.Candidate.Host, inFile.Candidate.Port)))
+                {
+                    continue;
+                }
+
+                if (string.Equals(inFile.Candidate.Fingerprint, hashedDecision.Candidate.Fingerprint, StringComparison.Ordinal))
+                {
+                    hashedDecision.Dropped = true;
+                    diagnostics.Add(new KnownHostsImportDiagnostic(
+                        KnownHostsDiagnosticLevel.Info,
+                        hashedDecision.Candidate.SourceLineNumber,
+                        KnownHostsDiagnosticCode.DuplicateFingerprintInSourceMerged));
+                    continue;
+                }
+
+                hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                inFile.Status = KnownHostsCandidateStatus.Conflict;
+                diagnostics.Add(new KnownHostsImportDiagnostic(
+                    KnownHostsDiagnosticLevel.Warning,
+                    Math.Min(hashedDecision.Candidate.SourceLineNumber, inFile.Candidate.SourceLineNumber),
+                    KnownHostsDiagnosticCode.IntraFileFingerprintConflict,
+                    DescribeCandidates([inFile.Candidate, hashedDecision.Candidate])));
+                continue;
+            }
+
+            if (stored is { } storedTarget
+                && KnownHostsHash.MatchesAny(token, TextsOf(storedTarget.Host, storedTarget.Port)))
+            {
+                var pin = storedTarget.Pins.First(pin =>
+                    !string.Equals(pin.Fingerprint, hashedDecision.Candidate.Fingerprint, StringComparison.Ordinal)
+                    && KnownHostsParser.KeyTypesConflict(pin.Algorithm, hashedDecision.Algorithm));
+                hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.ExistingFingerprint = pin.Fingerprint;
+                hashedDecision.ExistingHostPort = pin.HostPort;
+            }
+        }
     }
 
     /// <summary>
@@ -274,13 +719,7 @@ public sealed class KnownHostsImporter
 
         ct.ThrowIfCancellationRequested();
         var settings = await _config.LoadSettingsAsync().ConfigureAwait(false);
-        var selectedGroups = selected
-            .GroupBy(
-                candidate => (
-                    HostPort: HostKeyFormats.MakeKey(candidate.Host, candidate.Port),
-                    Algorithm: KnownHostsParser.CanonicalizeKeyType(candidate.Algorithm)),
-                EqualityComparer<(string HostPort, string Algorithm)>.Default)
-            .ToList();
+        var classification = Classify(selected, settings, []);
 
         var toPersistPrimary = new List<(string Key, KnownHostsImportCandidate Candidate)>();
         var toPersistAdditional = new List<(string CompositeKey, KnownHostsImportCandidate Candidate)>();
@@ -288,84 +727,154 @@ public sealed class KnownHostsImporter
         var skippedExisting = 0;
         var skippedConflict = 0;
 
-        foreach (var group in selectedGroups)
+        foreach (var decision in classification.Decisions)
         {
-            var candidates = group.ToList();
-            var distinctFingerprints = candidates
-                .Select(candidate => candidate.Fingerprint)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-
-            if (distinctFingerprints.Count > 1)
+            if (decision.Status == KnownHostsCandidateStatus.Existing)
             {
-                skippedConflict += candidates.Count;
+                skippedExisting++;
                 continue;
             }
 
-            var candidate = candidates[0];
-            var hostPortKey = group.Key.HostPort;
-            var canonicalAlgo = group.Key.Algorithm;
-            var storedFingerprint = ResolveStoredFingerprint(settings, candidate.Host, candidate.Port, canonicalAlgo);
-            if (storedFingerprint is not null)
+            if (decision.Status == KnownHostsCandidateStatus.Conflict)
             {
-                if (string.Equals(storedFingerprint, candidate.Fingerprint, StringComparison.Ordinal))
-                {
-                    skippedExisting++;
-                }
-                else
-                {
-                    skippedConflict++;
-                }
-
+                skippedConflict++;
                 continue;
             }
 
-            bool hostAlreadyHasPrimary = claimedPrimaryHosts.Contains(hostPortKey)
+            var candidate = decision.Candidate;
+
+            // Every persisted key is the one the store writes: the spelling of the candidate.
+            var hostPortKey = HostKeyFormats.MakeKey(candidate.Host, candidate.Port);
+            bool hostAlreadyHasPrimary = claimedPrimaryHosts.Contains(decision.CanonicalHost)
+                || classification.StoredPlain.ContainsKey(decision.CanonicalHost)
                 || settings.TrustedHostKeys.ContainsKey(hostPortKey)
                 || _hostKeyTrustService.GetEntry(candidate.Host, candidate.Port) is not null;
 
-            if (hostAlreadyHasPrimary && !string.IsNullOrWhiteSpace(canonicalAlgo))
+            if (hostAlreadyHasPrimary && !string.IsNullOrWhiteSpace(decision.Algorithm))
             {
-                toPersistAdditional.Add(($"{hostPortKey}|{canonicalAlgo}", candidate));
+                toPersistAdditional.Add(($"{hostPortKey}|{decision.Algorithm}", candidate));
             }
             else
             {
-                claimedPrimaryHosts.Add(hostPortKey);
+                claimedPrimaryHosts.Add(decision.CanonicalHost);
                 toPersistPrimary.Add((hostPortKey, candidate));
             }
         }
 
         var importedRules = 0;
         var imported = 0;
+        var additionalToSave = new List<(string CompositeKey, HostKeyEntry Entry)>();
         if (toPersistPrimary.Count > 0)
         {
-            imported = await _config.MergeTrustedHostKeysAsync(
+            await _config.MergeTrustedHostKeysAsync(
                     toPersistPrimary.Select(item => new KeyValuePair<string, string>(item.Key, item.Candidate.Fingerprint)))
                 .ConfigureAwait(false);
 
             var refreshedSettings = await _config.LoadSettingsAsync().ConfigureAwait(false);
             var importedEntries = new List<(string Key, KnownHostsImportCandidate Candidate, DateTimeOffset ImportedAt)>();
+            var rollbacks = new List<(string Key, string Fingerprint)>();
             foreach (var item in toPersistPrimary)
             {
-                if (refreshedSettings.TrustedHostKeys.TryGetValue(item.Key, out var storedFingerprint))
+                if (!refreshedSettings.TrustedHostKeys.TryGetValue(item.Key, out var storedFingerprint))
                 {
-                    if (string.Equals(storedFingerprint, item.Candidate.Fingerprint, StringComparison.Ordinal))
-                    {
-                        var importedAt = DateTimeOffset.UtcNow;
-                        _hostKeyTrustService.Import(
-                            item.Candidate.Host,
-                            item.Candidate.Port,
-                            item.Candidate.Fingerprint,
-                            item.Candidate.Algorithm,
-                            importedAt,
-                            item.Candidate.PublicKeyBase64);
-                        importedEntries.Add((item.Key, item.Candidate, importedAt));
-                    }
-                    else
-                    {
-                        skippedConflict++;
-                    }
+                    continue;
                 }
+
+                if (!string.Equals(storedFingerprint, item.Candidate.Fingerprint, StringComparison.Ordinal))
+                {
+                    skippedConflict++;
+                    continue;
+                }
+
+                var importedAt = DateTimeOffset.UtcNow;
+                var result = _hostKeyTrustService.TryImportNew(
+                    item.Candidate.Host,
+                    item.Candidate.Port,
+                    item.Candidate.Fingerprint,
+                    item.Candidate.Algorithm,
+                    importedAt,
+                    item.Candidate.PublicKeyBase64);
+
+                if (result.Status == HostKeyImportStatus.Imported)
+                {
+                    importedEntries.Add((item.Key, item.Candidate, importedAt));
+                    imported++;
+                    continue;
+                }
+
+                if (result.Status == HostKeyImportStatus.AlreadyTrusted)
+                {
+                    skippedExisting++;
+
+                    // A concurrent trust of this very key under this very spelling owns the settings row.
+                    if (!StoreHoldsKey(item.Key, item.Candidate.Fingerprint))
+                    {
+                        rollbacks.Add((item.Key, item.Candidate.Fingerprint));
+                    }
+
+                    continue;
+                }
+
+                // The store holds something for the host that the settings did not show (an additional
+                // pin under a hashed token, a key written meanwhile): the row just merged is withdrawn, and
+                // a key of a new type is still a legitimate additional pin.
+                rollbacks.Add((item.Key, item.Candidate.Fingerprint));
+                var canonicalAlgo = KnownHostsParser.CanonicalizeKeyType(item.Candidate.Algorithm);
+                if (_hostKeyTrustService.TrustNewAlgorithm(
+                        item.Candidate.Host,
+                        item.Candidate.Port,
+                        item.Candidate.Fingerprint,
+                        canonicalAlgo,
+                        HostKeySource.ImportedKnownHosts,
+                        item.Candidate.PublicKeyBase64))
+                {
+                    additionalToSave.Add((
+                        $"{item.Key}|{canonicalAlgo}",
+                        new HostKeyEntry(
+                            item.Candidate.Fingerprint,
+                            importedAt,
+                            importedAt,
+                            canonicalAlgo,
+                            HostKeySource.ImportedKnownHosts)
+                        {
+                            PublicKeyBase64 = item.Candidate.PublicKeyBase64
+                        }));
+                    imported++;
+                }
+                else
+                {
+                    skippedConflict++;
+                }
+            }
+
+            if (rollbacks.Count > 0)
+            {
+                // A concurrent writer may have put this very key under this very spelling meanwhile: its settings row stays.
+                var heldKeys = rollbacks
+                    .Where(item => StoreHoldsKey(item.Key, item.Fingerprint))
+                    .ToHashSet();
+                await _config.MergeSettingAsync(s =>
+                {
+                    foreach (var (key, fingerprint) in rollbacks)
+                    {
+                        if (heldKeys.Contains((key, fingerprint)))
+                        {
+                            continue;
+                        }
+
+                        if (s.TrustedHostKeysV2.TryGetValue(key, out var v2)
+                            && string.Equals(v2.Fingerprint, fingerprint, StringComparison.Ordinal))
+                        {
+                            s.TrustedHostKeysV2.Remove(key);
+                        }
+
+                        if (s.TrustedHostKeys.TryGetValue(key, out var v1)
+                            && string.Equals(v1, fingerprint, StringComparison.Ordinal))
+                        {
+                            s.TrustedHostKeys.Remove(key);
+                        }
+                    }
+                }).ConfigureAwait(false);
             }
 
             if (importedEntries.Count > 0)
@@ -392,17 +901,24 @@ public sealed class KnownHostsImporter
         if (toPersistAdditional.Count > 0)
         {
             var importedAt = DateTimeOffset.UtcNow;
-            var additionalToSave = new List<(string CompositeKey, HostKeyEntry Entry)>();
             foreach (var item in toPersistAdditional)
             {
                 var canonicalAlgo = KnownHostsParser.CanonicalizeKeyType(item.Candidate.Algorithm);
-                _hostKeyTrustService.TrustAdditionalAlgorithm(
-                    item.Candidate.Host,
-                    item.Candidate.Port,
-                    item.Candidate.Fingerprint,
-                    canonicalAlgo,
-                    HostKeySource.ImportedKnownHosts,
-                    item.Candidate.PublicKeyBase64);
+
+                // Re-classified under the current store: a key that is no longer new, a revoked key or a host
+                // whose spellings disagree is refused, and nothing is written for it.
+                if (!_hostKeyTrustService.TrustNewAlgorithm(
+                        item.Candidate.Host,
+                        item.Candidate.Port,
+                        item.Candidate.Fingerprint,
+                        canonicalAlgo,
+                        HostKeySource.ImportedKnownHosts,
+                        item.Candidate.PublicKeyBase64))
+                {
+                    skippedConflict++;
+                    continue;
+                }
+
                 additionalToSave.Add((
                     item.CompositeKey,
                     new HostKeyEntry(
@@ -416,7 +932,10 @@ public sealed class KnownHostsImporter
                     }));
                 imported++;
             }
+        }
 
+        if (additionalToSave.Count > 0)
+        {
             await _config.MergeSettingAsync(s =>
             {
                 foreach (var (compositeKey, entry) in additionalToSave)
@@ -528,7 +1047,44 @@ public sealed class KnownHostsImporter
             : _hostKeyTrustService.GetEntry(host, port, canonicalAlgo)?.Fingerprint;
     }
 
+    /// <summary>Whether the store holds <paramref name="fingerprint"/> under exactly the key <paramref name="hostPortKey"/>.</summary>
+    private bool StoreHoldsKey(string hostPortKey, string fingerprint)
+        => _hostKeyTrustService.GetAllEntries().Any(item =>
+            string.Equals(item.HostPort, hostPortKey, StringComparison.Ordinal)
+            && string.Equals(item.Entry.Fingerprint, fingerprint, StringComparison.Ordinal));
+
     private sealed record IndexedCandidate(int Index, KnownHostsImportCandidate Candidate);
+
+    private sealed record StoredPin(string HostPort, string Fingerprint, string Algorithm);
+
+    private sealed record Classification(
+        List<Decision> Decisions,
+        Dictionary<string, List<StoredPin>> StoredPlain);
+
+    /// <summary>The verdict on one candidate (or on the several lines of the file that carry the same key).</summary>
+    private sealed class Decision(KnownHostsImportCandidate candidate, string canonicalHost, string algorithm)
+    {
+        public KnownHostsImportCandidate Candidate { get; } = candidate;
+
+        /// <summary>The canonical <c>host:port</c> key of the host (a hashed token stays verbatim).</summary>
+        public string CanonicalHost { get; } = canonicalHost;
+
+        /// <summary>The canonical key type of the candidate.</summary>
+        public string Algorithm { get; } = algorithm;
+
+        public bool IsHashed { get; } = KnownHostsHash.IsHashedToken(candidate.Host);
+
+        public KnownHostsCandidateStatus Status { get; set; } = KnownHostsCandidateStatus.New;
+
+        public string? ExistingFingerprint { get; set; }
+
+        public string? ExistingHostPort { get; set; }
+
+        public bool Dropped { get; set; }
+
+        /// <summary>True when the hashed comparison was skipped for lack of budget.</summary>
+        public bool BudgetRefused { get; set; }
+    }
 }
 
 /// <summary>The kind of policy rule a known_hosts line carries.</summary>
@@ -569,10 +1125,16 @@ public enum KnownHostsCandidateStatus
     Conflict
 }
 
+/// <param name="ExistingHostPort">
+/// For a conflict with a key stored under another spelling of the host, that stored <c>host:port</c> key; else null.
+/// </param>
+/// <param name="HashedCrossCheckSkipped">True for a hashed row refused because the hashed comparison was over budget.</param>
 public sealed record KnownHostsPreviewRow(
     KnownHostsImportCandidate Candidate,
     KnownHostsCandidateStatus Status,
-    string? ExistingFingerprint);
+    string? ExistingFingerprint,
+    string? ExistingHostPort = null,
+    bool HashedCrossCheckSkipped = false);
 
 public sealed record KnownHostsImportPreview(
     IReadOnlyList<KnownHostsPreviewRow> Rows,
