@@ -329,6 +329,13 @@ An RDP session that disconnects on its own will try to reconnect by itself, and 
 is doing. You can cancel that from the toolbar. **Escape** closes a disconnect message without
 closing the tab, and **Reconnect** in the session header then tries again.
 
+An SSH session set to reconnect automatically never opens a question on its own. If the server
+asks for a verification code or a sign-in answer, if your SSH agent needs a signing confirmation,
+or if the server's host key is not trusted yet or has changed, the automatic attempts stop, the tab
+stays open and says which one is waiting for you. Click **Reconnect**: that attempt asks the
+question as a normal connection does. A changed host key is named as changed, so you can tell it
+from a first connection to a new server.
+
 If the reason on screen is not enough, the log will have more.
 
 For a disconnected SSH or SFTP session, choose **Edit profile** to correct its saved settings,

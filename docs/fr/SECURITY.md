@@ -1587,6 +1587,24 @@ d'éviter toute fuite DNS split-horizon.
   invites peuvent s'ouvrir. La supervision est indexée par la clé de
   suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
   tunnel n'en reconnecte jamais un autre.
+- La reconnexion automatique opt-in d'une session SSH ou SFTP (`SshAutoReconnect`)
+  suit la même règle. La copie de connexion d'une tentative automatique est
+  marquée (`BackgroundConnectGate`, à côté du profil, jamais dans ses données
+  enregistrées), et chaque gestionnaire qu'elle traverse, le tunnel de passerelle
+  et le volet compagnon SFTP compris, répond au lieu de demander : le répondeur
+  keyboard-interactive ne répond rien (le mot de passe enregistré part toujours
+  vers une invite de mot de passe simple), la confirmation de signature de
+  l'agent, quand elle est activée, refuse la signature, la boîte de mot de passe
+  Plink de Heimdall ne s'affiche pas et le vérificateur de clé d'hôte refuse
+  toute clé non déjà approuvée. Une clé d'hôte modifiée est dite modifiée, jamais
+  présentée comme un échec générique. La chaîne s'arrête alors (aucune autre
+  tentative) et l'onglet reste avec la raison et un bouton **Reconnecter** ; le
+  clic est une reconnexion interactive normale, le seul moment où ces invites
+  peuvent s'ouvrir. Un onglet de connexion rapide est conservé de la même façon.
+  Les invites saisies dans un terminal `ssh.exe` natif ou Plink sont celles du
+  programme lui-même et restent hors périmètre. Une connexion Plink qui
+  demanderait la boîte de mot de passe (par exemple une clé Pageant sans fichier
+  de clé configuré) s'arrête désormais aussi à "authentification requise".
 
 ### Comparaison des empreintes de clé d'hôte
 

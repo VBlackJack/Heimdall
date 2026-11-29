@@ -215,6 +215,13 @@ internal sealed class SftpHandler : IProtocolHandler
         using CancellationTokenSource promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bool isCompanionSession = server.Id.StartsWith("sftp-", StringComparison.Ordinal);
 
+        // An automatic reconnect (and the companion pane of one) asks nothing: sign-in questions,
+        // agent confirmations and host keys are refused and noted, and the caller reports it.
+        BackgroundPromptRecorder? backgroundPrompts = BackgroundConnectGate.Peek(server);
+        IHostKeyVerifier hostKeyVerifier = backgroundPrompts is null
+            ? _hostKeyVerifier
+            : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
+
         // One builder for both attempts. SshConnectionParams is sealed with init-only
         // members and there is no `with` expression, so a hand-copied retry object is the
         // one silent bug this change could ship: fourteen properties where thirteen
@@ -233,12 +240,14 @@ internal sealed class SftpHandler : IProtocolHandler
             SshAgentPreference = settings.SshAgentPreference,
             AgentKeyFingerprint = server.SshAgentKeyFingerprint,
             OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
-            ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                settings,
-                server.RemoteServer,
-                port,
-                _localizer,
-                ct),
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    server.RemoteServer,
+                    port,
+                    _localizer,
+                    ct),
             UseLegacyPasswordAsKeyPassphrase = server.UsesLegacySshCredentialMapping,
             LegacyCredentialName = server.DisplayName,
             AgentForwarding = server.SshAgentForwarding,
@@ -253,7 +262,9 @@ internal sealed class SftpHandler : IProtocolHandler
             SkipHostKeyProbeIfTrusted = isCompanionSession,
             PreResolvedHostKeyVerifier = preResolvedHostKeyVerifier,
             AuthenticationTimeout = TimeSpan.FromMinutes(2),
-            KeyboardInteractiveResponder = request =>
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : request =>
             {
                 promptLifetime.Token.ThrowIfCancellationRequested();
                 return _dialogService.ShowPasswordInputAsync(
@@ -287,7 +298,7 @@ internal sealed class SftpHandler : IProtocolHandler
 
                 try
                 {
-                    await _connectBrowser(browser, sshParams, _hostKeyStore, _hostKeyVerifier, ct)
+                    await _connectBrowser(browser, sshParams, _hostKeyStore, hostKeyVerifier, ct)
                         .ConfigureAwait(false);
 
                     _connectionSm.TryTransition(server.Id, ConnectionState.Connected);

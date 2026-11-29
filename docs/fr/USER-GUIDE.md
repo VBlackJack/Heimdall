@@ -358,6 +358,14 @@ montrant ce qu'elle fait. Vous pouvez annuler depuis la barre d'outils. **Echap*
 de déconnexion sans fermer l'onglet, et **Reconnecter** dans l'en-tête de la session réessaie
 ensuite.
 
+Une session SSH réglée pour se reconnecter automatiquement n'ouvre jamais de question d'elle-même.
+Si le serveur demande un code de vérification ou une réponse d'authentification, si votre agent SSH
+a besoin d'une confirmation de signature, ou si la clé d'hôte du serveur n'est pas encore approuvée
+ou a changé, les tentatives automatiques s'arrêtent, l'onglet reste ouvert et dit laquelle vous
+attend. Cliquez sur **Reconnecter** : cette tentative pose la question comme une connexion normale.
+Une clé d'hôte modifiée est nommée comme telle, pour la distinguer d'une première connexion à un
+nouveau serveur.
+
 Si la raison affichée ne suffit pas, le journal en dira davantage.
 
 Dans une session SSH ou SFTP déconnectée, choisissez **Modifier le profil** pour corriger les

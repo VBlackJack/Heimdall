@@ -1000,7 +1000,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
                 ConfirmAgentSign = backgroundPrompts is not null
-                    ? BuildBackgroundAgentConfirm(settings, backgroundPrompts)
+                    ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
                     : SshAgentSignConfirmHelper.BuildConfirmCallback(
                         settings,
                         hop.HostKeyVerificationHost,
@@ -1023,13 +1023,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
                 KeyboardInteractive = hop.KeyboardInteractive,
                 KeyboardInteractiveResponder = backgroundPrompts is not null
-                    ? _ =>
-                    {
-                        // Answers nothing: null cancels the exchange before a response is sent, and
-                        // the stored password was already spent on its own prompt before this runs.
-                        backgroundPrompts.SignInNeeded = true;
-                        return null;
-                    }
+                    ? BackgroundPrompts.Responder(backgroundPrompts)
                 : _dialogService is null
                     ? hop.KeyboardInteractiveResponder
                     : request =>
@@ -1428,48 +1422,6 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             _wasAsked = true;
             return Task.FromResult(HostKeyDecision.Reject);
         }
-    }
-
-    /// <summary>
-    /// What a background reconnect attempt found out it would have had to ask the user. One per
-    /// attempt, read after the attempt ends.
-    /// </summary>
-    internal sealed class BackgroundPromptRecorder
-    {
-        private volatile bool _signInNeeded;
-        private volatile bool _agentConfirmNeeded;
-
-        public bool SignInNeeded
-        {
-            get => _signInNeeded;
-            set => _signInNeeded = value;
-        }
-
-        public bool AgentConfirmNeeded
-        {
-            get => _agentConfirmNeeded;
-            set => _agentConfirmNeeded = value;
-        }
-
-        public bool AnyNeeded => _signInNeeded || _agentConfirmNeeded;
-    }
-
-    // The agent confirmation of a background attempt: with the setting on the signature is refused
-    // and the need recorded; with it off there is nothing to confirm, as for any other dial.
-    private static Func<ISshAgentKey, bool>? BuildBackgroundAgentConfirm(
-        AppSettings settings,
-        BackgroundPromptRecorder recorder)
-    {
-        if (!settings.SshConfirmAgentSigning)
-        {
-            return null;
-        }
-
-        return _ =>
-        {
-            recorder.AgentConfirmNeeded = true;
-            return false;
-        };
     }
 
     internal int SupervisedTunnelCount => _supervisedTunnels.Count;

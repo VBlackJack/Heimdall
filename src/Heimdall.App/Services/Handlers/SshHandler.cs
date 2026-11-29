@@ -78,6 +78,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     private readonly IDialogService _dialogService;
     private readonly IPlinkHostKeyProbe _plinkHostKeyProbe;
     private readonly Lazy<OpenSshHostKeyResolver> _openSshHostKeyResolver;
+    private readonly IOpenSshHostKeyProbe _openSshHostKeyProbe;
     private readonly PlinkPasswordFileJanitor _plinkPasswordFileJanitor;
     private readonly SensitiveFileJanitorScheduler _plinkPasswordFileJanitorScheduler;
     private readonly Action<string?> _deletePlinkPasswordFile;
@@ -148,6 +149,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         // Built on first native OpenSSH launch: its dependencies are the handler's own, and a
         // handler that never launches ssh.exe (the embedded and Plink paths) never needs it.
         IOpenSshHostKeyProbe nativeProbe = openSshHostKeyProbe ?? new SshNetOpenSshHostKeyProbe();
+        _openSshHostKeyProbe = nativeProbe;
         _openSshHostKeyResolver = new Lazy<OpenSshHostKeyResolver>(
             () => new OpenSshHostKeyResolver(hostKeyStore, hostKeyTrustService, hostKeyVerifier, nativeProbe));
         _plinkPasswordFileJanitor = plinkPasswordFileJanitor ?? new PlinkPasswordFileJanitor();
@@ -285,6 +287,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         bool allowStartupExecution = startupTrustDecision is not null
             ? startupTrustDecision.Approved
             : !SharedSessionIds.IsSharedProfile(server) && server.ExecutionConfirmed;
+
+        // An automatic reconnect asks nothing: sign-in questions, agent confirmations and host
+        // keys are refused and noted, and the caller reports the question that stopped it.
+        BackgroundPromptRecorder? backgroundPrompts = BackgroundConnectGate.Peek(server);
+        IHostKeyVerifier hostKeyVerifier = VerifierFor(backgroundPrompts);
         SshConnectionParams sshParams = new()
         {
             Host = targetHost,
@@ -299,12 +306,14 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             SshAgentPreference = settings.SshAgentPreference,
             AgentKeyFingerprint = server.SshAgentKeyFingerprint,
             OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
-            ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                settings,
-                server.RemoteServer,
-                sshPort,
-                _localizer,
-                ct),
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    server.RemoteServer,
+                    sshPort,
+                    _localizer,
+                    ct),
             UseLegacyPasswordAsKeyPassphrase = server.UsesLegacySshCredentialMapping,
             LegacyCredentialName = server.DisplayName,
             AgentForwarding = server.SshAgentForwarding,
@@ -327,7 +336,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 ? server.SshEnvironmentVariables
                 : [],
             AuthenticationTimeout = InteractiveAuthenticationTimeout,
-            KeyboardInteractiveResponder = request =>
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : request =>
             {
                 // SSH.NET invokes this synchronous event on its own authentication worker.
                 // WPF marshals the dialog to the dispatcher; the UI thread never waits here.
@@ -440,7 +451,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     session,
                     sshParams,
                     _hostKeyStore,
-                    _hostKeyVerifier,
+                    hostKeyVerifier,
                     initialSize.Columns,
                     initialSize.Rows,
                     ct)
@@ -649,6 +660,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         string targetHost,
         int? agentKeyCountAtDial = null) =>
         SshFailureLocalizer.Localize(failure, _localizer, targetHost, agentKeyCountAtDial);
+
+    // The verifier a connection asks about a host key: the interactive one, or for an automatic
+    // reconnect one that refuses and notes what it was asked.
+    private IHostKeyVerifier VerifierFor(BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null ? _hostKeyVerifier : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
 
     private static Task ConnectShellSessionAsync(
         SshShellSession session,
@@ -882,7 +898,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     probeTimeoutMs: settings.HostKeyProbeTimeoutMs,
                     storedFingerprint: storedFingerprint,
                     probe: _plinkHostKeyProbe,
-                    verifier: _hostKeyVerifier,
+                    verifier: VerifierFor(BackgroundConnectGate.Peek(server)),
                     trustService: _hostKeyTrustService,
                     ct: ct)
                 .ConfigureAwait(false);
@@ -1210,7 +1226,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     probeTimeoutMs: settings.HostKeyProbeTimeoutMs,
                     storedFingerprint: storedFingerprint,
                     probe: _plinkHostKeyProbe,
-                    verifier: _hostKeyVerifier,
+                    verifier: VerifierFor(BackgroundConnectGate.Peek(server)),
                     trustService: _hostKeyTrustService,
                     ct: ct)
                 .ConfigureAwait(false);
@@ -1243,11 +1259,22 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     Environment.NewLine,
                     _localizer[SshLocalizationKeys.PlinkPasswordPromptPasswordlessHint]);
 
-                password = await _dialogService.ShowPasswordInputAsync(
-                        _localizer["DialogSshPasswordPromptTitle"],
-                        promptMessage,
-                        ct)
-                    .ConfigureAwait(false);
+                // An automatic reconnect never opens this dialog: the need is noted and the
+                // attempt ends as a cancelled one, which is not retried.
+                BackgroundPromptRecorder? plinkBackgroundPrompts = BackgroundConnectGate.Peek(server);
+                if (plinkBackgroundPrompts is not null)
+                {
+                    plinkBackgroundPrompts.SignInNeeded = true;
+                    password = null;
+                }
+                else
+                {
+                    password = await _dialogService.ShowPasswordInputAsync(
+                            _localizer["DialogSshPasswordPromptTitle"],
+                            promptMessage,
+                            ct)
+                        .ConfigureAwait(false);
+                }
 
                 // Cancel answers null and cancels the connection. An empty answer is the
                 // credential-free launch: no password file and plink in batch mode, so Kerberos
@@ -1589,7 +1616,15 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         // sees the key decided here and never asks about host keys itself.
         (string logicalHost, int logicalPort) = ResolvePlinkHostKeyIdentity(server, targetHost, targetPort, usesTunnel);
         SshCryptoPolicy hostKeyPolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy);
-        OpenSshHostKeyResolution hostKeyResolution = await _openSshHostKeyResolver.Value
+        BackgroundPromptRecorder? openSshBackgroundPrompts = BackgroundConnectGate.Peek(server);
+        OpenSshHostKeyResolver openSshResolver = openSshBackgroundPrompts is null
+            ? _openSshHostKeyResolver.Value
+            : new OpenSshHostKeyResolver(
+                _hostKeyStore,
+                _hostKeyTrustService,
+                BackgroundPrompts.HostKeyVerifier(openSshBackgroundPrompts),
+                _openSshHostKeyProbe);
+        OpenSshHostKeyResolution hostKeyResolution = await openSshResolver
             .ResolveAsync(
                 targetHost,
                 targetPort,
