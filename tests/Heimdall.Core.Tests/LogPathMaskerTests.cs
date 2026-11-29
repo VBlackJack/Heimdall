@@ -169,6 +169,38 @@ public class LogPathMaskerTests
     }
 
     [Fact]
+    public void Mask_LeavesASlashHitAfterABackslashPathAndSpaceAlone()
+    {
+        var name = Environment.UserName;
+        var first = $"C:\\tmp\\x copied to /{name}/y";
+        var second = $"C:\\keys\\id copied to ./{name}/x";
+
+        Assert.Equal(first, LogPathMasker.Mask(first));
+        Assert.Equal(second, LogPathMasker.Mask(second));
+    }
+
+    [Fact]
+    public void Mask_MasksAFolderNamedLikeTheUserUnderTheProfile()
+    {
+        var name = Environment.UserName;
+
+        Assert.Equal("%USERPROFILE%\\src\\%USERNAME%\\x", LogPathMasker.Mask($"{Profile}\\src\\{name}\\x"));
+    }
+
+    [Fact]
+    public void Mask_LeavesHitsAlone_WhenAUrlWhitespaceOrAStopCharacterSeparatesThemFromTheRoot()
+    {
+        var name = Environment.UserName;
+        var viaUrl = $"C:/a,https://h/{name}";
+        var viaSpace = $"C:/a then /srv/{name}";
+        var viaQuote = $"C:\\a\"x/{name}\"";
+
+        Assert.Equal(viaUrl, LogPathMasker.Mask(viaUrl));
+        Assert.Equal(viaSpace, LogPathMasker.Mask(viaSpace));
+        Assert.Equal(viaQuote, LogPathMasker.Mask(viaQuote));
+    }
+
+    [Fact]
     public void Mask_LeavesAUrlAfterADrivePathAlone()
     {
         var text = $"copied C:\\a then https://api.example.com/{Environment.UserName}/1";

@@ -192,10 +192,18 @@ public static class LogPathMasker
     }
 
     /// <summary>
-    /// True when the whitespace- or quote-delimited token holding <paramref name="index"/> is a
-    /// local Windows path (<c>X:\</c>, <c>X:/</c>, <c>/X:/</c>, <c>file:///X:/</c> or a UNC
-    /// path), so a URL or a POSIX path that merely holds the user name is left alone.
+    /// True when the hit at <paramref name="index"/> sits inside a local Windows path, so a URL
+    /// or a POSIX path that merely holds the user name is left alone.
     /// </summary>
+    /// <remarks>
+    /// Walks back from the hit, at most <see cref="MaxRootDistance"/> characters and never past
+    /// a quote, <c>&lt;</c>, <c>&gt;</c>, <c>|</c>, CR or LF, to the nearest path root: a drive
+    /// (<c>X:\</c>, <c>X:/</c>, also behind <c>/</c> or <c>file:///</c>), a UNC <c>\\</c>, or
+    /// the <c>%USERPROFILE%</c> token this masker writes. The hit is accepted only when the text
+    /// between root and hit holds no <c>://</c>; for a backslash root it holds no <c>/</c> (and,
+    /// when the hit itself starts with <c>/</c>, no whitespace); for a slash root it holds no
+    /// whitespace.
+    /// </remarks>
     private static bool IsInsideLocalPath(string text, int index)
     {
         var lowest = Math.Max(0, index - MaxRootDistance);
@@ -213,6 +221,13 @@ public static class LogPathMasker
             {
                 rootSeparator = '\\';
                 rootEnd = i + 2;
+            }
+            else if (c == '%'
+                && i + ProfileToken.Length <= index
+                && string.CompareOrdinal(text, i, ProfileToken, 0, ProfileToken.Length) == 0)
+            {
+                rootSeparator = i + ProfileToken.Length < text.Length && text[i + ProfileToken.Length] == '/' ? '/' : '\\';
+                rootEnd = i + ProfileToken.Length;
             }
             else if (char.IsAsciiLetter(c)
                 && i + 2 <= index
@@ -234,9 +249,12 @@ public static class LogPathMasker
                 return false;
             }
 
-            return rootSeparator == '\\'
-                ? !between.Contains('/')
-                : !HasWhitespace(between);
+            if (rootSeparator == '\\')
+            {
+                return !between.Contains('/') && !(text[index] == '/' && HasWhitespace(between));
+            }
+
+            return !HasWhitespace(between);
         }
 
         return false;
