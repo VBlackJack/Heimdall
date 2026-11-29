@@ -170,7 +170,8 @@ public sealed class SshServerAuditEngineTests
         string dropIn = SshServerAuditEngine.GenerateHardeningDropIn(report);
 
         Assert.Contains("sudo sshd -t -f /etc/ssh/sshd_config", dropIn, StringComparison.Ordinal);
-        Assert.Contains("KexAlgorithms mlkem768x25519-sha256", dropIn, StringComparison.Ordinal);
+        Assert.Contains("\nKexAlgorithms curve25519-sha256\n", dropIn.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.DoesNotContain("mlkem", dropIn, StringComparison.Ordinal);
         Assert.DoesNotContain("\nPermitRootLogin yes", dropIn, StringComparison.Ordinal);
         Assert.DoesNotContain("\nInjected", dropIn, StringComparison.Ordinal);
     }
