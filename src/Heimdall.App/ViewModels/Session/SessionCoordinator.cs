@@ -264,6 +264,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // Wire connect-time execution-trust confirmation relay
         _main.ServerList.ConnectionService.ConfirmExecution = ConfirmExecutionWithTitlesAsync;
         _main.ServerList.ConnectionService.ConfirmSshStartupTrust = ConfirmSshStartupTrustAsync;
+        _main.ServerList.ConnectionService.ConfirmRemoteForwardTrust = AuthorizeRemoteForwardAsync;
 
         // Wire broadcast relay so terminal views can fan out input
         _embeddedSessionManager.BroadcastCallback = BroadcastToAllTerminals;
@@ -2593,6 +2594,21 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         IReadOnlyDictionary<string, string> linkedTitles = await LoadLinkedTitlesAsync(server).ConfigureAwait(false);
         return await ConfirmOnUiThreadAsync(
                 () => _main.ServerList.ConfirmAndTrustPostConnectAsync(server, runnableSteps, linkedTitles))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the remote forward of <paramref name="server"/> may open. Asked on the UI thread;
+    /// the caller has already established that the profile carries an unconfirmed forward, so
+    /// unlike <see cref="AuthorizePostConnectAsync"/> there is no early approval for a profile
+    /// without commands: a profile that only carries a forward must still be asked.
+    /// </summary>
+    internal async Task<bool> AuthorizeRemoteForwardAsync(ServerProfileDto server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        return await ConfirmOnUiThreadAsync(
+                () => _main.ServerList.ConfirmAndTrustRemoteForwardAsync(server))
             .ConfigureAwait(false);
     }
 

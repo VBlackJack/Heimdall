@@ -328,7 +328,8 @@ public partial class ServerDialogViewModel : ObservableValidator
 
             ServerProfileDto probe = BuildExecutionTrustProbe();
             return ProfileExecutionTrust.CarriesLocalExecutionPayload(probe)
-                || ProfileExecutionTrust.CarriesPostConnectPayload(probe);
+                || ProfileExecutionTrust.CarriesPostConnectPayload(probe)
+                || ProfileExecutionTrust.CarriesRemoteForwardPayload(probe);
         }
     }
 

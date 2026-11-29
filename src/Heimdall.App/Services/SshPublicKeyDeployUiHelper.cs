@@ -276,7 +276,7 @@ internal static class SshPublicKeyDeployUiHelper
                 }
 
                 var tunnelOutcome = await tunnelService.SetupTunnelIfNeededAsync(
-                    target,
+                    ProfileExecutionTrust.WithoutUnconfirmedRemoteForward(target),
                     targetPort,
                     settings,
                     cancellationToken).ConfigureAwait(true);

@@ -754,6 +754,17 @@ public static partial class OpenSshConfigParser
                     RemoteCommand = effectiveRemoteCommand,
                     EnvironmentVariables = effectiveEnvironmentVariables
                 });
+
+                if (effectiveRemoteBind is not null)
+                {
+                    // The forward is kept, but the first connection asks before it opens: list it here
+                    // so the import does not look like it enabled a listener silently.
+                    diagnostics.Add(new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Warning,
+                        block.RemoteForwardLineNumber ?? block.SourceLineNumber,
+                        OpenSshDiagnosticCode.RemoteForwardNeedsConsent,
+                        $"{alias}: {effectiveRemoteBind} -> 127.0.0.1:{effectiveRemoteLocal ?? effectiveRemoteBind}"));
+                }
             }
         }
 

@@ -46,6 +46,7 @@ public sealed class ConnectionService : IConnectionService
     private Action<string>? _setStatusText;
     private Func<ServerProfileDto, Task<bool>>? _confirmExecution;
     private Func<ServerProfileDto, Task<bool>>? _confirmSshStartupTrust;
+    private Func<ServerProfileDto, Task<bool>>? _confirmRemoteForwardTrust;
     private Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? _resolveInitialTerminalSize;
     private Action<string>? _plinkRetryStarting;
 
@@ -129,6 +130,16 @@ public sealed class ConnectionService : IConnectionService
     {
         get => _confirmSshStartupTrust;
         set => _confirmSshStartupTrust = value;
+    }
+
+    /// <summary>
+    /// Relay wired by the shell to confirm an unconfirmed remote forward (<c>ssh -R</c>) before it
+    /// is opened. Returns true to open it, false to connect without it.
+    /// </summary>
+    internal Func<ServerProfileDto, Task<bool>>? ConfirmRemoteForwardTrust
+    {
+        get => _confirmRemoteForwardTrust;
+        set => _confirmRemoteForwardTrust = value;
     }
 
     public ConnectionService(
@@ -384,6 +395,7 @@ public sealed class ConnectionService : IConnectionService
         // included, which used to skip the group defaults and open direct where the tab tunnelled.
         GroupDefaultsDto.ApplyInherited(server, settings.GroupDefaults);
 
+        bool startupDeclined = false;
         if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(server.SshMode, "External", StringComparison.OrdinalIgnoreCase)
             && (!string.IsNullOrWhiteSpace(server.SshStartupCommand)
@@ -393,6 +405,7 @@ public sealed class ConnectionService : IConnectionService
             {
                 bool startupApproved = _confirmSshStartupTrust is not null
                     && await _confirmSshStartupTrust(server).ConfigureAwait(false);
+                startupDeclined = !startupApproved && _confirmSshStartupTrust is not null;
                 SshStartupTrustGate.Set(server, startupApproved);
                 if (!startupApproved && _confirmSshStartupTrust is not null)
                 {
@@ -405,6 +418,11 @@ public sealed class ConnectionService : IConnectionService
             {
                 SshStartupTrustGate.Set(server, approved: true);
             }
+        }
+
+        if (ProfileExecutionTrust.RequiresRemoteForwardConfirmation(server))
+        {
+            await ResolveRemoteForwardAsync(protocol, server, startupDeclined).ConfigureAwait(false);
         }
 
         if (_handlers.TryGetValue(protocol, out var handler))
@@ -448,5 +466,42 @@ public sealed class ConnectionService : IConnectionService
         var message = _localizer.Format("ErrorUnsupportedConnectionType", protocol);
         Core.Logging.FileLogger.Error(message);
         return new ConnectionResult(false, message, null);
+    }
+
+    /// <summary>
+    /// Decides whether the remote forward of <paramref name="server"/> may open: an SSH connection
+    /// asks, every other protocol never opens it. A forward that is not approved is cleared on the
+    /// per-connect profile, so every route (library session, external client, Plink, gateway
+    /// tunnel) connects without it, and the connection goes on.
+    /// </summary>
+    /// <remarks>
+    /// The question is skipped when the startup command was just declined: the same profile was
+    /// refused a moment ago, and the forward is withheld with it.
+    /// </remarks>
+    private async Task ResolveRemoteForwardAsync(string protocol, ServerProfileDto server, bool startupDeclined)
+    {
+        bool isSsh = string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase);
+        bool approved = false;
+        if (isSsh && !startupDeclined)
+        {
+            Func<ServerProfileDto, Task<bool>>? confirm = _confirmRemoteForwardTrust;
+            approved = confirm is not null && await confirm(server).ConfigureAwait(false);
+        }
+
+        if (approved)
+        {
+            return;
+        }
+
+        server.RemoteBindPort = 0;
+        server.RemoteLocalPort = 0;
+        Core.Logging.FileLogger.Info(
+            $"Remote forward of '{server.DisplayName}' not opened: not approved (protocol={protocol}).");
+        if (isSsh)
+        {
+            _setStatusText?.Invoke(_localizer.Format(
+                "StatusRemoteForwardDeclined",
+                ExecutionTrustDescriber.Visible(server.DisplayName)));
+        }
     }
 }

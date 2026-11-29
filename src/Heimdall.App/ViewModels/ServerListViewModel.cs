@@ -580,6 +580,13 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             ],
             "WEB" => [profile.WebOpenExternally, profile.WebExternalProgram, profile.WebExternalArguments],
             "CITRIX" => [profile.CitrixIcaFilePath],
+            "SSH" =>
+            [
+                profile.SshStartupCommand,
+                profile.SshEnvironmentVariables,
+                profile.RemoteBindPort,
+                profile.RemoteLocalPort
+            ],
             _ => []
         };
 
@@ -691,6 +698,49 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
 
         return true;
     }
+
+    /// <summary>
+    /// Asks whether a remote forward that came from a file may open, and records an approval on the
+    /// stored profile the way the other connect-time questions do. A shared profile is asked every
+    /// time and nothing is recorded: its trust is never kept on the profile itself.
+    /// </summary>
+    /// <remarks>
+    /// The one flag approves every gated value of the profile, so the question lists them all
+    /// (the forward among them). Declining is the default answer.
+    /// </remarks>
+    /// <param name="profile">The profile about to connect.</param>
+    internal async Task<bool> ConfirmAndTrustRemoteForwardAsync(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        ServerProfileDto shown = AsLoaded(profile);
+        bool shared = SharedSessionIds.IsSharedProfile(profile);
+        string body = _localizer.Format(
+            shared ? SharedRemoteForwardBodyKey : RemoteForwardBodyKey,
+            VisibleProfileName(shown),
+            shown.RemoteBindPort,
+            shown.RemoteLocalPort > 0 ? shown.RemoteLocalPort : shown.RemoteBindPort);
+        bool confirmed = await _dialogService.ShowConfirmAsync(
+            _localizer["ConfirmRemoteForwardTrustTitle"],
+            body,
+            "warning",
+            _localizer["ConfirmExecutionTrustAllow"],
+            _localizer["ConfirmExecutionTrustDecline"]);
+
+        if (!confirmed || shared)
+        {
+            return confirmed;
+        }
+
+        profile.ExecutionConfirmed = true;
+        await PersistExecutionTrustAsync(profile, shown);
+
+        return true;
+    }
+
+    private const string RemoteForwardBodyKey = "ConfirmRemoteForwardTrustBody";
+
+    private const string SharedRemoteForwardBodyKey = "ConfirmRemoteForwardSharedBody";
 
     /// <summary>
     /// Asks whether the post-connect commands of a shared session may run. Persists nothing: the

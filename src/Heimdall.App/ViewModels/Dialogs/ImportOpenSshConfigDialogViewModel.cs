@@ -90,6 +90,7 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IncludeRefused => "DiagIncludeRefused",
             OpenSshDiagnosticCode.IncludeNoMatch => "DiagIncludeNoMatch",
             OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened => "WarnProxyJumpNestedHopFlattened",
+            OpenSshDiagnosticCode.RemoteForwardNeedsConsent => "DiagRemoteForwardNeedsConsent",
             _ => null
         };
 
