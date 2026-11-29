@@ -278,6 +278,11 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// Name of a clean saved PuTTY session passed with <c>-load</c>, or null to launch without one.
     /// The caller owns the session and deletes it once this method returns.
     /// </param>
+    /// <param name="requireCleanSession">
+    /// When true, the runner refuses to launch plink without <paramref name="puttySessionName"/>:
+    /// a launch without <c>-load</c> would inherit the user's PuTTY "Default Settings". A real input
+    /// validation failure is still reported first, under its own key.
+    /// </param>
     /// <returns>Result indicating success or structured failure.</returns>
     public async Task<PlinkTunnelResult> StartAsync(
         string plinkPath,
@@ -294,7 +299,8 @@ public sealed class PlinkTunnelRunner : IDisposable
         string? keyPassphrase = null,
         string? passphraseUnsupportedMessage = null,
         string localBindHost = LoopbackBinding.DefaultHost,
-        string? puttySessionName = null)
+        string? puttySessionName = null,
+        bool requireCleanSession = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
@@ -349,6 +355,22 @@ public sealed class PlinkTunnelRunner : IDisposable
             // removed here, since nothing else will know it exists.
             CleanupPasswordFile();
             return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown);
+        }
+
+        if (requireCleanSession && string.IsNullOrEmpty(puttySessionName))
+        {
+            // The caller could not (or did not) prepare the clean session: launching now would run
+            // plink on the user's saved settings. The password file BuildArguments wrote is not
+            // used by anything, so it goes.
+            CleanupPasswordFile();
+            Core.Logging.FileLogger.Error("PlinkTunnelRunner: refusing to launch plink without a clean PuTTY session.");
+            return new PlinkTunnelResult(
+                false,
+                "Plink was not launched: the clean PuTTY session it must load is not available.",
+                SshFailureCode.Unknown)
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyPlinkCleanSessionUnavailable
+            };
         }
 
         IPlinkProcess? process = null;

@@ -100,6 +100,69 @@ public sealed class PlinkTunnelRunnerCleanSessionTests
         }
     }
 
+    [Fact]
+    public async Task StartAsync_CleanSessionRequiredButMissing_RefusesWithoutLaunchingPlink()
+    {
+        string plinkStandIn = Path.GetTempFileName();
+        bool launched = false;
+        using PlinkTunnelRunner runner = new(
+            new PlinkTunnelRunnerOptions(PortCheckIntervalMs: 1, KillGracePeriodMs: 100),
+            new CountingProbe(TcpListenerOwnership.NothingListening),
+            _ =>
+            {
+                launched = true;
+                return new RunningPlinkProcess();
+            });
+
+        try
+        {
+            PlinkTunnelResult result = await runner.StartAsync(
+                plinkStandIn,
+                "gw.test", 22, "ops", null, null,
+                "remote", 22, 13389, "SHA256:test",
+                requireCleanSession: true);
+
+            Assert.False(result.Success);
+            Assert.False(launched);
+            Assert.Equal(TunnelMessageKeys.MessageKeyPlinkCleanSessionUnavailable, result.MessageKey);
+        }
+        finally
+        {
+            File.Delete(plinkStandIn);
+        }
+    }
+
+    [Fact]
+    public async Task StartAsync_CleanSessionRequiredAndGiven_LaunchesPlink()
+    {
+        string plinkStandIn = Path.GetTempFileName();
+        bool launched = false;
+        using PlinkTunnelRunner runner = new(
+            new PlinkTunnelRunnerOptions(PortCheckIntervalMs: 1, KillGracePeriodMs: 100),
+            new CountingProbe(TcpListenerOwnership.ListeningBeyondBindAddress),
+            _ =>
+            {
+                launched = true;
+                return new RunningPlinkProcess();
+            });
+
+        try
+        {
+            await runner.StartAsync(
+                plinkStandIn,
+                "gw.test", 22, "ops", null, null,
+                "remote", 22, 13389, "SHA256:test",
+                puttySessionName: CleanSessionName,
+                requireCleanSession: true);
+
+            Assert.True(launched);
+        }
+        finally
+        {
+            File.Delete(plinkStandIn);
+        }
+    }
+
     private sealed class CountingProbe(TcpListenerOwnership ownership) : ITcpListenerOwnershipProbe
     {
         private int _calls;

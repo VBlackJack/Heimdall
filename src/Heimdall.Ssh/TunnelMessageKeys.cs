@@ -68,6 +68,9 @@ public static class TunnelMessageKeys
     /// <summary>The key file handed to plink does not exist; {0} is the key path.</summary>
     public const string MessageKeyPlinkKeyFileNotFound = "ErrorSshKeyFileNotFound";
 
+    /// <summary>The clean PuTTY session a Plink tunnel must load could not be prepared; no value is carried.</summary>
+    public const string MessageKeyPlinkCleanSessionUnavailable = "ErrorPlinkCleanSessionUnavailable";
+
     /// <summary>A validation failure that matches no class above.</summary>
     public const string MessageKeyPlinkValidationFailed = "ErrorTunnelFailed";
 }

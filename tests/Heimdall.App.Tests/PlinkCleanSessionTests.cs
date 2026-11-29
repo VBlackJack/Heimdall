@@ -148,6 +148,7 @@ public sealed class PlinkCleanSessionTests
             TunnelResult result = await EstablishAsync(service, plinkPath, "bad user\"name");
 
             result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain(localizer[TunnelMessageKeys.MessageKeyPlinkInvalidUsername]);
             registry.Written.Should().BeEmpty();
             registry.Deleted.Should().BeEmpty();
             registry.GetSessionNames().Should().BeEmpty();
@@ -155,6 +156,34 @@ public sealed class PlinkCleanSessionTests
         finally
         {
             File.Delete(plinkPath);
+        }
+    }
+
+    [Fact]
+    public async Task TunnelService_PassphraseKey_NeverTouchesTheRegistry()
+    {
+        InMemoryPuttySessionRegistry registry = new();
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        using TunnelManager tunnelManager = new();
+        TunnelService service = CreateService(tunnelManager, localizer, registry);
+        string plinkPath = CreateBogusPlink();
+        string keyPath = Path.Combine(Path.GetTempPath(), $"heimdall-key-{Guid.NewGuid():N}.ppk");
+        File.WriteAllText(keyPath, "not a key");
+
+        try
+        {
+            TunnelResult result = await EstablishAsync(service, plinkPath, "user", keyPath, "passphrase");
+
+            result.Success.Should().BeFalse();
+            result.FailureCode.Should().Be(SshFailureCode.PassphraseRequired);
+            registry.Written.Should().BeEmpty();
+            registry.Deleted.Should().BeEmpty();
+            registry.GetSessionNames().Should().BeEmpty();
+        }
+        finally
+        {
+            File.Delete(plinkPath);
+            File.Delete(keyPath);
         }
     }
 
@@ -216,10 +245,22 @@ public sealed class PlinkCleanSessionTests
             new PresentingProbe(),
             puttySessionRegistry: registry);
 
-    private static Task<TunnelResult> EstablishAsync(TunnelService service, string plinkPath, string username = "user") =>
+    private static Task<TunnelResult> EstablishAsync(
+        TunnelService service,
+        string plinkPath,
+        string username = "user",
+        string? keyPath = null,
+        string? keyPassphrase = null) =>
         service.EstablishPlinkTunnelAsync(
             "server-1",
-            new SshConnectionParams { Host = "gateway.local", Port = 22, Username = username },
+            new SshConnectionParams
+            {
+                Host = "gateway.local",
+                Port = 22,
+                Username = username,
+                KeyPath = keyPath,
+                KeyPassphrase = keyPassphrase
+            },
             "10.0.0.5",
             3389,
             50123,

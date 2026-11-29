@@ -143,8 +143,10 @@ public sealed class TunnelService : ITunnelService
                 localBindHost);
             return true;
         }
-        catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+        catch (Exception)
         {
+            // Any failure here (an unreachable key share included) only means "do not prepare a
+            // session now": the runner validates again and, told to require the session, refuses.
             return false;
         }
     }
@@ -880,7 +882,8 @@ public sealed class TunnelService : ITunnelService
                     gatewayParams.KeyPassphrase,
                     _localizer[SshLocalizationKeys.ErrorPlinkPassphraseUnsupported],
                     localBindHost,
-                    cleanSessionName)
+                    cleanSessionName,
+                    requireCleanSession: true)
                 .ConfigureAwait(false);
         }
         catch
