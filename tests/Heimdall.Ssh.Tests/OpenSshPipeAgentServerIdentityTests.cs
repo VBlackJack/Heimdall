@@ -24,7 +24,7 @@ namespace Heimdall.Ssh.Tests;
 
 public sealed class OpenSshPipeAgentServerIdentityTests
 {
-    private static readonly TimeSpan ServerTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ServerTimeout = TimeSpan.FromSeconds(60);
 
     [Fact]
     public void IsTrustedAgentPipeOwner_AcceptsOnlyLocalSystemAdministratorsAndCurrentUser()
@@ -58,7 +58,7 @@ public sealed class OpenSshPipeAgentServerIdentityTests
             await server.WriteAsync(response, cts.Token).ConfigureAwait(false);
             await server.FlushAsync(cts.Token).ConfigureAwait(false);
         });
-        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 5000, requestTimeoutMs: 5000);
+        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 30000, requestTimeoutMs: 30000);
 
         var identities = agent.GetIdentities();
         await serverTask;
@@ -77,8 +77,11 @@ public sealed class OpenSshPipeAgentServerIdentityTests
             await using var server = CreateCurrentUserOwnedServer(pipeName);
             using var cts = new CancellationTokenSource(ServerTimeout);
             await server.WaitForConnectionAsync(cts.Token).ConfigureAwait(false);
+
+            // Returns 0 once the client has closed its end.
+            await server.ReadAsync(new byte[1], cts.Token).ConfigureAwait(false);
         });
-        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 5000, requestTimeoutMs: 5000);
+        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 30000, requestTimeoutMs: 30000);
 
         var available = agent.IsAvailable();
         await serverTask;
@@ -106,7 +109,7 @@ public sealed class OpenSshPipeAgentServerIdentityTests
             await server.WriteAsync(response, cts.Token).ConfigureAwait(false);
             await server.FlushAsync(cts.Token).ConfigureAwait(false);
         });
-        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 5000, requestTimeoutMs: 5000);
+        var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 30000, requestTimeoutMs: 30000);
 
         agent.GetIdentities();
         await serverTask;

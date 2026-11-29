@@ -40,6 +40,7 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
     private static int s_loggedWellKnownAccount;
     private static int s_loggedOtherAccount;
     private static int s_loggedUnreadableOwner;
+    private static int s_loggedUnreadableCurrentUser;
 
     public OpenSshPipeAgent(
         string pipeName = DefaultPipeName,
@@ -214,8 +215,6 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         try
         {
             owner = pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-            using var identity = WindowsIdentity.GetCurrent();
-            currentUser = identity.User;
         }
         catch (Exception)
         {
@@ -223,34 +222,44 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
             owner = null;
         }
 
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            currentUser = identity.User;
+        }
+        catch (Exception)
+        {
+            currentUser = null;
+        }
+
         if (owner is not null && currentUser is not null && IsTrustedAgentPipeOwner(owner, currentUser))
         {
             return;
         }
 
-        LogRefusalOnce(owner is null || currentUser is null ? null : owner);
+        LogRefusalOnce(owner, currentUser);
         throw new OpenSshAgentPipeUntrustedException();
     }
 
     [SupportedOSPlatform("windows")]
-    private static void LogRefusalOnce(SecurityIdentifier? owner)
+    private static void LogRefusalOnce(SecurityIdentifier? owner, SecurityIdentifier? currentUser)
     {
         // Category only: never the account name or the SID.
-        string category;
         if (owner is null)
         {
-            category = "the pipe owner could not be read";
-            LogOnce(ref s_loggedUnreadableOwner, category);
+            LogOnce(ref s_loggedUnreadableOwner, "the pipe owner could not be read");
+        }
+        else if (currentUser is null)
+        {
+            LogOnce(ref s_loggedUnreadableCurrentUser, "the current user could not be read");
         }
         else if (owner.AccountDomainSid is null)
         {
-            category = "the pipe is served by a well-known service account";
-            LogOnce(ref s_loggedWellKnownAccount, category);
+            LogOnce(ref s_loggedWellKnownAccount, "the pipe is served by a well-known or non-domain account");
         }
         else
         {
-            category = "the pipe is served by another account";
-            LogOnce(ref s_loggedOtherAccount, category);
+            LogOnce(ref s_loggedOtherAccount, "the pipe is served by another account");
         }
     }
 
@@ -268,18 +277,5 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         return pipeName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             ? pipeName[prefix.Length..]
             : pipeName;
-    }
-}
-
-/// <summary>
-/// Raised when the OpenSSH agent pipe is served by an account that is not trusted to hold the user's keys.
-/// </summary>
-public sealed class OpenSshAgentPipeUntrustedException : UnauthorizedAccessException
-{
-    internal const string FixedMessage = "The OpenSSH agent pipe is not served by a trusted account.";
-
-    public OpenSshAgentPipeUntrustedException()
-        : base(FixedMessage)
-    {
     }
 }
