@@ -274,6 +274,15 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// <param name="remotePort">Target port on the remote network.</param>
     /// <param name="localPort">Local port to bind for forwarding.</param>
     /// <param name="cancellationToken">Cancellation support.</param>
+    /// <param name="puttySessionName">
+    /// Name of a clean saved PuTTY session passed with <c>-load</c>, or null to launch without one.
+    /// The caller owns the session and deletes it once this method returns.
+    /// </param>
+    /// <param name="requireCleanSession">
+    /// When true, the runner refuses to launch plink without <paramref name="puttySessionName"/>:
+    /// a launch without <c>-load</c> would inherit the user's PuTTY "Default Settings". A real input
+    /// validation failure is still reported first, under its own key.
+    /// </param>
     /// <returns>Result indicating success or structured failure.</returns>
     public async Task<PlinkTunnelResult> StartAsync(
         string plinkPath,
@@ -289,7 +298,9 @@ public sealed class PlinkTunnelRunner : IDisposable
         CancellationToken cancellationToken = default,
         string? keyPassphrase = null,
         string? passphraseUnsupportedMessage = null,
-        string localBindHost = LoopbackBinding.DefaultHost)
+        string localBindHost = LoopbackBinding.DefaultHost,
+        string? puttySessionName = null,
+        bool requireCleanSession = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
@@ -323,7 +334,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         {
             // Build argument list
             args = BuildArguments(gatewayHost, gatewayPort, username, keyPath, password,
-                remoteHost, remotePort, localPort, hostKeyFingerprint, localBindHost);
+                remoteHost, remotePort, localPort, hostKeyFingerprint, localBindHost, puttySessionName);
             startInfo = CreateStartInfo(plinkPath, args);
         }
         catch (Exception ex) when (ex is ArgumentException or FileNotFoundException or ArgumentOutOfRangeException)
@@ -344,6 +355,22 @@ public sealed class PlinkTunnelRunner : IDisposable
             // removed here, since nothing else will know it exists.
             CleanupPasswordFile();
             return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown);
+        }
+
+        if (requireCleanSession && string.IsNullOrEmpty(puttySessionName))
+        {
+            // The caller could not (or did not) prepare the clean session: launching now would run
+            // plink on the user's saved settings. The password file BuildArguments wrote is not
+            // used by anything, so it goes.
+            CleanupPasswordFile();
+            Core.Logging.FileLogger.Error("PlinkTunnelRunner: refusing to launch plink without a clean PuTTY session.");
+            return new PlinkTunnelResult(
+                false,
+                "Plink was not launched: the clean PuTTY session it must load is not available.",
+                SshFailureCode.Unknown)
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyPlinkCleanSessionUnavailable
+            };
         }
 
         IPlinkProcess? process = null;
@@ -427,6 +454,14 @@ public sealed class PlinkTunnelRunner : IDisposable
 
             if (ownership != TcpListenerOwnership.OwnedByExpectedProcess)
             {
+                if (ownership == TcpListenerOwnership.ListeningBeyondBindAddress)
+                {
+                    // Host and port only: the tunnel answers on every interface, so it must not
+                    // register as healthy.
+                    Core.Logging.FileLogger.Error(
+                        $"Plink listener for {localBindHost}:{localPort} is bound to every interface instead of the loopback address; refusing the tunnel.");
+                }
+
                 // Process may have already exited with an error
                 bool exited = _process is { HasExited: true };
                 int? exitCode = exited ? _process!.ExitCode : null;
@@ -453,9 +488,11 @@ public sealed class PlinkTunnelRunner : IDisposable
                 }
 
                 SshFailureCode failureCode = ToFailureCode(ownership);
-                var message =
-                    $"Configured Plink executable '{plinkPath}' did not open forwarded port " +
-                    $"{localBindHost}:{localPort} itself within the startup timeout {exitInfo}.";
+                var message = ownership == TcpListenerOwnership.ListeningBeyondBindAddress
+                    ? $"Configured Plink executable '{plinkPath}' opened forwarded port " +
+                      $"{localPort}, but it is listening on every interface instead of {localBindHost} {exitInfo}."
+                    : $"Configured Plink executable '{plinkPath}' did not open forwarded port " +
+                      $"{localBindHost}:{localPort} itself within the startup timeout {exitInfo}.";
                 Core.Logging.FileLogger.Error(message);
                 return new PlinkTunnelResult(false, message, failureCode);
             }
@@ -708,19 +745,31 @@ public sealed class PlinkTunnelRunner : IDisposable
         int remotePort,
         int localPort,
         string? hostKeyFingerprint = null,
-        string localBindHost = LoopbackBinding.DefaultHost)
+        string localBindHost = LoopbackBinding.DefaultHost,
+        string? puttySessionName = null)
     {
         ValidateConnectionInputs(gatewayHost, gatewayPort, username, keyPath, remoteHost, remotePort, localPort, localBindHost);
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
 
-        var args = new List<string>
+        var args = new List<string>();
+        if (!string.IsNullOrEmpty(puttySessionName))
         {
+            // First, so the session settings are in place before any other option is read: the
+            // session carries no value copied from "Default Settings", only the safe set.
+            args.Add("-load");
+            args.Add(puttySessionName);
+        }
+
+        args.AddRange(
+        [
             "-ssh",
             "-batch", // non-interactive: fail instead of prompting
             "-N", // no shell, tunnel only
+            "-a", // never forward an agent, whatever the saved settings say
+            "-x", // never forward X11, whatever the saved settings say
             "-L", BuildLocalForwardArgument(localBindHost, localPort, remoteHost, remotePort),
             "-P", gatewayPort.ToString()
-        };
+        ]);
 
         // Use TOFU host key fingerprint if available to prevent interactive prompts
         if (!string.IsNullOrEmpty(hostKeyFingerprint))
@@ -787,9 +836,9 @@ public sealed class PlinkTunnelRunner : IDisposable
         string remoteHost,
         int remotePort)
     {
-        return LoopbackBinding.IsDefaultHost(localBindHost)
-            ? $"{localPort}:{remoteHost}:{remotePort}"
-            : $"{localBindHost}:{localPort}:{remoteHost}:{remotePort}";
+        // Always explicit: without a bind host, plink binds according to the saved settings
+        // (LocalPortAcceptAll), which can mean every interface.
+        return $"{localBindHost}:{localPort}:{remoteHost}:{remotePort}";
     }
 
     private static string ClassifyValidationFailure(Exception ex)
@@ -815,7 +864,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         };
     }
 
-    internal static void ValidateConnectionInputs(
+    public static void ValidateConnectionInputs(
         string gatewayHost,
         int gatewayPort,
         string username,
@@ -1010,7 +1059,8 @@ public sealed class PlinkTunnelRunner : IDisposable
                 expectedProcessId);
             Core.Logging.FileLogger.Info(
                 $"Plink listener ownership bind={localBindHost}:{localPort} expectedPid={expectedProcessId} outcome={ownership}");
-            if (ownership == TcpListenerOwnership.OwnedByExpectedProcess)
+            if (ownership is TcpListenerOwnership.OwnedByExpectedProcess
+                or TcpListenerOwnership.ListeningBeyondBindAddress)
             {
                 return ownership;
             }
@@ -1079,7 +1129,7 @@ public sealed class PlinkTunnelRunner : IDisposable
                 SshFailureCode.TunnelPortOwnedByDifferentProcess,
             TcpListenerOwnership.NothingListening =>
                 SshFailureCode.TunnelPortNotListening,
-            TcpListenerOwnership.Indeterminate =>
+            TcpListenerOwnership.Indeterminate or TcpListenerOwnership.ListeningBeyondBindAddress =>
                 SshFailureCode.TunnelPortOwnershipIndeterminate,
             _ => throw new ArgumentOutOfRangeException(nameof(ownership), ownership, null)
         };

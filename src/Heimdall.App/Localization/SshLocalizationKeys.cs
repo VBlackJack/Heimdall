@@ -42,6 +42,9 @@ internal static class SshLocalizationKeys
     /// </summary>
     public const string ErrorPlinkForwardingModeUnsupported = "ErrorPlinkForwardingModeUnsupported";
     public const string ErrorPlinkPassphraseUnsupported = "ErrorPlinkPassphraseUnsupported";
+
+    /// <summary>The clean PuTTY session a Plink tunnel loads could not be created in the registry.</summary>
+    public const string ErrorPlinkCleanSessionUnavailable = "ErrorPlinkCleanSessionUnavailable";
     public const string ErrorSshTunnelPortOwnershipUnattested = "ErrorSshTunnelPortOwnershipUnattested";
     public const string ErrorSshUsernameRequiredForPassword = "ErrorSshUsernameRequiredForPassword";
     public const string PlinkPasswordPromptPasswordlessHint = "SshPlinkPasswordPromptPasswordlessHint";

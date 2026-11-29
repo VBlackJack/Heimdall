@@ -41,7 +41,7 @@ public sealed class TcpListenerOwnershipProbeTests
     }
 
     [Fact]
-    public void Classify_Ipv4WildcardListener_MatchesSpecificLoopback()
+    public void Classify_Ipv4WildcardListener_IsNotOwnedAtSpecificLoopback()
     {
         IReadOnlyList<Tcp4RawRow> rows =
         [
@@ -55,7 +55,7 @@ public sealed class TcpListenerOwnershipProbeTests
             rows,
             []);
 
-        Assert.Equal(TcpListenerOwnership.OwnedByExpectedProcess, result);
+        Assert.Equal(TcpListenerOwnership.ListeningBeyondBindAddress, result);
     }
 
     [Fact]

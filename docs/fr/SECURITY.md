@@ -180,6 +180,30 @@ laisse plus de redirection authentifiée sans propriétaire sur l'adresse de
 bouclage. Quand le job ne peut pas être mis en place, plink s'exécute comme
 avant et la raison est journalisée.
 
+Un tunnel Plink tient sa promesse de bouclage seul, quels que soient les réglages
+PuTTY de l'utilisateur. La redirection est toujours écrite avec son adresse de
+liaison (`-L 127.0.0.1:<port>:<hôte>:<port>`, ou l'alias `127.0.0.x` du tunnel),
+`-a` et `-x` interdisent le transfert d'agent et de X11, et plink charge une
+session enregistrée temporaire et propre (`-load`) qui ne copie rien de
+"Default Settings" et n'écrit que des valeurs sûres (`LocalPortAcceptAll`,
+`AgentFwd`, `X11Forward`, `PortForwardings`, `ProxyMethod`, `RemoteCommand`,
+`LogType` et les autres réglages qui pourraient exposer ou détourner le
+tunnel). Si cette session ne peut pas être écrite sous
+`HKCU\Software\SimonTatham\PuTTY\Sessions`, le tunnel est refusé et plink n'est
+pas lancé. La vérification du propriétaire est exacte : une écoute sur `0.0.0.0`
+n'est jamais prise pour le point de terminaison de bouclage, et le tunnel est
+refusé comme non attesté. Le terminal Plink interactif n'est pas couvert par ce
+paragraphe : il charge toujours une session de taille construite à partir de
+"Default Settings".
+
+Le lancement interactif de Plink passe `-no-antispoof`. La raison n'a pas été
+consignée à l'ajout de l'option (première version) ; la raison reconstituée est
+qu'en mode tube plink n'a pas de console où afficher sa bannière "Access
+granted. Press Return to begin session." et attendre Entrée, si bien que la
+session resterait bloquée là. Le risque résiduel est qu'un serveur peut afficher
+une ligne qui imite une invite locale ; le mot de passe ne passe jamais par ce
+canal, il est transmis avec `-pwfile`.
+
 ### Modèle de confiance des clés d'hôte SSH
 
 Les décisions de confiance sur les clés d'hôte sont résolues **avant** le

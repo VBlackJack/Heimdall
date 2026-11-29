@@ -46,8 +46,7 @@ public class PlinkTunnelRunnerTests : IDisposable
         Assert.Contains("-ssh", args);
         Assert.Contains("-N", args);
         Assert.Contains("-L", args);
-        Assert.Contains("13389:target.internal:3389", args);
-        Assert.DoesNotContain($"{LoopbackBinding.DefaultHost}:13389:target.internal:3389", args);
+        Assert.Contains($"{LoopbackBinding.DefaultHost}:13389:target.internal:3389", args);
         Assert.Contains("-P", args);
         Assert.Contains("22", args);
         Assert.Contains("admin@gateway.example.com", args);
