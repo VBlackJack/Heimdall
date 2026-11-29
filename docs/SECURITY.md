@@ -209,7 +209,7 @@ Trust entries carry metadata (`FirstSeen`, `LastSeen`, `Algorithm`, `Source`,
 `PublicKeyBase64`) via `HostKeyEntry`. A single host may pin multiple host-key
 algorithms concurrently, and Settings allows revoking a specific algorithm entry
 without clearing the others. A known host that presents a key of a type with no
-stored entry (and whose stored entries all have a recognized type, none revoked)
+stored entry (the presented key is not revoked and every stored entry has a recognized type)
 is a "new key type", not a changed key: the prompt reads like a first use and
 names the known types, Reject is the default button, and Accept adds the key as
 an additional entry for that type without replacing the primary or forgetting

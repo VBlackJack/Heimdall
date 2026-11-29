@@ -108,8 +108,9 @@ public sealed class HostKeyFactoryNewAlgorithmTests
         var store = StoreWithPinnedEd25519();
         var verifier = new LegacyOnlyVerifier();
 
-        await Assert.ThrowsAsync<HostKeyRejectedException>(() => PresentRsaAsync(store, verifier));
+        var ex = await Assert.ThrowsAsync<HostKeyRejectedException>(() => PresentRsaAsync(store, verifier));
 
+        Assert.Equal(HostKeyRejectionReason.UserRejected, ex.Reason);
         Assert.Equal(1, verifier.Calls);
         Assert.Equal(HostKeyStore.ComputeFingerprint(PinnedKey), verifier.LastStoredFingerprint);
     }
@@ -138,6 +139,65 @@ public sealed class HostKeyFactoryNewAlgorithmTests
         Assert.Equal(0, verifier.NewAlgorithmCalls);
         Assert.Equal(1, verifier.LegacyCalls);
         Assert.True(ex.IsMismatch);
+    }
+
+    [Fact]
+    public async Task Accept_WhenTheTypeWasAddedMeanwhileWithAnotherKey_IsAUserRefusal()
+    {
+        var store = StoreWithPinnedEd25519();
+        var verifier = new RacingVerifier(
+            store,
+            s => s.TrustAdditionalAlgorithm(Host, Port, "SHA256:someoneElse", "ssh-rsa", HostKeySource.UserConfirmed));
+
+        var ex = await Assert.ThrowsAsync<HostKeyRejectedException>(() => PresentRsaAsync(store, verifier));
+
+        Assert.Equal(HostKeyRejectionReason.UserRejected, ex.Reason);
+        Assert.Equal("SHA256:someoneElse", store.GetAdditionalEntry(Host, Port, "ssh-rsa")!.Fingerprint);
+    }
+
+    [Fact]
+    public async Task Accept_WhenTheSameKeyWasAddedMeanwhile_ContinuesWithThePinnedKey()
+    {
+        var store = StoreWithPinnedEd25519();
+        var verifier = new RacingVerifier(
+            store,
+            s => s.TrustAdditionalAlgorithm(
+                Host,
+                Port,
+                HostKeyStore.ComputeFingerprint(NewTypeKey),
+                "ssh-rsa",
+                HostKeySource.UserConfirmed));
+
+        var pinned = await PresentRsaAsync(store, verifier);
+
+        Assert.NotNull(pinned);
+    }
+
+    private sealed class RacingVerifier(HostKeyStore store, Action<HostKeyStore> race) : IHostKeyVerifier
+    {
+        public Task<HostKeyDecision> VerifyAsync(
+            string host,
+            int port,
+            string algorithm,
+            string presentedFingerprint,
+            string? storedFingerprint,
+            CancellationToken ct = default)
+            => Task.FromResult(HostKeyDecision.Reject);
+
+        public Task<HostKeyDecision> VerifyNewAlgorithmAsync(
+            string host,
+            int port,
+            string algorithm,
+            string presentedFingerprint,
+            IReadOnlyList<string> knownAlgorithms,
+            string storedFingerprint,
+            ReadOnlyMemory<byte> hostKeyBlob,
+            bool isViaGateway = false,
+            CancellationToken ct = default)
+        {
+            race(store);
+            return Task.FromResult(HostKeyDecision.Accept);
+        }
     }
 
     private sealed class RecordingVerifier(HostKeyDecision decision) : IHostKeyVerifier

@@ -171,6 +171,44 @@ public class HostKeyTrustServiceNewAlgorithmTests
     }
 
     [Fact]
+    public void Verify_PlainEd25519WithAHashedRsaTwin_PresentedAnotherRsaKey_IsNotANewAlgorithm()
+    {
+        Pin(Ed25519, FpEd25519);
+        AddHashed(CreateHashedHost(Host, SaltOne), FpRsa, Rsa);
+
+        var result = _service.Verify(Host, Port, FpOther, "rsa-sha2-512");
+
+        Assert.False(result.Trusted);
+        Assert.False(result.IsNewAlgorithm);
+        Assert.False(_service.TrustNewAlgorithm(Host, Port, FpOther, "rsa-sha2-512", HostKeySource.UserConfirmed));
+        Assert.Null(_store.GetAdditionalEntry(Host, Port, Rsa));
+    }
+
+    [Fact]
+    public void Verify_PlainEd25519WithAHashedRsaTwin_PresentedEcdsa_ListsBothTypes()
+    {
+        Pin(Ed25519, FpEd25519);
+        AddHashed(CreateHashedHost(Host, SaltOne), FpRsa, Rsa);
+
+        var result = _service.Verify(Host, Port, FpEcdsa, Ecdsa);
+
+        Assert.True(result.IsNewAlgorithm);
+        Assert.Equal([Rsa, Ed25519], result.KnownAlgorithms!.OrderByDescending(static t => t, StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
+    public void Verify_StoredRsa_SessionTrustedEd25519_PresentedAnotherEd25519Key_IsNotANewAlgorithm()
+    {
+        Pin(Rsa, FpRsa);
+        _store.TrustForSession(Host, Port, FpEd25519, Ed25519);
+
+        var result = _service.Verify(Host, Port, FpOther, Ed25519);
+
+        Assert.False(result.Trusted);
+        Assert.False(result.IsNewAlgorithm);
+    }
+
+    [Fact]
     public void ClassifyNewAlgorithm_IsPure_AndWritesNothing()
     {
         Pin(Ed25519, FpEd25519);

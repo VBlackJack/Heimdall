@@ -799,13 +799,23 @@ public static class SshConnectionFactory
                     HostKeySource.UserConfirmed,
                     Convert.ToBase64String(presentation.HostKey)))
             {
-                throw new HostKeyRejectedException(
+                // The type was added meanwhile (or the store changed): trust only what a fresh
+                // verdict still accepts.
+                var recheck = trustService.Verify(
                     verificationHost,
                     verificationPort,
-                    presentation.Algorithm,
                     result.Fingerprint,
-                    storedFingerprint: null,
-                    HostKeyRejectionReason.UserRejected);
+                    presentation.Algorithm);
+                if (!recheck.Trusted)
+                {
+                    throw new HostKeyRejectedException(
+                        verificationHost,
+                        verificationPort,
+                        presentation.Algorithm,
+                        result.Fingerprint,
+                        storedFingerprint: null,
+                        HostKeyRejectionReason.UserRejected);
+                }
             }
 
             return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);

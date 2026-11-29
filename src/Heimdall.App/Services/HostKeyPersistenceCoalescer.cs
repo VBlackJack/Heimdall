@@ -354,6 +354,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         foreach (SshGatewayDto gateway in settings.SshGateways)
         {
             if (!string.IsNullOrEmpty(gateway.HostKeyFingerprint)
+                && gateway.Host is not null
                 && string.Equals(
                     HostKeyFormats.MakeKey(gateway.Host, gateway.Port),
                     hostPortKey,

@@ -231,8 +231,8 @@ Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
 `Algorithm`, `Source`, `PublicKeyBase64`) via `HostKeyEntry`. Un même hôte peut
 épingler plusieurs algorithmes de clé d'hôte simultanément, et les Paramètres
 permettent de révoquer un algorithme précis sans effacer les autres. Un hôte
-connu qui présente une clé d'un type sans entrée stockée (et dont toutes les
-entrées stockées ont un type reconnu, aucune n'étant révoquée) présente un
+connu qui présente une clé d'un type sans entrée stockée (la clé présentée n'est pas révoquée et toutes les
+entrées stockées ont un type reconnu) présente un
 "nouveau type de clé", pas une clé modifiée : la demande se lit comme une
 première utilisation et nomme les types connus, Rejeter est le bouton par
 défaut, et Accepter ajoute la clé comme entrée supplémentaire pour ce type sans

@@ -364,19 +364,46 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             return null;
         }
 
-        var deciding = DecidingCandidates(FindStoredEntries(host, port), host, port);
-        if (deciding.Count == 0)
+        // Every match counts, plain and hashed: a hashed twin of another key type is a key the
+        // host is known by even while a plain entry decides trust.
+        var matches = FindStoredEntries(host, port);
+        if (matches.Count == 0)
         {
             return null;
         }
 
         var presented = KnownHostsParser.CanonicalizeKeyType(algorithm);
-        var known = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var candidate in deciding)
+
+        // A key already trusted for this session under the presented type makes another key of
+        // that type a changed key, not a new type.
+        var sessionEntry = _store.GetSessionEntry(host, port);
+        if (sessionEntry is not null
+            && string.Equals(
+                KnownHostsParser.CanonicalizeKeyType(sessionEntry.Algorithm),
+                presented,
+                StringComparison.Ordinal))
         {
-            if (!AddKnownType(known, candidate.Entry.Algorithm))
+            return null;
+        }
+
+        var known = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var match in matches)
+        {
+            if (!AddKnownType(known, match.Entry.Algorithm))
             {
                 return null;
+            }
+
+            // The additional entries of this match's own key (the plain key, or a hashed token).
+            if (HostKeyFormats.TryParseKey(match.HostPort, out string matchHost, out int matchPort))
+            {
+                foreach (var additional in _store.GetEntries(matchHost, matchPort))
+                {
+                    if (!AddKnownType(known, additional.Algorithm))
+                    {
+                        return null;
+                    }
+                }
             }
         }
 
