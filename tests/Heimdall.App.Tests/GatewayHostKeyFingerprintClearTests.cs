@@ -69,6 +69,23 @@ public sealed class GatewayHostKeyFingerprintClearTests
     }
 
     [Fact]
+    public async Task ClearGatewayFingerprints_AGatewayWithoutAHost_DoesNotStopTheOthersFromBeingCleared()
+    {
+        InMemoryConfigManager config = await ConfigWithAsync(
+            Gateway("broken", null!, 22, Fp),
+            Gateway("a", "jump.example.com", 22, Fp));
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, TimeSpan.FromMilliseconds(250));
+
+        coalescer.ClearGatewayFingerprints("jump.example.com:22");
+        await coalescer.FlushAsync();
+
+        List<SshGatewayDto> gateways = await GatewaysAsync(config);
+        Assert.Null(gateways.Single(g => g.Id == "a").HostKeyFingerprint);
+        Assert.Equal(Fp, gateways.Single(g => g.Id == "broken").HostKeyFingerprint);
+    }
+
+    [Fact]
     public async Task ClearGatewayFingerprints_IsWrittenWithTheQuietWindowBatch()
     {
         InMemoryConfigManager config = await ConfigWithAsync(Gateway("a", "jump.example.com", 22, Fp));

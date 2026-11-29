@@ -209,6 +209,66 @@ public class HostKeyTrustServiceNewAlgorithmTests
     }
 
     [Fact]
+    public void Verify_AdditionalEntryOutlivingARemovedHashedPrimary_StillDecidesTrust()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        Assert.True(_service.TrustNewAlgorithm(Host, Port, FpRsa, Rsa, HostKeySource.UserConfirmed));
+        Assert.True(_service.Remove(token, Port));
+
+        var other = _service.Verify(Host, Port, FpOther, Rsa);
+        var same = _service.Verify(Host, Port, FpRsa, Rsa);
+
+        Assert.False(other.Trusted);
+        Assert.False(other.FirstUse);
+        Assert.Equal(FpRsa, other.StoredFingerprint);
+        Assert.False(other.IsNewAlgorithm);
+        Assert.True(same.Trusted);
+        Assert.False(same.FirstUse);
+    }
+
+    [Fact]
+    public void Verify_OrphanedAdditionalEntry_PresentedAnotherType_IsANewAlgorithm()
+    {
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        Assert.True(_service.TrustNewAlgorithm(Host, Port, FpRsa, Rsa, HostKeySource.UserConfirmed));
+        Assert.True(_service.Remove(token, Port));
+
+        var result = _service.Verify(Host, Port, FpEcdsa, Ecdsa);
+
+        Assert.False(result.Trusted);
+        Assert.False(result.FirstUse);
+        Assert.Equal([Rsa], result.KnownAlgorithms);
+    }
+
+    [Fact]
+    public void Verify_StoredRsa_SessionEntryOfAnUnsupportedType_IsNotANewAlgorithm()
+    {
+        Pin(Rsa, FpRsa);
+        _store.TrustForSession(Host, Port, FpEd25519, "ssh-future-key");
+
+        var result = _service.Verify(Host, Port, FpEcdsa, Ecdsa);
+
+        Assert.False(result.Trusted);
+        Assert.False(result.IsNewAlgorithm);
+    }
+
+    [Fact]
+    public void Verify_PlainEd25519_HashedTokenHoldingAnAdditionalRsa_PresentedAnotherRsaKey_IsNotANewAlgorithm()
+    {
+        Pin(Ed25519, FpEd25519);
+        string token = CreateHashedHost(Host, SaltOne);
+        AddHashed(token, FpEd25519, Ed25519);
+        _store.TrustAdditionalAlgorithm(token, Port, FpRsa, Rsa, HostKeySource.UserConfirmed);
+
+        var result = _service.Verify(Host, Port, FpOther, Rsa);
+
+        Assert.False(result.Trusted);
+        Assert.False(result.IsNewAlgorithm);
+    }
+
+    [Fact]
     public void ClassifyNewAlgorithm_IsPure_AndWritesNothing()
     {
         Pin(Ed25519, FpEd25519);

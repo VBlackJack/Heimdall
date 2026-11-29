@@ -213,6 +213,37 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         var allMatches = FindStoredEntries(host, port);
         if (allMatches.Count == 0)
         {
+            // No primary left, but additional entries of the plain host can outlive it (a hashed
+            // primary removed under them): they still decide trust and are never a first use.
+            var orphans = _store.GetEntries(host, port);
+            if (orphans.Count > 0)
+            {
+                var canonical = KnownHostsParser.CanonicalizeKeyType(algorithm);
+                HostKeyEntry? sameType = orphans.FirstOrDefault(entry => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(entry.Algorithm),
+                    canonical,
+                    StringComparison.Ordinal));
+                if (sameType is not null
+                    && HostKeyStore.ConstantTimeEquals(sameType.Fingerprint, presentedFingerprint)
+                    && RefreshAdditionalOrConfirm(host, port, algorithm, sameType, presentedFingerprint))
+                {
+                    return new HostKeyVerifyResult(
+                        Trusted: true,
+                        FirstUse: false,
+                        presentedFingerprint,
+                        sameType.Fingerprint);
+                }
+
+                return new HostKeyVerifyResult(
+                    Trusted: false,
+                    FirstUse: false,
+                    presentedFingerprint,
+                    (sameType ?? orphans[0]).Fingerprint)
+                {
+                    KnownAlgorithms = ClassifyCore(host, port, presentedFingerprint, algorithm)
+                };
+            }
+
             if (sessionEntry is not null)
             {
                 return new HostKeyVerifyResult(
@@ -367,7 +398,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         // Every match counts, plain and hashed: a hashed twin of another key type is a key the
         // host is known by even while a plain entry decides trust.
         var matches = FindStoredEntries(host, port);
-        if (matches.Count == 0)
+        if (matches.Count == 0 && _store.GetEntries(host, port).Count == 0)
         {
             return null;
         }
@@ -378,10 +409,11 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         // that type a changed key, not a new type.
         var sessionEntry = _store.GetSessionEntry(host, port);
         if (sessionEntry is not null
-            && string.Equals(
-                KnownHostsParser.CanonicalizeKeyType(sessionEntry.Algorithm),
-                presented,
-                StringComparison.Ordinal))
+            && (!KnownHostsParser.IsSupportedKeyType(sessionEntry.Algorithm)
+                || string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(sessionEntry.Algorithm),
+                    presented,
+                    StringComparison.Ordinal)))
         {
             return null;
         }

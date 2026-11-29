@@ -806,7 +806,7 @@ public static class SshConnectionFactory
                     verificationPort,
                     result.Fingerprint,
                     presentation.Algorithm);
-                if (!recheck.Trusted)
+                if (!recheck.Trusted || recheck.FirstUse)
                 {
                     throw new HostKeyRejectedException(
                         verificationHost,

@@ -173,6 +173,18 @@ public sealed class HostKeyFactoryNewAlgorithmTests
         Assert.NotNull(pinned);
     }
 
+    [Fact]
+    public async Task Accept_WhenTheRecheckSeesNoHostAnyMore_IsAUserRefusal()
+    {
+        var store = StoreWithPinnedEd25519();
+        var verifier = new RacingVerifier(store, s => s.Remove(Host, Port));
+
+        var ex = await Assert.ThrowsAsync<HostKeyRejectedException>(() => PresentRsaAsync(store, verifier));
+
+        Assert.Equal(HostKeyRejectionReason.UserRejected, ex.Reason);
+        Assert.Null(store.GetEntry(Host, Port));
+    }
+
     private sealed class RacingVerifier(HostKeyStore store, Action<HostKeyStore> race) : IHostKeyVerifier
     {
         public Task<HostKeyDecision> VerifyAsync(
