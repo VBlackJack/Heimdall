@@ -334,6 +334,10 @@ public sealed class ConnectionService : IConnectionService
         CancellationToken ct = default)
         => DispatchAsync("WINRM", server, settings, ct);
 
+    /// <summary>The status text followed by the connection warning, when there is one.</summary>
+    internal static string WithConnectWarning(string status, string? warning)
+        => string.IsNullOrEmpty(warning) ? status : status + " " + warning;
+
     /// <summary>
     /// Returns, and forgets, the warning the connection of this session ended with; null when
     /// there is none. Single use: a second call for the same session returns null.

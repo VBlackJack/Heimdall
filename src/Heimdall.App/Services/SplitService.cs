@@ -1234,7 +1234,7 @@ public sealed class SplitService : ISplitService
         // connected. The main connection pipeline takes the same step for every protocol.
         _connectionSm.TryTransition(serverDto.Id, ConnectionState.Initializing);
 
-        return connectionType.ToUpperInvariant() switch
+        ConnectionResult paneResult = connectionType.ToUpperInvariant() switch
         {
             "SSH" => await _connectionService.ConnectSshAsync(serverDto, settings, ct),
             "SFTP" => await _connectionService.ConnectSftpAsync(serverDto, settings, ct),
@@ -1247,6 +1247,10 @@ public sealed class SplitService : ISplitService
             "WINRM" => await _connectionService.ConnectWinRmAsync(serverDto, settings, ct),
             _ => await _connectionService.ConnectRdpAsync(serverDto, settings, ct),
         };
+
+        // A pane shows no connected status of its own, so the stored warning has no reader.
+        (_connectionService as ConnectionService)?.TakeConnectWarning(serverDto.Id);
+        return paneResult;
     }
 
     private static string ResolvePaneConnectionType(

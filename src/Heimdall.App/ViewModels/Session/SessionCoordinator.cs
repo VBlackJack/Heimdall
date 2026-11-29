@@ -1931,6 +1931,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             _ => await _main.ServerList.ConnectionService.ConnectSshAsync(runtimeProfile, settings),
         };
 
+        string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(runtimeProfile.Id);
+
         if (result.Success && result.Session is not null)
         {
             SessionTabViewModel tab = _main.Connection.AddSession(
@@ -1959,11 +1961,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
 
             tab.Status = SessionStatusTokens.Connected;
-            _main.StatusText = _localizer.Format(
-                "StatusConnected",
-                !string.IsNullOrWhiteSpace(runtimeProfile.DisplayName)
-                    ? runtimeProfile.DisplayName
-                    : runtimeProfile.RemoteServer);
+            _main.StatusText = ConnectionService.WithConnectWarning(
+                _localizer.Format(
+                    "StatusConnected",
+                    !string.IsNullOrWhiteSpace(runtimeProfile.DisplayName)
+                        ? runtimeProfile.DisplayName
+                        : runtimeProfile.RemoteServer),
+                connectWarning);
             return;
         }
 

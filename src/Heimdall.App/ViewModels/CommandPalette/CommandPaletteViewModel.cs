@@ -550,6 +550,8 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             result = await _main.ServerList.ConnectionService.ConnectSshAsync(dto, settings);
         }
 
+        string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(dto.Id);
+
         if (result.Success && result.Session is not null)
         {
             var tab = _main.Connection.AddSession(
@@ -563,8 +565,11 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             tab.HostControl = _embeddedSessionManager.CreateHostControl(
                 tab, dto.DisplayName, connType, result.Session, settings);
             tab.Status = SessionStatusTokens.Connected;
-            _main.StatusText = _localizer.Format("StatusConnected",
-                !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer);
+            _main.StatusText = ConnectionService.WithConnectWarning(
+                _localizer.Format(
+                    "StatusConnected",
+                    !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer),
+                connectWarning);
         }
         else if (result.Success)
         {

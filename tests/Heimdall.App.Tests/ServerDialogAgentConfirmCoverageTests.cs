@@ -98,7 +98,7 @@ public sealed class ServerDialogAgentConfirmCoverageTests
     }
 
     [Fact]
-    public void Warning_IsNotAnEdit()
+    public void AssigningSettings_DoesNotDirtyTheProfile()
     {
         ServerDialogViewModel vm = Dialog(confirmOn: false, sshMode: "OpenSsh");
         Assert.False(vm.IsDirty);
