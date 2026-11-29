@@ -651,30 +651,100 @@ public static class SshServerAuditEngine
         };
     }
 
+    private static readonly string[] DropInKexOrder =
+    [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "diffie-hellman-group16-sha512",
+        "diffie-hellman-group18-sha512"
+    ];
+
+    private static readonly string[] DropInCipherOrder =
+    [
+        "chacha20-poly1305@openssh.com",
+        "aes256-gcm@openssh.com",
+        "aes128-gcm@openssh.com",
+        "aes256-ctr",
+        "aes192-ctr",
+        "aes128-ctr"
+    ];
+
+    private static readonly string[] DropInMacOrder =
+    [
+        "hmac-sha2-512-etm@openssh.com",
+        "hmac-sha2-256-etm@openssh.com",
+        "umac-128-etm@openssh.com"
+    ];
+
     /// <summary>
-    /// Generates a ready-to-deploy <c>/etc/ssh/sshd_config.d/99-heimdall-hardening.conf</c> drop-in file
+    /// Generates a ready-to-deploy <c>/etc/ssh/sshd_config.d/00-heimdall-hardening.conf</c> drop-in file
     /// targeting ANSSI/SecNumCloud and post-quantum readiness, with a safe <c>sshd -t</c> validation header.
+    /// The <c>00-</c> prefix makes it win under sshd's first-value-wins rule, and the key exchange, cipher
+    /// and MAC lists only contain recommended algorithms that the audited server offered.
     /// </summary>
     public static string GenerateHardeningDropIn(SshServerAuditReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
 
-        string safeHost = SanitizeSingleLineComment(report.Snapshot.Host);
-        string safeBanner = SanitizeSingleLineComment(report.Snapshot.ServerBanner);
+        SshKexInitSnapshot snapshot = report.Snapshot;
+        string safeHost = SanitizeSingleLineComment(snapshot.Host);
+        string safeBanner = SanitizeSingleLineComment(snapshot.ServerBanner);
 
         var sb = new StringBuilder();
-        sb.AppendLine("# /etc/ssh/sshd_config.d/99-heimdall-hardening.conf");
-        sb.AppendLine($"# Target audited: {safeHost}:{report.Snapshot.Port} (Current grade: {GradeToString(report.Grade)})");
+        sb.AppendLine("# /etc/ssh/sshd_config.d/00-heimdall-hardening.conf");
+        sb.AppendLine($"# Target audited: {safeHost}:{snapshot.Port} (Current grade: {GradeToString(report.Grade)})");
         sb.AppendLine($"# Server banner: {safeBanner}");
         sb.AppendLine("# Validate before reload: sudo sshd -t -f /etc/ssh/sshd_config && sudo systemctl reload sshd");
+        sb.AppendLine("# sshd keeps the first value it obtains for each keyword; files in sshd_config.d are read in name order, so 00- wins.");
+        sb.AppendLine("# Requires /etc/ssh/sshd_config to Include sshd_config.d/*.conf before it sets these keywords (Debian, Ubuntu, RHEL 9 default).");
+        sb.AppendLine("# KexAlgorithms, Ciphers and MACs list only the recommended algorithms this server offered when audited.");
         sb.AppendLine();
-        sb.AppendLine("KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512");
+        AppendFilteredDirective(sb, "KexAlgorithms", DropInKexOrder, snapshot.KeyExchange);
         sb.AppendLine("HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256");
-        sb.AppendLine("PubkeyAcceptedAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256");
-        sb.AppendLine("Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr");
-        sb.AppendLine("MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com");
+        sb.AppendLine("PubkeyAcceptedAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com");
+        AppendFilteredDirective(sb, "Ciphers", DropInCipherOrder, snapshot.EncryptionC2S, snapshot.EncryptionS2C);
+        AppendFilteredDirective(sb, "MACs", DropInMacOrder, snapshot.MacC2S, snapshot.MacS2C);
         sb.AppendLine("Compression delayed");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Appends <paramref name="keyword"/> with the recommended names that the server offered (in recommended
+    /// order, case-sensitive), or a comment line when none is offered.
+    /// </summary>
+    private static void AppendFilteredDirective(
+        StringBuilder sb,
+        string keyword,
+        string[] recommendedOrder,
+        params IReadOnlyList<string>[] offeredLists)
+    {
+        var offered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (IReadOnlyList<string> list in offeredLists)
+        {
+            foreach (string name in list)
+            {
+                offered.Add(name);
+            }
+        }
+
+        var kept = new List<string>();
+        foreach (string recommended in recommendedOrder)
+        {
+            if (offered.Contains(recommended))
+            {
+                kept.Add(recommended);
+            }
+        }
+
+        if (kept.Count == 0)
+        {
+            sb.AppendLine($"# {keyword} not set: none of the recommended algorithms is offered by this server");
+            return;
+        }
+
+        sb.AppendLine($"{keyword} {string.Join(',', kept)}");
     }
 
     public static int GradeRank(SshAuditGrade grade) => grade switch
