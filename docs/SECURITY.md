@@ -259,6 +259,12 @@ than 4 levels, is not followed and is reported in the import preview; one inside
 a `Match` block is dropped with that block, which the preview reports as
 ignored. A refused `Include` and one that matches no file are reported too.
 
+The import resolves settings with OpenSSH's first-match rule: for each keyword the
+first value obtained across the matching `Host` blocks in file order wins, a
+`Host *` block counting at its position, and the lines before the first `Host`
+apply to every host. A jump host that has its own `ProxyJump` is imported flat
+with a warning in the preview, so a missing parent gateway is never silent.
+
 On a changed key the prompt defaults to and focuses **Reject**: the Enter
 reflex trained by the first-use prompt, where Enter accepts, must not connect
 to a host whose key no longer matches the stored one. Accepting the new key or

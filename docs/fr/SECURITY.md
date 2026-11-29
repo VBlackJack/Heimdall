@@ -288,6 +288,13 @@ suivi et est signalé dans l'aperçu d'import ; un `Include` placé dans un bloc
 `Include` refusé et un `Include` qui ne correspond à aucun fichier sont signalés
 aussi.
 
+L'import résout les paramètres avec la règle de première correspondance d'OpenSSH :
+pour chaque mot-clé, la première valeur obtenue parmi les blocs `Host` concernés,
+dans l'ordre du fichier, l'emporte (un bloc `Host *` compte à sa position), et les
+lignes placées avant le premier `Host` s'appliquent à tous les hôtes. Un rebond qui
+a son propre `ProxyJump` est importé à plat avec un avertissement dans l'aperçu :
+une passerelle parente manquante n'est donc jamais silencieuse.
+
 Sur une clé qui a changé, l'invite met par défaut et en focus **Refuser** : le
 réflexe Entrée appris sur l'invite de première utilisation, où Entrée accepte,
 ne doit pas connecter à un hôte dont la clé ne correspond plus à celle

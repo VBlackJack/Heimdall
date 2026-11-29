@@ -1695,6 +1695,7 @@
   "DiagIdentityFileTokenNotExpanded": "Key path keeps an OpenSSH token Heimdall does not expand (such as %d or %u); check the imported path: {0}",
   "DiagIncludeRefused": "Include refused (network path, outside the config folder or home folder, link or junction, or size or count limit reached): {0}",
   "DiagIncludeNoMatch": "Include matched no file: {0}",
+  "WarnProxyJumpNestedHopFlattened": "ProxyJump chain imported flat: the jump host's own ProxyJump is not imported; add its parent gateway by hand ({0})",
   "LabelImportDiagnosticLine": "Line {0}: {1}",
   "LabelImportDiagnosticFileLine": "{0}, line {1}: {2}",
   "LabelImportPuttyHostNameMissing": "(no host)",

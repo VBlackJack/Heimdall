@@ -1695,6 +1695,7 @@
   "DiagIdentityFileTokenNotExpanded": "Le chemin de cl\u00e9 garde un jeton OpenSSH que Heimdall ne d\u00e9veloppe pas (comme %d ou %u) ; v\u00e9rifier le chemin import\u00e9 : {0}",
   "DiagIncludeRefused": "Include refus\u00e9 (chemin r\u00e9seau, hors du dossier de configuration ou du dossier personnel, lien ou jonction, ou limite de taille ou de nombre atteinte) : {0}",
   "DiagIncludeNoMatch": "Include sans fichier correspondant : {0}",
+  "WarnProxyJumpNestedHopFlattened": "Cha\u00eene ProxyJump import\u00e9e \u00e0 plat : le ProxyJump propre au saut n'est pas import\u00e9 ; ajoutez sa passerelle parente \u00e0 la main ({0})",
   "LabelImportDiagnosticLine": "Ligne {0} : {1}",
   "LabelImportDiagnosticFileLine": "{0}, ligne {1} : {2}",
   "LabelImportPuttyHostNameMissing": "(aucun h\u00f4te)",

@@ -35,11 +35,14 @@ public static partial class OpenSshConfigParser
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var diagnostics = new List<OpenSshImportDiagnostic>();
         var blocks = new List<HostBlockState>();
-        var globalDefaults = new HostBlockState(0, []);
+        var globalSections = new List<HostBlockState>();
+        var nextOrder = 0;
         var seenAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Directives before the first Host or Match line apply to every host, as if written under "Host *".
+        HostBlockState? currentGlobal = AddGlobalSection(globalSections, nextOrder++);
         HostBlockState? currentBlock = null;
         var isInsideMatchBlock = false;
-        var isInsideGlobalWildcard = false;
 
         var lines = contents.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         for (var index = 0; index < lines.Length; index++)
@@ -50,7 +53,7 @@ public static partial class OpenSshConfigParser
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
                 isInsideMatchBlock = false;
-                isInsideGlobalWildcard = false;
+                currentGlobal = AddGlobalSection(globalSections, nextOrder++);
                 continue;
             }
 
@@ -92,12 +95,16 @@ public static partial class OpenSshConfigParser
                 if (hostTokens.Count == 1 && hostTokens[0] == "*")
                 {
                     currentBlock = null;
-                    isInsideGlobalWildcard = true;
+                    currentGlobal = AddGlobalSection(globalSections, nextOrder++);
                 }
                 else
                 {
-                    isInsideGlobalWildcard = false;
+                    currentGlobal = null;
                     currentBlock = CreateHostBlock(value, lineNumber, diagnostics, seenAliases);
+                    if (currentBlock is not null)
+                    {
+                        currentBlock.Order = nextOrder++;
+                    }
                 }
                 continue;
             }
@@ -106,7 +113,7 @@ public static partial class OpenSshConfigParser
             {
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
-                isInsideGlobalWildcard = false;
+                currentGlobal = null;
                 diagnostics.Add(new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
@@ -125,7 +132,7 @@ public static partial class OpenSshConfigParser
                 continue;
             }
 
-            var targetBlock = currentBlock ?? (isInsideGlobalWildcard ? globalDefaults : null);
+            var targetBlock = currentBlock ?? currentGlobal;
             if (targetBlock is null)
             {
                 diagnostics.Add(new OpenSshImportDiagnostic(
@@ -141,7 +148,18 @@ public static partial class OpenSshConfigParser
 
         AddCurrentBlock(currentBlock, blocks);
 
-        return new OpenSshParseResult(BuildCandidates(blocks, globalDefaults, diagnostics), diagnostics);
+        return new OpenSshParseResult(BuildCandidates(blocks, globalSections, diagnostics), diagnostics);
+    }
+
+    /// <summary>
+    /// Opens a section that applies to every host (the lines before the first Host, a <c>Host *</c> block
+    /// or the lines after an Include). Its position in the file decides its rank among the matching blocks.
+    /// </summary>
+    private static HostBlockState AddGlobalSection(ICollection<HostBlockState> globalSections, int order)
+    {
+        var section = new HostBlockState(0, []) { Order = order };
+        globalSections.Add(section);
+        return section;
     }
 
     private static void AddCurrentBlock(HostBlockState? block, ICollection<HostBlockState> blocks)
@@ -343,6 +361,8 @@ public static partial class OpenSshConfigParser
                     DescribeBlockValue(block, value)));
             }
 
+            block.DynamicForwardLineNumber = lineNumber;
+            block.DynamicForwardValue = value;
             return;
         }
 
@@ -363,6 +383,8 @@ public static partial class OpenSshConfigParser
             {
                 block.RemoteForwardBindPort = bindPort;
                 block.RemoteForwardLocalPort = localPort;
+                block.RemoteForwardLineNumber = lineNumber;
+                block.RemoteForwardValue = value;
             }
             else
             {
@@ -651,17 +673,27 @@ public static partial class OpenSshConfigParser
 
     private static IReadOnlyList<OpenSshImportCandidate> BuildCandidates(
         IReadOnlyList<HostBlockState> blocks,
-        HostBlockState globalDefaults,
+        IReadOnlyList<HostBlockState> globalSections,
         ICollection<OpenSshImportDiagnostic> diagnostics)
     {
         var candidates = new List<OpenSshImportCandidate>();
-        var blockByAlias = blocks
-            .SelectMany(block => block.Aliases.Select(alias => (Alias: alias, Block: block)))
-            .GroupBy(item => item.Alias, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().Block, StringComparer.OrdinalIgnoreCase);
-
+        var resolvedByBlock = new Dictionary<HostBlockState, HostBlockState>();
+        var resolvedByAlias = new Dictionary<string, HostBlockState>(StringComparer.OrdinalIgnoreCase);
         foreach (var block in blocks)
         {
+            var resolvedBlock = ResolveFirstMatch(block, globalSections, diagnostics);
+            resolvedByBlock[block] = resolvedBlock;
+            foreach (var blockAlias in block.Aliases)
+            {
+                resolvedByAlias.TryAdd(blockAlias, resolvedBlock);
+            }
+        }
+
+        var globalOnly = ResolveFirstMatch(null, globalSections, diagnostics);
+
+        foreach (var sourceBlock in blocks)
+        {
+            var block = resolvedByBlock[sourceBlock];
             foreach (var alias in block.Aliases)
             {
                 if (!TryResolveHostName(alias, block, diagnostics, out string hostName))
@@ -669,32 +701,26 @@ public static partial class OpenSshConfigParser
                     continue;
                 }
 
-                var effectivePort = block.ObtainedPort ?? globalDefaults.ObtainedPort ?? HostBlockState.DefaultPort;
-                var effectiveUser = block.User ?? globalDefaults.User;
-                var effectiveIdentityFile = block.IdentityFile ?? globalDefaults.IdentityFile;
-                var effectiveCertificateFile = block.CertificateFile ?? globalDefaults.CertificateFile;
-                var effectiveForwardAgent = block.ForwardAgent ?? globalDefaults.ForwardAgent ?? false;
-                var effectiveCompression = block.Compression ?? globalDefaults.Compression ?? false;
-                var effectiveDynamicForward = block.DynamicForwardPort ?? globalDefaults.DynamicForwardPort;
-                var effectiveRemoteBind = block.RemoteForwardBindPort ?? globalDefaults.RemoteForwardBindPort;
-                var effectiveRemoteLocal = block.RemoteForwardBindPort is not null
-                    ? block.RemoteForwardLocalPort
-                    : globalDefaults.RemoteForwardLocalPort;
-                var effectiveLocalForwards = block.LocalForwards.Count > 0
-                    ? block.LocalForwards.ToList()
-                    : globalDefaults.LocalForwards.ToList();
-                var effectiveForwardX11 = block.ForwardX11 ?? globalDefaults.ForwardX11 ?? false;
-                var effectiveRemoteCommand = block.RemoteCommand ?? globalDefaults.RemoteCommand;
-                var effectiveEnvironmentVariables = block.EnvironmentVariables.Count > 0
-                    ? block.EnvironmentVariables.ToList()
-                    : globalDefaults.EnvironmentVariables.ToList();
+                var effectivePort = block.ObtainedPort ?? HostBlockState.DefaultPort;
+                var effectiveUser = block.User;
+                var effectiveIdentityFile = block.IdentityFile;
+                var effectiveCertificateFile = block.CertificateFile;
+                var effectiveForwardAgent = block.ForwardAgent ?? false;
+                var effectiveCompression = block.Compression ?? false;
+                var effectiveDynamicForward = block.DynamicForwardPort;
+                var effectiveRemoteBind = block.RemoteForwardBindPort;
+                var effectiveRemoteLocal = block.RemoteForwardLocalPort;
+                var effectiveLocalForwards = block.LocalForwards.ToList();
+                var effectiveForwardX11 = block.ForwardX11 ?? false;
+                var effectiveRemoteCommand = IsNoneValue(block.RemoteCommand) ? null : block.RemoteCommand;
+                var effectiveEnvironmentVariables = block.EnvironmentVariables.ToList();
 
                 var proxyJumpChain = BuildProxyJumpChain(
                     alias,
                     hostName,
                     block,
-                    blockByAlias,
-                    globalDefaults,
+                    resolvedByAlias,
+                    globalOnly,
                     diagnostics,
                     out var skipCandidate);
                 if (skipCandidate)
@@ -732,6 +758,103 @@ public static partial class OpenSshConfigParser
         }
 
         return candidates;
+    }
+
+    /// <summary>
+    /// Merges the sections that apply to one host the way OpenSSH does: the host's own block plus every
+    /// global section, in file order. For a single-value keyword the first value obtained wins, so a
+    /// <c>Host *</c> block written before the specific block overrides it. <c>LocalForward</c> accumulates
+    /// across sections; <c>SetEnv</c> comes from the first section that carries any. A null block resolves
+    /// the global sections alone (a jump host with no Host block of its own).
+    /// </summary>
+    private static HostBlockState ResolveFirstMatch(
+        HostBlockState? block,
+        IReadOnlyList<HostBlockState> globalSections,
+        ICollection<OpenSshImportDiagnostic> diagnostics)
+    {
+        var ordered = new List<HostBlockState>(globalSections.Count + 1);
+        if (block is not null)
+        {
+            ordered.Add(block);
+        }
+
+        ordered.AddRange(globalSections);
+        ordered = ordered.OrderBy(section => section.Order).ToList();
+
+        var merged = new HostBlockState(block?.SourceLineNumber ?? 0, block?.Aliases ?? []);
+        foreach (var section in ordered)
+        {
+            if (merged.HostName is null && section.HostName is not null)
+            {
+                merged.HostName = section.HostName;
+                merged.HostNameLineNumber = section.HostNameLineNumber;
+            }
+
+            merged.ObtainedPort ??= section.ObtainedPort;
+            merged.User ??= section.User;
+            merged.IdentityFile ??= section.IdentityFile;
+            merged.CertificateFile ??= section.CertificateFile;
+            merged.ForwardAgent ??= section.ForwardAgent;
+            merged.Compression ??= section.Compression;
+            merged.ForwardX11 ??= section.ForwardX11;
+            merged.RemoteCommand ??= section.RemoteCommand;
+
+            // ProxyJump and ProxyCommand share one slot: the first section that sets either one fills both
+            // (a section that sets both keeps them, so the same-block mix is still reported).
+            if (merged.ProxyJumpValue is null
+                && merged.ProxyCommandValue is null
+                && (section.ProxyJumpValue is not null || section.ProxyCommandValue is not null))
+            {
+                merged.ProxyJumpValue = section.ProxyJumpValue;
+                merged.ProxyJumpLineNumber = section.ProxyJumpLineNumber;
+                merged.ProxyJumpWasQuoted = section.ProxyJumpWasQuoted;
+                merged.ProxyCommandValue = section.ProxyCommandValue;
+                merged.ProxyCommandLineNumber = section.ProxyCommandLineNumber;
+            }
+
+            if (section.DynamicForwardPort is not null)
+            {
+                if (merged.DynamicForwardPort is null)
+                {
+                    merged.DynamicForwardPort = section.DynamicForwardPort;
+                }
+                else
+                {
+                    AddUnique(diagnostics, new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Info,
+                        section.DynamicForwardLineNumber ?? section.SourceLineNumber,
+                        OpenSshDiagnosticCode.DynamicForwardExtraIgnored,
+                        DescribeBlockValue(section, section.DynamicForwardValue ?? string.Empty)));
+                }
+            }
+
+            if (section.RemoteForwardBindPort is not null)
+            {
+                if (merged.RemoteForwardBindPort is null)
+                {
+                    merged.RemoteForwardBindPort = section.RemoteForwardBindPort;
+                    merged.RemoteForwardLocalPort = section.RemoteForwardLocalPort;
+                    merged.RemoteForwardLineNumber = section.RemoteForwardLineNumber;
+                    merged.RemoteForwardValue = section.RemoteForwardValue;
+                }
+                else
+                {
+                    AddUnique(diagnostics, new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Info,
+                        section.RemoteForwardLineNumber ?? section.SourceLineNumber,
+                        OpenSshDiagnosticCode.RemoteForwardExtraIgnored,
+                        DescribeBlockValue(section, section.RemoteForwardValue ?? string.Empty)));
+                }
+            }
+
+            merged.LocalForwards.AddRange(section.LocalForwards);
+            if (merged.EnvironmentVariables.Count == 0)
+            {
+                merged.EnvironmentVariables.AddRange(section.EnvironmentVariables);
+            }
+        }
+
+        return merged;
     }
 
     /// <summary>
@@ -786,6 +909,11 @@ public static partial class OpenSshConfigParser
         }
     }
 
+    private static bool IsNoneValue(string? value)
+    {
+        return value is not null && value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
+    }
+
     private const char TokenIntroducer = '%';
     private const char HostAliasToken = 'h';
 
@@ -837,16 +965,19 @@ public static partial class OpenSshConfigParser
         string hostName,
         HostBlockState block,
         IReadOnlyDictionary<string, HostBlockState> blockByAlias,
-        HostBlockState globalDefaults,
+        HostBlockState globalOnly,
         ICollection<OpenSshImportDiagnostic> diagnostics,
         out bool skipCandidate)
     {
         skipCandidate = false;
+
+        // "none" takes the first-match slot but is no value: it disables the keyword.
+        var hasProxyCommand = !string.IsNullOrWhiteSpace(block.ProxyCommandValue) && !IsNoneValue(block.ProxyCommandValue);
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
-            if (!string.IsNullOrWhiteSpace(block.ProxyCommandValue))
+            if (hasProxyCommand)
             {
-                diagnostics.Add(new OpenSshImportDiagnostic(
+                AddUnique(diagnostics, new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     block.ProxyCommandLineNumber ?? block.SourceLineNumber,
                     OpenSshDiagnosticCode.ProxyCommandUnsupported,
@@ -856,9 +987,9 @@ public static partial class OpenSshConfigParser
             return [];
         }
 
-        if (!string.IsNullOrWhiteSpace(block.ProxyCommandValue))
+        if (hasProxyCommand)
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpMixedWithProxyCommand,
@@ -873,7 +1004,7 @@ public static partial class OpenSshConfigParser
 
         if (block.ProxyJumpValue.Contains('%', StringComparison.Ordinal))
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpTokenSubstitution,
@@ -883,7 +1014,7 @@ public static partial class OpenSshConfigParser
 
         if (!TryParseProxyJump(block.ProxyJumpValue, block.ProxyJumpWasQuoted, out var rawHops))
         {
-            diagnostics.Add(new OpenSshImportDiagnostic(
+            AddUnique(diagnostics, new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpUnrecognizedSyntax,
@@ -905,11 +1036,23 @@ public static partial class OpenSshConfigParser
         var hopLineNumber = block.ProxyJumpLineNumber ?? block.SourceLineNumber;
         foreach (var raw in rawHops)
         {
-            if (!TryResolveHop(raw, blockByAlias, globalDefaults, hopLineNumber, out var hop))
+            if (!TryResolveHop(raw, blockByAlias, globalOnly, hopLineNumber, out var hop))
             {
                 // A hop host name Heimdall cannot expand: the candidate is skipped, never imported direct.
                 skipCandidate = true;
                 return [];
+            }
+
+            var hopJump = (blockByAlias.TryGetValue(raw.Host, out var hopSettings) ? hopSettings : globalOnly).ProxyJumpValue;
+            if (!string.IsNullOrWhiteSpace(hopJump) && !hopJump.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                // Heimdall chains only the hops written on the target's own ProxyJump: say so instead of
+                // importing a route that silently drops the jump host's own gateway.
+                diagnostics.Add(new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Warning,
+                    hopLineNumber,
+                    OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened,
+                    $"{alias} -> {raw.Host} -> {hopJump}"));
             }
 
             hops.Add(hop);
@@ -920,26 +1063,18 @@ public static partial class OpenSshConfigParser
 
     /// <summary>
     /// Resolves one jump host. Precedence for port and user: the value written in the ProxyJump
-    /// list, then the hop's own Host block, then the <c>Host *</c> defaults, then port 22.
+    /// list, then the hop's first-match settings (its own Host block and the global sections), then port 22.
     /// </summary>
     private static bool TryResolveHop(
         RawProxyJumpHop raw,
         IReadOnlyDictionary<string, HostBlockState> blockByAlias,
-        HostBlockState globalDefaults,
+        HostBlockState globalOnly,
         int lineNumber,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out OpenSshProxyJumpHop? hop)
     {
         if (!blockByAlias.TryGetValue(raw.Host, out var hopBlock))
         {
-            hop = new OpenSshProxyJumpHop
-            {
-                Host = raw.Host,
-                HostName = raw.Host,
-                Port = raw.Port ?? globalDefaults.ObtainedPort ?? HostBlockState.DefaultPort,
-                User = string.IsNullOrWhiteSpace(raw.User) ? globalDefaults.User : raw.User,
-                SourceLineNumber = lineNumber
-            };
-            return true;
+            hopBlock = globalOnly;
         }
 
         string hopHostName = raw.Host;
@@ -958,8 +1093,8 @@ public static partial class OpenSshConfigParser
         {
             Host = raw.Host,
             HostName = hopHostName,
-            Port = raw.Port ?? hopBlock.ObtainedPort ?? globalDefaults.ObtainedPort ?? HostBlockState.DefaultPort,
-            User = string.IsNullOrWhiteSpace(raw.User) ? hopBlock.User ?? globalDefaults.User : raw.User,
+            Port = raw.Port ?? hopBlock.ObtainedPort ?? HostBlockState.DefaultPort,
+            User = string.IsNullOrWhiteSpace(raw.User) ? hopBlock.User : raw.User,
             IdentityFile = hopBlock.IdentityFile,
             SourceLineNumber = lineNumber
         };
@@ -1251,6 +1386,9 @@ public static partial class OpenSshConfigParser
     {
         public int SourceLineNumber { get; } = sourceLineNumber;
 
+        /// <summary>Position of the section in the file, used to rank it against the others.</summary>
+        public int Order { get; set; }
+
         public IReadOnlyList<string> Aliases { get; } = aliases;
 
         public string? HostName { get; set; }
@@ -1290,6 +1428,14 @@ public static partial class OpenSshConfigParser
         public int? RemoteForwardBindPort { get; set; }
 
         public int? RemoteForwardLocalPort { get; set; }
+
+        public int? RemoteForwardLineNumber { get; set; }
+
+        public string? RemoteForwardValue { get; set; }
+
+        public int? DynamicForwardLineNumber { get; set; }
+
+        public string? DynamicForwardValue { get; set; }
 
         public List<string> LocalForwards { get; } = [];
 
