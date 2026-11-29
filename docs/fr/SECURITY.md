@@ -1476,7 +1476,14 @@ d'éviter toute fuite DNS split-horizon.
   utilisateur. Une reconnexion en arrière-plan ne pose jamais de question sur une
   clé d'hôte : elle se connecte avec un vérificateur qui refuse toute clé non
   déjà approuvée, donc une clé inconnue ou modifiée l'interrompt et l'utilisateur
-  rouvre le tunnel pour examiner la clé. La supervision est indexée par la clé de
+  rouvre le tunnel pour examiner la clé. Elle n'ouvre pas non plus de question
+  keyboard-interactive (authentification) ni de confirmation de signature de
+  l'agent SSH : le répondeur d'authentification ne répond rien (le mot de passe
+  enregistré part toujours vers une invite de mot de passe simple) et, quand la
+  confirmation de signature de l'agent est activée, la signature est refusée. Le
+  tunnel cesse alors de réessayer et s'affiche `Degraded` avec un bouton
+  **Reconnecter** ; la tentative lancée par ce clic est le seul moment où ces
+  invites peuvent s'ouvrir. La supervision est indexée par la clé de
   suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
   tunnel n'en reconnecte jamais un autre.
 

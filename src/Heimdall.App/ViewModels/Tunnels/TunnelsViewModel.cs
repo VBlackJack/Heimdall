@@ -961,11 +961,17 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     /// Who is asked about a host key that is not already trusted. Null means the interactive
     /// verifier; a background reconnect passes one that never asks the user.
     /// </param>
+    /// <param name="backgroundPrompts">
+    /// Set by a background reconnect only. Every hop then answers no sign-in question and refuses
+    /// every agent signature the confirmation setting guards, and says so here instead of opening
+    /// a dialog nobody asked for. Null (a user-started open) keeps the dialogs.
+    /// </param>
     internal async Task<TunnelResult> OpenManualTunnelAsync(
         NewTunnelDialogViewModel vm,
         AppSettings settings,
         CancellationToken ct,
-        IHostKeyVerifier? hostKeyVerifier = null)
+        IHostKeyVerifier? hostKeyVerifier = null,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         IHostKeyVerifier activeVerifier = hostKeyVerifier ?? _hostKeyVerifier;
         List<SshConnectionParams> chain;
@@ -993,12 +999,14 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 SshAgentPreference = hop.SshAgentPreference,
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
-                ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                    settings,
-                    hop.HostKeyVerificationHost,
-                    hop.HostKeyVerificationPort,
-                    _localizer,
-                    ct),
+                ConfirmAgentSign = backgroundPrompts is not null
+                    ? BuildBackgroundAgentConfirm(settings, backgroundPrompts)
+                    : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                        settings,
+                        hop.HostKeyVerificationHost,
+                        hop.HostKeyVerificationPort,
+                        _localizer,
+                        ct),
                 AgentForwarding = hop.AgentForwarding,
                 Compression = hop.Compression,
                 CryptoPolicy = hop.CryptoPolicy,
@@ -1009,10 +1017,20 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 ProxyPassword = hop.ProxyPassword,
                 X11Forwarding = hop.X11Forwarding,
                 ConnectTimeout = hop.ConnectTimeout,
-                AuthenticationTimeout = _dialogService is not null ? InteractiveGatewayAuthTimeout : hop.AuthenticationTimeout,
+                AuthenticationTimeout = _dialogService is not null && backgroundPrompts is null
+                    ? InteractiveGatewayAuthTimeout
+                    : hop.AuthenticationTimeout,
                 KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
                 KeyboardInteractive = hop.KeyboardInteractive,
-                KeyboardInteractiveResponder = _dialogService is null
+                KeyboardInteractiveResponder = backgroundPrompts is not null
+                    ? _ =>
+                    {
+                        // Answers nothing: null cancels the exchange before a response is sent, and
+                        // the stored password was already spent on its own prompt before this runs.
+                        backgroundPrompts.SignInNeeded = true;
+                        return null;
+                    }
+                : _dialogService is null
                     ? hop.KeyboardInteractiveResponder
                     : request =>
                     {
@@ -1412,6 +1430,48 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// What a background reconnect attempt found out it would have had to ask the user. One per
+    /// attempt, read after the attempt ends.
+    /// </summary>
+    internal sealed class BackgroundPromptRecorder
+    {
+        private volatile bool _signInNeeded;
+        private volatile bool _agentConfirmNeeded;
+
+        public bool SignInNeeded
+        {
+            get => _signInNeeded;
+            set => _signInNeeded = value;
+        }
+
+        public bool AgentConfirmNeeded
+        {
+            get => _agentConfirmNeeded;
+            set => _agentConfirmNeeded = value;
+        }
+
+        public bool AnyNeeded => _signInNeeded || _agentConfirmNeeded;
+    }
+
+    // The agent confirmation of a background attempt: with the setting on the signature is refused
+    // and the need recorded; with it off there is nothing to confirm, as for any other dial.
+    private static Func<ISshAgentKey, bool>? BuildBackgroundAgentConfirm(
+        AppSettings settings,
+        BackgroundPromptRecorder recorder)
+    {
+        if (!settings.SshConfirmAgentSigning)
+        {
+            return null;
+        }
+
+        return _ =>
+        {
+            recorder.AgentConfirmNeeded = true;
+            return false;
+        };
+    }
+
     internal int SupervisedTunnelCount => _supervisedTunnels.Count;
 
     internal void RegisterSupervision(NewTunnelDialogViewModel vm, TunnelInfo opened)
@@ -1541,36 +1601,14 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             };
 
             var reconnectVerifier = new BackgroundReconnectHostKeyVerifier();
+            var backgroundPrompts = new BackgroundPromptRecorder();
             try
             {
-                TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct, reconnectVerifier).ConfigureAwait(true);
+                TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct, reconnectVerifier, backgroundPrompts)
+                    .ConfigureAwait(true);
                 if (result.Success && result.Tunnel is { } reopened)
                 {
-                    int oldKey = entry.TrackingKey;
-                    int newKey = reopened.EffectiveTrackingKey;
-
-                    // Closed or removed while the dial was in flight: the tunnel it opened is nobody's.
-                    if (IsReconnectAbandoned(entry, oldKey, ct))
-                    {
-                        _tunnelManager.ForceCloseTunnel(newKey);
-                        return;
-                    }
-
-                    if (newKey != oldKey)
-                    {
-                        _supervisedTunnels.Remove(oldKey);
-                        entry.TrackingKey = newKey;
-                        _supervisedTunnels[newKey] = entry;
-                    }
-
-                    entry.State = TunnelLifecycleState.Active;
-                    entry.Attempts = attempt;
-                    entry.LastError = null;
-                    entry.StartedAt = reopened.StartedAt;
-                    _host.StatusText = _localizer.Format(
-                        "StatusTunnelReconnected",
-                        entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);
-                    RefreshList();
+                    ApplyReconnectSuccess(entry, reopened, ct);
                     return;
                 }
 
@@ -1584,6 +1622,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 if (IsHostKeyFailure(reconnectVerifier.WasAsked, result.FailureCode, null))
                 {
                     StopReconnectOnHostKey(entry);
+                    return;
+                }
+
+                if (backgroundPrompts.AnyNeeded)
+                {
+                    StopReconnectNeedsUser(entry, backgroundPrompts);
                     return;
                 }
 
@@ -1613,6 +1657,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
                 {
                     StopReconnectOnHostKey(entry);
+                    return;
+                }
+
+                if (backgroundPrompts.AnyNeeded)
+                {
+                    StopReconnectNeedsUser(entry, backgroundPrompts);
                     return;
                 }
 
@@ -1652,6 +1702,142 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     {
         entry.State = TunnelLifecycleState.Degraded;
         _host.StatusText = _localizer.Format("StatusTunnelReconnectStoppedHostKey", DisplayPort(entry));
+        RefreshList();
+    }
+
+    // A background attempt reached a question only the user can answer. No further attempt is made:
+    // the tunnel waits as Degraded until the user asks for the reconnect, which is the one moment a
+    // sign-in or confirmation dialog may open.
+    private void StopReconnectNeedsUser(SupervisedTunnelEntry entry, BackgroundPromptRecorder recorder)
+    {
+        bool signIn = recorder.SignInNeeded;
+        entry.State = TunnelLifecycleState.Degraded;
+        entry.LastError = _localizer[signIn ? "TunnelReasonSignInNeeded" : "TunnelReasonAgentConfirmNeeded"];
+        _host.StatusText = _localizer.Format(
+            signIn ? "StatusTunnelReconnectNeedsSignIn" : "StatusTunnelReconnectNeedsAgentConfirm",
+            DisplayPort(entry));
+        RefreshList();
+    }
+
+    // The reconnect has opened the tunnel again: re-key the supervision to it and report it.
+    private void ApplyReconnectSuccess(SupervisedTunnelEntry entry, TunnelInfo reopened, CancellationToken ct)
+    {
+        int oldKey = entry.TrackingKey;
+        int newKey = reopened.EffectiveTrackingKey;
+
+        // Closed or removed while the dial was in flight: the tunnel it opened is nobody's.
+        if (IsReconnectAbandoned(entry, oldKey, ct))
+        {
+            _tunnelManager.ForceCloseTunnel(newKey);
+            return;
+        }
+
+        if (newKey != oldKey)
+        {
+            _supervisedTunnels.Remove(oldKey);
+            entry.TrackingKey = newKey;
+            _supervisedTunnels[newKey] = entry;
+        }
+
+        entry.State = TunnelLifecycleState.Active;
+        entry.LastError = null;
+        entry.StartedAt = reopened.StartedAt;
+        _host.StatusText = _localizer.Format(
+            "StatusTunnelReconnected",
+            entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);
+        RefreshList();
+    }
+
+    /// <summary>
+    /// The user's own request to bring a Degraded supervised tunnel back. One attempt, made with the
+    /// ordinary prompts (sign-in questions, agent confirmation, host-key question) because the user
+    /// asked for it; a failure leaves the tunnel Degraded and does not restart the background loop.
+    /// </summary>
+    [RelayCommand]
+    private async Task ReconnectAsync(TunnelInfo? tunnel)
+    {
+        if (tunnel is null
+            || _disposed
+            || !_supervisedTunnels.TryGetValue(tunnel.EffectiveTrackingKey, out SupervisedTunnelEntry? entry)
+            || entry.State != TunnelLifecycleState.Degraded)
+        {
+            return;
+        }
+
+        AppSettings? settings = _settingsSnapshot ?? _host.CurrentSettings;
+        if (settings is null)
+        {
+            return;
+        }
+
+        SshGatewayDto? gateway = settings.SshGateways.FirstOrDefault(
+            g => string.Equals(g.Id, entry.GatewayId, StringComparison.OrdinalIgnoreCase));
+        if (gateway is null)
+        {
+            entry.LastError = _localizer["StatusTunnelPresetGatewayMissing"];
+            RefreshList();
+            return;
+        }
+
+        entry.ReconnectCts?.Cancel();
+        entry.ReconnectCts?.Dispose();
+        entry.ReconnectCts = new CancellationTokenSource();
+        CancellationToken ct = entry.ReconnectCts.Token;
+
+        entry.State = TunnelLifecycleState.Reconnecting;
+        entry.LastError = null;
+        RefreshList();
+
+        var vm = new NewTunnelDialogViewModel(settings.SshGateways, _localizer)
+        {
+            SelectedGateway = gateway,
+            ForwardMode = entry.Mode,
+            RemoteHost = entry.RemoteHost,
+            RemotePort = entry.RemotePort,
+            LocalPort = entry.LocalPort,
+            Label = entry.Label,
+            AutoReconnect = true
+        };
+
+        try
+        {
+            TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct).ConfigureAwait(true);
+            if (result.Success && result.Tunnel is { } reopened)
+            {
+                ApplyReconnectSuccess(entry, reopened, ct);
+                return;
+            }
+
+            if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+            {
+                return;
+            }
+
+            ApplyUserReconnectFailure(
+                entry,
+                result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed]);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Closed or removed during the attempt: nothing to report.
+        }
+        catch (Exception ex)
+        {
+            if (!IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+            {
+                ApplyUserReconnectFailure(entry, ex.Message);
+            }
+        }
+    }
+
+    private void ApplyUserReconnectFailure(SupervisedTunnelEntry entry, string message)
+    {
+        entry.State = TunnelLifecycleState.Degraded;
+        entry.LastError = message;
+        _host.StatusText = string.Format(
+            System.Globalization.CultureInfo.CurrentCulture,
+            _localizer["StatusManualTunnelFailed"],
+            message);
         RefreshList();
     }
 

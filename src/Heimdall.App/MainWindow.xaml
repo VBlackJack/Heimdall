@@ -2627,6 +2627,33 @@
                                         <DataGridTemplateColumn Header="" Width="28">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
+                                                    <Button Content="&#xE72C;"
+                                                            FontFamily="{StaticResource FontFamilyIcons}"
+                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                            Command="{Binding DataContext.Tunnels.ReconnectCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                            CommandParameter="{Binding}"
+                                                            Padding="{StaticResource SpacingXxs}" Margin="0"
+                                                            ToolTip="{loc:Translate TooltipReconnectTunnel}"
+                                                            VerticalAlignment="Center"
+                                                            HorizontalAlignment="Center"
+                                                            AutomationProperties.Name="{loc:Translate A11yReconnectTunnel}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource GhostButtonStyle}">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="" Width="28">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
                                                     <Button Content="&#xE711;"
                                                             FontFamily="{StaticResource FontFamilyIcons}"
                                                             FontSize="{StaticResource FontSizeCaption}"
@@ -2827,6 +2854,33 @@
                             <DataGridTextColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" Binding="{Binding State}" Width="96"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="88"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColStarted" Header="{loc:Translate TunnelsColStarted}" Binding="{Binding StartedAt, StringFormat=HH:mm:ss}" Width="80"/>
+                            <DataGridTemplateColumn Header="" Width="28">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="&#xE72C;"
+                                                FontFamily="{StaticResource FontFamilyIcons}"
+                                                FontSize="{StaticResource FontSizeCaption}"
+                                                Command="{Binding DataContext.Tunnels.ReconnectCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                CommandParameter="{Binding}"
+                                                Padding="{StaticResource SpacingXxs}" Margin="0"
+                                                ToolTip="{loc:Translate TooltipReconnectTunnel}"
+                                                VerticalAlignment="Center"
+                                                HorizontalAlignment="Center"
+                                                AutomationProperties.Name="{loc:Translate A11yReconnectTunnel}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource GhostButtonStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="" Width="28">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>

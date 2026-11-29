@@ -1316,7 +1316,13 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   rejections, agent signing declines, or user cancellations. A background
   reconnect never asks about a host key: it dials with a verifier that refuses
   every key not already trusted, so an unknown or changed key stops it and the
-  user opens the tunnel again to review the key. Supervision is keyed by the
+  user opens the tunnel again to review the key. Nor does it ever open a
+  keyboard-interactive (sign-in) question or an SSH agent signing
+  confirmation: the sign-in responder answers nothing (the stored password is
+  still sent to a plain password prompt), and with agent signing confirmation
+  enabled the signature is refused. The tunnel then stops retrying and is shown
+  as `Degraded` with a **Reconnect** button; one attempt started by that click
+  is the only time those prompts can open. Supervision is keyed by the
   tunnel's tracking key, so `-R` tunnels are supervised too and the loss of one
   tunnel never redials another.
 

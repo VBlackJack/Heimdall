@@ -7275,6 +7275,12 @@
   "StatusTunnelReconnected": "T\u00fanel en el puerto {0} reconectado.",
   "StatusTunnelReconnectAbortedSecurity": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida por pol\u00edtica de seguridad/auth: {1}",
   "StatusTunnelReconnectStoppedHostKey": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida: el servidor present\u00f3 una clave de host no confiable. Vuelva a abrir el t\u00fanel para revisarla.",
+  "StatusTunnelReconnectNeedsSignIn": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida: la pasarela solicita una respuesta de inicio de sesi\u00f3n. Use Reconectar en el t\u00fanel para responder.",
+  "StatusTunnelReconnectNeedsAgentConfirm": "Reconexi\u00f3n autom\u00e1tica del t\u00fanel en el puerto {0} detenida: la firma del agente SSH necesita su confirmaci\u00f3n. Use Reconectar en el t\u00fanel para confirmarla.",
+  "TunnelReasonSignInNeeded": "Inicio de sesi\u00f3n necesario",
+  "TunnelReasonAgentConfirmNeeded": "Confirmaci\u00f3n del agente necesaria",
+  "TooltipReconnectTunnel": "Reconectar t\u00fanel",
+  "A11yReconnectTunnel": "Reconectar t\u00fanel",
   "StatusTunnelReconnectExhaustedOne": "El t\u00fanel en el puerto {0} no pudo reconectarse tras {1} intento.",
   "StatusTunnelReconnectExhausted": "El t\u00fanel en el puerto {0} no pudo reconectarse tras {1} intentos."
 }
