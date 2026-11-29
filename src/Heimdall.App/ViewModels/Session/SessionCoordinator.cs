@@ -2607,8 +2607,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         ArgumentNullException.ThrowIfNull(server);
 
+        IReadOnlyDictionary<string, string> linkedTitles = await LoadLinkedTitlesAsync(server).ConfigureAwait(false);
         return await ConfirmOnUiThreadAsync(
-                () => _main.ServerList.ConfirmAndTrustRemoteForwardAsync(server))
+                () => _main.ServerList.ConfirmAndTrustRemoteForwardAsync(server, linkedTitles))
             .ConfigureAwait(false);
     }
 

@@ -31,6 +31,7 @@ internal sealed class BackgroundPromptRecorder
     private volatile bool _agentConfirmNeeded;
     private volatile bool _hostKeyUnknown;
     private volatile bool _hostKeyChanged;
+    private volatile bool _remoteForwardNeeded;
 
     /// <summary>A sign-in answer (a verification code, a password dialog) was needed.</summary>
     public bool SignInNeeded
@@ -60,7 +61,15 @@ internal sealed class BackgroundPromptRecorder
         set => _hostKeyChanged = value;
     }
 
-    public bool AnyNeeded => _signInNeeded || _agentConfirmNeeded || _hostKeyUnknown || _hostKeyChanged;
+    /// <summary>A remote forward the profile has not been confirmed for was due to open.</summary>
+    public bool RemoteForwardNeeded
+    {
+        get => _remoteForwardNeeded;
+        set => _remoteForwardNeeded = value;
+    }
+
+    public bool AnyNeeded =>
+        _signInNeeded || _agentConfirmNeeded || _hostKeyUnknown || _hostKeyChanged || _remoteForwardNeeded;
 }
 
 /// <summary>
@@ -69,6 +78,9 @@ internal sealed class BackgroundPromptRecorder
 /// </summary>
 internal static class BackgroundPrompts
 {
+    /// <summary>The locale key of the sentence that says a remote forward waits for confirmation.</summary>
+    internal const string RemoteForwardNeedKey = "StatusSessionReconnectNeedsRemoteForwardConfirm";
+
     /// <summary>
     /// A keyboard-interactive responder that answers nothing: null cancels the exchange before a
     /// response is sent, and the stored password was already spent on its own prompt before this
@@ -134,7 +146,9 @@ internal static class BackgroundPrompts
                     ? "StatusSessionReconnectNeedsSignIn"
                     : recorder.AgentConfirmNeeded
                         ? "StatusSessionReconnectNeedsAgentConfirm"
-                        : null;
+                        : recorder.RemoteForwardNeeded
+                            ? RemoteForwardNeedKey
+                            : null;
         return key is null ? null : localizer.Format(key, displayName);
     }
 

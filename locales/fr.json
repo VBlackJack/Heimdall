@@ -7334,6 +7334,7 @@
   "TunnelReasonAgentConfirmNeeded": "Confirmation de l'agent requise",
   "StatusSessionReconnectNeedsSignIn": "Reconnexion automatique de {0} arr\u00eat\u00e9e : le serveur demande une r\u00e9ponse d'authentification. Utilisez Reconnecter pour y r\u00e9pondre.",
   "StatusSessionReconnectNeedsAgentConfirm": "Reconnexion automatique de {0} arr\u00eat\u00e9e : la signature de l'agent SSH demande votre confirmation. Utilisez Reconnecter pour la confirmer.",
+  "StatusSessionReconnectNeedsRemoteForwardConfirm": "Reconnexion automatique de {0} arr\u00eat\u00e9e : sa redirection distante demande votre confirmation. Utilisez Reconnecter pour que la question vous soit pos\u00e9e.",
   "StatusSessionReconnectHostKeyNeedsConfirmation": "Reconnexion automatique de {0} arr\u00eat\u00e9e : le serveur a pr\u00e9sent\u00e9 une cl\u00e9 d'h\u00f4te qui demande votre confirmation. Utilisez Reconnecter pour la v\u00e9rifier.",
   "StatusSessionReconnectHostKeyChanged": "Reconnexion automatique de {0} arr\u00eat\u00e9e : la cl\u00e9 d'h\u00f4te du serveur a CHANG\u00c9. Utilisez Reconnecter pour la v\u00e9rifier avant de lui faire confiance.",
   "TooltipReconnectTunnel": "Reconnecter le tunnel",

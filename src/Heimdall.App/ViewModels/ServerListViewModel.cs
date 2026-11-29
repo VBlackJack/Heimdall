@@ -709,12 +709,27 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// (the forward among them). Declining is the default answer.
     /// </remarks>
     /// <param name="profile">The profile about to connect.</param>
-    internal async Task<bool> ConfirmAndTrustRemoteForwardAsync(ServerProfileDto profile)
+    internal async Task<bool> ConfirmAndTrustRemoteForwardAsync(
+        ServerProfileDto profile,
+        IReadOnlyDictionary<string, string>? linkedTitles = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
 
         ServerProfileDto shown = AsLoaded(profile);
         bool shared = SharedSessionIds.IsSharedProfile(profile);
+
+        // The one flag approves every gated value of the profile, so a profile that carries
+        // commands or a program as well is asked with the full list, the forward among its rows:
+        // allowing must never approve a value that was not shown.
+        if (ProfileExecutionTrust.CarriesPostConnectPayload(shown)
+            || ProfileExecutionTrust.CarriesLocalExecutionPayload(shown))
+        {
+            int count = Math.Max(1, ProfileExecutionTrust.CountPostConnectPayloads(shown));
+            return shared
+                ? await ConfirmSharedPostConnectAsync(profile, count, linkedTitles)
+                : await ConfirmAndTrustPostConnectAsync(profile, count, linkedTitles);
+        }
+
         string body = _localizer.Format(
             shared ? SharedRemoteForwardBodyKey : RemoteForwardBodyKey,
             VisibleProfileName(shown),
