@@ -105,24 +105,93 @@ public sealed partial class SessionCoordinatorPreMountTests
     }
 
     [Fact]
-    public async Task RemoteForwardConsent_SharedProfileWithStartupCommandAndForward_IsAskedOnce()
+    public async Task RemoteForwardConsent_SharedProfileWithAStoredCommandApproval_StillAsksAboutTheForward()
     {
         SharedSessionTestData shared = SharedSessionTestData.Create();
         using TestHarness harness = TestHarness.Create(
             profileLookupFactory: configManager =>
                 new Heimdall.App.Services.SharedSessions.ProfileLookup(configManager, shared.Provider));
-        ServerProfileDto profile = SharedForwardProfile(shared);
-        profile.SshStartupCommand = "uptime";
+        ConnectionService connections = harness.Main.ServerList.ConnectionService;
+        string port = ForwardBindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        ServerProfileDto first = SharedForwardProfile(shared);
+        first.SshStartupCommand = "uptime";
         harness.GetHandler("SSH").Result.SetResult(Connected());
+        await connections.ConnectSshAsync(first, new AppSettings());
+        int afterFirst = harness.DialogService.ConfirmCallCount;
+        Assert.True(afterFirst >= 1);
 
-        await harness.Main.ServerList.ConnectionService.ConnectSshAsync(profile, new AppSettings());
+        // The commands are approved and stored now; the forward was never part of that approval.
+        harness.GetHandler("SSH").Reset();
+        harness.GetHandler("SSH").Result.SetResult(Connected());
+        ServerProfileDto second = SharedForwardProfile(shared);
+        second.SshStartupCommand = "uptime";
+        await connections.ConnectSshAsync(second, new AppSettings());
 
-        Assert.Equal(1, harness.DialogService.ConfirmCallCount);
-        Assert.Contains("uptime", harness.DialogService.LastConfirmMessage!, StringComparison.Ordinal);
+        Assert.Equal(afterFirst + 1, harness.DialogService.ConfirmCallCount);
+        Assert.Contains(port, harness.DialogService.LastConfirmMessage!, StringComparison.Ordinal);
+
+        // A changed forward is asked about again.
+        harness.GetHandler("SSH").Reset();
+        harness.GetHandler("SSH").Result.SetResult(Connected());
+        ServerProfileDto third = SharedForwardProfile(shared);
+        third.SshStartupCommand = "uptime";
+        third.RemoteBindPort = ForwardBindPort + 1;
+        await connections.ConnectSshAsync(third, new AppSettings());
+
+        Assert.Equal(afterFirst + 2, harness.DialogService.ConfirmCallCount);
         Assert.Contains(
-            ForwardBindPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            (ForwardBindPort + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
             harness.DialogService.LastConfirmMessage!,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RemoteForwardConsent_AutomaticReconnectWithAStartupCommandAndAForward_StopsBeforeAnyQuestion()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = ForwardProfile(harness);
+        server.SshStartupCommand = "uptime";
+        BackgroundPromptRecorder recorder = new();
+        BackgroundConnectGate.Set(server, recorder);
+        harness.GetHandler("SSH").Result.SetResult(Connected());
+
+        ConnectionResult result = await harness.Main.ServerList.ConnectionService
+            .ConnectSshAsync(server, new AppSettings());
+
+        Assert.False(result.Success);
+        Assert.Equal(0, harness.DialogService.ConfirmCallCount);
+        Assert.Null(harness.GetHandler("SSH").LastServer);
+        Assert.True(recorder.RemoteForwardNeeded);
+    }
+
+    [Fact]
+    public void RemoteForwardConsent_ForwardNeed_HasItsOwnFailureStage()
+    {
+        BackgroundPromptRecorder recorder = new() { RemoteForwardNeeded = true };
+
+        Assert.Equal(
+            Heimdall.Core.SessionDiagnostics.SessionFailureStage.SshRemoteForward,
+            BackgroundPrompts.Diagnose(recorder, "message").Stage);
+
+        recorder.SignInNeeded = true;
+        Assert.Equal(
+            Heimdall.Core.SessionDiagnostics.SessionFailureStage.SshAuth,
+            BackgroundPrompts.Diagnose(recorder, "message").Stage);
+    }
+
+    [Fact]
+    public async Task RemoteForwardConsent_SftpCompanion_DoesNotOverwriteTheSessionStatus()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = ForwardProfile(harness, "SFTP");
+        harness.Main.StatusText = "ssh session status";
+        harness.GetHandler("SFTP").Result.SetResult(Connected());
+
+        await harness.Main.ServerList.ConnectionService.ConnectSftpAsync(server, new AppSettings());
+
+        Assert.Equal("ssh session status", harness.Main.StatusText);
+        Assert.Equal(0, harness.GetHandler("SFTP").LastServer!.RemoteBindPort);
     }
 
     [Fact]

@@ -4896,6 +4896,7 @@
   "SessionFailureStageSshPreflight": "Pr\u00e9-v\u00e9rification SSH",
   "SessionFailureStageSshAuth": "Authentification SSH",
   "SessionFailureStageSshHostKey": "Cl\u00e9 h\u00f4te SSH",
+  "SessionFailureStageSshRemoteForward": "Redirection distante SSH",
   "SessionFailureStageSshPlinkFallback": "Repli Plink",
   "SessionFailureStageSshPipeMode": "Mode pipe",
   "SessionFailureStageRdpTunnel": "Tunnel RDP",

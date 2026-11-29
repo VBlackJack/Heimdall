@@ -4896,6 +4896,7 @@
   "SessionFailureStageSshPreflight": "Comprobaci\u00f3n previa SSH",
   "SessionFailureStageSshAuth": "Autenticaci\u00f3n SSH",
   "SessionFailureStageSshHostKey": "Clave de host SSH",
+  "SessionFailureStageSshRemoteForward": "Reenv\u00edo remoto SSH",
   "SessionFailureStageSshPlinkFallback": "Respaldo de Plink",
   "SessionFailureStageSshPipeMode": "Modo de tuber\u00eda",
   "SessionFailureStageRdpTunnel": "T\u00fanel RDP",

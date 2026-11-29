@@ -395,7 +395,23 @@ public sealed class ConnectionService : IConnectionService
         // included, which used to skip the group defaults and open direct where the tab tunnelled.
         GroupDefaultsDto.ApplyInherited(server, settings.GroupDefaults);
 
-        bool? startupAnswer = null;
+        // A connection the application made on its own never asks: with a forward that is not
+        // confirmed it stops here, before any question of its own (the startup one included), and
+        // records what waits for the user so the tab offers an interactive Reconnect, which asks.
+        if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
+            && ProfileExecutionTrust.RequiresRemoteForwardConfirmation(server)
+            && BackgroundConnectGate.Peek(server) is { } backgroundRecorder)
+        {
+            backgroundRecorder.RemoteForwardNeeded = true;
+            Core.Logging.FileLogger.Info(
+                $"Remote forward of '{server.DisplayName}' needs confirmation: background connection stopped (protocol={protocol}).");
+            return new ConnectionResult(
+                false,
+                _localizer.Format(BackgroundPrompts.RemoteForwardNeedKey, BackgroundPrompts.NameFor(server)),
+                null);
+        }
+
+        bool startupDeclined = false;
         if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(server.SshMode, "External", StringComparison.OrdinalIgnoreCase)
             && (!string.IsNullOrWhiteSpace(server.SshStartupCommand)
@@ -405,11 +421,7 @@ public sealed class ConnectionService : IConnectionService
             {
                 bool startupApproved = _confirmSshStartupTrust is not null
                     && await _confirmSshStartupTrust(server).ConfigureAwait(false);
-                if (_confirmSshStartupTrust is not null)
-                {
-                    startupAnswer = startupApproved;
-                }
-
+                startupDeclined = !startupApproved && _confirmSshStartupTrust is not null;
                 SshStartupTrustGate.Set(server, startupApproved);
                 if (!startupApproved && _confirmSshStartupTrust is not null)
                 {
@@ -426,17 +438,7 @@ public sealed class ConnectionService : IConnectionService
 
         if (ProfileExecutionTrust.RequiresRemoteForwardConfirmation(server))
         {
-            RemoteForwardOutcome forward = await ResolveRemoteForwardAsync(protocol, server, startupAnswer)
-                .ConfigureAwait(false);
-            if (forward == RemoteForwardOutcome.NeedsUser)
-            {
-                return new ConnectionResult(
-                    false,
-                    _localizer.Format(
-                        BackgroundPrompts.RemoteForwardNeedKey,
-                        BackgroundPrompts.NameFor(server)),
-                    null);
-            }
+            await ResolveRemoteForwardAsync(protocol, server, startupDeclined).ConfigureAwait(false);
         }
 
         if (_handlers.TryGetValue(protocol, out var handler))
@@ -482,15 +484,6 @@ public sealed class ConnectionService : IConnectionService
         return new ConnectionResult(false, message, null);
     }
 
-    private enum RemoteForwardOutcome
-    {
-        /// <summary>The connection goes on, with or without the forward.</summary>
-        Proceed,
-
-        /// <summary>A background connection must not ask: it stops and says what waits for the user.</summary>
-        NeedsUser
-    }
-
     /// <summary>
     /// Decides whether the remote forward of <paramref name="server"/> may open: an SSH connection
     /// asks, every other protocol never opens it. A forward that is not approved is cleared on the
@@ -498,41 +491,23 @@ public sealed class ConnectionService : IConnectionService
     /// tunnel) connects without it, and the connection goes on.
     /// </summary>
     /// <remarks>
-    /// The question is not asked again when the startup question of this same connection was just
-    /// answered: its list already showed the forward, and the answer stands for both. A connection
-    /// the application made on its own (an automatic reconnect) never asks: it records the need
-    /// and stops, so the tab offers an interactive Reconnect, which asks.
+    /// A startup command that was just declined stands for the forward too, so nothing more is
+    /// asked. An approval of the startup command never does: a stored approval (a shared
+    /// session's) was given for the commands alone, and the forward was not necessarily shown.
     /// </remarks>
-    private async Task<RemoteForwardOutcome> ResolveRemoteForwardAsync(
-        string protocol,
-        ServerProfileDto server,
-        bool? startupAnswer)
+    private async Task ResolveRemoteForwardAsync(string protocol, ServerProfileDto server, bool startupDeclined)
     {
         bool isSsh = string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase);
         bool approved = false;
-        if (isSsh)
+        if (isSsh && !startupDeclined)
         {
-            if (startupAnswer is { } answered)
-            {
-                approved = answered;
-            }
-            else if (BackgroundConnectGate.Peek(server) is { } recorder)
-            {
-                recorder.RemoteForwardNeeded = true;
-                Core.Logging.FileLogger.Info(
-                    $"Remote forward of '{server.DisplayName}' needs confirmation: background connection stopped (protocol={protocol}).");
-                return RemoteForwardOutcome.NeedsUser;
-            }
-            else
-            {
-                Func<ServerProfileDto, Task<bool>>? confirm = _confirmRemoteForwardTrust;
-                approved = confirm is not null && await confirm(server).ConfigureAwait(false);
-            }
+            Func<ServerProfileDto, Task<bool>>? confirm = _confirmRemoteForwardTrust;
+            approved = confirm is not null && await confirm(server).ConfigureAwait(false);
         }
 
         if (approved)
         {
-            return RemoteForwardOutcome.Proceed;
+            return;
         }
 
         server.RemoteBindPort = 0;
@@ -540,11 +515,13 @@ public sealed class ConnectionService : IConnectionService
         Core.Logging.FileLogger.Info(
             $"Remote forward of '{server.DisplayName}' not opened: not approved (protocol={protocol}).");
 
-        // Said for every protocol: a profile that is not SSH never opens a forward, and a bare log
-        // line would leave the user wondering why it is missing.
-        _setStatusText?.Invoke(_localizer.Format(
-            "StatusRemoteForwardDeclined",
-            ExecutionTrustDescriber.Visible(server.DisplayName)));
-        return RemoteForwardOutcome.Proceed;
+        // Said for every protocol but the SFTP companion of an SSH session, which would overwrite
+        // the status of the session it belongs to.
+        if (!string.Equals(protocol, "SFTP", StringComparison.OrdinalIgnoreCase))
+        {
+            _setStatusText?.Invoke(_localizer.Format(
+                "StatusRemoteForwardDeclined",
+                ExecutionTrustDescriber.Visible(server.DisplayName)));
+        }
     }
 }

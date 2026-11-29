@@ -169,7 +169,9 @@ internal static class BackgroundPrompts
         ArgumentNullException.ThrowIfNull(recorder);
         SessionFailureStage stage = recorder.HostKeyChanged || recorder.HostKeyUnknown
             ? SessionFailureStage.SshHostKey
-            : SessionFailureStage.SshAuth;
+            : recorder.RemoteForwardNeeded && !recorder.SignInNeeded && !recorder.AgentConfirmNeeded
+                ? SessionFailureStage.SshRemoteForward
+                : SessionFailureStage.SshAuth;
         return new SessionDiagnostic(stage, "ErrorConnectionFailed", Detail: message);
     }
 
