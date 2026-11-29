@@ -7275,6 +7275,12 @@
   "StatusTunnelReconnected": "Tunnel sur le port {0} reconnect\u00e9.",
   "StatusTunnelReconnectAbortedSecurity": "Reconnexion automatique du tunnel sur le port {0} interrompue par s\u00e9curit\u00e9/auth : {1}",
   "StatusTunnelReconnectStoppedHostKey": "Reconnexion automatique du tunnel sur le port {0} arr\u00eat\u00e9e : le serveur a pr\u00e9sent\u00e9 une cl\u00e9 d'h\u00f4te non approuv\u00e9e. Rouvrez le tunnel pour la v\u00e9rifier.",
+  "StatusTunnelReconnectNeedsSignIn": "Reconnexion automatique du tunnel sur le port {0} arr\u00eat\u00e9e : la passerelle demande une r\u00e9ponse d'authentification. Utilisez Reconnecter sur le tunnel pour y r\u00e9pondre.",
+  "StatusTunnelReconnectNeedsAgentConfirm": "Reconnexion automatique du tunnel sur le port {0} arr\u00eat\u00e9e : la signature de l'agent SSH demande votre confirmation. Utilisez Reconnecter sur le tunnel pour la confirmer.",
+  "TunnelReasonSignInNeeded": "Authentification requise",
+  "TunnelReasonAgentConfirmNeeded": "Confirmation de l'agent requise",
+  "TooltipReconnectTunnel": "Reconnecter le tunnel",
+  "A11yReconnectTunnel": "Reconnecter le tunnel",
   "StatusTunnelReconnectExhaustedOne": "Le tunnel sur le port {0} n'a pas pu se reconnecter apr\u00e8s {1} tentative.",
   "StatusTunnelReconnectExhausted": "Le tunnel sur le port {0} n'a pas pu se reconnecter apr\u00e8s {1} tentatives."
 }

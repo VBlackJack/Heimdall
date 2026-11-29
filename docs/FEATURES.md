@@ -254,7 +254,7 @@ generator that produces the final command for you.
 ### Tunnel Panel
 - Retractable side panel showing all active SSH tunnels
 - Real-time status (`Active`, `Reconnecting`, `Degraded`, `Stopped`), live forwarded connection counts (`TotalConnections`), local port, remote target, and gateway chain display
-- Supports manual Local (`-L`), dynamic SOCKS5 (`-D`), and Remote (`-R`) tunnels, with opt-in bounded auto-reconnect (`TunnelAutoReconnectMaxAttempts` 1-20, aborting fail-closed on host-key, authentication, revocation, or cancellation failures; applies to `-L`, `-D` and `-R` tunnels, and a background reconnect never asks about a host key)
+- Supports manual Local (`-L`), dynamic SOCKS5 (`-D`), and Remote (`-R`) tunnels, with opt-in bounded auto-reconnect (`TunnelAutoReconnectMaxAttempts` 1-20, aborting fail-closed on host-key, authentication, revocation, or cancellation failures; applies to `-L`, `-D` and `-R` tunnels, and a background reconnect never opens a prompt: not a host-key question, not a sign-in (keyboard-interactive) question, not an agent signing confirmation; the tunnel goes `Degraded` with a **Reconnect** button, and the prompt only comes after you click it)
 - **Saved tunnel presets**: save, start (including `-R` remote forwards and auto-reconnect flags), and delete reusable tunnel configurations directly from the Tunnel Panel
 - Tunnel chain visualization in session tab headers (via GatewayA -> GatewayB)
 - Dynamic port allocation with ref-counting for shared tunnels

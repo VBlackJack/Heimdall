@@ -7275,6 +7275,12 @@
   "StatusTunnelReconnected": "Tunnel on port {0} reconnected.",
   "StatusTunnelReconnectAbortedSecurity": "Tunnel auto-reconnect on port {0} aborted by security/auth policy: {1}",
   "StatusTunnelReconnectStoppedHostKey": "Auto-reconnect of the tunnel on port {0} stopped: the server presented a host key that is not trusted. Open the tunnel again to review it.",
+  "StatusTunnelReconnectNeedsSignIn": "Auto-reconnect of the tunnel on port {0} stopped: the gateway asks for a sign-in answer. Use Reconnect on the tunnel to answer it.",
+  "StatusTunnelReconnectNeedsAgentConfirm": "Auto-reconnect of the tunnel on port {0} stopped: the SSH agent signature needs your confirmation. Use Reconnect on the tunnel to confirm it.",
+  "TunnelReasonSignInNeeded": "Sign-in needed",
+  "TunnelReasonAgentConfirmNeeded": "Agent confirmation needed",
+  "TooltipReconnectTunnel": "Reconnect tunnel",
+  "A11yReconnectTunnel": "Reconnect tunnel",
   "StatusTunnelReconnectExhaustedOne": "Tunnel on port {0} failed to reconnect after {1} attempt.",
   "StatusTunnelReconnectExhausted": "Tunnel on port {0} failed to reconnect after {1} attempts."
 }
