@@ -213,7 +213,7 @@ public sealed class PlinkTunnelRunnerStderrLogTests : IDisposable
         {
             PlinkTunnelResult result = await runner.StartAsync(
                 plinkStandIn,
-                "gw.test", 22, "ops", null, "s3cret",
+                "gw.test", 22, "ops", null, null,
                 "remote.test", 22, GetAvailableLoopbackPort(), "SHA256:test");
 
             FileLogger.Flush();
