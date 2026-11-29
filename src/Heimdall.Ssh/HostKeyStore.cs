@@ -433,7 +433,11 @@ public sealed class HostKeyStore
         return _trustedKeys.TryRemove(hostPort, out _);
     }
 
-    private void RemoveAdditionalAlgorithms(string hostPortKey)
+    /// <summary>
+    /// Removes every additional algorithm entry stored under <paramref name="hostPortKey"/>,
+    /// raising <see cref="AdditionalKeyRemoved"/> for each so persistence drops them too.
+    /// </summary>
+    internal void RemoveAdditionalAlgorithms(string hostPortKey)
     {
         var prefix = hostPortKey + "|";
         foreach (var key in _additionalAlgorithmKeys.Keys)
@@ -674,6 +678,63 @@ public sealed class HostKeyStore
             static kvp => kvp.Key,
             static kvp => kvp.Value,
             StringComparer.Ordinal);
+
+    /// <summary>The primary entry stored under exactly <paramref name="hostPortKey"/> (a hashed entry's own key included).</summary>
+    internal HostKeyEntry? TryGetEntryByKey(string hostPortKey)
+        => _trustedKeys.TryGetValue(hostPortKey, out var entry) ? entry : null;
+
+    /// <summary>
+    /// Replaces the primary entry under <paramref name="hostPortKey"/> only while it still holds
+    /// <paramref name="expected"/>. A concurrent removal or accept of another key wins: nothing
+    /// is written and nothing is resurrected.
+    /// </summary>
+    internal bool TryRefreshEntry(string hostPortKey, HostKeyEntry expected, HostKeyEntry updated, bool raiseEvent)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostPortKey);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(updated);
+
+        var normalized = NormalizeEntry(updated);
+        if (!_trustedKeys.TryUpdate(hostPortKey, normalized, expected))
+        {
+            return false;
+        }
+
+        _sessionTrustedKeys.TryRemove(hostPortKey, out _);
+        if (raiseEvent)
+        {
+            HostKeyEvent?.Invoke(hostPortKey, normalized.Fingerprint, true);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces the additional entry of <c>(host, port, algorithm)</c> only while it still holds
+    /// <paramref name="expected"/>, so a pin wiped meanwhile is never brought back.
+    /// </summary>
+    internal bool TryRefreshAdditionalEntry(
+        string host,
+        int port,
+        string algorithm,
+        HostKeyEntry expected,
+        HostKeyEntry updated)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(algorithm);
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(updated);
+
+        var canonicalAlgorithm = KnownHostsParser.CanonicalizeKeyType(algorithm);
+        var compositeKey = MakeAlgorithmKey(HostKeyFormats.MakeKey(host, port), canonicalAlgorithm);
+        if (!_additionalAlgorithmKeys.TryUpdate(compositeKey, updated, expected))
+        {
+            return false;
+        }
+
+        AdditionalKeyTrusted?.Invoke(compositeKey, updated);
+        return true;
+    }
 
     internal void SetEntry(string host, int port, HostKeyEntry entry, bool raiseEvent)
     {
