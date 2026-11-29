@@ -76,8 +76,9 @@ public sealed class TunnelReconnectPromptTests : IDisposable
 
     // A background attempt that meets a sign-in question opens no dialog, makes one dial, and stops
     // as Degraded with the sign-in sentence. Mutants: the interactive responder handed to the
-    // background attempt (dialog calls 1); the retry loop carrying on after a needed prompt (dials
-    // 2); a responder that records nothing (the loop retries, dials 2).
+    // background attempt (dialog calls 1); the retry loop carrying on after a needed prompt, or a
+    // responder that records nothing (both die on the status, which becomes the aborted-by-policy
+    // sentence instead of the sign-in one).
     [Fact]
     public async Task ABackgroundReconnectThatNeedsASignIn_OpensNoDialogAndStopsDegraded()
     {
@@ -139,10 +140,11 @@ public sealed class TunnelReconnectPromptTests : IDisposable
         Assert.Equal(rig.Localizer.Format("StatusTunnelReconnected", 45404), rig.Host.StatusText);
     }
 
-    // The click after an agent-confirmation stop does not reuse the refuser: the dial that follows
-    // is the user's, so its outcome is not reported as another needed confirmation. (Without a UI
-    // dialog service the real helper declines, which is reported as a plain failure.) Mutant: the
-    // click passes the recorder and reports the need again.
+    // The click after an agent-confirmation stop does not reuse the refuser: the confirm callback
+    // of the click's dial is the ordinary one, not the one the view model builds for a background
+    // attempt. (Without a UI dialog service the real helper declines too, so the outcome cannot tell
+    // them apart; the source of the callback can.) Mutant: the click's dial is given the background
+    // refuser as ConfirmAgentSign.
     [Fact]
     public async Task TheReconnectClickAfterAnAgentConfirmationStop_DoesNotReuseTheRefuser()
     {
@@ -153,9 +155,8 @@ public sealed class TunnelReconnectPromptTests : IDisposable
         await rig.ViewModel.ReconnectCommand.ExecuteAsync(degraded);
 
         Assert.Equal(2, rig.Dials);
-        Assert.NotEqual(
-            rig.Localizer.Format("StatusTunnelReconnectNeedsAgentConfirm", 45405),
-            rig.Host.StatusText);
+        Func<ISshAgentKey, bool> clickConfirm = Assert.IsType<Func<ISshAgentKey, bool>>(rig.Captured[1].ConfirmAgentSign);
+        Assert.NotEqual(typeof(TunnelsViewModel), clickConfirm.Method.DeclaringType?.DeclaringType);
         Assert.Equal(TunnelLifecycleState.Degraded, rig.ViewModel.GetSupervisedState(45405));
     }
 
