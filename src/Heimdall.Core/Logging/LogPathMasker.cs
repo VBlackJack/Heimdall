@@ -55,26 +55,27 @@ public static class LogPathMasker
 
     // A "Users" segment directly after a drive, an administrative share or a UNC share root.
     private static readonly Regex OtherAccount = new(
-        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users[\\/])(?<seg>[^\\/\s""'<>|:*?]+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users[\\/])"
+        + @"(?<seg>[^\\/\s""'<>|:*?,;]+(?: [^\\/\s""'<>|:*?,;]+)*(?=[\\/])|[^\\/\s""'<>|:*?,;]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
 
     private const string PosixLeft = @"(?<![^\s""'(\[=:,;<])";
-    private const string PosixSeg = @"[^/\s""'<>)\]]+";
+    private const string PosixSeg = @"[^/\s""'<>)\],;:]+";
 
     private static readonly Regex PosixHome = new(
         PosixLeft + @"(?:/(?:var|usr|export|data|nfs|mnt)|/net/[^/\s]+)?/home\d*/" + PosixSeg,
-        RegexOptions.CultureInvariant,
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
 
     private static readonly Regex MacHome = new(
-        @"(?<![A-Za-z]:)(?<![A-Za-z]\$)" + PosixLeft + "/Users/" + PosixSeg,
-        RegexOptions.CultureInvariant,
+        @"(?<!(?:^|[^A-Za-z0-9.\-])[A-Za-z]:)(?<!(?:^|[^A-Za-z0-9.\-])[A-Za-z]\$)" + PosixLeft + "/Users/" + PosixSeg,
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
 
     private static readonly Regex TildeUser = new(
         PosixLeft + @"~[A-Za-z_][A-Za-z0-9._-]*(?=/)",
-        RegexOptions.CultureInvariant,
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
 
     private static readonly string[] ProfileNeedles = BuildProfileNeedles();
@@ -123,13 +124,10 @@ public static class LogPathMasker
             result = ReplaceBounded(result, needle, ProfileToken);
         }
 
-        if (UserName.Length >= MinUserNameLength
-            && (result.Contains(":\\", StringComparison.Ordinal)
-                || result.Contains(":/", StringComparison.Ordinal)
-                || result.Contains("\\\\", StringComparison.Ordinal)))
+        if (UserName.Length >= MinUserNameLength)
         {
-            result = ReplaceBounded(result, "\\" + UserName, "\\" + UserNameToken);
-            result = ReplaceBounded(result, "/" + UserName, "/" + UserNameToken);
+            result = ReplaceBounded(result, "\\" + UserName, "\\" + UserNameToken, IsInsideLocalPath);
+            result = ReplaceBounded(result, "/" + UserName, "/" + UserNameToken, IsInsideLocalPath);
         }
 
         return result;
@@ -158,25 +156,74 @@ public static class LogPathMasker
         if (result.Contains("Users", StringComparison.OrdinalIgnoreCase))
         {
             var source = result;
-            result = OtherAccount.Replace(result, match => ReplaceOtherAccount(source, match));
+            result = TryReplace(result, r => OtherAccount.Replace(r, match => ReplaceOtherAccount(source, match)));
         }
 
         if (result.Contains("/home", StringComparison.Ordinal))
         {
-            result = PosixHome.Replace(result, HomeToken);
+            result = TryReplace(result, r => PosixHome.Replace(r, HomeToken));
         }
 
         if (result.Contains("/Users/", StringComparison.Ordinal))
         {
-            result = MacHome.Replace(result, HomeToken);
+            result = TryReplace(result, r => MacHome.Replace(r, HomeToken));
         }
 
         if (result.Contains('~'))
         {
-            result = TildeUser.Replace(result, HomeToken);
+            result = TryReplace(result, r => TildeUser.Replace(r, HomeToken));
         }
 
         return result;
+    }
+
+    /// <summary>Applies one pattern rule; a timeout or failure keeps the text as it was.</summary>
+    private static string TryReplace(string text, Func<string, string> rule)
+    {
+        try
+        {
+            return rule(text);
+        }
+        catch (Exception)
+        {
+            return text;
+        }
+    }
+
+    /// <summary>
+    /// True when the whitespace- or quote-delimited token holding <paramref name="index"/> is a
+    /// local Windows path (<c>X:\</c>, <c>X:/</c>, <c>/X:/</c>, <c>file:///X:/</c> or a UNC
+    /// path), so a URL or a POSIX path that merely holds the user name is left alone.
+    /// </summary>
+    private static bool IsInsideLocalPath(string text, int index)
+    {
+        var start = index;
+        while (start > 0 && !char.IsWhiteSpace(text[start - 1]) && text[start - 1] != '"' && text[start - 1] != '\'')
+        {
+            start--;
+        }
+
+        var token = text.AsSpan(start, index - start);
+        if (token.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+        {
+            token = token[8..];
+        }
+        else if (token.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (token.StartsWith("\\\\", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (token.Length > 0 && token[0] == '/')
+        {
+            token = token[1..];
+        }
+
+        return token.Length >= 3 && char.IsAsciiLetter(token[0]) && token[1] == ':' && (token[2] == '\\' || token[2] == '/');
     }
 
     private static string ReplaceOtherAccount(string source, Match match)
@@ -184,8 +231,10 @@ public static class LogPathMasker
         var seg = match.Groups["seg"].Value;
         var isShared = seg.Equals("Public", StringComparison.OrdinalIgnoreCase)
             || seg.Equals("Default", StringComparison.OrdinalIgnoreCase)
+            || seg.Equals("Default User", StringComparison.OrdinalIgnoreCase)
+            || seg.Equals("All Users", StringComparison.OrdinalIgnoreCase)
             || (seg.Equals("All", StringComparison.OrdinalIgnoreCase)
-                && string.CompareOrdinal(source, match.Index + match.Length, " Users", 0, 6) == 0);
+                && string.Compare(source, match.Index + match.Length, " Users", 0, 6, StringComparison.OrdinalIgnoreCase) == 0);
         return isShared ? match.Value : match.Groups["pre"].Value + OtherUserToken;
     }
 
@@ -193,7 +242,11 @@ public static class LogPathMasker
     /// Replaces each occurrence of <paramref name="needle"/> that is not the start of a longer
     /// name, so <c>C:\Users\jo</c> never matches inside <c>C:\Users\john</c>.
     /// </summary>
-    private static string ReplaceBounded(string text, string needle, string replacement)
+    private static string ReplaceBounded(
+        string text,
+        string needle,
+        string replacement,
+        Func<string, int, bool>? accept = null)
     {
         if (needle.Length == 0)
         {
@@ -211,7 +264,8 @@ public static class LogPathMasker
         while (index >= 0)
         {
             var end = index + needle.Length;
-            if (end >= text.Length || NameChars.IndexOf(text[end]) < 0)
+            if ((end >= text.Length || NameChars.IndexOf(text[end]) < 0)
+                && (accept is null || accept(text, index)))
             {
                 sb.Append(text, last, index - last).Append(replacement);
                 last = end;
@@ -231,7 +285,7 @@ public static class LogPathMasker
                 .TrimEnd('\\', '/');
             var needles = new List<string>();
             AddProfileForms(needles, profile);
-            AddProfileForms(needles, ShortFormOf(profile));
+            AddProfileForms(needles, SafeShortFormOf(profile));
             return [.. needles];
         }
         catch (Exception)
@@ -260,6 +314,18 @@ public static class LogPathMasker
     /// The 8.3 alias of the profile (<c>X:\Users\RUNNER~1</c>) when the temp path exposes one,
     /// read from the string without any native call.
     /// </summary>
+    private static string? SafeShortFormOf(string profile)
+    {
+        try
+        {
+            return ShortFormOf(profile);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static string? ShortFormOf(string profile)
     {
         var temp = Path.GetTempPath();

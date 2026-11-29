@@ -33,7 +33,13 @@ public class LogPathMaskerTests
     [InlineData(@"\\host\C$\Users\alice\x", @"\\host\C$\Users\<user>\x")]
     [InlineData(@"\\?\UNC\host\C$\Users\alice\x", @"\\?\UNC\host\C$\Users\<user>\x")]
     [InlineData(@"\\host\share\Users\alice\x", @"\\host\share\Users\<user>\x")]
-    [InlineData(@"C:\Users\RUNNER~1\AppData\Local\Temp\x", @"C:\Users\<user>\AppData\Local\Temp\x")]
+    [InlineData(@"C:\Users\ZQXOTH~1\AppData\Local\Temp\x", @"C:\Users\<user>\AppData\Local\Temp\x")]
+    [InlineData(@"C:\Users\John Smith\Docs\x", @"C:\Users\<user>\Docs\x")]
+    [InlineData(@"C:\Users\bob, retry", @"C:\Users\<user>, retry")]
+    [InlineData(@"C:\users\all users\x", @"C:\users\all users\x")]
+    [InlineData(@"C:\Users\DEFAULT USER\x", @"C:\Users\DEFAULT USER\x")]
+    [InlineData("mac:/Users/bob/x", "mac:~/x")]
+    [InlineData("denied for /home/bob, retry", "denied for ~, retry")]
     [InlineData(@"C:\Users\Public\x", @"C:\Users\Public\x")]
     [InlineData(@"C:\Users\Default\x", @"C:\Users\Default\x")]
     [InlineData(@"C:\Users\Default User\x", @"C:\Users\Default User\x")]
@@ -114,6 +120,47 @@ public class LogPathMaskerTests
     {
         var name = Environment.UserName;
         Assert.Equal(@"\\fs\home$\%USERNAME%\docs", LogPathMasker.Mask($@"\\fs\home$\{name}\docs"));
+    }
+
+    [Fact]
+    public void Mask_LeavesAUrlHoldingTheUserNameAlone()
+    {
+        var url = $"https://api.example.com/{Environment.UserName}/42";
+
+        Assert.Equal(url, LogPathMasker.Mask(url));
+    }
+
+    [Fact]
+    public void Mask_LeavesAPosixPathHoldingTheUserNameAlone()
+    {
+        var path = $"/srv/data/{Environment.UserName}/x";
+
+        Assert.Equal(path, LogPathMasker.Mask(path));
+    }
+
+    [Fact]
+    public void Mask_MasksTheUserNameInAQuotedDrivePath()
+    {
+        Assert.Equal("open \"D:\\data\\%USERNAME%\\x\"", LogPathMasker.Mask($"open \"D:\\data\\{Environment.UserName}\\x\""));
+    }
+
+    [Fact]
+    public void Mask_AppliesTheEightDotThreeAliasOfTheProfile()
+    {
+        var temp = Path.GetTempPath();
+        var aliased = System.Text.RegularExpressions.Regex.IsMatch(
+            temp,
+            @"[\\/]Users[\\/][^\\/]*~\d+[\\/]",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        if (aliased)
+        {
+            Assert.StartsWith("%USERPROFILE%\\", LogPathMasker.Mask(temp), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal("%USERPROFILE%\\x", LogPathMasker.Mask(Profile + "\\x"));
+        }
     }
 
     [Fact]
