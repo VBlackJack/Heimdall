@@ -65,7 +65,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
         // A host listed in a hashed known_hosts under several key types has one primary per
         // line: prefer the line of the requested algorithm over the first one found.
-        var matches = FindStoredEntries(host, port);
+        var matches = DecidingCandidates(FindStoredEntries(host, port), host, port);
         HostKeyEntry? primary = null;
         foreach (var candidate in matches)
         {
@@ -144,6 +144,22 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         return matches;
     }
 
+    /// <summary>
+    /// The entries that may decide trust for <paramref name="host"/>:<paramref name="port"/>: the
+    /// plain entry alone when there is one (it has always won over hashed twins), otherwise every
+    /// hashed match in ordinal key order.
+    /// </summary>
+    private static List<(string HostPort, HostKeyEntry Entry)> DecidingCandidates(
+        List<(string HostPort, HostKeyEntry Entry)> matches,
+        string host,
+        int port)
+    {
+        return matches.Count > 0
+            && string.Equals(matches[0].HostPort, HostKeyFormats.MakeKey(host, port), StringComparison.Ordinal)
+                ? matches.GetRange(0, 1)
+                : matches;
+    }
+
     public IReadOnlyList<(string HostPort, HostKeyEntry Entry)> GetAllEntries()
     {
         return _store.GetAllEntries()
@@ -183,8 +199,19 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 sessionEntry.Fingerprint);
         }
 
-        var matches = FindStoredEntries(host, port);
-        if (matches.Count == 0)
+        return DecideAgainstStore(host, port, presentedFingerprint, algorithm, sessionEntry, canRetry: true);
+    }
+
+    private HostKeyVerifyResult DecideAgainstStore(
+        string host,
+        int port,
+        string presentedFingerprint,
+        string algorithm,
+        HostKeyEntry? sessionEntry,
+        bool canRetry)
+    {
+        var allMatches = FindStoredEntries(host, port);
+        if (allMatches.Count == 0)
         {
             if (sessionEntry is not null)
             {
@@ -204,10 +231,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
         // A plain entry alone decides trust: hashed twins are consulted only for a host that
         // has no plain entry (the direct lookup has always won over them).
-        if (string.Equals(matches[0].HostPort, HostKeyFormats.MakeKey(host, port), StringComparison.Ordinal))
-        {
-            matches = matches.GetRange(0, 1);
-        }
+        var matches = DecidingCandidates(allMatches, host, port);
 
         // Compare against every match (no early exit) so the time taken does not tell
         // which stored entry the presented key equals.
@@ -258,6 +282,12 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             if (current is null
                 || !HostKeyStore.ConstantTimeEquals(current.Fingerprint, presentedFingerprint))
             {
+                if (canRetry)
+                {
+                    // The store changed under us: decide again, read-only, against what it holds now.
+                    return DecideAgainstStore(host, port, presentedFingerprint, algorithm, sessionEntry, canRetry: false);
+                }
+
                 return new HostKeyVerifyResult(
                     Trusted: false,
                     FirstUse: false,
@@ -443,9 +473,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         // one of the same key type, else the first (plain, then hashed in ordinal key order).
         // A plain entry is the only candidate when there is one: a stale hashed twin holding
         // the new fingerprint must not make a changed accept look unchanged.
-        bool plainFirst = matches.Count > 0
-            && string.Equals(matches[0].HostPort, hostPort, StringComparison.Ordinal);
-        int candidateCount = plainFirst ? 1 : matches.Count;
+        int candidateCount = DecidingCandidates(matches, host, port).Count;
         int existingIndex = -1;
         for (int i = 0; i < candidateCount; i++)
         {

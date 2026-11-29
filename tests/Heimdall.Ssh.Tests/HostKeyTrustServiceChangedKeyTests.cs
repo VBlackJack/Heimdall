@@ -88,15 +88,46 @@ public class HostKeyTrustServiceChangedKeyTests
     }
 
     [Fact]
-    public void Trust_ChangedPrimary_WipesPinsBeforeTheReplacementEventFires()
+    public void Trust_ChangedPrimary_WipesPinsBeforeTheNewPrimaryIsWritten()
     {
-        bool pinsGoneAtReplacement = false;
-        _service.EntryReplaced += (_, _, _) =>
-            pinsGoneAtReplacement = _store.GetAdditionalEntry(Host, Port, Ed25519) is null
-                && _store.GetAdditionalEntry(Host, Port, Rsa) is null;
+        bool pinsGoneAtWrite = false;
+        _store.HostKeyEvent += (_, fingerprint, _) =>
+        {
+            if (fingerprint == FpNew)
+            {
+                pinsGoneAtWrite = _store.GetAdditionalEntry(Host, Port, Ed25519) is null
+                    && _store.GetAdditionalEntry(Host, Port, Rsa) is null;
+            }
+        };
 
         _service.Trust(Host, Port, FpNew, Ed25519, HostKeySource.UserConfirmed);
 
-        Assert.True(pinsGoneAtReplacement);
+        Assert.True(pinsGoneAtWrite);
+    }
+
+    [Fact]
+    public void Trust_ChangedPrimary_WipesPinsAndHashedTwinsBeforeTheReplacementEventFires()
+    {
+        byte[] salt = [0x01, 0x02, 0x03, 0x04];
+        using var hmac = new System.Security.Cryptography.HMACSHA1(salt);
+        string token = $"|1|{Convert.ToBase64String(salt)}|"
+            + Convert.ToBase64String(hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes("twin.example.com")));
+        var now = DateTimeOffset.UtcNow;
+        _store.TrustEntry("twin.example.com", Port, new HostKeyEntry(FpEcdsa, now, now, Ecdsa, HostKeySource.UserConfirmed));
+        _store.TrustEntry(token, Port, new HostKeyEntry(FpRsa, now, now, Rsa, HostKeySource.ImportedKnownHosts));
+        _store.TrustAdditionalAlgorithm("twin.example.com", Port, FpEd25519, Ed25519, HostKeySource.UserConfirmed);
+        bool allGoneAtReplacement = false;
+        _service.EntryReplaced += (key, _, _) =>
+        {
+            if (key.StartsWith("twin.example.com", StringComparison.Ordinal))
+            {
+                allGoneAtReplacement = _store.GetAdditionalEntry("twin.example.com", Port, Ed25519) is null
+                    && !_store.GetAllEntries().ContainsKey($"{token}:{Port}");
+            }
+        };
+
+        _service.Trust("twin.example.com", Port, FpNew, Ed25519, HostKeySource.UserConfirmed);
+
+        Assert.True(allGoneAtReplacement);
     }
 }

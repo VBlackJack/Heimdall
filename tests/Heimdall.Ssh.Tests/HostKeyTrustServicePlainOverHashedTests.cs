@@ -24,6 +24,7 @@ public class HostKeyTrustServicePlainOverHashedTests
     private const int Port = 22;
     private const string Ed25519 = "ssh-ed25519";
     private const string Rsa = "ssh-rsa";
+    private const string Ecdsa = "ecdsa-sha2-nistp256";
     private const string FpPlain = "SHA256:PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP";
     private const string FpOld = "SHA256:OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO";
     private const string FpPin = "SHA256:RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR";
@@ -52,6 +53,26 @@ public class HostKeyTrustServicePlainOverHashedTests
         Assert.False(result.Trusted);
         Assert.False(result.FirstUse);
         Assert.Equal(FpPlain, result.StoredFingerprint);
+    }
+
+    [Fact]
+    public void GetEntry_WithAnAlgorithmOnlyAHashedTwinHolds_IsNullWhileAPlainEntryExists()
+    {
+        var now = DateTimeOffset.UtcNow;
+        _store.TrustEntry(_hashedToken, Port, new HostKeyEntry(FpOld, now, now, Ecdsa, HostKeySource.ImportedKnownHosts));
+
+        Assert.Null(_service.GetEntry(Host, Port, Ecdsa));
+        Assert.Equal(FpPlain, _service.GetEntry(Host, Port, Ed25519)?.Fingerprint);
+    }
+
+    [Fact]
+    public void GetEntry_WithAnAlgorithmOnlyAHashedTwinHolds_ReturnsTheAdditionalPinWhileAPlainEntryExists()
+    {
+        var now = DateTimeOffset.UtcNow;
+        _store.TrustEntry(_hashedToken, Port, new HostKeyEntry(FpOld, now, now, Ecdsa, HostKeySource.ImportedKnownHosts));
+        _store.TrustAdditionalAlgorithm(Host, Port, FpPin, Ecdsa, HostKeySource.UserConfirmed);
+
+        Assert.Equal(FpPin, _service.GetEntry(Host, Port, Ecdsa)?.Fingerprint);
     }
 
     [Fact]
