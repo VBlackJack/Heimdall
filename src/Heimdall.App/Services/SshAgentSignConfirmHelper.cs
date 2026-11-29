@@ -27,7 +27,9 @@ namespace Heimdall.App.Services;
 /// <summary>
 /// Shared helper that builds the opt-in SSH agent signing confirmation callback
 /// (<see cref="AppSettings.SshConfirmAgentSigning"/>) and the FIDO2 security-key touch notification
-/// callback for all SSH/SFTP/Tunnel/Gateway connection paths.
+/// callback for all SSH/SFTP/Tunnel/Gateway connection paths of the built-in SSH client. Connections that
+/// run through plink (including the plink retry of a single SSH gateway), external PuTTY or Windows
+/// OpenSSH (ssh.exe) are signed by the agent without this confirmation.
 /// </summary>
 internal static class SshAgentSignConfirmHelper
 {
