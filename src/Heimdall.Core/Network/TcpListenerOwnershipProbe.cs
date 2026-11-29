@@ -142,16 +142,17 @@ public sealed class WindowsTcpListenerOwnershipProbe : ITcpListenerOwnershipProb
             return TcpListenerOwnership.Indeterminate;
         }
 
-        if (ownerPids.Contains(unchecked((uint)expectedProcessId)))
-        {
-            return TcpListenerOwnership.OwnedByExpectedProcess;
-        }
-
         // A listener on 0.0.0.0 is not the requested loopback endpoint: it answers on every
-        // interface, so a tunnel bound that way is reachable from the network. It is never owned.
+        // interface, so a tunnel bound that way is reachable from the network. It is never owned,
+        // even when the same process also holds the exact address.
         if (wildcardOwnerPids.Contains(unchecked((uint)expectedProcessId)))
         {
             return TcpListenerOwnership.ListeningBeyondBindAddress;
+        }
+
+        if (ownerPids.Contains(unchecked((uint)expectedProcessId)))
+        {
+            return TcpListenerOwnership.OwnedByExpectedProcess;
         }
 
         return ownerPids.Count > 0 || wildcardOwnerPids.Count > 0

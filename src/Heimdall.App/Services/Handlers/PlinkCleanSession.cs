@@ -72,8 +72,27 @@ internal static class PlinkCleanSession
         catch (Exception ex)
         {
             warn($"[{nameof(PlinkCleanSession)}] Could not create the Plink clean session: {ex.Message}");
-            PlinkSizeSession.Delete(registry, sessionName, warn);
+            Delete(registry, sessionName, warn);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Deletes a clean session, logging rather than throwing: the connection result must not
+    /// change because a leftover could not be removed, and the startup janitor collects it later.
+    /// </summary>
+    internal static void Delete(IPuttySessionRegistry registry, string sessionName, Action<string>? warn = null)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        warn ??= FileLogger.Warn;
+
+        try
+        {
+            registry.DeleteSession(sessionName);
+        }
+        catch (Exception ex)
+        {
+            warn($"[{nameof(PlinkCleanSession)}] Could not delete the Plink clean session {sessionName}: {ex.Message}");
         }
     }
 }

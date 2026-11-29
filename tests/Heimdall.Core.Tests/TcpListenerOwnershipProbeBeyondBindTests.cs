@@ -39,13 +39,13 @@ public sealed class TcpListenerOwnershipProbeBeyondBindTests
     }
 
     [Fact]
-    public void Classify_ExactListenerBesideAWildcardOfTheExpectedProcess_StaysOwned()
+    public void Classify_ExactListenerBesideAWildcardOfTheExpectedProcess_IsBeyondBind()
     {
         IReadOnlyList<Tcp4RawRow> rows = [Row(Alias, 42), Row(IPAddress.Any, 42)];
 
         TcpListenerOwnership result = WindowsTcpListenerOwnershipProbe.Classify(Alias, Port, 42, rows, []);
 
-        Assert.Equal(TcpListenerOwnership.OwnedByExpectedProcess, result);
+        Assert.Equal(TcpListenerOwnership.ListeningBeyondBindAddress, result);
     }
 
     [Fact]

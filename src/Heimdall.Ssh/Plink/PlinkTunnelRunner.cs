@@ -466,9 +466,11 @@ public sealed class PlinkTunnelRunner : IDisposable
                 }
 
                 SshFailureCode failureCode = ToFailureCode(ownership);
-                var message =
-                    $"Configured Plink executable '{plinkPath}' did not open forwarded port " +
-                    $"{localBindHost}:{localPort} itself within the startup timeout {exitInfo}.";
+                var message = ownership == TcpListenerOwnership.ListeningBeyondBindAddress
+                    ? $"Configured Plink executable '{plinkPath}' opened forwarded port " +
+                      $"{localPort}, but it is listening on every interface instead of {localBindHost} {exitInfo}."
+                    : $"Configured Plink executable '{plinkPath}' did not open forwarded port " +
+                      $"{localBindHost}:{localPort} itself within the startup timeout {exitInfo}.";
                 Core.Logging.FileLogger.Error(message);
                 return new PlinkTunnelResult(false, message, failureCode);
             }
@@ -840,7 +842,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         };
     }
 
-    internal static void ValidateConnectionInputs(
+    public static void ValidateConnectionInputs(
         string gatewayHost,
         int gatewayPort,
         string username,

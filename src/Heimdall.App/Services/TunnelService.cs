@@ -114,6 +114,41 @@ public sealed class TunnelService : ITunnelService
         _tunnelManager.ForwardedPortFailed += _forwardedPortFailures.Record;
     }
 
+    /// <summary>
+    /// Whether the runner will get as far as launching plink for these inputs: the same input
+    /// validation it applies first, and no passphrase it would refuse.
+    /// </summary>
+    private static bool PlinkWillLaunch(
+        SshConnectionParams gatewayParams,
+        string remoteHost,
+        int remotePort,
+        int localPort,
+        string localBindHost)
+    {
+        if (!string.IsNullOrWhiteSpace(gatewayParams.KeyPath) && !string.IsNullOrEmpty(gatewayParams.KeyPassphrase))
+        {
+            return false;
+        }
+
+        try
+        {
+            PlinkTunnelRunner.ValidateConnectionInputs(
+                gatewayParams.Host,
+                gatewayParams.Port,
+                gatewayParams.Username,
+                gatewayParams.KeyPath,
+                remoteHost,
+                remotePort,
+                localPort,
+                localBindHost);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FileNotFoundException)
+        {
+            return false;
+        }
+    }
+
     public void UpdateSettings(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -808,14 +843,20 @@ public sealed class TunnelService : ITunnelService
         // A clean saved session, loaded with -load: nothing of the user's PuTTY "Default Settings"
         // reaches this unattended tunnel. Fail closed: without it plink would run on settings this
         // application never chose.
-        string? cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
-        if (cleanSessionName is null)
+        // Only for a launch the runner will really attempt: an input it refuses never touches the
+        // registry, and the runner then reports the refusal itself.
+        string? cleanSessionName = null;
+        if (PlinkWillLaunch(gatewayParams, remoteHost, remotePort, localPort, localBindHost))
         {
-            _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
-            return Refuse(
-                _localizer[SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable],
-                SshFailureCode.Unknown,
-                SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable);
+            cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
+            if (cleanSessionName is null)
+            {
+                _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
+                return Refuse(
+                    _localizer[SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable],
+                    SshFailureCode.Unknown,
+                    SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable);
+            }
         }
 
         PlinkTunnelRunner runner = new PlinkTunnelRunner(
@@ -855,7 +896,10 @@ public sealed class TunnelService : ITunnelService
         {
             // Consumed once StartAsync returns or throws: plink read it at launch, and on any
             // failure it has been stopped. Exactly one deletion, whichever way this ends.
-            PlinkSizeSession.Delete(_puttySessionRegistry, cleanSessionName);
+            if (cleanSessionName is not null)
+            {
+                PlinkCleanSession.Delete(_puttySessionRegistry, cleanSessionName);
+            }
         }
 
         result = TunnelFailureMessageResolver.Localize(result, _localizer);

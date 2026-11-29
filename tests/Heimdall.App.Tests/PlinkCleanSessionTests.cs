@@ -64,15 +64,25 @@ public sealed class PlinkCleanSessionTests
         string? name = PlinkCleanSession.TryCreate(registry, _ => { });
 
         IReadOnlyList<PuttyRegistryValue> written = registry.ReadSession(name!)!;
-        PlinkCleanSession.SafeValues.Should().NotBeEmpty();
-        written.Should().BeEquivalentTo(PlinkCleanSession.SafeValues);
-        foreach (string required in new[]
-                 {
-                     "LocalPortAcceptAll", "RemotePortAcceptAll", "AgentFwd", "X11Forward", "PortForwardings",
-                     "ProxyMethod", "RemoteCommand", "LogType", "ConnectionSharing", "GssapiFwd", "SshManualHostKeys"
-                 })
+        (string Name, object Value, RegistryValueKind Kind)[] expected =
+        [
+            ("LocalPortAcceptAll", 0, RegistryValueKind.DWord),
+            ("RemotePortAcceptAll", 0, RegistryValueKind.DWord),
+            ("AgentFwd", 0, RegistryValueKind.DWord),
+            ("X11Forward", 0, RegistryValueKind.DWord),
+            ("PortForwardings", string.Empty, RegistryValueKind.String),
+            ("ProxyMethod", 0, RegistryValueKind.DWord),
+            ("RemoteCommand", string.Empty, RegistryValueKind.String),
+            ("LogType", 0, RegistryValueKind.DWord),
+            ("ConnectionSharing", 0, RegistryValueKind.DWord),
+            ("GssapiFwd", 0, RegistryValueKind.DWord),
+            ("SshManualHostKeys", string.Empty, RegistryValueKind.String)
+        ];
+
+        written.Should().HaveCount(expected.Length);
+        foreach ((string valueName, object value, RegistryValueKind kind) in expected)
         {
-            written.Should().Contain(v => v.Name == required);
+            written.Should().ContainSingle(v => v.Name == valueName && v.Kind == kind && v.Value.Equals(value));
         }
     }
 
@@ -125,6 +135,41 @@ public sealed class PlinkCleanSessionTests
     }
 
     [Fact]
+    public async Task TunnelService_InvalidInput_NeverTouchesTheRegistry()
+    {
+        InMemoryPuttySessionRegistry registry = new();
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        using TunnelManager tunnelManager = new();
+        TunnelService service = CreateService(tunnelManager, localizer, registry);
+        string plinkPath = CreateBogusPlink();
+
+        try
+        {
+            TunnelResult result = await EstablishAsync(service, plinkPath, "bad user\"name");
+
+            result.Success.Should().BeFalse();
+            registry.Written.Should().BeEmpty();
+            registry.Deleted.Should().BeEmpty();
+            registry.GetSessionNames().Should().BeEmpty();
+        }
+        finally
+        {
+            File.Delete(plinkPath);
+        }
+    }
+
+    [Fact]
+    public void Delete_RegistryRefuses_WarnsWithTheCleanSessionWording()
+    {
+        InMemoryPuttySessionRegistry registry = new() { DeleteFailure = new UnauthorizedAccessException("denied") };
+        List<string> warnings = [];
+
+        PlinkCleanSession.Delete(registry, PlinkSizeSessionNaming.CreateName(), warnings.Add);
+
+        warnings.Should().ContainSingle().Which.Should().Contain("clean session").And.NotContain("size session");
+    }
+
+    [Fact]
     public async Task TunnelService_StartFails_DeletesTheCleanSessionExactlyOnce()
     {
         InMemoryPuttySessionRegistry registry = new();
@@ -171,10 +216,10 @@ public sealed class PlinkCleanSessionTests
             new PresentingProbe(),
             puttySessionRegistry: registry);
 
-    private static Task<TunnelResult> EstablishAsync(TunnelService service, string plinkPath) =>
+    private static Task<TunnelResult> EstablishAsync(TunnelService service, string plinkPath, string username = "user") =>
         service.EstablishPlinkTunnelAsync(
             "server-1",
-            new SshConnectionParams { Host = "gateway.local", Port = 22, Username = "user" },
+            new SshConnectionParams { Host = "gateway.local", Port = 22, Username = username },
             "10.0.0.5",
             3389,
             50123,
