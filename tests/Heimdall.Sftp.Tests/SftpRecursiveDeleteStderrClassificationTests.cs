@@ -31,6 +31,10 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
     [InlineData("rm: cannot remove 'x': Permission denied\r\n")]
     [InlineData("bash: /home/u/.bashrc: some noise\nrm: cannot remove 'x': Permission denied\n")]
     [InlineData("rm: cannot remove 'x': Permission denied\nrm: cannot remove 'd': Directory not empty\n")]
+    [InlineData("rm: traversal failed: d: Permission denied\n")]
+    [InlineData("rm: fts_read failed: Permission denied\n")]
+    [InlineData("rm: can't stat 'x': Permission denied\n")]
+    [InlineData("rm: can't open 'x': Permission denied\n")]
     public async Task RmOwnPermissionLine_IsPermissionDenied(string standardError)
     {
         RemoteRecursiveDeleteFailureReason reason = await ClassifyAsync(1, standardError);
@@ -38,8 +42,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.PermissionDenied, reason);
     }
 
-    // M2: a substring match on the whole stderr accepts a name that contains the phrase.
-    // M2c: dropping the suffix test accepts the same line.
+    // A name that contains the phrase must not count: the line has to end with it.
     [Fact]
     public async Task EntryNameContainingThePhrase_IsCommandFailed()
     {
@@ -50,7 +53,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.CommandFailed, reason);
     }
 
-    // M2b: dropping the "rm: " prefix test accepts login-shell noise.
+    // Login-shell noise that ends with the phrase must not count: the line has to start with "rm: ".
     [Fact]
     public async Task LoginShellNoiseNextToARealFailure_IsCommandFailed()
     {
@@ -61,7 +64,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.CommandFailed, reason);
     }
 
-    // M2b: a failing launcher is not rm's own message.
+    // A failing launcher is not rm's own message.
     [Fact]
     public async Task EnvCannotExecuteRm_IsCommandFailed()
     {
@@ -72,7 +75,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.CommandFailed, reason);
     }
 
-    // M2d: without trimming the carriage return the line does not end with the error.
+    // A carriage return before the line break must not hide the line ending.
     // Asserted through the PermissionDenied theory above; this one pins the lone CRLF line.
     [Fact]
     public async Task CrlfTerminatedRmLine_IsPermissionDenied()
@@ -84,7 +87,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.PermissionDenied, reason);
     }
 
-    // M2e: looking at the first line only misses the real error behind a noise line.
+    // The real error behind a noise line must still be found.
     [Fact]
     public async Task NoiseThenRealPermissionError_IsPermissionDenied()
     {
@@ -95,7 +98,7 @@ public sealed class SftpRecursiveDeleteStderrClassificationTests
         Assert.Equal(RemoteRecursiveDeleteFailureReason.PermissionDenied, reason);
     }
 
-    // M2f: looking at the last line only misses an error followed by another failure.
+    // An error followed by another failure must still be found.
     [Fact]
     public async Task PermissionErrorThenAnotherFailure_IsPermissionDenied()
     {
