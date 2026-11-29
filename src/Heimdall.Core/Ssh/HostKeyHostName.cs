@@ -32,6 +32,7 @@ public static class HostKeyHostName
     private const string MappedPrefix = "::ffff:";
     private const int StoredKeyCacheLimit = 4096;
     private const int IPv4OctetCount = 4;
+    private static int _storedKeyCacheCount;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> StoredKeyCache = new(StringComparer.Ordinal);
     private const int IPv4MaxOctetLength = 3;
     private const int IPv4MaxOctetValue = 255;
@@ -95,12 +96,13 @@ public static class HostKeyHostName
         }
 
         string canonical = ComputeCanonicalKeyOfStored(hostPortKey);
-        if (StoredKeyCache.Count >= StoredKeyCacheLimit)
+        if (StoredKeyCache.TryAdd(hostPortKey, canonical)
+            && Interlocked.Increment(ref _storedKeyCacheCount) > StoredKeyCacheLimit)
         {
             StoredKeyCache.Clear();
+            Interlocked.Exchange(ref _storedKeyCacheCount, 0);
         }
 
-        StoredKeyCache[hostPortKey] = canonical;
         return canonical;
     }
 

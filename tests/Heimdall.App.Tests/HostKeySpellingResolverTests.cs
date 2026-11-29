@@ -47,6 +47,8 @@ public sealed class HostKeySpellingResolverTests
     {
         public int Calls { get; private set; }
 
+        public int NewAlgorithmCalls { get; private set; }
+
         public Task<HostKeyDecision> VerifyAsync(
             string host,
             int port,
@@ -56,6 +58,21 @@ public sealed class HostKeySpellingResolverTests
             CancellationToken ct = default)
         {
             Calls++;
+            return Task.FromResult(decision);
+        }
+
+        public Task<HostKeyDecision> VerifyNewAlgorithmAsync(
+            string host,
+            int port,
+            string algorithm,
+            string presentedFingerprint,
+            IReadOnlyList<string> knownAlgorithms,
+            string storedFingerprint,
+            ReadOnlyMemory<byte> hostKeyBlob,
+            bool isViaGateway = false,
+            CancellationToken ct = default)
+        {
+            NewAlgorithmCalls++;
             return Task.FromResult(decision);
         }
     }
@@ -109,6 +126,33 @@ public sealed class HostKeySpellingResolverTests
         Assert.Equal(keysBefore, keysAfter);
         Assert.Empty(removed);
         Assert.Null(store.GetEntry("WEB01.corp", 22)!.PublicKeyBase64);
+    }
+
+    [Fact]
+    public async Task Decide_AnOrphanPinOfAnotherType_GetsTheNewKeyTypePrompt_AndAcceptKeepsIt()
+    {
+        HostKeyStore store = new();
+        const string rsaFingerprint = "SHA256:RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR";
+        const string edFingerprint = "SHA256:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
+        store.TrustAdditionalAlgorithm("web01.corp", 22, rsaFingerprint, "ssh-rsa", HostKeySource.UserConfirmed);
+        HostKeyTrustService trust = new(store);
+        RecordingVerifier verifier = new(HostKeyDecision.Accept);
+
+        PlinkHostKeyDecision decision = await PlinkHostKeyDecider.DecideAsync(
+            "web01.corp",
+            22,
+            isViaGateway: false,
+            storedFingerprint: null,
+            _ => Task.FromResult<PlinkHostKeyPresentation?>(new PlinkHostKeyPresentation("ssh-ed25519", edFingerprint, null)),
+            verifier,
+            trust,
+            CancellationToken.None);
+
+        Assert.True(decision.ShouldProceed);
+        Assert.Equal(1, verifier.NewAlgorithmCalls);
+        Assert.Equal(0, verifier.Calls);
+        Assert.Equal(rsaFingerprint, store.GetAdditionalEntry("web01.corp", 22, "ssh-rsa")?.Fingerprint);
+        Assert.Equal(edFingerprint, store.GetAdditionalEntry("web01.corp", 22, "ssh-ed25519")?.Fingerprint);
     }
 
     [Fact]

@@ -153,6 +153,24 @@ internal static class PlinkHostKeyDecider
                 ? null
                 : trustService.GetEntry(verificationHost, verificationPort, presentation.Algorithm)?.Fingerprint);
 
+        // A host known only by additional pins of other key types (the primary was removed) is a
+        // known host presenting a new key type, not a first use: route it to the new-type prompt.
+        if (normalizedStored is null
+            && presentation is not null
+            && trustService.ClassifyNewAlgorithm(
+                verificationHost,
+                verificationPort,
+                presentation.Fingerprint,
+                presentation.Algorithm) is { Count: > 0 })
+        {
+            string canonicalKey = HostKeyHostName.CanonicalKey(verificationHost, verificationPort);
+            normalizedStored = trustService.GetAllAlgorithmEntries()
+                .FirstOrDefault(item => string.Equals(
+                    HostKeyHostName.CanonicalKeyOfStored(item.HostPort),
+                    canonicalKey,
+                    StringComparison.Ordinal)).Entry?.Fingerprint;
+        }
+
         if (normalizedStored is not null)
         {
             return await DecideWithStoredFingerprintAsync(
