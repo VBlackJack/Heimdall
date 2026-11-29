@@ -92,6 +92,10 @@ public sealed class TerminalReportClassifierTests
     [InlineData("\u001b]11;rgb:1e1e/1e1e/1e1e\a")]
     [InlineData("\u001b]11;rgb:1e1e/1e1e\u001b\\")]
     [InlineData("\u001b]52;c;aGk=\u001b\\")]
+    [InlineData("\u001b[1234567;1R")]
+    [InlineData("\u001bP1$r0\rm\u001b\\")]
+    [InlineData("\u001b]4;x;rgb:cc/00/00\u001b\\")]
+    [InlineData("\u001bP!|zz\u001b\\")]
     public void ATypedKeyOrAMalformedSequenceIsNotAReport(string payload)
     {
         bool isReport = TerminalReportClassifier.IsTerminalGeneratedReport(Bytes(payload), out TerminalReportKind kind);

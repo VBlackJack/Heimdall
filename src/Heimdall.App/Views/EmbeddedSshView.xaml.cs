@@ -2262,7 +2262,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _ => "other",
             };
         bool showFinal = bytes.Length <= MaxLoggedEscapeLength && introducer is "CSI" or "SS3";
-        string final = showFinal ? $" final={(char)bytes[^1]}" : string.Empty;
+        string final = showFinal
+            ? bytes[^1] is >= 0x40 and <= 0x7E ? $" final={(char)bytes[^1]}" : " final=other"
+            : string.Empty;
         Core.Logging.FileLogger.Debug(
             $"EmbeddedSSH first escape input counted: {introducer} length={bytes.Length}{final}");
     }
