@@ -203,18 +203,94 @@ public sealed class SshServerAuditDropInTests
         Assert.DoesNotContain("ssh-rsa", names);
     }
 
-    [Fact]
-    public void DropIn_HostKeyAlgorithmsStayStaticWhateverTheServerAnnounces()
-    {
-        string[] withEd25519 = DropInLines(
-            ["curve25519-sha256"], ["ssh-ed25519"], ["aes256-gcm@openssh.com"], ["aes256-gcm@openssh.com"],
-            ["hmac-sha2-512-etm@openssh.com"], ["hmac-sha2-512-etm@openssh.com"]);
-        string[] withEcdsaOnly = DropInLines(
-            ["curve25519-sha256"], ["ecdsa-sha2-nistp256"], ["aes256-gcm@openssh.com"], ["aes256-gcm@openssh.com"],
+    private static string[] HostKeyDropIn(params string[] hostKeys) =>
+        DropInLines(
+            ["curve25519-sha256"], hostKeys, ["aes256-gcm@openssh.com"], ["aes256-gcm@openssh.com"],
             ["hmac-sha2-512-etm@openssh.com"], ["hmac-sha2-512-etm@openssh.com"]);
 
-        const string expected = "HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256";
-        Assert.Equal(expected, Directive(withEd25519, "HostKeyAlgorithms"));
-        Assert.Equal(expected, Directive(withEcdsaOnly, "HostKeyAlgorithms"));
+    private const string HostKeyCommentLine =
+        "# HostKeyAlgorithms not set: this server offers no Ed25519 or RSA SHA-2 host key algorithm";
+
+    [Fact]
+    public void DropIn_EcdsaOnlyHostWritesNoHostKeyDirectiveAndTheComment()
+    {
+        string[] lines = HostKeyDropIn("ecdsa-sha2-nistp256");
+
+        Assert.DoesNotContain(lines, l => l.StartsWith("HostKeyAlgorithms ", StringComparison.Ordinal));
+        Assert.Contains(HostKeyCommentLine, lines);
+    }
+
+    [Fact]
+    public void DropIn_Ed25519HostListsTheKeyAndItsCertificate()
+    {
+        string[] lines = HostKeyDropIn("ssh-ed25519", "ssh-ed25519-cert-v01@openssh.com");
+
+        Assert.Equal(
+            "HostKeyAlgorithms ssh-ed25519-cert-v01@openssh.com,ssh-ed25519",
+            Directive(lines, "HostKeyAlgorithms"));
+    }
+
+    [Fact]
+    public void DropIn_RsaHostListsOnlyTheSha2Names()
+    {
+        string[] lines = HostKeyDropIn("ssh-rsa", "rsa-sha2-256", "rsa-sha2-512");
+
+        Assert.Equal("HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256", Directive(lines, "HostKeyAlgorithms"));
+    }
+
+    [Fact]
+    public void DropIn_HostKeyAlgorithmsFollowTheRecommendedOrderWhateverTheServerAnnounces()
+    {
+        string[] recommended =
+        [
+            "ssh-ed25519-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp256-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp521-cert-v01@openssh.com",
+            "rsa-sha2-512-cert-v01@openssh.com",
+            "rsa-sha2-256-cert-v01@openssh.com",
+            "ssh-ed25519",
+            "ecdsa-sha2-nistp256",
+            "ecdsa-sha2-nistp384",
+            "ecdsa-sha2-nistp521",
+            "rsa-sha2-512",
+            "rsa-sha2-256"
+        ];
+
+        string[] lines = HostKeyDropIn(recommended.Reverse().ToArray());
+
+        Assert.Equal("HostKeyAlgorithms " + string.Join(',', recommended), Directive(lines, "HostKeyAlgorithms"));
+    }
+
+    [Fact]
+    public void DropIn_NeverCopiesAHostileHostKeyName()
+    {
+        string[] lines = HostKeyDropIn("ssh-ed25519,evil\nPermitRootLogin yes", "SSH-ED25519");
+
+        Assert.DoesNotContain(lines, l => l.StartsWith("HostKeyAlgorithms ", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.StartsWith("PermitRootLogin", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("evil", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("SSH-ED25519", StringComparison.Ordinal));
+        Assert.Contains(HostKeyCommentLine, lines);
+    }
+
+    [Fact]
+    public void DropIn_MixedHostKeepsTheEcdsaNameBesideEd25519AndRsa()
+    {
+        string[] lines = HostKeyDropIn("ecdsa-sha2-nistp256", "ssh-ed25519", "rsa-sha2-512");
+
+        Assert.Equal(
+            "HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512",
+            Directive(lines, "HostKeyAlgorithms"));
+    }
+
+    [Fact]
+    public void DropIn_ExplainsThatHostKeyAlgorithmsAreLimitedToTheOfferedOnes()
+    {
+        string[] lines = HostKeyDropIn("ssh-ed25519");
+
+        Assert.Contains(
+            "# HostKeyAlgorithms lists only the recommended host key algorithms this server offered when audited.",
+            lines);
     }
 }

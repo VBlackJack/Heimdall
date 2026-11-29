@@ -678,11 +678,30 @@ public static class SshServerAuditEngine
         "umac-128-etm@openssh.com"
     ];
 
+    private static readonly string[] DropInHostKeyOrder =
+    [
+        "ssh-ed25519-cert-v01@openssh.com",
+        "ecdsa-sha2-nistp256-cert-v01@openssh.com",
+        "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+        "ecdsa-sha2-nistp521-cert-v01@openssh.com",
+        "rsa-sha2-512-cert-v01@openssh.com",
+        "rsa-sha2-256-cert-v01@openssh.com",
+        "ssh-ed25519",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "rsa-sha2-512",
+        "rsa-sha2-256"
+    ];
+
+    private const string EcdsaHostKeyPrefix = "ecdsa-";
+
     /// <summary>
     /// Generates a ready-to-deploy <c>/etc/ssh/sshd_config.d/00-heimdall-hardening.conf</c> drop-in file
     /// targeting ANSSI/SecNumCloud and post-quantum readiness, with a safe <c>sshd -t</c> validation header.
     /// The <c>00-</c> prefix makes it win under sshd's first-value-wins rule, and the key exchange, cipher
-    /// and MAC lists only contain recommended algorithms that the audited server offered.
+    /// and MAC lists, and the host key algorithm list, only contain recommended algorithms that the audited
+    /// server offered. The host key list is omitted when it would hold nothing but ECDSA names.
     /// </summary>
     public static string GenerateHardeningDropIn(SshServerAuditReport report)
     {
@@ -700,9 +719,10 @@ public static class SshServerAuditEngine
         sb.AppendLine("# sshd keeps the first value it obtains for each keyword; files in sshd_config.d are read in name order, so 00- wins.");
         sb.AppendLine("# Requires /etc/ssh/sshd_config to Include sshd_config.d/*.conf before it sets these keywords (Debian, Ubuntu, RHEL 9 default).");
         sb.AppendLine("# KexAlgorithms, Ciphers and MACs list only the recommended algorithms this server offered when audited.");
+        sb.AppendLine("# HostKeyAlgorithms lists only the recommended host key algorithms this server offered when audited.");
         sb.AppendLine();
         AppendFilteredDirective(sb, "KexAlgorithms", DropInKexOrder, snapshot.KeyExchange);
-        sb.AppendLine("HostKeyAlgorithms ssh-ed25519,rsa-sha2-512,rsa-sha2-256");
+        AppendHostKeyDirective(sb, snapshot.HostKeys);
         sb.AppendLine("PubkeyAcceptedAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com");
         AppendFilteredDirective(sb, "Ciphers", DropInCipherOrder, snapshot.EncryptionC2S, snapshot.EncryptionS2C);
         AppendFilteredDirective(sb, "MACs", DropInMacOrder, snapshot.MacC2S, snapshot.MacS2C);
@@ -719,6 +739,38 @@ public static class SshServerAuditEngine
         string keyword,
         string[] recommendedOrder,
         params IReadOnlyList<string>[] offeredLists)
+    {
+        List<string> kept = KeepRecommended(recommendedOrder, offeredLists);
+
+        if (kept.Count == 0)
+        {
+            sb.AppendLine($"# {keyword} not set: none of the recommended algorithms is offered by this server");
+            return;
+        }
+
+        sb.AppendLine($"{keyword} {string.Join(',', kept)}");
+    }
+
+    /// <summary>
+    /// Appends <c>HostKeyAlgorithms</c> with the recommended host key names the server offered, only when at
+    /// least one of them is not ECDSA (an ECDSA-only list is left to the server's own default).
+    /// </summary>
+    private static void AppendHostKeyDirective(StringBuilder sb, IReadOnlyList<string> offeredHostKeys)
+    {
+        List<string> kept = KeepRecommended(DropInHostKeyOrder, offeredHostKeys);
+        if (!kept.Any(name => !name.StartsWith(EcdsaHostKeyPrefix, StringComparison.Ordinal)))
+        {
+            sb.AppendLine("# HostKeyAlgorithms not set: this server offers no Ed25519 or RSA SHA-2 host key algorithm");
+            return;
+        }
+
+        sb.AppendLine($"HostKeyAlgorithms {string.Join(',', kept)}");
+    }
+
+    /// <summary>
+    /// Returns the recommended names, in recommended order, that appear (case-sensitive) in any offered list.
+    /// </summary>
+    private static List<string> KeepRecommended(string[] recommendedOrder, params IReadOnlyList<string>[] offeredLists)
     {
         var offered = new HashSet<string>(StringComparer.Ordinal);
         foreach (IReadOnlyList<string> list in offeredLists)
@@ -738,13 +790,7 @@ public static class SshServerAuditEngine
             }
         }
 
-        if (kept.Count == 0)
-        {
-            sb.AppendLine($"# {keyword} not set: none of the recommended algorithms is offered by this server");
-            return;
-        }
-
-        sb.AppendLine($"{keyword} {string.Join(',', kept)}");
+        return kept;
     }
 
     public static int GradeRank(SshAuditGrade grade) => grade switch
