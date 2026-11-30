@@ -105,8 +105,8 @@ public sealed record TerminalSessionResult(
 {
     /// <summary>
     /// True when plink was launched with no password file and no private key file, so Kerberos or an
-    /// agent key decides the sign-in. Plink always runs in batch mode; this only drives the
-    /// passwordless hint.
+    /// agent key decides the sign-in. Plink always runs in batch mode; this drives the
+    /// passwordless hint and the wording of a refused batch prompt.
     /// </summary>
     public bool CredentialFreeLaunch { get; init; }
 }

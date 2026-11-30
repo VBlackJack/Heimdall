@@ -764,7 +764,7 @@ public sealed class SshHandlerAgentKeyTests
     }
 
     [Fact]
-    public void NoChosenKey_PlinkArguments_AreUnchanged()
+    public void NoChosenKey_PlinkArguments_KeepTheirShapeWithBatch()
     {
         string withKeyFile = SshHandler.BuildPipeModeArguments(
             "id.ppk", true, true, false, 2222, "operator@server01", "SHA256:abc", "pw.txt", "session");

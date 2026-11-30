@@ -329,7 +329,7 @@ public sealed class SshHandlerInitialTerminalSizeTests
     }
 
     /// <summary>
-    /// Byte-identical to the arguments built before the size session existed, spelled out rather
+    /// Byte-identical to the arguments built without a size session (always with -batch), spelled out rather
     /// than derived so a change to the no-session shape cannot pass unnoticed.
     /// </summary>
     [Theory]

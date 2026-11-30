@@ -123,8 +123,8 @@ public sealed class PlinkAlwaysBatchExitTests
     {
         RunWithApplication(() =>
         {
-            // The measured tail of a passphrase-protected key and of a second factor without a
-            // stored answer: the batch closing line alone.
+            // The measured tail of a second factor without a stored answer (a passphrase key
+            // prints the closing line alone).
             using SshFixture ssh = SshFixture.Mount(
                 "batch-prompt",
                 new StandardErrorTail([UsernameLine, "Further authentication required", BatchClosingLine], false),
@@ -321,9 +321,6 @@ public sealed class PlinkAlwaysBatchExitTests
             return new SshFixture(view, terminal, localizer);
         }
 
-        public FrameworkElement Element(string name)
-            => Assert.IsAssignableFrom<FrameworkElement>(View.FindName(name));
-
         public string Text(string name) => Assert.IsType<TextBlock>(View.FindName(name)).Text;
 
         public string Localize(string key) => _localizer[key];
@@ -351,14 +348,8 @@ public sealed class PlinkAlwaysBatchExitTests
 
         public Dictionary<string, string>? EnvironmentVariables { get; set; }
 
-        public int TailReads { get; private set; }
-
-        public TimeSpan? LastDrainTimeout { get; private set; }
-
         public StandardErrorTail ReadStandardErrorTail(TimeSpan drainTimeout)
         {
-            TailReads++;
-            LastDrainTimeout = drainTimeout;
             return _tail ?? StandardErrorTail.Empty;
         }
 

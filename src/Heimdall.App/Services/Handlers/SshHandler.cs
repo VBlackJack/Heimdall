@@ -1194,10 +1194,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 
             // Refused here, before the password dialog, before any host-key probe or trust
             // mutation, before the launcher is identified and before the password file exists.
-            // Without a username the launcher cannot ask for a login name (batch mode ends the
-            // launch instead) and reads nothing, so the first byte that normally proves it
-            // consumed the file never arrives and the secret would sit on disk until the janitor.
-            // The earlier refusal is clearer than the batch exit, so it stays.
+            // Without a username the launcher cannot ask for a login name: batch mode ends the
+            // launch at once and the password file is freed at process exit. The earlier refusal
+            // stays because it gives the clearer message and the secret is never written.
             if (RequiresUsernameBeforeWritingPassword(server))
             {
                 string msg = _localizer[SshLocalizationKeys.ErrorSshUsernameRequiredForPassword];
