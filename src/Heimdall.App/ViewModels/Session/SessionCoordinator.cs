@@ -1198,6 +1198,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
             : ComposeConnectedStatus(sessionId, displayName);
 
+        // Read once, before the chain is completed by the caller: a session that an automatic
+        // reconnect produced opens its companion and runs its steps without asking anything.
+        bool automaticReconnect;
+        lock (_reconnectChainGate)
+        {
+            automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
+        }
+
         // Taken whether or not a pane opens: the passwords are not kept past this session's start.
         _sharedSshConnectionInputs.TryRemove(sessionId, out SshConnectionInputs? sharedConnection);
 
@@ -1214,14 +1222,6 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         else if (WillOpenSftpCompanion(connectionType, _main.CurrentSettings))
         {
-            // Read before the chain is completed by the caller: a session that an automatic
-            // reconnect produced opens its companion the same way, without asking anything.
-            bool automaticReconnect;
-            lock (_reconnectChainGate)
-            {
-                automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
-            }
-
             AutoOpenSftpAsync(
                     tab,
                     originalServerId,
@@ -1241,19 +1241,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (string.Equals(connectionType, "SSH", StringComparison.OrdinalIgnoreCase)
             && session is SshSessionResult sshSession)
         {
-            bool automaticSession;
-            lock (_reconnectChainGate)
-            {
-                automaticSession = _reconnectChainsBySessionId.ContainsKey(sessionId);
-            }
-
             RunPostConnectSequenceAsync(
                     tab,
                     originalServerId,
                     displayName,
                     sshSession,
                     _main.Split.GetSessionToken(tab),
-                    automaticSession)
+                    automaticReconnect)
                 .SafeFireAndForget();
         }
     }
@@ -1921,7 +1915,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex)
         {
             FileLogger.Warn(
-                $"Auto-reconnect could not check the post-connect approval of {inventory?.RemoteServer}: {ex.Message}");
+                $"Auto-reconnect could not check the post-connect approval of {inventory?.RemoteServer} ({ex.GetType().Name}).");
         }
     }
 

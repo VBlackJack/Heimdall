@@ -261,9 +261,10 @@ public sealed partial class SessionCoordinatorPreMountTests
     }
 
     // Mutant M9: the mode filter is removed (an OpenSSH connection, which never runs the steps,
-    // is stopped for them).
+    // is stopped for them). The SshSessionResult stands in for the built-in client here: it is
+    // what makes the post-connect run reachable at all.
     [Fact]
-    public async Task PostConnectConsent_AutoReconnectOfAnOpenSshProfileWithUnconfirmedSteps_ConnectsAndSkipsTheSteps()
+    public async Task PostConnectConsent_AutoReconnectOfAnOpenSshProfileWithUnconfirmedSteps_IsNotStoppedForTheSteps()
     {
         using TestHarness harness = TestHarness.Create();
         ManualReconnectDelayScheduler scheduler = new();

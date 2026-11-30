@@ -1708,9 +1708,9 @@ d'éviter toute fuite DNS split-horizon.
   s'arrête avant de se connecter, la chaîne prend fin et l'onglet dit que ses
   commandes post-connexion demandent une confirmation ; **Reconnecter** pose la
   question habituelle. Les étapes ne s'exécutent qu'avec le client intégré :
-  un profil OpenSSH ou à client externe dont les étapes ne sont pas
-  approuvées se reconnecte quand même et ses étapes sont ignorées avec le
-  statut de refus. Cas limite connu : quand le client intégré échoue puis que
+  un profil OpenSSH ou à client externe dont les seules commandes non
+  approuvées sont ses étapes post-connexion se reconnecte quand même ; ces
+  clients n'exécutent jamais les étapes. Cas limite connu : quand le client intégré échoue puis que
   Plink réussit avec des étapes non approuvées, la chaîne s'arrête et
   Reconnecter ne pose pas la question. Un refus n'est jamais mémorisé : une
   reconnexion automatique ultérieure s'arrête à nouveau. L'ouverture des

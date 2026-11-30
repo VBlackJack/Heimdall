@@ -1524,8 +1524,9 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   its current commands) the attempt stops before it connects, the chain ends,
   and the tab says its post-connect commands need confirmation; **Reconnect**
   asks the usual question. The steps run only on the built-in client, so an
-  OpenSSH or external-client profile with unconfirmed steps still reconnects
-  and its steps are skipped with the declined status. Known edge: when the
+  OpenSSH or external-client profile whose only unconfirmed commands are its
+  post-connect steps still reconnects; those clients never run the steps.
+  Known edge: when the
   built-in client fails and Plink then succeeds with unconfirmed steps, the
   chain stops and Reconnect does not ask. Declining the question is never
   stored, so a later automatic reconnect stops again. Opening the saved
