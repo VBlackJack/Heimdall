@@ -46,6 +46,7 @@ internal sealed class FakeSshHostKeyServer : IDisposable
     private const int CoordinateLength = 32;
     private const byte UncompressedPoint = 4;
     private static readonly TimeSpan LingerAfterReply = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan ExchangeBudget = TimeSpan.FromSeconds(30);
 
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -121,11 +122,11 @@ internal sealed class FakeSshHostKeyServer : IDisposable
         {
             try
             {
-                using var linger = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-                linger.CancelAfter(LingerAfterReply + LingerAfterReply);
+                using var exchange = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                exchange.CancelAfter(ExchangeBudget);
                 NetworkStream stream = client.GetStream();
-                await ExchangeAsync(stream, linger.Token).ConfigureAwait(false);
-                await Task.Delay(LingerAfterReply, linger.Token).ConfigureAwait(false);
+                await ExchangeAsync(stream, exchange.Token).ConfigureAwait(false);
+                await Task.Delay(LingerAfterReply, _cts.Token).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or InvalidDataException)
             {
