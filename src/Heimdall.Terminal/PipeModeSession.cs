@@ -417,9 +417,13 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, ISta
             return StandardErrorTail.Empty;
         }
 
+        // Both loops under the one bound: the flag compares the last bytes of the two streams, so the
+        // output side must have drained as well as the error side.
+        Task? readLoop = _readLoop;
+        Task drain = readLoop is null ? stderrLoop : Task.WhenAll(stderrLoop, readLoop);
         try
         {
-            stderrLoop.Wait(drainTimeout < TimeSpan.Zero ? TimeSpan.Zero : drainTimeout);
+            drain.Wait(drainTimeout < TimeSpan.Zero ? TimeSpan.Zero : drainTimeout);
         }
         catch (AggregateException)
         {

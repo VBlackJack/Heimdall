@@ -2121,6 +2121,19 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             QueueOutput(Encoding.UTF8.GetBytes(notEnteredText));
         }
 
+        // A plink that gave up on the sign-in says so on its last stderr line. Without this the
+        // exit read as a dropped connection and was retried with the same refused credentials.
+        SshFailureCode? authenticationFailure = ReadPlinkAuthenticationFailure(exitCode);
+        string? authenticationSentence = null;
+        string? panelReason = null;
+        if (authenticationFailure is { } failureCode)
+        {
+            authenticationSentence = LocalizeAuthenticationFailure(failureCode);
+            panelReason = authenticationSentence;
+            string authenticationText = $"\r\n\x1b[91m{authenticationSentence}\x1b[0m\r\n";
+            QueueOutput(Encoding.UTF8.GetBytes(authenticationText));
+        }
+
         // The window is the one that decides auto-reconnect suppression, so the hint and the
         // suppression agree. Consumed here so a late second exit event cannot write it twice.
         // The hint advises Pageant or a stored password, which only applies to a plink pipe
@@ -2131,26 +2144,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             suppressAutoReconnect && _terminalSession is Heimdall.Terminal.PipeModeSession,
             _userInitiatedDisconnect);
         _credentialFreeLaunch = false;
-        string? panelReason = null;
         if (credentialFreeKey is not null)
         {
-            panelReason = L(credentialFreeKey);
-            string credentialFreeText = $"\r\n\x1b[91m{panelReason}\x1b[0m\r\n";
+            string credentialFreeHint = L(credentialFreeKey);
+            panelReason = panelReason is null ? credentialFreeHint : panelReason + "\n" + credentialFreeHint;
+            string credentialFreeText = $"\r\n\x1b[91m{credentialFreeHint}\x1b[0m\r\n";
             QueueOutput(Encoding.UTF8.GetBytes(credentialFreeText));
-        }
-
-        // A plink that gave up on the sign-in says so on its last stderr line. Without this the
-        // exit read as a dropped connection and was retried with the same refused credentials.
-        SshFailureCode? authenticationFailure = ReadPlinkAuthenticationFailure(exitCode);
-        string? authenticationSentence = null;
-        if (authenticationFailure is { } failureCode)
-        {
-            authenticationSentence = LocalizeAuthenticationFailure(failureCode);
-            string authenticationText = $"\r\n\x1b[91m{authenticationSentence}\x1b[0m\r\n";
-            QueueOutput(Encoding.UTF8.GetBytes(authenticationText));
-            panelReason = panelReason is null
-                ? authenticationSentence
-                : authenticationSentence + "\n" + panelReason;
         }
 
         SshSessionDisconnectInfo disconnectInfo =

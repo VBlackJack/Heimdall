@@ -105,8 +105,8 @@ public sealed class PipeModeSessionStandardErrorTailTests
         StandardErrorTail tail = session.ReadStandardErrorTail(DrainTimeout);
 
         string line = Assert.Single(tail.Lines);
-        Assert.Equal("café", line);
-        Assert.DoesNotContain('�', line);
+        Assert.Equal("caf\u00e9", line);
+        Assert.DoesNotContain('\uFFFD', line);
     }
 
     [Fact]

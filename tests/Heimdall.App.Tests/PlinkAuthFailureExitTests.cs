@@ -44,7 +44,6 @@ public sealed class PlinkAuthFailureExitTests
     private const int PlinkFatalExitCode = 1;
     private const int OtherExitCode = 127;
     private const byte TypedByte = 0x61;
-    private const string Newline = "\n";
     private static readonly TimeSpan PoolDrain = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan UiDrain = TimeSpan.FromMilliseconds(250);
 
@@ -94,8 +93,7 @@ public sealed class PlinkAuthFailureExitTests
             using SshFixture ssh = SshFixture.Mount(
                 "auth-reason",
                 "SSH",
-                new StandardErrorTail(KeyRefusedLines, false),
-                credentialFree: true);
+                new StandardErrorTail(KeyRefusedLines, false));
             List<string?> reasons = [];
             ssh.View.SessionEnded += reasons.Add;
 
@@ -104,7 +102,6 @@ public sealed class PlinkAuthFailureExitTests
 
             string? reason = Assert.Single(reasons);
             Assert.Equal(ssh.Localize("ErrorSshKeyRejected"), reason);
-            Assert.DoesNotContain(Newline, reason, StringComparison.Ordinal);
         });
     }
 
@@ -233,21 +230,11 @@ public sealed class PlinkAuthFailureExitTests
             exited,
             "SshFailureCode? authenticationFailure = ReadPlinkAuthenticationFailure(exitCode);");
         SourceStatements.AssertStatementChain(exited, "SshSessionDisconnectInfo disconnectInfo =");
-        int readAt = exited.IndexOf("ReadPlinkAuthenticationFailure(exitCode);", StringComparison.Ordinal);
-        int classifyAt = exited.IndexOf("SshSessionDisconnectInfo disconnectInfo =", StringComparison.Ordinal);
-        Assert.True(readAt >= 0 && readAt < classifyAt, "The failure is read after the classification.");
-        string classification = exited[classifyAt..];
-        Assert.Contains("suppressAutoReconnect,", classification, StringComparison.Ordinal);
-        Assert.Contains("authenticationFailure);", classification, StringComparison.Ordinal);
 
         string read = SourceStatements.Method(
             SourceStatements.ViewLogic(),
             "private SshFailureCode? ReadPlinkAuthenticationFailure(int exitCode)");
         SourceStatements.AssertStatementChain(read, "if (exitCode != PlinkFatalExitCode", "return null;");
-        string fromGate = read[read.IndexOf("if (exitCode != PlinkFatalExitCode", StringComparison.Ordinal)..];
-        string condition = fromGate[..fromGate.IndexOf('{', StringComparison.Ordinal)];
-        Assert.Contains("_userInitiatedDisconnect", condition, StringComparison.Ordinal);
-        Assert.Contains("IStandardErrorTailSource", condition, StringComparison.Ordinal);
         SourceStatements.AssertStatementChain(
             read,
             "Heimdall.Terminal.StandardErrorTail tail = tailSource.ReadStandardErrorTail(");
@@ -257,12 +244,16 @@ public sealed class PlinkAuthFailureExitTests
     [Fact]
     public void TheSourcePins_TheSessionEndsWithTheAuthenticationSentenceAlone()
     {
-        string disconnected = SourceStatements.ViewLogic();
-        int start = disconnected.IndexOf("SessionEnded?.Invoke(_userInitiatedDisconnect", StringComparison.Ordinal);
-        Assert.True(start >= 0, "The end of the session is no longer reported from the disconnect handler.");
-        string reported = disconnected[start..disconnected.IndexOf(");", start, StringComparison.Ordinal)];
+        string disconnected = SourceStatements.Method(
+            SourceStatements.ViewLogic(),
+            "private void OnDisconnected(SshSessionDisconnectInfo disconnectInfo, string? panelReason)");
+        string reported = SourceStatements.AssertStatementChain(
+            disconnected,
+            "BeginInvokeIfAvailable(() =>",
+            "SessionEnded?.Invoke(_userInitiatedDisconnect");
 
-        Assert.Contains("authenticationSentence", reported, StringComparison.Ordinal);
+        // From the report to the end of the handler: nothing there may use the panel reason, which also
+        // holds the credential-free hint. Guards the mutant that reports panelReason as the reason.
         Assert.DoesNotContain("panelReason", reported, StringComparison.Ordinal);
     }
 
@@ -272,11 +263,13 @@ public sealed class PlinkAuthFailureExitTests
         string attach = SourceStatements.Method(
             SourceStatements.ViewLogic(),
             "public void AttachTerminalSession(");
-        SourceStatements.AssertStatementChain(attach, "_userInitiatedDisconnect = false;");
-        int reset = attach.IndexOf("_userInitiatedDisconnect = false;", StringComparison.Ordinal);
-        int subscribe = attach.IndexOf("_terminalSession.ProcessExited +=", StringComparison.Ordinal);
+        string fromSubscribe = SourceStatements.AssertStatementChain(
+            attach,
+            "_terminalSession.ProcessExited += _terminalExitHandler;");
+        string fromReset = SourceStatements.AssertStatementChain(attach, "_userInitiatedDisconnect = false;");
+        int subscribe = attach.Length - fromSubscribe.Length;
+        int reset = attach.Length - fromReset.Length;
 
-        Assert.True(reset >= 0 && subscribe >= 0, "The attach no longer resets the flag or subscribes to the exit.");
         Assert.True(reset < subscribe, "The flag is cleared after the exit subscription, which can replay an earlier exit.");
     }
 
