@@ -563,6 +563,36 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             if (plinkMayRetry)
             {
                 var fallbackAgentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
+                // A server that offered GSSAPI is not skipped: Plink falls back to Kerberos once its
+                // -i key is unusable, so the retry can still succeed there. The original exception is
+                // read because the normalized failure message drops the offered methods.
+                bool serverOfferedGssapi = failure.OriginalException?.Message
+                    .Contains("gssapi", StringComparison.OrdinalIgnoreCase) == true;
+                if (!serverOfferedGssapi
+                    && !string.IsNullOrWhiteSpace(server.SshKeyPath)
+                    && string.IsNullOrEmpty(server.SshPasswordEncrypted)
+                    && !fallbackAgentRegistry.HasPlinkCompatibleAgent()
+                    && PlinkKeyFileFormat.IsKnownNotPutty(server.SshKeyPath))
+                {
+                    // Plink reads only PuTTY key files, so a retry with this key can only fail
+                    // again, and later and less clearly than the embedded client did. The server's
+                    // own sentence stays first; the cause of the refusal to retry follows it.
+                    var notPpkMessage = SshAuthFailureMessageComposer.AppendSentence(
+                        localizedFailure.Message,
+                        _localizer[SshLocalizationKeys.ErrorPlinkKeyFileNotPpk],
+                        SshLocalizationKeys.ErrorPlinkKeyFileNotPpk)
+                        ?? localizedFailure.Message;
+                    _connectionSm.SetError(server.Id, notPpkMessage);
+                    return new ConnectionResult(
+                        false,
+                        notPpkMessage,
+                        null,
+                        SshSessionDiagnosticFactory.CreatePlinkFallbackFailure(
+                            SshLocalizationKeys.ErrorPlinkKeyFileNotPpk,
+                            notPpkMessage,
+                            failure.Code));
+                }
+
                 if (!fallbackAgentRegistry.HasPlinkCompatibleAgent() && fallbackAgentRegistry.HasAnyNonPlinkAgent())
                 {
                     // Why no Plink retry was attempted. It is an observation
