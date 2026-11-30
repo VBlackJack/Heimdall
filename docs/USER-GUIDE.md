@@ -538,6 +538,10 @@ Press **F1** at any time for the full list. The ones that pay for themselves imm
 | `Alt+Up` / `Alt+Down` | Move the focused session or folder one step among its siblings |
 | `F2` | Rename the selected session or folder |
 
+**Known issue: `Alt+R` does not reach Reconnect.** GPU overlay software binds `Alt+R` globally by default
+(AMD Software: Adrenalin calls it "Toggle Radeon Software", and the NVIDIA overlay uses it too), so the key
+press never reaches Heimdall. Unbind the shortcut in that software, or click **Reconnect** instead.
+
 ---
 
 ## Still stuck?

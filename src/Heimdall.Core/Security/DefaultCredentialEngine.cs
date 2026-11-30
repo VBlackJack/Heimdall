@@ -417,13 +417,33 @@ public static class DefaultCredentialEngine
             .Distinct()
             .Order()
             .ToList();
-        string hostKeySentence = refusedPorts.Count == 0
-            ? string.Empty
-            : " " + counts.FormatCount(
-                refusedPorts.Count,
+        // A refused port that still has a Default or Changed row was tested before the key changed:
+        // it is only partly tested, which is not the same claim as "no credential was sent".
+        var testedPorts = results
+            .Where(r => r.Status is CredTestStatus.Default or CredTestStatus.Changed)
+            .Select(r => r.Port)
+            .ToHashSet();
+        var untestedPorts = refusedPorts.Where(p => !testedPorts.Contains(p)).ToList();
+        var partlyTestedPorts = refusedPorts.Where(testedPorts.Contains).ToList();
+        string hostKeySentence = string.Empty;
+        if (untestedPorts.Count > 0)
+        {
+            hostKeySentence += " " + counts.FormatCount(
+                untestedPorts.Count,
                 "ToolDefCredSummaryHostKeyNotTestedOne",
                 "ToolDefCredSummaryHostKeyNotTested",
-                string.Join(", ", refusedPorts));
+                string.Join(", ", untestedPorts));
+        }
+
+        if (partlyTestedPorts.Count > 0)
+        {
+            hostKeySentence += " " + counts.FormatCount(
+                partlyTestedPorts.Count,
+                "ToolDefCredSummaryHostKeyPartlyTestedOne",
+                "ToolDefCredSummaryHostKeyPartlyTested",
+                string.Join(", ", partlyTestedPorts));
+        }
+
         if (defaultCount == 0)
         {
             // "No defaults" would claim more than was tested when some checks could not run, and
