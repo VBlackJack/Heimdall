@@ -21,6 +21,7 @@ using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heimdall.App.Localization;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.Import;
@@ -1626,6 +1627,15 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 }
             }
 
+            // Rejecting a host key at the trust prompt is an answer, not a fault: the failed tab
+            // says it, and a modal on top would make the user dismiss their own choice.
+            if (failureReport == ConnectFailureReport.Dialog
+                && outcome.Status == BulkConnectOutcomeStatus.ConnectionFailed
+                && IsHostKeyAnswerFailure(serverDto, outcome.Failure))
+            {
+                failureReport = ConnectFailureReport.FailedTabOnly;
+            }
+
             bool connected = outcome.Status switch
             {
                 BulkConnectOutcomeStatus.Success => true,
@@ -2318,6 +2328,18 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         _dialogService.ShowError(title, message);
         return false;
     }
+
+    /// <summary>
+    /// Whether an SSH or SFTP attempt ended because the user rejected, or cancelled, the host key
+    /// question. Keyed on the message key rather than the numeric code, which other protocols
+    /// reuse for unrelated failures.
+    /// </summary>
+    private static bool IsHostKeyAnswerFailure(ServerProfileDto serverDto, SessionDiagnostic? failure) =>
+        failure is not null
+        && (string.Equals(serverDto.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(serverDto.ConnectionType, "SFTP", StringComparison.OrdinalIgnoreCase))
+        && (string.Equals(failure.MessageKey, SshLocalizationKeys.ErrorHostKeyMismatch, StringComparison.Ordinal)
+            || string.Equals(failure.MessageKey, SshLocalizationKeys.ErrorSshCancelled, StringComparison.Ordinal));
 
     private bool ReportConnectFailure(
         ConnectFailureReport failureReport,

@@ -152,6 +152,23 @@ public partial class EmbeddedSshView
     {
         overlay.Visibility = visibility;
         SyncTerminalSurfaceVisibility();
+        UpdateHeaderReconnectVisibility();
+    }
+
+    /// <summary>Whether the last status the header saw was an ended session.</summary>
+    private bool _headerDisconnected;
+
+    /// <summary>
+    /// Shows the header Reconnect button only while the reconnect overlay is not carrying the
+    /// same action, so the access key reaches one button.
+    /// </summary>
+    private void UpdateHeaderReconnectVisibility()
+    {
+        ReconnectButton.Visibility = SshReconnectActionPolicy.IsHeaderReconnectVisible(
+            _headerDisconnected,
+            ReconnectOverlay.Visibility == Visibility.Visible)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void SyncTerminalSurfaceVisibility()
