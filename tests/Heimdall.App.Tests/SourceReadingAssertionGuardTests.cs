@@ -289,6 +289,16 @@ public sealed class SourceReadingAssertionGuardTests
     private static SourceReadingScanResult ScanFixture(string testBody) =>
         SourceReadingScan.Scan(new[] { ("tests/Fixture.cs", FixtureClass(testBody)) });
 
+    /// <summary>The same fixture scanned with <c>SourceStatements</c> reads recognised.</summary>
+    internal static SourceReadingScanResult ScanWideFixture(string testBody) =>
+        SourceReadingScan.Scan(
+            new[] { ("tests/Fixture.cs", FixtureClass(testBody)) },
+            includeSourceStatementsReaders: true);
+
+    /// <summary>The same fixture scanned as the baseline was measured.</summary>
+    internal static SourceReadingScanResult ScanNarrowFixture(string testBody) =>
+        ScanFixture(testBody);
+
     /// <summary>
     /// A whole test class around one body, so the scan sees what it sees in the repository: a
     /// production path, a member split and an attribute.
@@ -301,12 +311,25 @@ public sealed class SourceReadingAssertionGuardTests
         + testBody
         + "\n    }\n}\n";
 
-    private static readonly Lazy<SourceReadingScanResult> s_repository = new(ScanRepositoryCore);
+    private static readonly Lazy<SourceReadingScanResult> s_repository =
+        new(() => ScanRepositoryCore(includeSourceStatementsReaders: false));
+
+    private static readonly Lazy<SourceReadingScanResult> s_repositoryWide =
+        new(() => ScanRepositoryCore(includeSourceStatementsReaders: true));
 
     /// <summary>The one repository pass every test here shares.</summary>
     private static SourceReadingScanResult ScanRepository() => s_repository.Value;
 
-    private static SourceReadingScanResult ScanRepositoryCore()
+    /// <summary>The repository pass that also recognises reads through <c>SourceStatements</c>.</summary>
+    internal static SourceReadingScanResult ScanRepositoryWide() => s_repositoryWide.Value;
+
+    /// <summary>The pass the baseline file was measured with.</summary>
+    internal static SourceReadingScanResult ScanRepositoryNarrow() => s_repository.Value;
+
+    /// <summary>The baseline lines, for the controls that must prove it is never consulted.</summary>
+    internal static HashSet<string> BaselineLines() => ReadBaseline();
+
+    private static SourceReadingScanResult ScanRepositoryCore(bool includeSourceStatementsReaders)
     {
         string root = ViewSource.RepoRoot();
         string tests = Path.Combine(root, "tests");
@@ -322,7 +345,7 @@ public sealed class SourceReadingAssertionGuardTests
             files.Count > 0,
             $"No test sources were found under {tests}, so this guard measured nothing.");
 
-        return SourceReadingScan.Scan(files);
+        return SourceReadingScan.Scan(files, includeSourceStatementsReaders);
     }
 
     private static bool IsBuildOutput(string path, string tests)

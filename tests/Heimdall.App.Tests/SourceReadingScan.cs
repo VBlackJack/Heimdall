@@ -87,6 +87,7 @@ internal static class SourceReadingScan
     internal const string TestMembersRule = "test-members-scanned";
     internal const string ViewSourceReaderRule = "reader-files-view-source";
     internal const string FileReadReaderRule = "reader-files-file-read";
+    internal const string SourceStatementsReaderRule = "reader-files-source-statements";
     internal const string PresenceRule = "assert-presence";
     internal const string MemberContainsRule = "member-contains";
     internal const string IndexOfRule = "index-of";
@@ -101,6 +102,14 @@ internal static class SourceReadingScan
 
     private static readonly Regex s_viewSourceReader = new(
         @"\bViewSource\.(?:Code|HandlerBody|HandlerLogic)\s*\(", RegexOptions.Compiled);
+
+    // Any member: the helper family grows (Logic, Method, ViewLogic, SshHandlerLogic,
+    // AssertStatementChain), and a member list written here would be stale at the next addition.
+    private static readonly Regex s_sourceStatementsReader = new(
+        @"\bSourceStatements\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
+
+    private static readonly Regex s_statementChainCall = new(
+        @"\bSourceStatements\s*\.\s*AssertStatementChain\s*\(", RegexOptions.Compiled);
 
     private static readonly Regex s_fileRead = new(
         @"\bFile\.Read(?:AllText|AllLines|Lines)(?:Async)?\s*\(", RegexOptions.Compiled);
@@ -135,7 +144,14 @@ internal static class SourceReadingScan
         @"\b(\w+)\s*(?:=|=>|\{)", RegexOptions.Compiled);
 
     /// <summary>Runs the scan over already-read files, so a control can hand it text it wrote.</summary>
-    internal static SourceReadingScanResult Scan(IEnumerable<(string Path, string Text)> files)
+    /// <param name="files">The files to scan.</param>
+    /// <param name="includeSourceStatementsReaders">
+    /// Whether a read through <c>SourceStatements.*</c> counts as a source read. Off, the pass is
+    /// the one the baseline file was measured with.
+    /// </param>
+    internal static SourceReadingScanResult Scan(
+        IEnumerable<(string Path, string Text)> files,
+        bool includeSourceStatementsReaders = false)
     {
         ArgumentNullException.ThrowIfNull(files);
 
@@ -143,7 +159,7 @@ internal static class SourceReadingScan
         foreach ((string path, string text) in files)
         {
             result.Record(FilesScannedRule);
-            ScanFile(path, text, result);
+            ScanFile(path, text, includeSourceStatementsReaders, result);
         }
 
         return result;
@@ -378,7 +394,8 @@ internal static class SourceReadingScan
     private sealed record Member(
         string? Name, bool IsTest, bool TakesArguments, string Blanked, string Raw);
 
-    private static void ScanFile(string path, string raw, SourceReadingScanResult result)
+    private static void ScanFile(
+        string path, string raw, bool includeSourceStatements, SourceReadingScanResult result)
     {
         string blanked = BlankCommentsAndLiterals(raw);
         if (BraceBalance(blanked) != 0)
@@ -409,6 +426,11 @@ internal static class SourceReadingScan
             result.Record(FileReadReaderRule);
         }
 
+        if (includeSourceStatements && s_sourceStatementsReader.IsMatch(blanked))
+        {
+            result.Record(SourceStatementsReaderRule);
+        }
+
         HashSet<string> invocationReaders = new(StringComparer.Ordinal);
         HashSet<string> valueReaders = new(StringComparer.Ordinal);
 
@@ -431,6 +453,10 @@ internal static class SourceReadingScan
                     reader = true;
                 }
                 else if (readsProductionSource && s_fileRead.IsMatch(member.Blanked))
+                {
+                    reader = true;
+                }
+                else if (includeSourceStatements && s_sourceStatementsReader.IsMatch(member.Blanked))
                 {
                     reader = true;
                 }
@@ -459,7 +485,13 @@ internal static class SourceReadingScan
 
             result.Record(TestMembersRule);
             ScanTestMember(
-                path, member, readsProductionSource, invocationReaders, valueReaders, result);
+                path,
+                member,
+                readsProductionSource,
+                includeSourceStatements,
+                invocationReaders,
+                valueReaders,
+                result);
         }
     }
 
@@ -566,6 +598,7 @@ internal static class SourceReadingScan
         string path,
         Member member,
         bool readsProductionSource,
+        bool includeSourceStatements,
         HashSet<string> invocationReaders,
         HashSet<string> valueReaders,
         SourceReadingScanResult result)
@@ -592,6 +625,11 @@ internal static class SourceReadingScan
                 return true;
             }
 
+            if (includeSourceStatements && s_sourceStatementsReader.IsMatch(trimmed))
+            {
+                return true;
+            }
+
             return MentionsAny(trimmed, invocationReaders)
                 || MentionsAny(trimmed, valueReaders)
                 || MentionsAny(trimmed, holders);
@@ -613,6 +651,18 @@ internal static class SourceReadingScan
             {
                 result.Record(SanctionedRule);
                 _ = sanctioned.Add(Normalize(raw, arguments[1]));
+            }
+        }
+
+        // Every anchor of a statement chain is asserted as a statement of the block the previous
+        // one opens, so it is sanctioned. Argument 0 is the method text, never an anchor.
+        foreach (Match chain in s_statementChainCall.Matches(blanked))
+        {
+            List<(int Start, int End)> arguments = SplitArguments(blanked, chain.Index + chain.Length - 1);
+            for (int index = 1; index < arguments.Count; index++)
+            {
+                result.Record(SanctionedRule);
+                _ = sanctioned.Add(Normalize(raw, arguments[index]));
             }
         }
 
