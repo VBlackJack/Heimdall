@@ -80,7 +80,7 @@ public sealed partial class SshFleetKeyRow : ObservableObject
 
     public int TotalKeysOnHost { get; }
 
-    /// <summary>Empty when every inspected file counts for the last-key rule; the file name when only that file does.</summary>
+    /// <summary>Empty when every inspected file counts for the last-key rule; the file name otherwise (the group of rows that share a count).</summary>
     public string ScopeKey { get; }
 
     public bool IsLastKeyOnHost { get; }
@@ -586,11 +586,12 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                         ? matched with { FileNote = ignoredNote }
                         : matched;
 
-                // The last-key rule: other files count only when the server really reads them all.
-                int keysInScope = hostResult.FilesSource != AuthorizedKeysFileSource.Effective
-                    && hostResult.KeyCountsByFile.TryGetValue(entry.SourceFile, out int inFile)
-                        ? inFile
-                        : hostResult.TotalKeyCount;
+                // The last-key rule shared with the single-host dialog (AuthorizedKeysScopeRules.CountsForLastKey).
+                int keysInScope = AuthorizedKeysScopeRules.KeysInScope(
+                    hostResult.KeyCountsByFile,
+                    hostResult.TotalKeyCount,
+                    entry.SourceFile,
+                    hostResult.FilesSource);
                 var row = new SshFleetKeyRow(
                     target,
                     hostResult.Host,

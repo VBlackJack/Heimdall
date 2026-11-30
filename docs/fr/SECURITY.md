@@ -1540,8 +1540,20 @@ d'éviter toute fuite DNS split-horizon.
   clés vont dans le premier fichier ; un lien symbolique en premier fichier est refusé
   comme avant ; un lien symbolique en fichier suivant, un fichier illisible et un fichier de plus de
   512 Kio sont signalés comme non inspectés (lien symbolique ou illisible ; un lien symbolique
-  n'est jamais suivi). La garde de dernière clé ne compte les autres fichiers que si la
-  configuration effective a été lue. Les clés fournies par `AuthorizedKeysCommand` ne sont
+  n'est jamais suivi). La garde de dernière clé compte les autres fichiers quand la
+  configuration effective a été lue. Dans le repli par défaut, elle compte aussi les clés de
+  `~/.ssh/authorized_keys` quand la clé retirée est dans `~/.ssh/authorized_keys2` (sshd lit
+  les deux par défaut) ; elle ne compte pas `~/.ssh/authorized_keys2` pour une clé de
+  `~/.ssh/authorized_keys`, et une configuration qui désigne des fichiers hors du répertoire
+  personnel reste fichier par fichier. La garde côté serveur applique la même règle : elle
+  refuse sauf si l'un de ces fichiers est un fichier ordinaire, pas un lien symbolique, avec
+  au moins une ligne qui n'est pas un commentaire (un lien symbolique ou un
+  `authorized_keys` illisible ne compte pas ; dans le repli par défaut, un lien symbolique en
+  premier fichier fait déjà échouer toute la liste avec un refus de lien symbolique). Limites
+  connues : sshd ignore un fichier modifiable par d'autres utilisateurs, ou de mauvais
+  propriétaire (`StrictModes`), que la garde compte quand même, et un serveur dont le réglage
+  réel ne nomme que `authorized_keys2` mais n'a pas pu être lu n'est pas protégé au-delà du
+  contrôle par fichier. Les clés fournies par `AuthorizedKeysCommand` ne sont
   pas inspectées. Quand la clé est déjà présente avec d'autres options, la remplacer est un
   seul script atomique (la suppression et la nouvelle ligne partagent un fichier préparé et
   un seul `mv -f`) ; une copie dans un autre fichier n'est retirée qu'après ce succès.

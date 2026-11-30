@@ -1372,7 +1372,18 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   file, a file that cannot be read and a file larger than 512 KiB are reported as not
   inspected (a symbolic link or unreadable file; a symbolic link is never followed). The
   last-key guard counts the
-  other files only when the effective configuration was read. Keys supplied by
+  other files when the effective configuration was read. In the default fallback it also
+  counts the keys of `~/.ssh/authorized_keys` when the key being removed is in
+  `~/.ssh/authorized_keys2` (sshd reads both by default); it does not count
+  `~/.ssh/authorized_keys2` for a key of `~/.ssh/authorized_keys`, and a configuration
+  that names files outside the home stays per file. The server-side guard applies the same
+  rule: it refuses unless one of those files is a regular file, not a symbolic link, with
+  at least one non-comment line (a symbolic link or unreadable `authorized_keys` does not
+  count; in the default fallback a symbolic link as the first file already makes the whole
+  listing fail with a symbolic link refusal). Known limits: sshd ignores a file that
+  other users can write to or that has the wrong owner (`StrictModes`), which the guard
+  still counts, and a server whose real setting names only `authorized_keys2` but could not be
+  read is not protected beyond the per-file check. Keys supplied by
   `AuthorizedKeysCommand` are not inspected. When the key is already present with other
   options, replacing it is one atomic script (the removal and the new line share one
   staged file and one `mv -f`); a copy in another file is removed only after that

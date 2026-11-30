@@ -251,14 +251,17 @@ public sealed class AuthorizedKeysScopeBuilderTests
     }
 
     [Fact]
-    public void OtherEffectiveFiles_AreOnlyReturnedForAnEffectiveSetThatHoldsTheFile()
+    public void OtherFilesInLastKeyScope_AreReturnedForAnEffectiveSetAndForTheSecondaryFileByDefault()
     {
         var effective = new AuthorizedKeysFileSet([".ssh/authorized_keys", ".ssh/authorized_keys2"], AuthorizedKeysFileSource.Effective);
+        var unsupported = new AuthorizedKeysFileSet([".ssh/authorized_keys", ".ssh/authorized_keys2"], AuthorizedKeysFileSource.EffectiveUnsupported);
 
-        Assert.Equal([".ssh/authorized_keys2"], SshAuthorizedKeysService.OtherEffectiveFiles(effective, ".ssh/authorized_keys"));
-        Assert.Null(SshAuthorizedKeysService.OtherEffectiveFiles(AuthorizedKeysFileSet.Default, ".ssh/authorized_keys"));
-        Assert.Null(SshAuthorizedKeysService.OtherEffectiveFiles(effective, "elsewhere"));
-        Assert.Null(SshAuthorizedKeysService.OtherEffectiveFiles(
+        Assert.Equal([".ssh/authorized_keys2"], SshAuthorizedKeysService.OtherFilesInLastKeyScope(effective, ".ssh/authorized_keys"));
+        Assert.Null(SshAuthorizedKeysService.OtherFilesInLastKeyScope(AuthorizedKeysFileSet.Default, ".ssh/authorized_keys"));
+        Assert.Equal([".ssh/authorized_keys"], SshAuthorizedKeysService.OtherFilesInLastKeyScope(AuthorizedKeysFileSet.Default, ".ssh/authorized_keys2"));
+        Assert.Null(SshAuthorizedKeysService.OtherFilesInLastKeyScope(unsupported, ".ssh/authorized_keys2"));
+        Assert.Null(SshAuthorizedKeysService.OtherFilesInLastKeyScope(effective, "elsewhere"));
+        Assert.Null(SshAuthorizedKeysService.OtherFilesInLastKeyScope(
             new AuthorizedKeysFileSet([".ssh/authorized_keys"], AuthorizedKeysFileSource.Effective), ".ssh/authorized_keys"));
     }
 

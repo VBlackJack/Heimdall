@@ -370,7 +370,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             return;
         }
 
-        // Other files count only when the server really reads them all; otherwise the guard stays per file.
+        // Other files count when the server really reads them all, and the primary file counts for the secondary one by default (AuthorizedKeysScopeRules.CountsForLastKey).
         bool isLastKey = AuthorizedKeysScopeRules.IsLastKey(Entries, targetEntry, _filesSource);
         // The per-file guard names the file the key lives in (its display path, never the expanded
         // remote path, which can carry the remote user name); across every file there is no single file to name.
