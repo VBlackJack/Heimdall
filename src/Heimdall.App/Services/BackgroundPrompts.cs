@@ -32,6 +32,8 @@ internal sealed class BackgroundPromptRecorder
     private volatile bool _hostKeyUnknown;
     private volatile bool _hostKeyChanged;
     private volatile bool _remoteForwardNeeded;
+    private volatile bool _postConnectConsentNeeded;
+    private volatile bool _postConnectStepsPending;
 
     /// <summary>A sign-in answer (a verification code, a password dialog) was needed.</summary>
     public bool SignInNeeded
@@ -68,8 +70,34 @@ internal sealed class BackgroundPromptRecorder
         set => _remoteForwardNeeded = value;
     }
 
+    /// <summary>
+    /// The profile's startup command, SetEnv variables or post-connect steps have not been
+    /// confirmed and the attempt may not ask.
+    /// </summary>
+    public bool PostConnectConsentNeeded
+    {
+        get => _postConnectConsentNeeded;
+        set => _postConnectConsentNeeded = value;
+    }
+
+    /// <summary>
+    /// A hint set by the reconnect chain before the attempt: the profile's post-connect steps
+    /// are not confirmed. It is deliberately not part of <see cref="AnyNeeded"/>; the connection
+    /// turns it into <see cref="PostConnectConsentNeeded"/> only when the attempt would run them.
+    /// </summary>
+    public bool PostConnectStepsPending
+    {
+        get => _postConnectStepsPending;
+        set => _postConnectStepsPending = value;
+    }
+
     public bool AnyNeeded =>
-        _signInNeeded || _agentConfirmNeeded || _hostKeyUnknown || _hostKeyChanged || _remoteForwardNeeded;
+        _signInNeeded
+        || _agentConfirmNeeded
+        || _hostKeyUnknown
+        || _hostKeyChanged
+        || _remoteForwardNeeded
+        || _postConnectConsentNeeded;
 }
 
 /// <summary>
@@ -80,6 +108,23 @@ internal static class BackgroundPrompts
 {
     /// <summary>The locale key of the sentence that says a remote forward waits for confirmation.</summary>
     internal const string RemoteForwardNeedKey = "StatusSessionReconnectNeedsRemoteForwardConfirm";
+
+    /// <summary>The locale key of the sentence that says post-connect commands wait for confirmation.</summary>
+    internal const string PostConnectNeedKey = "StatusSessionReconnectNeedsPostConnectConfirm";
+
+    /// <summary>
+    /// The consent question of a background attempt about post-connect commands: it records the
+    /// need and refuses, so nothing runs and nobody is asked.
+    /// </summary>
+    internal static Func<Task<bool>> PostConnectConsent(BackgroundPromptRecorder recorder)
+    {
+        ArgumentNullException.ThrowIfNull(recorder);
+        return () =>
+        {
+            recorder.PostConnectConsentNeeded = true;
+            return Task.FromResult(false);
+        };
+    }
 
     /// <summary>
     /// A keyboard-interactive responder that answers nothing: null cancels the exchange before a
@@ -148,7 +193,9 @@ internal static class BackgroundPrompts
                         ? "StatusSessionReconnectNeedsAgentConfirm"
                         : recorder.RemoteForwardNeeded
                             ? RemoteForwardNeedKey
-                            : null;
+                            : recorder.PostConnectConsentNeeded
+                                ? PostConnectNeedKey
+                                : null;
         return key is null ? null : localizer.Format(key, displayName);
     }
 
@@ -171,7 +218,12 @@ internal static class BackgroundPrompts
             ? SessionFailureStage.SshHostKey
             : recorder.RemoteForwardNeeded && !recorder.SignInNeeded && !recorder.AgentConfirmNeeded
                 ? SessionFailureStage.SshRemoteForward
-                : SessionFailureStage.SshAuth;
+                : recorder.PostConnectConsentNeeded
+                    && !recorder.SignInNeeded
+                    && !recorder.AgentConfirmNeeded
+                    && !recorder.RemoteForwardNeeded
+                    ? SessionFailureStage.SshPostConnect
+                    : SessionFailureStage.SshAuth;
         return new SessionDiagnostic(stage, "ErrorConnectionFailed", Detail: message);
     }
 

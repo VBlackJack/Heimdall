@@ -36,6 +36,7 @@ public enum SessionFailureStage
     RdpActiveXDisconnect,
     GenericFailure,
     SshRemoteForward,
+    SshPostConnect,
 }
 
 /// <summary>

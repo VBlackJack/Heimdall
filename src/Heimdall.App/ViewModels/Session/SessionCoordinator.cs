@@ -1198,6 +1198,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
             : ComposeConnectedStatus(sessionId, displayName);
 
+        // Read once, before the chain is completed by the caller: a session that an automatic
+        // reconnect produced opens its companion and runs its steps without asking anything.
+        bool automaticReconnect;
+        lock (_reconnectChainGate)
+        {
+            automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
+        }
+
         // Taken whether or not a pane opens: the passwords are not kept past this session's start.
         _sharedSshConnectionInputs.TryRemove(sessionId, out SshConnectionInputs? sharedConnection);
 
@@ -1214,14 +1222,6 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         else if (WillOpenSftpCompanion(connectionType, _main.CurrentSettings))
         {
-            // Read before the chain is completed by the caller: a session that an automatic
-            // reconnect produced opens its companion the same way, without asking anything.
-            bool automaticReconnect;
-            lock (_reconnectChainGate)
-            {
-                automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
-            }
-
             AutoOpenSftpAsync(
                     tab,
                     originalServerId,
@@ -1241,7 +1241,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (string.Equals(connectionType, "SSH", StringComparison.OrdinalIgnoreCase)
             && session is SshSessionResult sshSession)
         {
-            RunPostConnectSequenceAsync(tab, originalServerId, displayName, sshSession, _main.Split.GetSessionToken(tab))
+            RunPostConnectSequenceAsync(
+                    tab,
+                    originalServerId,
+                    displayName,
+                    sshSession,
+                    _main.Split.GetSessionToken(tab),
+                    automaticReconnect)
                 .SafeFireAndForget();
         }
     }
@@ -1812,6 +1818,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // One per attempt: what this attempt was not allowed to ask. An automatic attempt never
         // opens a sign-in, agent or host key prompt; it notes the question and fails.
         BackgroundPromptRecorder backgroundPrompts = new();
+        await NoteUnconfirmedPostConnectStepsAsync(reconnectChain, backgroundPrompts);
         bool restored;
         try
         {
@@ -1856,7 +1863,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         {
             FileLogger.Info(
                 $"Auto-reconnect chain {reconnectChain.LineageId} stopped at attempt {reconnectChain.Attempt}: " +
-                "the connection needs a sign-in, agent confirmation or host key decision from the user.");
+                "the connection needs a sign-in, agent confirmation, host key decision or confirmation of " +
+                "post-connect commands from the user.");
             CompleteReconnectChain(reconnectChain);
             return;
         }
@@ -1867,6 +1875,48 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         reconnectChain.FailureObserved = true;
 
         await ContinueReconnectChainAfterFailureAsync(reconnectChain);
+    }
+
+    /// <summary>
+    /// Sets the hint on <paramref name="backgroundPrompts"/> when the profile's post-connect steps
+    /// are not confirmed, so the attempt stops before it connects instead of asking afterwards.
+    /// The inventory profile is read: the approval of a shared profile is bound to fields that the
+    /// group defaults rewrite on the copy a connection uses. No ConfigureAwait(false): the caller
+    /// continues on the UI context.
+    /// </summary>
+    private async Task NoteUnconfirmedPostConnectStepsAsync(
+        ReconnectChainState reconnectChain,
+        BackgroundPromptRecorder backgroundPrompts)
+    {
+        ServerProfileDto? inventory = null;
+        try
+        {
+            inventory = await _main.ServerList.ProfileLookup.FindAsync(reconnectChain.ServerId);
+            if (inventory is null
+                || !string.Equals(inventory.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            int runnableSteps = inventory.PostConnectSteps.Count(step =>
+                step.Enabled
+                && (!string.IsNullOrWhiteSpace(step.Input) || !string.IsNullOrWhiteSpace(step.CommandLibraryId)));
+            if (runnableSteps == 0)
+            {
+                return;
+            }
+
+            bool authorized = await AuthorizePostConnectAsync(
+                inventory,
+                ProfileExecutionTrust.CountPostConnectPayloads(inventory),
+                askInstead: () => Task.FromResult(false));
+            backgroundPrompts.PostConnectStepsPending = !authorized;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn(
+                $"Auto-reconnect could not check the post-connect approval of {inventory?.RemoteServer} ({ex.GetType().Name}).");
+        }
     }
 
     /// <summary>
@@ -2478,7 +2528,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string serverId,
         string displayName,
         SshSessionResult sshSession,
-        CancellationToken sessionToken)
+        CancellationToken sessionToken,
+        bool automaticReconnect = false)
     {
         try
         {
@@ -2516,9 +2567,16 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 return;
             }
 
-            if (!await AuthorizePostConnectAsync(server, ProfileExecutionTrust.CountPostConnectPayloads(server)).ConfigureAwait(false))
+            // An automatic reconnect never asks, not even once it has connected: unconfirmed steps
+            // are skipped here and the user is told, as for a declined question.
+            Func<Task<bool>>? askInstead = automaticReconnect ? () => Task.FromResult(false) : null;
+            if (!await AuthorizePostConnectAsync(
+                        server,
+                        ProfileExecutionTrust.CountPostConnectPayloads(server),
+                        askInstead)
+                    .ConfigureAwait(false))
             {
-                FileLogger.Info($"Post-connect skipped for {displayName}: commands not approved.");
+                FileLogger.Info($"Post-connect skipped for {server.RemoteServer}: commands not approved.");
                 InvokeOnUi(() => _main.StatusText = _localizer.Format(
                     "StatusPostConnectDeclined",
                     ExecutionTrustDescriber.Visible(displayName)));
@@ -2565,7 +2623,18 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// the first time, and again whenever the shared file changes them. A local profile keeps the
     /// confirmation imported commands have always had.
     /// </remarks>
-    internal async Task<bool> AuthorizePostConnectAsync(ServerProfileDto server, int runnableSteps)
+    internal Task<bool> AuthorizePostConnectAsync(ServerProfileDto server, int runnableSteps)
+        => AuthorizePostConnectAsync(server, runnableSteps, askInstead: null);
+
+    /// <summary>
+    /// The same decision, with the question replaced by <paramref name="askInstead"/> when one is
+    /// given: an approved profile still returns true first, and an answer given instead is never
+    /// stored.
+    /// </summary>
+    private async Task<bool> AuthorizePostConnectAsync(
+        ServerProfileDto server,
+        int runnableSteps,
+        Func<Task<bool>>? askInstead)
     {
         ArgumentNullException.ThrowIfNull(server);
 
@@ -2574,7 +2643,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return _sharedPostConnectTrust is not null
                 && await _sharedPostConnectTrust.AuthorizeAsync(
                         server,
-                        async () =>
+                        askInstead ?? (async () =>
                         {
                             // Read only when the question is asked: an approved profile never needs them.
                             IReadOnlyDictionary<string, string> titles =
@@ -2582,13 +2651,18 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                             return await ConfirmOnUiThreadAsync(
                                     () => _main.ServerList.ConfirmSharedPostConnectAsync(server, runnableSteps, titles))
                                 .ConfigureAwait(false);
-                        })
+                        }))
                     .ConfigureAwait(false);
         }
 
         if (!ProfileExecutionTrust.RequiresPostConnectConfirmation(server))
         {
             return true;
+        }
+
+        if (askInstead is not null)
+        {
+            return await askInstead().ConfigureAwait(false);
         }
 
         IReadOnlyDictionary<string, string> linkedTitles = await LoadLinkedTitlesAsync(server).ConfigureAwait(false);
@@ -2617,7 +2691,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         ArgumentNullException.ThrowIfNull(profile);
         int payloadCount = Math.Max(1, ProfileExecutionTrust.CountPostConnectPayloads(profile));
-        return await AuthorizePostConnectAsync(profile, payloadCount).ConfigureAwait(false);
+
+        // A background attempt refuses the question and records it; an interactive one asks.
+        BackgroundPromptRecorder? recorder = BackgroundConnectGate.Peek(profile);
+        Func<Task<bool>>? askInstead = recorder is null ? null : BackgroundPrompts.PostConnectConsent(recorder);
+        return await AuthorizePostConnectAsync(profile, payloadCount, askInstead).ConfigureAwait(false);
     }
 
     /// <summary>

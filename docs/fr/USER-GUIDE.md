@@ -380,6 +380,13 @@ attend. Cliquez sur **Reconnecter** : cette tentative pose la question comme une
 Une clé d'hôte modifiée est nommée comme telle, pour la distinguer d'une première connexion à un
 nouveau serveur.
 
+Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv` ou les
+commandes post-connexion ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
+l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur
+**Reconnecter** et la question vous est posée, comme à toute connexion. Un profil que vous avez déjà
+approuvé se reconnecte tout seul, et l'ouverture de vos sessions enregistrées au lancement pose
+toujours la question.
+
 Si la raison affichée ne suffit pas, le journal en dira davantage.
 
 Dans une session SSH ou SFTP déconnectée, choisissez **Modifier le profil** pour corriger les

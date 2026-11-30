@@ -1516,7 +1516,22 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   changed, never as a generic failure. The chain then stops (no further
   attempt), and the tab stays with the reason and a **Reconnect** button; the
   click is a normal interactive reconnect, the only time those prompts can
-  open. A quick-connect tab is kept the same way. Prompts typed inside a native
+  open. The same holds for the post-connect commands of a profile whose
+  approval is missing (its startup command, `SetEnv` variables and
+  post-connect steps): an automatic reconnect never asks about them, not even
+  after it has connected. When the profile is not approved (its
+  `ExecutionConfirmed` flag, or for a shared session the stored approval of
+  its current commands) the attempt stops before it connects, the chain ends,
+  and the tab says its post-connect commands need confirmation; **Reconnect**
+  asks the usual question. The steps run only on the built-in client, so an
+  OpenSSH or external-client profile whose only unconfirmed commands are its
+  post-connect steps still reconnects; those clients never run the steps.
+  Known edge: when the
+  built-in client fails and Plink then succeeds with unconfirmed steps, the
+  chain stops and Reconnect does not ask. Declining the question is never
+  stored, so a later automatic reconnect stops again. Opening the saved
+  sessions at launch is not an automatic reconnect and still asks. A
+  quick-connect tab is kept the same way. Prompts typed inside a native
   `ssh.exe` or Plink terminal are the program's own and are out of scope. A
   Plink sign-in that would need the password dialog (for example a Pageant
   key with no key file configured) now also stops at "sign-in needed".
@@ -1638,7 +1653,8 @@ reads `ForwardAgent` and `ForwardX11` and turns both off, the import report list
 what was turned off, and an import that replaces an existing profile turns off
 only the switches the file would turn on, so a switch the user had already turned
 on stays on. `RemoteCommand` and `SetEnv` are kept, but only the
-`ExecutionConfirmed` approval above lets them run.
+`ExecutionConfirmed` approval above lets them run; an automatic reconnect never
+asks for it and stops instead (see the automatic reconnect rule above).
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 
