@@ -549,6 +549,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
         SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
         SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
+        SshAuthorizedKeysErrorCode.InvalidTargetControlCharacter => _localizer["SshAuthKeysErrLineHasControlChar"],
         SshAuthorizedKeysErrorCode.LastKeyProtected => _localizer["SshAuthKeysErrLastKeyProtected"],
         SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when mutation.ExitStatus is { } exitCode =>

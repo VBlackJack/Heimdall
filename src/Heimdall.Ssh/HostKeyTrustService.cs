@@ -857,16 +857,26 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                     StringComparison.Ordinal))
                 .Select(static item => item.Entry)
                 .ToList();
-            if (sameType.Count > 0
-                && hashedAdditional.Count == 0
-                && sameType.All(entry => HostKeyStore.ConstantTimeEquals(entry.Fingerprint, fingerprint)))
-            {
-                return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
-            }
+            var hashedSameType = hashedAdditional
+                .Where(item => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(item.Entry.Algorithm),
+                    presentedType,
+                    StringComparison.Ordinal))
+                .Select(static item => item.Entry)
+                .ToList();
 
-            if (sameType.Count > 0)
+            if (sameType.Count > 0 || hashedSameType.Count > 0)
             {
-                conflicting = sameType[0].Fingerprint;
+                // The conflict to report is a stored key that differs from the presented one, never
+                // the presented key itself: plain pins first, then hashed ones.
+                var differing = sameType.Concat(hashedSameType).FirstOrDefault(entry =>
+                    !HostKeyStore.ConstantTimeEquals(entry.Fingerprint, fingerprint));
+                if (differing is null)
+                {
+                    return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
+                }
+
+                conflicting = differing.Fingerprint;
             }
         }
 

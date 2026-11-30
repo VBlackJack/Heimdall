@@ -36,7 +36,8 @@ public enum SshAuthorizedKeysErrorCode
     NoAwk,
     InvalidTarget,
     NoRemoteResult,
-    FilesDisabled
+    FilesDisabled,
+    InvalidTargetControlCharacter
 }
 
 /// <summary>One parsed key line from a remote <c>~/.ssh/authorized_keys</c> file.</summary>
@@ -611,7 +612,9 @@ public static class SshAuthorizedKeysService
             failure = new SshAuthorizedKeysMutationResult(
                 false,
                 ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.InvalidTarget);
+                ErrorCode: ex.Reason == InvalidRemovalTargetReason.ControlCharacter
+                    ? SshAuthorizedKeysErrorCode.InvalidTargetControlCharacter
+                    : SshAuthorizedKeysErrorCode.InvalidTarget);
             return false;
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
