@@ -425,6 +425,15 @@ public static class DefaultCredentialEngine
             .ToHashSet();
         var untestedPorts = refusedPorts.Where(p => !testedPorts.Contains(p)).ToList();
         var partlyTestedPorts = refusedPorts.Where(testedPorts.Contains).ToList();
+        // A check that ended with status Error (other than a refused host key, which has its own
+        // sentences above) leaves its port not fully tested, so it must not read as secured.
+        var errorPorts = results
+            .Where(r => r.Status == CredTestStatus.Error && !r.HostKeyRefused)
+            .Select(r => r.Port)
+            .Where(p => !refusedPorts.Contains(p))
+            .Distinct()
+            .Order()
+            .ToList();
         string hostKeySentence = string.Empty;
         if (untestedPorts.Count > 0)
         {
@@ -444,13 +453,23 @@ public static class DefaultCredentialEngine
                 string.Join(", ", partlyTestedPorts));
         }
 
+        if (errorPorts.Count > 0)
+        {
+            hostKeySentence += " " + counts.FormatCount(
+                errorPorts.Count,
+                "ToolDefCredSummaryErrorPortsOne",
+                "ToolDefCredSummaryErrorPorts",
+                string.Join(", ", errorPorts));
+        }
+
         if (defaultCount == 0)
         {
             // "No defaults" would claim more than was tested when some checks could not run, and
-            // "all tested services appear secured" would say nothing of a host whose key was refused.
+            // "all tested services appear secured" would say nothing of a host whose key was refused
+            // or of a check that ended in an error.
             string head = anyNotTested
                 ? L(localize, "ToolDefCredNoDefaultsPartial")
-                : refusedPorts.Count > 0
+                : refusedPorts.Count > 0 || errorPorts.Count > 0
                     ? L(localize, "ToolDefCredNoDefaultsRefused")
                     : L(localize, "ToolDefCredNoDefaults");
             return head + hostKeySentence;

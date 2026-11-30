@@ -71,7 +71,7 @@ public class DefaultCredentialSummaryHostKeyNotTestedTests
     }
 
     [Fact]
-    public void AnErrorThatIsNotAHostKeyRefusal_DoesNotSaySoAndKeepsTheClearMessage()
+    public void AnErrorThatIsNotAHostKeyRefusal_DoesNotSaySoAndDoesNotClearTheService()
     {
         var results = new List<CredTestResultDto>
         {
@@ -80,7 +80,7 @@ public class DefaultCredentialSummaryHostKeyNotTestedTests
 
         string summary = DefaultCredentialEngine.BuildSummaryText(results, Localize);
 
-        Assert.Equal("No defaults found", summary);
+        Assert.Equal("No defaults among the checks that ran. Port 22 not fully tested.", summary);
     }
 
     [Fact]
@@ -121,6 +121,8 @@ public class DefaultCredentialSummaryHostKeyNotTestedTests
             "ToolDefCredNoDefaultsRefused" => "No defaults among the checks that ran.",
             OneKey => "SSH on port {0} not tested.",
             ManyKey => "SSH on ports {0} not tested.",
+            "ToolDefCredSummaryErrorPortsOne" => "Port {0} not fully tested.",
+            "ToolDefCredSummaryErrorPorts" => "Ports {0} not fully tested.",
             _ => key,
         };
     }
