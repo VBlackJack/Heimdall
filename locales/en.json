@@ -7099,6 +7099,7 @@
   "CastKeptPromptMessage": "Export the last asciinema (.cast) recording with detected secrets (tokens, passwords, private keys) masked, or unmasked? Cancel or Esc keeps the recording so it can be exported later.",
   "CastKeptExportCancelled": "Export cancelled; the last recording is still kept.",
   "CastKeptStatus": "A recording was kept. Use \"Export the last recording\" in the sidebar menu or the command palette.",
+  "CastRecordEmptyNotKept": "The recording was empty, so it was not kept.",
   "MenuCopyLastCommandOutput": "Copy last command output (secrets masked)",
   "Osc133NoLastCommand": "No completed OSC 133 command output captured yet.",
   "ToolSshAuditFleetTitle": "SSH Fleet Compliance (Local Profiles)",

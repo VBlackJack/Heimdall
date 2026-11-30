@@ -101,6 +101,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         public int TrackingKey { get; set; }
         public required string GatewayId { get; init; }
         public required string GatewayName { get; init; }
+        public string? GatewayRoute { get; set; }
+        public string LocalBindHost { get; set; } = LoopbackBinding.DefaultHost;
         public TunnelForwardMode Mode { get; init; }
         public required string RemoteHost { get; init; }
         public int RemotePort { get; init; }
@@ -1435,6 +1437,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             TrackingKey = key,
             GatewayId = vm.SelectedGateway?.Id ?? string.Empty,
             GatewayName = vm.SelectedGateway?.Name ?? opened.ServerName,
+            GatewayRoute = opened.GatewayRoute,
+            LocalBindHost = opened.LocalBindHost,
             Mode = vm.ForwardMode,
             RemoteHost = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemoteHost.Trim() : string.Empty,
             RemotePort = vm.RemotePort,
@@ -1479,6 +1483,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             IsAlive: false)
         {
             TrackingKey = sup.TrackingKey,
+            GatewayRoute = sup.GatewayRoute ?? sup.GatewayName,
+            LocalBindHost = sup.LocalBindHost,
             Label = string.IsNullOrWhiteSpace(sup.Label) ? null : sup.Label,
             SocksProxyPort = sup.Mode == TunnelForwardMode.DynamicSocks5 ? sup.LocalPort : 0,
             RemoteBindPort = sup.Mode == TunnelForwardMode.Remote ? sup.RemotePort : 0,
@@ -1653,6 +1659,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     private void StopReconnectOnHostKey(SupervisedTunnelEntry entry)
     {
         entry.State = TunnelLifecycleState.Degraded;
+        FileLogger.Info($"[TunnelsViewModel] Tunnel auto-reconnect stopped on port {DisplayPort(entry)}: host key not trusted");
         _host.StatusText = _localizer.Format("StatusTunnelReconnectStoppedHostKey", DisplayPort(entry));
         RefreshList();
     }
@@ -1665,6 +1672,9 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         bool signIn = recorder.SignInNeeded;
         entry.State = TunnelLifecycleState.Degraded;
         entry.LastError = _localizer[signIn ? "TunnelReasonSignInNeeded" : "TunnelReasonAgentConfirmNeeded"];
+        FileLogger.Info(
+            $"[TunnelsViewModel] Tunnel auto-reconnect stopped on port {DisplayPort(entry)}: "
+            + (signIn ? "sign-in needed" : "agent confirmation needed"));
         _host.StatusText = _localizer.Format(
             signIn ? "StatusTunnelReconnectNeedsSignIn" : "StatusTunnelReconnectNeedsAgentConfirm",
             DisplayPort(entry));
@@ -1694,6 +1704,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         entry.State = TunnelLifecycleState.Active;
         entry.LastError = null;
         entry.StartedAt = reopened.StartedAt;
+        entry.LocalBindHost = reopened.LocalBindHost;
+        entry.GatewayRoute = reopened.GatewayRoute ?? entry.GatewayRoute;
         _host.StatusText = _localizer.Format(
             "StatusTunnelReconnected",
             entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);

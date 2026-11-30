@@ -7099,6 +7099,7 @@
   "CastKeptPromptMessage": "\u00bfExportar la \u00faltima grabaci\u00f3n asciinema (.cast) con los secretos detectados (tokens, contrase\u00f1as, claves privadas) enmascarados o sin enmascarar? Cancelar o Esc conserva la grabaci\u00f3n para exportarla m\u00e1s tarde.",
   "CastKeptExportCancelled": "Exportaci\u00f3n cancelada; la \u00faltima grabaci\u00f3n sigue conservada.",
   "CastKeptStatus": "Se conserv\u00f3 una grabaci\u00f3n. Use \"Exportar la \u00faltima grabaci\u00f3n\" en el men\u00fa de la barra lateral o la paleta de comandos.",
+  "CastRecordEmptyNotKept": "La grabaci\u00f3n estaba vac\u00eda, por lo que no se conserv\u00f3.",
   "MenuCopyLastCommandOutput": "Copiar salida del \u00faltimo comando (secretos ocultos)",
   "Osc133NoLastCommand": "A\u00fan no se captur\u00f3 la salida de ning\u00fan comando OSC 133.",
   "ToolSshAuditFleetTitle": "Cumplimiento de flota SSH (perfiles locales)",

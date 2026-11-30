@@ -114,10 +114,20 @@ public partial class EmbeddedSshView
         var recorder = Interlocked.Exchange(ref _castRecorder, null);
         recorder?.Stop();
         UpdateCastRecordVisual();
-        if (recorder is not null)
+        if (recorder is null)
         {
-            _ = SaveCastRecordingAsync(recorder);
+            return;
         }
+
+        if (!LastCastRecordingStore.HasEventsToExport(recorder))
+        {
+            UpdateStatus(
+                CurrentPaneStatus ?? SessionStatusTokens.Connected,
+                displayTextOverride: L("CastRecordEmptyNotKept"));
+            return;
+        }
+
+        _ = SaveCastRecordingAsync(recorder);
     }
 
     private async Task SaveCastRecordingAsync(AsciinemaCastRecorder recorder)

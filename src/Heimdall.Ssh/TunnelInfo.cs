@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Globalization;
+
 namespace Heimdall.Ssh;
 
 /// <summary>Lifecycle state reported on an active or supervised SSH tunnel snapshot.</summary>
@@ -152,4 +154,41 @@ public sealed record TunnelInfo(
 
     /// <summary>Last sanitized lifecycle error message, when degraded or reconnecting.</summary>
     public string? LastError { get; init; }
+
+    /// <summary>
+    /// The gateway as a person reads it in a grid: the chain route when one was recorded, else the
+    /// host of the final gateway.
+    /// </summary>
+    public string GatewayDisplay => string.IsNullOrWhiteSpace(GatewayRoute) ? ServerName : GatewayRoute;
+
+    /// <summary>
+    /// The local endpoint as a person reads it in a grid: the bare port for a default 127.0.0.1
+    /// bind and for a remote-only (<c>-R</c>) tunnel, <c>[::1]:port</c> for the IPv6 loopback, and
+    /// <c>host:port</c> for any other loopback address.
+    /// </summary>
+    public string LocalDisplay
+    {
+        get
+        {
+            string port = LocalPort.ToString(CultureInfo.InvariantCulture);
+            if (IsRemoteOnly
+                || string.IsNullOrEmpty(LocalBindHost)
+                || string.Equals(LocalBindHost, LoopbackBinding.DefaultHost, StringComparison.Ordinal))
+            {
+                return port;
+            }
+
+            return LocalBindHost.Contains(':', StringComparison.Ordinal)
+                ? $"[{LocalBindHost}]:{port}"
+                : $"{LocalBindHost}:{port}";
+        }
+    }
+
+    /// <summary>
+    /// A short description that carries no <see cref="LastError"/>, because a data grid that has no
+    /// text for a row falls back to this and an error message must not reach assistive technology
+    /// or a clipboard through it.
+    /// </summary>
+    public override string ToString()
+        => $"{(string.IsNullOrWhiteSpace(Label) ? ServerName : Label)} {LocalDisplay} -> {RemoteHost}:{RemotePort.ToString(CultureInfo.InvariantCulture)}";
 }

@@ -510,6 +510,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _appStatus.StatusChanged += OnApplicationStatusChanged;
         _localizer.LocaleChanged += OnLocaleChanged;
         _lastCastStore.Changed += OnLastCastRecordingChanged;
+        _lastCastStore.EmptyRecordingDropped += OnEmptyCastRecordingDropped;
 
         // Keep _currentSettings in sync when settings are saved elsewhere
         _configManager.SettingsChanged += OnSettingsChanged;
@@ -652,6 +653,21 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             {
                 StatusText = _localizer["CastKeptStatus"];
             }
+        }).SafeFireAndForget();
+    }
+
+    // A stopped recording without any event is refused by the store on whichever thread stopped it;
+    // the status text belongs to the UI thread.
+    private void OnEmptyCastRecordingDropped(object? sender, EventArgs e)
+    {
+        _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            StatusText = _localizer["CastRecordEmptyNotKept"];
         }).SafeFireAndForget();
     }
 
@@ -1112,6 +1128,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _appStatus.StatusChanged -= OnApplicationStatusChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
         _lastCastStore.Changed -= OnLastCastRecordingChanged;
+        _lastCastStore.EmptyRecordingDropped -= OnEmptyCastRecordingDropped;
         Sidebar.Dispose();
         ToolsTab.Dispose();
         Tunnels.Dispose();
