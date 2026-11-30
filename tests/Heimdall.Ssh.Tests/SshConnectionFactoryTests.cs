@@ -60,7 +60,11 @@ public sealed class SshConnectionFactoryTests
     private static IEnumerable<string> MethodTypeNames(IEnumerable<AuthenticationMethod> methods)
         => methods.Select(m => m is PasswordAuthenticationMethod
             ? nameof(PasswordAuthenticationMethod)
-            : m.GetType().Name);
+            : m is KeyboardInteractiveAuthenticationMethod
+                ? nameof(KeyboardInteractiveAuthenticationMethod)
+                : m is PrivateKeyAuthenticationMethod
+                    ? nameof(PrivateKeyAuthenticationMethod)
+                    : m.GetType().Name);
 
     private static PrivateKeyFile GetSinglePrivateKeyFile(BaseClient client)
     {
