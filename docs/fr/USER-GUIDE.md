@@ -339,8 +339,8 @@ machine d'un côté, la machine distante de l'autre.
 - Remplacer un fichier qui appartient à un autre compte (un envoi, ou un enregistrement dans
   l'éditeur intégré) est d'abord refusé, car une copie écrite sans root vous appartiendrait. Il suit
   ensuite le même réglage : avec **Demander d'abord**, la question demande s'il faut l'écrire en root
-  en gardant son propriétaire. Un fichier dont vous êtes propriétaire n'est jamais écrit en root pour
-  cette raison.
+  en gardant son propriétaire. Un fichier dont vous êtes propriétaire n'est jamais écrit en root à cause de son étiquette de sécurité,
+  de ses capacités, de ses attributs étendus ou de son ACL.
 - Le shell de connexion du compte distant ne doit pas être fish. Quand il l'est, Heimdall refuse,
   avec un message, les opérations qui envoient un chemin par ce shell (copie côté serveur,
   suppression récursive, téléversements qui remplacent ou sans écrasement, et toute action faite

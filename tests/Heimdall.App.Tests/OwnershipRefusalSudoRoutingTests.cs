@@ -172,6 +172,11 @@ public sealed class OwnershipRefusalSudoRoutingTests
             // Root was tried: it fails here at once on the missing host-key store, so the refusal
             // the user would have seen is replaced by the failure of that attempt.
             Assert.DoesNotContain(refusal, harness.ViewModel.StatusText, StringComparison.Ordinal);
+
+            // Positive proof that the root attempt ran: the status is the failure of that attempt.
+            string attempt = harness.ViewModel.DescribeTransferError(
+                new ArgumentNullException("hostKeyStore"), logUnrecognised: false);
+            Assert.Contains(attempt, harness.ViewModel.StatusText, StringComparison.Ordinal);
         }
         else
         {

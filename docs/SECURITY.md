@@ -653,6 +653,7 @@ the new content, and refuses, leaving the file as it was, when it cannot; the me
 so without quoting the server. Whether the SELinux context is kept has not been measured.
 A file the connecting account owns is never offered to root because of a security label,
 capabilities, extended attributes or an ACL: those refusals stay refusals in every mode.
+A file of another account that carries file capabilities stays refused.
 
 Whether a refused operation is run again as root is a setting, **SFTP: retry refused
 operations as root** (Settings, SFTP), with three values:

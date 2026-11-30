@@ -727,7 +727,7 @@ le fichier tel qu'il était, quand elle ne le peut pas ; le message le dit sans 
 serveur. Le maintien du contexte SELinux n'a pas été mesuré. Un fichier dont le compte
 connecté est propriétaire n'est jamais proposé à root à cause d'une étiquette de sécurité,
 de capacités, d'attributs étendus ou d'une ACL : ces refus restent des refus dans tous les
-modes.
+modes. Un fichier d'un autre compte qui porte des capacités de fichier reste refusé.
 
 Relancer en root une opération refusée dépend d'un réglage, **SFTP : réessayer
 en root les opérations refusées** (Paramètres, SFTP), à trois valeurs :
