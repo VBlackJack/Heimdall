@@ -2895,6 +2895,7 @@
   "WolSent": "Wake-on-LAN magic packet sent.",
   "WolFailed": "Failed to send Wake-on-LAN packet.",
   "SshDisconnectedMessage": "Session disconnected unexpectedly.",
+  "SshAuthenticationFailedMessage": "Authentication failed.",
   "SshSessionEndedMessage": "Session ended.",
   "SshTerminalDisconnectMarker": "[Session ended: {0}]",
   "SshDisconnectRemoteShellExited": "Remote shell exited.",

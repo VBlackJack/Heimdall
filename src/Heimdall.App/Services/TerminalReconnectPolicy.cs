@@ -29,6 +29,8 @@ internal static class TerminalReconnectPolicy
 {
     internal static readonly TimeSpan ConnectTimeExitWindow = TimeSpan.FromSeconds(15);
 
+    private const string AuthenticationFailureLogMessage = "The SSH client ended after an authentication failure.";
+
     public static bool ReconnectsOnProcessExit(string? connectionType)
     {
         // Local / handed-off process sessions: a non-zero exit means the process ended
@@ -106,10 +108,16 @@ internal static class TerminalReconnectPolicy
     /// end; a non-zero exit is auto-reconnect-eligible only when the session is
     /// connection-backed, otherwise it is surfaced but not reconnected.
     /// </summary>
+    /// <param name="authenticationFailure">
+    /// The sign-in failure the process named before it ended, when a non-zero exit is known to be one.
+    /// It is carried as a classified failure that is never retried: the same credentials would be
+    /// refused again, and the attach restarts the attempt count, so a retry would never end.
+    /// </param>
     public static SshSessionDisconnectInfo ClassifyProcessExit(
         int exitCode,
         bool autoReconnectOnProcessExit,
-        bool suppressAutoReconnect = false)
+        bool suppressAutoReconnect = false,
+        SshFailureCode? authenticationFailure = null)
     {
         // The detail is named by locale key and carries the exit code; the view formats it,
         // so the terminal marker reads in the user's language instead of composed English.
@@ -117,6 +125,17 @@ internal static class TerminalReconnectPolicy
         if (exitCode == 0)
         {
             disconnect = SshSessionDisconnectInfo.Clean();
+        }
+        else if (authenticationFailure is { } failureCode)
+        {
+            // The message is a fixed log fallback: what the process printed is never carried here.
+            disconnect = new SshSessionDisconnectInfo(
+                null,
+                new SshFailureInfo(failureCode, AuthenticationFailureLogMessage, IsFatal: true),
+                IsClean: false)
+            {
+                SuppressAutoReconnect = true
+            };
         }
         else
         {
@@ -126,6 +145,18 @@ internal static class TerminalReconnectPolicy
         }
 
         return disconnect.WithMessageKey(SshLocalizationKeys.SshDisconnectProcessExited, exitCode);
+    }
+
+    /// <summary>
+    /// Whether the disconnect is a sign-in failure the process named, as built by
+    /// <see cref="ClassifyProcessExit"/> from an authentication failure code.
+    /// </summary>
+    public static bool IsAuthenticationFailure(SshSessionDisconnectInfo disconnect)
+    {
+        ArgumentNullException.ThrowIfNull(disconnect);
+        return !disconnect.IsClean
+            && disconnect.Failure is { } failure
+            && Heimdall.Ssh.Plink.PlinkSessionExitClassifier.IsAuthenticationFailureCode(failure.Code);
     }
 
     /// <summary>

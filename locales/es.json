@@ -2895,6 +2895,7 @@
   "WolSent": "Paquete m\u00e1gico de Wake-on-LAN enviado.",
   "WolFailed": "No se pudo enviar el paquete de Wake-on-LAN.",
   "SshDisconnectedMessage": "La sesi\u00f3n se desconect\u00f3 de forma inesperada.",
+  "SshAuthenticationFailedMessage": "Error de autenticaci\u00f3n.",
   "SshSessionEndedMessage": "Sesi\u00f3n finalizada.",
   "SshTerminalDisconnectMarker": "[Sesi\u00f3n finalizada: {0}]",
   "SshDisconnectRemoteShellExited": "El shell remoto termin\u00f3.",

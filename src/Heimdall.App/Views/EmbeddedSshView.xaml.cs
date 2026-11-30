@@ -80,6 +80,24 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgFocus = "focus:";
     private const string TerminalPageMessageSource = "about:blank";
     private const int LoggedWebViewTextLimit = 256;
+
+    /// <summary>
+    /// The only exit code plink uses for a fatal connection error (its console fatal path ends the
+    /// process with 1), so no other code is read as a sign-in failure.
+    /// </summary>
+    private const int PlinkFatalExitCode = 1;
+
+    /// <summary>
+    /// How long the exit handler waits for plink's standard error to reach its end on a thread-pool
+    /// thread, the path a real exit takes: the last line is the one that names the failure.
+    /// </summary>
+    private static readonly TimeSpan PlinkExitStderrDrainTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The wait when the exit is replayed on the UI thread (a handler added after the process ended),
+    /// where the pipe is long closed and a stuck read must not freeze the window.
+    /// </summary>
+    private static readonly TimeSpan PlinkExitStderrDrainTimeoutOnUiThread = TimeSpan.FromMilliseconds(250);
     internal const int MaxPendingTerminalMessageBytes = 4 * 1024 * 1024;
     internal const int MaxInboundWebMessageDecodedBytes = 1 * 1024 * 1024;
     internal const int MaxInboundWebMessageBase64Length = ((MaxInboundWebMessageDecodedBytes + 2) / 3) * 4;
@@ -360,6 +378,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const byte EscapeByte = 0x1B;
     private const int MaxLoggedEscapeLength = 16;
     private string? _pendingSecurityDisconnectMessage;
+
+    /// <summary>
+    /// The localized sentence naming a refused sign-in, set by the exit handler for the one end of the
+    /// session it describes and consumed by the disconnect handler on the dispatcher.
+    /// </summary>
+    private volatile string? _pendingAuthenticationFailureSentence;
     private DateTimeOffset? _terminalSessionAttachedAtUtc;
     private DateTimeOffset? _shellSessionAttachedAtUtc;
     private bool _shellSessionHasInput;
@@ -738,6 +762,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         _terminalDataHandler = OnTerminalDataReceived;
         _terminalExitHandler = OnTerminalProcessExited;
 
+        // Before the subscription below: an exit that already happened is replayed inside it, and
+        // must not meet the flag of the session that came before.
+        _userInitiatedDisconnect = false;
         _terminalSession.DataReceived += _terminalDataHandler;
         _terminalSession.ProcessExited += _terminalExitHandler;
 
@@ -770,7 +797,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         AcquireSleepPrevention();
         // A successful attach ends the coordinator-owned reconnect chain.
         _autoReconnectAttempt = 0;
-        _userInitiatedDisconnect = false;
         HideConnectingOverlayWhenEstablished();
 
         TryAutoStartSessionLog();
@@ -1951,6 +1977,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             string? securityDisconnectMessage = _pendingSecurityDisconnectMessage;
             _pendingSecurityDisconnectMessage = null;
+
+            // Consumed here, on the dispatcher, like the security message: the exit handler runs on a
+            // pool thread and the sentence belongs to this one end of the session.
+            string? authenticationSentence = _pendingAuthenticationFailureSentence;
+            _pendingAuthenticationFailureSentence = null;
             if (!string.IsNullOrWhiteSpace(securityDisconnectMessage))
             {
                 ReconnectMessageText.Text = securityDisconnectMessage;
@@ -1971,7 +2002,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
             else
             {
-                ReconnectMessageText.Text = L("SshDisconnectedMessage");
+                ReconnectMessageText.Text = TerminalReconnectPolicy.IsAuthenticationFailure(disconnectInfo)
+                    ? L(SshLocalizationKeys.SshAuthenticationFailedMessage)
+                    : L("SshDisconnectedMessage");
                 Behaviors.LiveRegionBehavior.Announce(ReconnectMessageText);
                 SetReconnectDetail(TerminalReconnectPolicy.ComposePanelDetail(panelReason, errorMessage));
                 if (!string.IsNullOrWhiteSpace(ReconnectDetailText.Text))
@@ -1987,7 +2020,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // connected until the tab closed.
             SessionEnded?.Invoke(_userInitiatedDisconnect || disconnectInfo.IsClean
                 ? null
-                : markerWritten ? errorMessage : L("SshDisconnectedMessage"));
+                : !string.IsNullOrWhiteSpace(authenticationSentence)
+                    && TerminalReconnectPolicy.IsAuthenticationFailure(disconnectInfo)
+                    ? authenticationSentence
+                    : markerWritten ? errorMessage : L("SshDisconnectedMessage"));
 
             if (_userInitiatedDisconnect)
             {
@@ -2103,12 +2139,72 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             QueueOutput(Encoding.UTF8.GetBytes(credentialFreeText));
         }
 
+        // A plink that gave up on the sign-in says so on its last stderr line. Without this the
+        // exit read as a dropped connection and was retried with the same refused credentials.
+        SshFailureCode? authenticationFailure = ReadPlinkAuthenticationFailure(exitCode);
+        string? authenticationSentence = null;
+        if (authenticationFailure is { } failureCode)
+        {
+            authenticationSentence = LocalizeAuthenticationFailure(failureCode);
+            string authenticationText = $"\r\n\x1b[91m{authenticationSentence}\x1b[0m\r\n";
+            QueueOutput(Encoding.UTF8.GetBytes(authenticationText));
+            panelReason = panelReason is null
+                ? authenticationSentence
+                : authenticationSentence + "\n" + panelReason;
+        }
+
         SshSessionDisconnectInfo disconnectInfo =
             TerminalReconnectPolicy.ClassifyProcessExit(
                 exitCode,
                 _autoReconnectOnProcessExit,
-                suppressAutoReconnect);
+                suppressAutoReconnect,
+                authenticationFailure);
+        _pendingAuthenticationFailureSentence = authenticationSentence;
         OnDisconnected(disconnectInfo, panelReason);
+    }
+
+    /// <summary>
+    /// The sign-in failure a plink session named before it ended, or null. Read only for the exit
+    /// code plink uses for a fatal connection error, when the user did not end the session, for an
+    /// SSH tab whose process keeps a stderr tail, and only when plink printed nothing on stdout
+    /// after its last error line (a session that kept talking did not end on that error).
+    /// </summary>
+    private SshFailureCode? ReadPlinkAuthenticationFailure(int exitCode)
+    {
+        if (exitCode != PlinkFatalExitCode
+            || _userInitiatedDisconnect
+            || !string.Equals(_sessionTab?.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || _terminalSession is not Heimdall.Terminal.IStandardErrorTailSource tailSource)
+        {
+            return null;
+        }
+
+        Heimdall.Terminal.StandardErrorTail tail = tailSource.ReadStandardErrorTail(
+            Dispatcher.CheckAccess() ? PlinkExitStderrDrainTimeoutOnUiThread : PlinkExitStderrDrainTimeout);
+        if (tail.OutputFollowedLastError)
+        {
+            return null;
+        }
+
+        SshFailureCode? code = Heimdall.Ssh.Plink.PlinkSessionExitClassifier.ClassifyAuthenticationFailure(tail.Lines);
+
+        // The code only: the tail holds the account name plink prints on its first line.
+        Core.Logging.FileLogger.Debug(
+            $"EmbeddedSSH plink exit authentication classification: code={code?.ToString() ?? "none"}");
+        return code;
+    }
+
+    private string LocalizeAuthenticationFailure(SshFailureCode code)
+    {
+        string localized = _localizer is null
+            ? string.Empty
+            : SshFailureLocalizer.Localize(
+                new SshFailureInfo(code, string.Empty, IsFatal: true),
+                _localizer,
+                _sessionTab?.Title ?? string.Empty).Message;
+        return string.IsNullOrWhiteSpace(localized)
+            ? L(SshLocalizationKeys.SshAuthenticationFailedMessage)
+            : localized;
     }
 
     /// <summary>
