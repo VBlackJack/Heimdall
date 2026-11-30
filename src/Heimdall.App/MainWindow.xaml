@@ -6957,22 +6957,49 @@
                 BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource BorderStrongBrush}"
                 AutomationProperties.Name="{loc:Translate A11yStatusBar}">
-            <DockPanel Margin="8,0">
-                <TextBlock Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           VerticalAlignment="Center" FontSize="{StaticResource FontSizeCaption}"
-                           AutomationProperties.Name="{Binding StatusText}"
-                           AutomationProperties.LiveSetting="Polite"
-                           behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                <!-- Subtle F1 shortcut hint - visible when status shows default ready text -->
-                <TextBlock x:Name="Mw_StatusBarShortcutHint" Text="{loc:Translate StatusBarShortcutHint}"
-                           FontSize="{StaticResource FontSizeSmallCaption}"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           VerticalAlignment="Center"
-                           Margin="12,0,0,0"/>
-                <StackPanel Orientation="Horizontal"
-                            DockPanel.Dock="Right"
-                            HorizontalAlignment="Right"
+            <!-- Two columns: the text and the hint take what the badges leave, and trim. In one
+                 DockPanel the badges were the fill child, measured last in whatever the text and the
+                 hint had left, and a long status message pushed them left over the text. -->
+            <Grid Margin="8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                    <!-- The full message is the tooltip: a long one is trimmed here. The tooltip is
+                         switched off for an empty message. As a tooltip it also becomes the help text
+                         the automation tree reports. -->
+                    <TextBlock x:Name="Mw_StatusBarText"
+                               DockPanel.Dock="Left"
+                               Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" FontSize="{StaticResource FontSizeCaption}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding StatusText}"
+                               AutomationProperties.Name="{Binding StatusText}"
+                               AutomationProperties.LiveSetting="Polite"
+                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="">
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <!-- Subtle F1 shortcut hint - visible when status shows default ready text -->
+                    <TextBlock x:Name="Mw_StatusBarShortcutHint" Text="{loc:Translate StatusBarShortcutHint}"
+                               FontSize="{StaticResource FontSizeSmallCaption}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               Margin="12,0,0,0"/>
+                </DockPanel>
+                <StackPanel x:Name="Mw_StatusBarBadges"
+                            Grid.Column="1"
+                            Orientation="Horizontal"
                             VerticalAlignment="Center">
                     <!-- File sharing status -->
                     <!-- MaxWidth is what makes TextWrapping work at all in here. This vertical
@@ -7103,7 +7130,7 @@
                         </TextBlock>
                     </Border>
                 </StackPanel>
-            </DockPanel>
+            </Grid>
         </Border>
         <!-- Quick Connect Command Palette (Ctrl+K) - uses a Popup so it gets its own
              HWND and renders above WindowsFormsHost / ActiveX surfaces (airspace fix). -->

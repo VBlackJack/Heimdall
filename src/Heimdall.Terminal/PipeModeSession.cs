@@ -26,8 +26,11 @@ namespace Heimdall.Terminal;
 /// required for plink SSH where ConPTY breaks arrow keys.
 /// The -t flag on plink forces remote PTY allocation.
 /// </summary>
-public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
+public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IStandardErrorTailSource
 {
+    /// <summary>How many of the newest standard error bytes are kept for <see cref="ReadStandardErrorTail"/>.</summary>
+    internal const int StandardErrorTailCapacityBytes = 4096;
+
     private Process? _process;
     private Task? _readLoop;
     private Task? _stderrLoop;
@@ -42,6 +45,12 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
     private Action? _firstOutputReceived;
     private bool _firstOutputRaised;
     private readonly OutputReplayGate _output = new(nameof(PipeModeSession));
+    private readonly object _tailLock = new();
+    private byte[] _tailBytes = [];
+    private bool _tailWrapped;
+    private long _chunkSequence;
+    private long _lastStandardErrorSequence;
+    private long _lastStandardOutputSequence;
 
     public event Action<ReadOnlyMemory<byte>>? DataReceived
     {
@@ -209,8 +218,8 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
             // Background read loops for stdout + stderr (both → DataReceived events)
             // Stderr must be merged so Plink host key prompts and error messages
             // are visible in the terminal.
-            _readLoop = Task.Run(() => ReadStreamLoop(_process.StandardOutput.BaseStream, _cts.Token), _cts.Token);
-            _stderrLoop = Task.Run(() => ReadStreamLoop(_process.StandardError.BaseStream, _cts.Token), _cts.Token);
+            _readLoop = Task.Run(() => ReadStreamLoop(_process.StandardOutput.BaseStream, isStandardError: false, _cts.Token), _cts.Token);
+            _stderrLoop = Task.Run(() => ReadStreamLoop(_process.StandardError.BaseStream, isStandardError: true, _cts.Token), _cts.Token);
         }
         catch
         {
@@ -343,7 +352,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
         catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] Kill: {ex.Message}"); }
     }
 
-    private async Task ReadStreamLoop(System.IO.Stream stream, CancellationToken ct)
+    private async Task ReadStreamLoop(System.IO.Stream stream, bool isStandardError, CancellationToken ct)
     {
         byte[] buffer = new byte[4096];
         try
@@ -355,6 +364,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
 
                 byte[] copy = new byte[bytesRead];
                 Buffer.BlockCopy(buffer, 0, copy, 0, bytesRead);
+                RecordChunk(copy, isStandardError);
                 _output.Deliver(copy);
 
                 // After the delivery: "raised" implies the chunk was delivered or buffered, so a
@@ -364,6 +374,84 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal
         }
         catch (OperationCanceledException) { /* Expected when session is disposed or cancelled */ }
         catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] ReadStreamLoop: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// Stamps the chunk with the next sequence number of the two streams and, for standard error,
+    /// appends it to the bounded tail. Runs before the delivery, so the stamp order is the read order.
+    /// </summary>
+    private void RecordChunk(byte[] chunk, bool isStandardError)
+    {
+        long sequence = Interlocked.Increment(ref _chunkSequence);
+        if (!isStandardError)
+        {
+            Interlocked.Exchange(ref _lastStandardOutputSequence, sequence);
+            return;
+        }
+
+        lock (_tailLock)
+        {
+            int total = _tailBytes.Length + chunk.Length;
+            byte[] combined = new byte[total];
+            Buffer.BlockCopy(_tailBytes, 0, combined, 0, _tailBytes.Length);
+            Buffer.BlockCopy(chunk, 0, combined, _tailBytes.Length, chunk.Length);
+            if (total > StandardErrorTailCapacityBytes)
+            {
+                byte[] kept = new byte[StandardErrorTailCapacityBytes];
+                Buffer.BlockCopy(combined, total - StandardErrorTailCapacityBytes, kept, 0, StandardErrorTailCapacityBytes);
+                combined = kept;
+                _tailWrapped = true;
+            }
+
+            _tailBytes = combined;
+            Interlocked.Exchange(ref _lastStandardErrorSequence, sequence);
+        }
+    }
+
+    /// <inheritdoc />
+    public StandardErrorTail ReadStandardErrorTail(TimeSpan drainTimeout)
+    {
+        Task? stderrLoop = _stderrLoop;
+        if (stderrLoop is null || Volatile.Read(ref _disposedFlag) != 0)
+        {
+            return StandardErrorTail.Empty;
+        }
+
+        // Both loops under the one bound: the flag compares the last bytes of the two streams, so the
+        // output side must have drained as well as the error side.
+        Task? readLoop = _readLoop;
+        Task drain = readLoop is null ? stderrLoop : Task.WhenAll(stderrLoop, readLoop);
+        try
+        {
+            drain.Wait(drainTimeout < TimeSpan.Zero ? TimeSpan.Zero : drainTimeout);
+        }
+        catch (AggregateException)
+        {
+            // A cancelled or failed loop still left whatever it read before it ended.
+        }
+
+        byte[] bytes;
+        bool wrapped;
+        lock (_tailLock)
+        {
+            bytes = _tailBytes;
+            wrapped = _tailWrapped;
+        }
+
+        bool outputFollowed = Interlocked.Read(ref _lastStandardOutputSequence)
+            > Interlocked.Read(ref _lastStandardErrorSequence);
+
+        // Decoded once, here: a character split across two reads is whole by now.
+        string text = Encoding.UTF8.GetString(bytes);
+        if (wrapped)
+        {
+            // The ring cut the oldest line somewhere inside it: drop that fragment.
+            int firstBreak = text.IndexOfAny(['\r', '\n']);
+            text = firstBreak < 0 ? string.Empty : text[(firstBreak + 1)..];
+        }
+
+        string[] lines = text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        return new StandardErrorTail(lines, outputFollowed);
     }
 
     private void RaiseFirstOutputOnce()

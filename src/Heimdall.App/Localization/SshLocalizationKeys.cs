@@ -98,6 +98,9 @@ internal static class SshLocalizationKeys
     /// <summary>Route annotation of a tunnelled session; {0} is the gateway name or chain.</summary>
     public const string LabelTunnelRouteVia = "SessionGatewayBadgeVia";
 
+    /// <summary>Headline of the disconnected panel when the SSH client ended because the sign-in was refused.</summary>
+    public const string SshAuthenticationFailedMessage = "SshAuthenticationFailedMessage";
+
     /// <summary>Disconnect detail of a process-backed terminal whose process exited; {0} is the exit code.</summary>
     public const string SshDisconnectProcessExited = "SshDisconnectProcessExited";
 
