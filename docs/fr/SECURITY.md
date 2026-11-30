@@ -152,8 +152,9 @@ couche.
 Chaque point d'accès local qu'ouvre un tunnel - la redirection locale, le proxy
 SOCKS d'un profil avec `SocksProxyPort` et les redirections intermédiaires d'une
 chaîne de passerelles - n'écoute que sur une adresse de bouclage
-(`LoopbackBinding` refuse tout ce qui sort de `127.0.0.1`-`127.0.0.254`), et
-aucun ne demande qui se connecte. C'est le modèle de `ssh -L` et `ssh -D` : tout
+(`LoopbackBinding` refuse tout ce qui sort de `127.0.0.1`-`127.0.0.254` ; une
+redirection de session ou un `LocalForward` de profil peut aussi se lier à `::1`, le
+bouclage IPv6, et à rien d'autre hors de cette plage), et aucun ne demande qui se connecte. C'est le modèle de `ssh -L` et `ssh -D` : tout
 processus de la même machine peut se connecter à ces ports tant que le tunnel
 est ouvert, et atteindre ce que la passerelle atteint avec la session
 authentifiée de l'opérateur.
@@ -170,7 +171,9 @@ une écoute sur une adresse de bouclage et la redirection aboutit sur un port de
 bouclage de cette machine, mais c'est le serveur qui décide où il écoute. Un
 serveur avec `GatewayPorts yes` peut quand même lier le port sur toutes les
 interfaces, et Heimdall ne peut pas l'empêcher ; gardez `GatewayPorts` à `no` sur
-les serveurs où vous utilisez des redirections distantes.
+les serveurs où vous utilisez des redirections distantes. La boîte de dialogue de
+nouveau tunnel, celle de redirection de port à chaud et celle du serveur affichent un
+rappel en ce sens quand une redirection distante est en cours de configuration.
 
 Un tunnel ne survit pas à ce qu'il sert. Un tunnel dont la connexion à la
 passerelle est perdue, sur n'importe quel saut, est fermé et son port libéré

@@ -36,7 +36,16 @@ public sealed record CommandBroadcastTarget(
     string Id,
     string DisplayName,
     string ConnectionType,
-    bool IsOrigin);
+    bool IsOrigin)
+{
+    /// <summary>
+    /// True when the terminal is a PowerShell or WinRM shell. A command written for a Linux shell
+    /// pasted into one is read as PowerShell syntax, so the Command Library leaves these out of
+    /// a broadcast unless the active template is a Windows one. A local shell counts as
+    /// PowerShell unless it is known to be another shell.
+    /// </summary>
+    public bool IsPowerShell { get; init; }
+}
 
 /// <summary>
 /// Sends one generated command to several open terminals.

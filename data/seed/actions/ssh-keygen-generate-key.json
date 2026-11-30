@@ -38,6 +38,7 @@
         "type": "string",
         "defaultValue": "id_ed25519",
         "required": true,
+        "refuseOptionOrTraversal": true,
         "description": "File name of the private key in ~/.ssh; the public key gets .pub"
       },
       {

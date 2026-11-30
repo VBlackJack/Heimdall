@@ -25,6 +25,7 @@
         "type": "string",
         "defaultValue": "",
         "required": true,
+        "refuseOptionOrTraversal": true,
         "description": "Login name of the local account"
       }
     ]

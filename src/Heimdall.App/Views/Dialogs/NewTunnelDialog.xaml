@@ -88,6 +88,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0"
@@ -182,6 +183,15 @@
                           IsChecked="{Binding AutoReconnect}"
                           Margin="0,6,0,0"
                           AutomationProperties.Name="{loc:Translate NewTunnelAutoReconnectLabel}"/>
+
+                <TextBlock Grid.Row="8" Grid.Column="1"
+                           Text="{loc:Translate NewTunnelRemoteGatewayPortsHint}"
+                           AutomationProperties.Name="{loc:Translate NewTunnelRemoteGatewayPortsHint}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding ShowGatewayPortsHint, Converter={StaticResource BoolToVisibilityConverter}}"/>
             </Grid>
         </Border>
 

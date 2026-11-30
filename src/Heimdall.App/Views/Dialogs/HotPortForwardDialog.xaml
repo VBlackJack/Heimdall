@@ -74,6 +74,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0"
@@ -130,6 +131,15 @@
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            TextWrapping="Wrap"
                            Margin="0,8,0,0"/>
+
+                <TextBlock Grid.Row="6" Grid.Column="1"
+                           Text="{loc:Translate NewTunnelRemoteGatewayPortsHint}"
+                           AutomationProperties.Name="{loc:Translate NewTunnelRemoteGatewayPortsHint}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding ShowGatewayPortsHint, Converter={StaticResource BoolToVisibilityConverter}}"/>
             </Grid>
         </Border>
 

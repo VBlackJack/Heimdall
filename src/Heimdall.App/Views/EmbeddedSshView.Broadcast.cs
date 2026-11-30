@@ -23,6 +23,14 @@ public partial class EmbeddedSshView
     private bool _broadcastSelectionDiagnosticLogged;
 
     /// <summary>
+    /// Whether the shell behind this terminal is PowerShell: <c>true</c> for a WinRM session or a
+    /// local PowerShell, <c>false</c> for a local shell known to be another one, <c>null</c> when
+    /// it is not known. The Command Library broadcast reads it to keep Linux-only commands away
+    /// from PowerShell, and treats <c>null</c> as PowerShell so that it never sends on a guess.
+    /// </summary>
+    internal bool? IsPowerShellShell { get; set; }
+
+    /// <summary>
     /// Invoked when the user clicks this pane's broadcast target toggle. The
     /// coordinator owns the canonical per-pane state
     /// (<c>SessionPaneModel.IsBroadcastTarget</c>); the view only requests the flip

@@ -627,7 +627,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
         if (tunnel.LocalPort > 0 && !string.IsNullOrWhiteSpace(tunnel.RemoteHost) && tunnel.RemotePort > 0)
         {
-            var spec = new SshLocalForwardSpec("127.0.0.1", tunnel.LocalPort, tunnel.RemoteHost.Trim(), tunnel.RemotePort);
+            var spec = new SshLocalForwardSpec(SshLocalForwardSpec.NormalizeLoopbackBindAddress(tunnel.LocalBindHost), tunnel.LocalPort, tunnel.RemoteHost.Trim(), tunnel.RemotePort);
             var canonical = spec.ToCanonicalString();
             profile.SshLocalForwards ??= [];
             bool alreadyExists = profile.SshLocalForwards.Any(existing =>

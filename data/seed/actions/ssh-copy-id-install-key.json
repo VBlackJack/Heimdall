@@ -25,6 +25,7 @@
         "type": "string",
         "defaultValue": "id_ed25519",
         "required": true,
+        "refuseOptionOrTraversal": true,
         "description": "Name of the key in ~/.ssh, without the .pub extension"
       },
       {
@@ -41,6 +42,7 @@
         "type": "string",
         "defaultValue": "",
         "required": true,
+        "refuseOptionOrTraversal": true,
         "description": "Account that receives the key on the remote host"
       },
       {
