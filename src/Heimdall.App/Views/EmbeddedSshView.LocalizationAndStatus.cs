@@ -286,7 +286,8 @@ public partial class EmbeddedSshView
 
         DisconnectButton.IsEnabled = !_disposed && !isDisconnected;
         DisconnectButton.Visibility = isDisconnected ? Visibility.Collapsed : Visibility.Visible;
-        ReconnectButton.Visibility = isDisconnected ? Visibility.Visible : Visibility.Collapsed;
+        _headerDisconnected = isDisconnected;
+        UpdateHeaderReconnectVisibility();
 
         StatusTextBlock.SetResourceReference(
             TextBlock.ForegroundProperty,

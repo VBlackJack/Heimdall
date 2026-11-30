@@ -37,6 +37,9 @@ public partial class ConnectionViewModel : ObservableObject
     private readonly ISplitService _splitService;
     private readonly IPaneCloseArbiter _closeArbiter;
 
+    /// <summary>Tabs whose close confirmation is open, so a repeated close asks nothing more.</summary>
+    private readonly HashSet<SessionTabViewModel> _closeConfirmPending = [];
+
     [ObservableProperty]
     private ObservableCollection<SessionTabViewModel> _activeSessions = [];
 
@@ -503,7 +506,29 @@ public partial class ConnectionViewModel : ObservableObject
         {
             string title = _localizer["ConfirmCloseSessionTitle"];
             string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
-            bool confirmed = await _dialogService.ShowConfirmAsync(title, message, "warning");
+
+            // The confirmation is a modal that pumps messages: a second click on the tab's close
+            // button lands while the first question is still open. One tab asks one question.
+            if (!_closeConfirmPending.Add(session))
+            {
+                if (clearedRequest is not null)
+                {
+                    _closeArbiter.Release(clearedRequest);
+                }
+
+                return PaneCloseResult.Blocked(CloseGuardLocaleKeys.BlockedGeneric);
+            }
+
+            bool confirmed;
+            try
+            {
+                confirmed = await _dialogService.ShowConfirmAsync(title, message, "warning");
+            }
+            finally
+            {
+                _closeConfirmPending.Remove(session);
+            }
+
             if (!confirmed)
             {
                 if (clearedRequest is not null)
