@@ -1024,6 +1024,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     : hop.AuthenticationTimeout,
                 KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
                 KeyboardInteractive = hop.KeyboardInteractive,
+                AgentSigning = hop.AgentSigning,
                 KeyboardInteractiveResponder = backgroundPrompts is not null
                     ? BackgroundPrompts.Responder(backgroundPrompts)
                 : _dialogService is null

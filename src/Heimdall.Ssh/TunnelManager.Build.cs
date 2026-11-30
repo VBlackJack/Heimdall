@@ -374,7 +374,7 @@ public sealed partial class TunnelManager
                 null,
                 directHostKeyRejected.Message,
                 MapHostKeyRejectionCode(directHostKeyRejected)),
-            SshAuthenticationException authEx => new TunnelResult(
+            SshAuthenticationException authEx when connectionParams?.AgentSigning.AnyDeclined != true => new TunnelResult(
                 false,
                 null,
                 authEx.Message,
@@ -432,6 +432,7 @@ public sealed partial class TunnelManager
             AuthenticationTimeout = nextGateway.AuthenticationTimeout,
             KeepAliveIntervalSeconds = nextGateway.KeepAliveIntervalSeconds,
             KeyboardInteractive = nextGateway.KeyboardInteractive,
+            AgentSigning = nextGateway.AgentSigning,
             KeyboardInteractiveResponder = nextGateway.KeyboardInteractiveResponder
         };
     }

@@ -418,7 +418,11 @@ built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rota
 run through plink (every session with agent forwarding on, and the retry through plink after the
 built-in client is refused, for a session or for a single SSH gateway), external PuTTY or Windows
 OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
-use the agent's own confirmation if it has one. While the setting is on, a profile that uses one
+use the agent's own confirmation if it has one. If you decline a key, Heimdall moves on to the next
+agent key and then to the profile's other sign-in methods, as OpenSSH does, and does not ask about
+that key again in the same connection; if nothing else signs you in, the connection fails as a
+declined signature. After a decline, no retry (plink, the plink fallback of a gateway, the SFTP
+password retry) signs that key without asking. While the setting is on, a profile that uses one
 of these paths shows a warning in its editor and at connect; the connection is never refused. **SSH agent lookup timeout**
 bounds how long Heimdall waits when enumerating keys from local agents.
 

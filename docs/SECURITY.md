@@ -1310,9 +1310,27 @@ tunnels, public-key deployment, and key rotation. Connections that run through p
 (every session with agent forwarding on, and the retry through plink after the
 built-in client is refused, for a session or for a single SSH gateway), external
 PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
-use the agent's own confirmation if it has one. Declining raises `SshAgentSigningDeclinedException`
-(classified as `SshFailureCode.AgentSigningDeclined`) and aborts authentication
-without retrying. Hardware FIDO2 (`sk-*`) keys and certificates use a 30 s signing
+use the agent's own confirmation if it has one. Declining a key does not end the
+connection: as OpenSSH does, Heimdall moves on to the next agent key and then to
+the profile's other sign-in methods, and a key you declined is never offered, or
+asked about, again in that connection (a new connection asks again). When nothing
+else can sign in, the failure is classified as `SshFailureCode.AgentSigningDeclined`
+(`SshAgentSigningDeclinedException`), and so is any authentication refusal that
+follows a decline. After a decline no retry may sign the declined key without the
+prompt: the retry through plink, the plink fallback of a single SSH gateway and
+the SFTP password retry are all withheld, and the decline is remembered for the
+whole life of the connection settings that saw it (a later attempt does not clear
+it). When the server's last answer no longer lists public keys, the prompt is not
+shown at all. Known limits: a decline that follows the server's acceptance of the
+key can still cost the next key a prompt before the server has said it knows that
+key (with one algorithm left the signature is requested first); a wrong password
+followed by a decline is reported as the decline; closing the confirmation, or an
+unattended attempt, reads as a decline (fail closed); several prompts can outlast
+the server's login grace time, which fails the connection safely; skipping the
+prompt because the server lists no public keys also lifts the decline that
+withheld the plink fallback of a single SSH gateway, so the gap described above
+(plink signs without the prompt) is reachable in one more case; a refusal by the
+agent itself is not a decline and is not covered here. Hardware FIDO2 (`sk-*`) keys and certificates use a 30 s signing
 timeout (omitting Win32 `SMTO_ABORTIFHUNG` on Pageant so touch waits are not
 aborted early) and display a touch prompt in the status bar. Because SSH.NET
 `2026.0.1` rejects `auth-agent@openssh.com` channel opens natively, `-A` agent
@@ -1531,7 +1549,8 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   keyboard-interactive (sign-in) question or an SSH agent signing
   confirmation: the sign-in responder answers nothing (the stored password is
   still sent to a plain password prompt), and with agent signing confirmation
-  enabled the signature is refused. The tunnel then stops retrying and is shown
+  enabled the signature is refused (a decline, so the attempt moves on and, with
+  nothing left to try, stops). The tunnel then stops retrying and is shown
   as `Degraded` with a **Reconnect** button; one attempt started by that click
   is the only time those prompts can open. Supervision is keyed by the
   tunnel's tracking key, so `-R` tunnels are supervised too and the loss of one

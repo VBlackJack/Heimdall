@@ -1474,9 +1474,31 @@ déploiement de clé publique et rotation de clé. Les connexions qui passent pa
 après un refus du client intégré, pour une session ou pour une passerelle SSH
 unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
 l'agent sans cette confirmation ; utilisez la confirmation propre à
-l'agent s'il en a une. Un refus lève `SshAgentSigningDeclinedException` (classé
-`SshFailureCode.AgentSigningDeclined`) et interrompt l'authentification sans
-nouvelle tentative. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
+l'agent s'il en a une. Refuser une clé ne met pas fin à la connexion : comme
+OpenSSH, Heimdall passe à la clé d'agent suivante puis aux autres méthodes de
+connexion du profil, et une clé refusée n'est plus jamais proposée, ni confirmée,
+dans cette connexion (une nouvelle connexion demande à nouveau). Quand plus rien
+d'autre ne peut ouvrir la session, l'échec est classé
+`SshFailureCode.AgentSigningDeclined` (`SshAgentSigningDeclinedException`), tout
+comme chaque refus d'authentification qui suit un refus de signature. Après un
+refus, aucune nouvelle tentative ne peut signer la clé refusée sans la
+confirmation : le nouvel essai par plink, le repli plink d'une passerelle SSH
+unique et le nouvel essai du mot de passe SFTP sont tous retenus, et le refus est
+mémorisé pendant toute la vie des paramètres de connexion qui l'ont vu (une
+tentative ultérieure ne l'efface pas). Quand la dernière réponse du serveur ne
+liste plus les clés publiques, la confirmation n'est pas affichée du tout.
+Limites connues : un refus qui suit l'acceptation de la clé par le serveur peut
+encore coûter une confirmation à la clé suivante avant que le serveur ait dit
+connaître cette clé (avec un seul algorithme restant, la signature est demandée
+d'abord) ; un mauvais mot de passe suivi d'un refus est rapporté comme le refus ;
+fermer la confirmation, ou une tentative sans interface, vaut refus (échec
+fermé) ; plusieurs confirmations peuvent dépasser le délai de grâce de connexion
+du serveur, ce qui fait échouer la connexion sans danger ; ne pas afficher la
+confirmation parce que le serveur ne liste pas les clés publiques lève aussi le
+refus qui retenait le repli plink d'une passerelle SSH unique, si bien que
+l'écart décrit plus haut (plink signe sans la confirmation) devient atteignable
+dans un cas de plus ; un refus de l'agent lui-même n'est pas un refus de
+l'utilisateur et n'est pas couvert ici. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
 utilisent un délai de signature de 30 s (sans `SMTO_ABORTIFHUNG` sur Pageant pour
 ne pas interrompre l'attente du contact matériel) et affichent un rappel dans la
 barre d'état. Comme SSH.NET `2026.0.1` refuse nativement l'ouverture du canal
@@ -1716,7 +1738,8 @@ d'éviter toute fuite DNS split-horizon.
   keyboard-interactive (authentification) ni de confirmation de signature de
   l'agent SSH : le répondeur d'authentification ne répond rien (le mot de passe
   enregistré part toujours vers une invite de mot de passe simple) et, quand la
-  confirmation de signature de l'agent est activée, la signature est refusée. Le
+  confirmation de signature de l'agent est activée, la signature est refusée (un
+  refus : la tentative passe à la suite et, sans rien d'autre à essayer, s'arrête). Le
   tunnel cesse alors de réessayer et s'affiche `Degraded` avec un bouton
   **Reconnecter** ; la tentative lancée par ce clic est le seul moment où ces
   invites peuvent s'ouvrir. La supervision est indexée par la clé de

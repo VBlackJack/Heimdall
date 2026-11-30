@@ -931,14 +931,17 @@ public static class SshConnectionFactory
         // A session that names one agent key is refused here, before any method is built or any
         // key file is read, so a configured password or key file cannot let the connection
         // proceed without the key the session asked for. Nothing below catches this exception.
+        // Once built, that one key is declined like any other: the user may refuse to let it sign,
+        // and the connection then moves on to the profile's other sign-in methods.
         ISshAgentKey? chosenAgentKey = ResolveChosenAgentKey(connectionParams, agentRegistry);
 
         var methods = new List<AuthenticationMethod>();
+        var recorder = new SshAuthenticationRecorder();
 
         // Private key authentication (with optional passphrase)
         if (!string.IsNullOrWhiteSpace(connectionParams.KeyPath))
         {
-            AddPrivateKeyMethod(methods, connectionParams, ownedResources);
+            AddPrivateKeyMethod(methods, connectionParams, ownedResources, recorder);
         }
 
         // Password authentication.
@@ -949,11 +952,18 @@ public static class SshConnectionFactory
         //      hardened Linux). SSH.NET tries the next method automatically on rejection.
         if (!string.IsNullOrEmpty(connectionParams.Password))
         {
-            AddPasswordMethods(methods, connectionParams);
+            AddPasswordMethods(methods, connectionParams, recorder);
         }
         else if (connectionParams.KeyboardInteractiveResponder is not null)
         {
-            AddKeyboardInteractiveMethod(methods, connectionParams);
+            AddKeyboardInteractiveMethod(methods, connectionParams, recorder);
+        }
+
+        // The methods that run before the agent's are the ones a declined agent key can still
+        // fall back to: the agent method asks the recorder whether any of them is left.
+        foreach (AuthenticationMethod method in methods)
+        {
+            recorder.Track(method);
         }
 
         // SSH agent key authentication. Always add agent keys as supplementary
@@ -961,8 +971,9 @@ public static class SshConnectionFactory
         // so SSH.NET can fall back to an agent if key file or password auth is rejected.
         if (!connectionParams.DisableAgentAuthentication)
         {
+            var declineLedger = new SshAgentDeclineLedger(connectionParams.AgentSigning);
             var agentMethod = chosenAgentKey is not null
-                ? new PrivateKeyAuthenticationMethod(
+                ? new SshAgentAuthenticationMethod(
                     connectionParams.Username,
                     SshAgentAlgorithmSource.BuildSources(
                         [chosenAgentKey],
@@ -970,14 +981,21 @@ public static class SshConnectionFactory
                         onBeforeSign: connectionParams.OnBeforeAgentSign,
                         confirmSign: connectionParams.ConfirmAgentSign,
                         targetHost: connectionParams.HostKeyVerificationHost,
-                        targetPort: connectionParams.HostKeyVerificationPort))
+                        targetPort: connectionParams.HostKeyVerificationPort,
+                        declineLedger: declineLedger),
+                    declineLedger,
+                    recorder,
+                    connectionParams.HostKeyVerificationHost,
+                    connectionParams.HostKeyVerificationPort)
                 : TryCreateAgentAuth(
                     connectionParams.Username,
                     agentRegistry,
                     connectionParams.HostKeyVerificationHost,
                     connectionParams.HostKeyVerificationPort,
                     connectionParams.OnBeforeAgentSign,
-                    connectionParams.ConfirmAgentSign);
+                    connectionParams.ConfirmAgentSign,
+                    declineLedger,
+                    recorder);
             if (agentMethod is not null)
             {
                 methods.Add(agentMethod);
@@ -1070,7 +1088,8 @@ public static class SshConnectionFactory
     private static void AddPrivateKeyMethod(
         ICollection<AuthenticationMethod> methods,
         SshConnectionParams connectionParams,
-        ICollection<IDisposable>? ownedResources)
+        ICollection<IDisposable>? ownedResources,
+        SshAuthenticationRecorder recorder)
     {
         var keyPath = connectionParams.KeyPath
             ?? throw new InvalidOperationException("KeyPath is required for private key authentication.");
@@ -1093,7 +1112,7 @@ public static class SshConnectionFactory
                     : new PrivateKeyFile(keyPath, keyPassphrase);
             }
 
-            methods.Add(new PrivateKeyAuthenticationMethod(connectionParams.Username, keyFile));
+            methods.Add(new ObservedPrivateKeyAuthenticationMethod(connectionParams.Username, keyFile, recorder));
             ownedResources?.Add(keyFile);
             keyFile = null;
         }
@@ -1142,24 +1161,26 @@ public static class SshConnectionFactory
 
     private static void AddPasswordMethods(
         ICollection<AuthenticationMethod> methods,
-        SshConnectionParams connectionParams)
+        SshConnectionParams connectionParams,
+        SshAuthenticationRecorder recorder)
     {
         string username = connectionParams.Username;
         string password = connectionParams.Password!;
         methods.Add(new ObservedPasswordAuthenticationMethod(
-            username, password, connectionParams.KeyboardInteractive));
+            username, password, connectionParams.KeyboardInteractive, recorder));
 
-        AddKeyboardInteractiveMethod(methods, connectionParams);
+        AddKeyboardInteractiveMethod(methods, connectionParams, recorder);
     }
 
     private static void AddKeyboardInteractiveMethod(
         ICollection<AuthenticationMethod> methods,
-        SshConnectionParams connectionParams)
+        SshConnectionParams connectionParams,
+        SshAuthenticationRecorder recorder)
     {
         string capturedPassword = connectionParams.Password ?? string.Empty;
         KeyboardInteractiveObservation observation = connectionParams.KeyboardInteractive;
         observation.Reset();
-        KeyboardInteractiveAuthenticationMethod kbdInteractive = new(connectionParams.Username);
+        ObservedKeyboardInteractiveAuthenticationMethod kbdInteractive = new(connectionParams.Username, recorder);
         kbdInteractive.AuthenticationPrompt += (_, e) =>
             AnswerKeyboardInteractivePrompts(
                 e.Prompts, capturedPassword, observation, connectionParams.KeyboardInteractiveResponder);
@@ -1241,20 +1262,88 @@ public static class SshConnectionFactory
     internal sealed class ObservedPasswordAuthenticationMethod : PasswordAuthenticationMethod
     {
         private readonly KeyboardInteractiveObservation _observation;
+        private readonly SshAuthenticationRecorder? _recorder;
 
         public ObservedPasswordAuthenticationMethod(
             string username,
             string password,
-            KeyboardInteractiveObservation observation)
+            KeyboardInteractiveObservation observation,
+            SshAuthenticationRecorder? recorder = null)
             : base(username, password)
         {
             _observation = observation ?? throw new ArgumentNullException(nameof(observation));
+            _recorder = recorder;
         }
 
         public override AuthenticationResult Authenticate(Session session)
         {
+            _recorder?.MarkInvoked(this);
             AuthenticationResult result = base.Authenticate(session);
             RecordPasswordMethodOutcome(result, _observation);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder?.RecordAllowed(AllowedAuthentications);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The SSH.NET key file method, reporting the server's answer to the connection's recorder
+    /// so the agent method knows what the server still accepts.
+    /// </summary>
+    internal sealed class ObservedPrivateKeyAuthenticationMethod : PrivateKeyAuthenticationMethod
+    {
+        private readonly SshAuthenticationRecorder _recorder;
+
+        public ObservedPrivateKeyAuthenticationMethod(
+            string username,
+            PrivateKeyFile keyFile,
+            SshAuthenticationRecorder recorder)
+            : base(username, keyFile)
+        {
+            _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        }
+
+        public override AuthenticationResult Authenticate(Session session)
+        {
+            _recorder.MarkInvoked(this);
+            AuthenticationResult result = base.Authenticate(session);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder.RecordAllowed(AllowedAuthentications);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The SSH.NET keyboard-interactive method, reporting the server's answer to the
+    /// connection's recorder so the agent method knows what the server still accepts.
+    /// </summary>
+    internal sealed class ObservedKeyboardInteractiveAuthenticationMethod : KeyboardInteractiveAuthenticationMethod
+    {
+        private readonly SshAuthenticationRecorder _recorder;
+
+        public ObservedKeyboardInteractiveAuthenticationMethod(
+            string username,
+            SshAuthenticationRecorder recorder)
+            : base(username)
+        {
+            _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        }
+
+        public override AuthenticationResult Authenticate(Session session)
+        {
+            _recorder.MarkInvoked(this);
+            AuthenticationResult result = base.Authenticate(session);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder.RecordAllowed(AllowedAuthentications);
+            }
+
             return result;
         }
     }
@@ -1328,9 +1417,13 @@ public static class SshConnectionFactory
         string? targetHost = null,
         int targetPort = 0,
         Action<ISshAgentKey>? onBeforeSign = null,
-        Func<ISshAgentKey, bool>? confirmSign = null)
+        Func<ISshAgentKey, bool>? confirmSign = null,
+        SshAgentDeclineLedger? declineLedger = null,
+        SshAuthenticationRecorder? recorder = null)
     {
         ArgumentNullException.ThrowIfNull(agentRegistry);
+        declineLedger ??= new SshAgentDeclineLedger();
+        recorder ??= new SshAuthenticationRecorder();
 
         foreach (var agent in agentRegistry.GetAvailableAgents())
         {
@@ -1367,9 +1460,16 @@ public static class SshConnectionFactory
                     onBeforeSign,
                     confirmSign,
                     targetHost,
-                    targetPort > 0 ? targetPort : 22);
+                    targetPort > 0 ? targetPort : 22,
+                    declineLedger);
 
-                return new PrivateKeyAuthenticationMethod(username, keySources);
+                return new SshAgentAuthenticationMethod(
+                    username,
+                    keySources,
+                    declineLedger,
+                    recorder,
+                    targetHost ?? string.Empty,
+                    targetPort > 0 ? targetPort : 22);
             }
             catch (Exception ex)
             {

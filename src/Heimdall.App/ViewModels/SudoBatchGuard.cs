@@ -76,6 +76,7 @@ internal sealed class SudoBatchGuard
             SudoToolingUnavailableException => true,
             RemoteLoginShellUnsupportedException => true,
             SshAuthenticationException => true,
+            SshAgentSigningDeclinedException => true,
             HostKeyRejectedException => true,
             _ => false,
         };

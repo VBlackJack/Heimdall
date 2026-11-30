@@ -97,6 +97,7 @@ internal static class ToolGatewayConnector
                 AuthenticationTimeout = hop.AuthenticationTimeout,
                 KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
                 KeyboardInteractive = hop.KeyboardInteractive,
+                AgentSigning = hop.AgentSigning,
                 KeyboardInteractiveResponder = hop.KeyboardInteractiveResponder
             }).ToList();
             return await ConnectCoreAsync(
@@ -186,6 +187,7 @@ internal static class ToolGatewayConnector
                     AuthenticationTimeout = target.AuthenticationTimeout,
                     KeepAliveIntervalSeconds = target.KeepAliveIntervalSeconds,
                     KeyboardInteractive = target.KeyboardInteractive,
+                    AgentSigning = target.AgentSigning,
                     KeyboardInteractiveResponder = target.KeyboardInteractiveResponder
                 };
             }

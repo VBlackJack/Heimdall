@@ -545,6 +545,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             // key; otherwise the embedded client's own failure is the answer, unchanged. A code in
             // no retry set (the key is not loaded) never gets here.
             bool plinkMayRetry = !sshParams.KeyboardInteractive.HasInteractiveAnswer
+                && !sshParams.AgentSigning.AnyDeclined
                 && SshPlinkRetryPolicy.AllowsPlinkRetry(failure.Code);
             if (plinkMayRetry && chosenAgentKey is not null)
             {

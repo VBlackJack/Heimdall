@@ -102,6 +102,7 @@ internal static class GatewayDiagnosticService
             AuthenticationTimeout = hop.AuthenticationTimeout,
             KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
             KeyboardInteractive = hop.KeyboardInteractive,
+            AgentSigning = hop.AgentSigning,
             KeyboardInteractiveResponder = hop.KeyboardInteractiveResponder
         }).ToList();
     }

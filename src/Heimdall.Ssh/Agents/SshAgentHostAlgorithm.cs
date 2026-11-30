@@ -31,6 +31,8 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
     private readonly Func<ISshAgentKey, bool>? _confirmSign;
     private readonly string _targetHost;
     private readonly int _targetPort;
+    private readonly SshAgentDeclineLedger? _declineLedger;
+    private readonly int _attemptIndex;
 
     public SshAgentHostAlgorithm(
         string algorithmName,
@@ -40,7 +42,9 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
         Action<ISshAgentKey>? onBeforeSign = null,
         Func<ISshAgentKey, bool>? confirmSign = null,
         string? targetHost = null,
-        int targetPort = 22)
+        int targetPort = 22,
+        SshAgentDeclineLedger? declineLedger = null,
+        int attemptIndex = 0)
         : base(algorithmName)
     {
         _key = key ?? throw new ArgumentNullException(nameof(key));
@@ -50,6 +54,8 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
         _confirmSign = confirmSign;
         _targetHost = targetHost ?? string.Empty;
         _targetPort = targetPort;
+        _declineLedger = declineLedger;
+        _attemptIndex = attemptIndex;
     }
 
     public override byte[] Data => _key.PublicKeyBlob;
@@ -61,7 +67,13 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
         if (_confirmSign is not null && !_confirmSign(_key))
         {
             string fp = SshAgentKeyFingerprints.Compute(_key.PublicKeyBlob);
-            throw new SshAgentSigningDeclinedException(_targetHost, _targetPort, fp);
+            var declined = new SshAgentSigningDeclinedException(_targetHost, _targetPort, fp);
+
+            // Recorded before the exception travels: the method that moves on reads the ledger
+            // to know which attempts are spent, and the parameter set's observation must hold
+            // the decline even when nothing catches this exception.
+            _declineLedger?.RecordDecline(_attemptIndex, fp, declined);
+            throw declined;
         }
 
         _onBeforeSign?.Invoke(_key);

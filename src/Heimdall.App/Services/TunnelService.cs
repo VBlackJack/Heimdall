@@ -470,6 +470,7 @@ public sealed class TunnelService : ITunnelService
         // quotes, and whether a Plink retry was attempted at all.
         if (!result.Success
             && chain.Count == 1
+            && !chain[0].AgentSigning.AnyDeclined
             && result.FailureCode is SshFailureCode.AuthRejected
                 or SshFailureCode.KeyRejected
                 or SshFailureCode.PassphraseRejected)
@@ -1241,6 +1242,7 @@ public sealed class TunnelService : ITunnelService
                 : hop.AuthenticationTimeout,
             KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
             KeyboardInteractive = hop.KeyboardInteractive,
+            AgentSigning = hop.AgentSigning,
             KeyboardInteractiveResponder = backgroundPrompts is not null
                 ? BackgroundPrompts.Responder(backgroundPrompts)
                 : _dialogService is null
