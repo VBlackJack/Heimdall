@@ -74,7 +74,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
     }
 
     [Fact]
-    public async Task PlinkPrompt_StoredPassword_LaunchesWithoutPromptAndWithoutBatch()
+    public async Task PlinkPrompt_StoredPassword_LaunchesWithoutPromptAndInBatchMode()
     {
         using PlinkPromptHarness harness = await PlinkPromptHarness.CreateAsync(PageantWithAKey(), answer: null);
 
@@ -85,7 +85,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
             Assert.True(result.Success, result.ErrorMessage);
             Assert.Empty(harness.Prompts);
             Assert.Contains("-pwfile", harness.LastArguments, StringComparison.Ordinal);
-            Assert.DoesNotContain("-batch", harness.LastArguments, StringComparison.Ordinal);
+            Assert.Contains(" -batch ", harness.LastArguments, StringComparison.Ordinal);
             Assert.False(((TerminalSessionResult)result.Session!).CredentialFreeLaunch);
         }
         finally
@@ -95,7 +95,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
     }
 
     [Fact]
-    public async Task PlinkPrompt_KeyFileWithoutPassword_LaunchesWithoutPromptAndWithoutBatch()
+    public async Task PlinkPrompt_KeyFileWithoutPassword_LaunchesWithoutPromptAndInBatchMode()
     {
         using PlinkPromptHarness harness = await PlinkPromptHarness.CreateAsync(PageantWithAKey(), answer: null);
 
@@ -107,7 +107,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
             Assert.Empty(harness.Prompts);
             Assert.Contains("-i ", harness.LastArguments, StringComparison.Ordinal);
             Assert.DoesNotContain("-pwfile", harness.LastArguments, StringComparison.Ordinal);
-            Assert.DoesNotContain("-batch", harness.LastArguments, StringComparison.Ordinal);
+            Assert.Contains(" -batch ", harness.LastArguments, StringComparison.Ordinal);
             Assert.False(((TerminalSessionResult)result.Session!).CredentialFreeLaunch);
         }
         finally
@@ -127,7 +127,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
         {
             Assert.True(result.Success, result.ErrorMessage);
             Assert.Contains("-pwfile", harness.LastArguments, StringComparison.Ordinal);
-            Assert.DoesNotContain("-batch", harness.LastArguments, StringComparison.Ordinal);
+            Assert.Contains(" -batch ", harness.LastArguments, StringComparison.Ordinal);
             Assert.False(((TerminalSessionResult)result.Session!).CredentialFreeLaunch);
             Assert.Equal("   ", Assert.Single(harness.PasswordFileContents));
         }
@@ -159,7 +159,7 @@ public sealed class SshHandlerPlinkAgentOnlyTests : IDisposable
         {
             Assert.True(result.Success, result.ErrorMessage);
             Assert.Contains("-pwfile", harness.LastArguments, StringComparison.Ordinal);
-            Assert.DoesNotContain("-batch", harness.LastArguments, StringComparison.Ordinal);
+            Assert.Contains(" -batch ", harness.LastArguments, StringComparison.Ordinal);
             Assert.False(((TerminalSessionResult)result.Session!).CredentialFreeLaunch);
             Assert.Equal("typed-secret", Assert.Single(harness.PasswordFileContents));
         }

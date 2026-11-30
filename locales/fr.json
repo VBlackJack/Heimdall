@@ -2898,6 +2898,7 @@
   "WolFailed": "\u00c9chec de l'envoi du paquet Wake-on-LAN.",
   "SshDisconnectedMessage": "Session d\u00e9connect\u00e9e de mani\u00e8re inattendue.",
   "SshAuthenticationFailedMessage": "\u00c9chec de l'authentification.",
+  "SshPlinkInteractivePromptRefused": "Le serveur demande plus que ce que Heimdall peut fournir pour cette session (un second facteur, une phrase secr\u00e8te de cl\u00e9 ou un nouveau mot de passe) : la connexion a \u00e9t\u00e9 arr\u00eat\u00e9e.",
   "SshSessionEndedMessage": "Session termin\u00e9e.",
   "SshTerminalDisconnectMarker": "[Session termin\u00e9e : {0}]",
   "SshDisconnectRemoteShellExited": "Le shell distant s'est termin\u00e9.",

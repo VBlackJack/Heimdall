@@ -396,8 +396,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         // user name from every authentication method: without this the attempt reached
         // the transport and came back as a raw ArgumentException, after the host-key
         // prompt had already asked the user to trust the server. Deliberately below the
-        // Plink branch, which asks for a login name itself and whose own guard tolerates
-        // a key-only profile without one.
+        // Plink branch, whose own guard tolerates a key-only profile without a login name
+        // (batch mode then ends that launch at once as a classified refusal).
         if (ConnectionHelpers.RequiresUsernameToConnect(server))
         {
             string usernameMsg = _localizer[SshLocalizationKeys.ErrorSshUsernameRequired];
@@ -1079,7 +1079,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     }
 
     /// <summary>
-    /// Launches plink.exe as an interactive SSH session via ConPTY.
+    /// Launches plink.exe as an interactive SSH session over redirected pipes, always in batch mode.
     /// Used when SSH.NET cannot authenticate.
     /// </summary>
     internal async Task<ConnectionResult> ConnectSshViaPlinkAsync(
@@ -1194,9 +1194,10 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 
             // Refused here, before the password dialog, before any host-key probe or trust
             // mutation, before the launcher is identified and before the password file exists.
-            // Without a username the launcher waits for a login name and writes nothing, so the
-            // first byte that normally proves it consumed the file never arrives and the secret
-            // would sit on disk for the whole session. Measured, not assumed.
+            // Without a username the launcher cannot ask for a login name (batch mode ends the
+            // launch instead) and reads nothing, so the first byte that normally proves it
+            // consumed the file never arrives and the secret would sit on disk until the janitor.
+            // The earlier refusal is clearer than the batch exit, so it stays.
             if (RequiresUsernameBeforeWritingPassword(server))
             {
                 string msg = _localizer[SshLocalizationKeys.ErrorSshUsernameRequiredForPassword];
@@ -1316,9 +1317,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 }
 
                 // Cancel answers null and cancels the connection. An empty answer is the
-                // credential-free launch: no password file and plink in batch mode, so Kerberos
-                // or an agent key decides and a refusal exits at once instead of waiting on a
-                // hidden console (measured).
+                // credential-free launch: no password file, so Kerberos or an agent key decides.
+                // Plink always runs in batch mode, so any refusal exits at once instead of
+                // waiting on a hidden console.
                 if (password is null)
                 {
                     string message = SshFailureMessageBuilder.Cancelled(_localizer);
@@ -1399,7 +1400,6 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     chosenAgentKey,
                     terminalSession,
                     attestation.FirstByteProvesConsumption,
-                    credentialFree,
                     usesTunnel);
                 if (preparation.Error is { } prepareError)
                 {

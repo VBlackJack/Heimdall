@@ -324,7 +324,7 @@ public sealed class SshHandlerInitialTerminalSizeTests
             sizeSessionName: "HeimdallPtySize-0123abcd");
 
         withSession.Should().Be(
-            "-load HeimdallPtySize-0123abcd -ssh -t -no-antispoof -C -P 2222 -hostkey \"SHA256:abc123\" "
+            "-load HeimdallPtySize-0123abcd -ssh -t -no-antispoof -batch -C -P 2222 -hostkey \"SHA256:abc123\" "
             + "-pwfile \"heimdall-pw\" operator@host.example.test");
     }
 
@@ -350,7 +350,7 @@ public sealed class SshHandlerInitialTerminalSizeTests
             sizeSessionName: sizeSessionName);
 
         arguments.Should().Be(
-            "-ssh -t -no-antispoof -C -P 2222 -hostkey \"SHA256:abc123\" "
+            "-ssh -t -no-antispoof -batch -C -P 2222 -hostkey \"SHA256:abc123\" "
             + "-pwfile \"heimdall-pw\" operator@host.example.test");
     }
 

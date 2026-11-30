@@ -2128,7 +2128,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         string? panelReason = null;
         if (authenticationFailure is { } failureCode)
         {
-            authenticationSentence = LocalizeAuthenticationFailure(failureCode);
+            authenticationSentence = LocalizeAuthenticationFailure(failureCode, _credentialFreeLaunch);
             panelReason = authenticationSentence;
             string authenticationText = $"\r\n\x1b[91m{authenticationSentence}\x1b[0m\r\n";
             QueueOutput(Encoding.UTF8.GetBytes(authenticationText));
@@ -2193,8 +2193,16 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         return code;
     }
 
-    private string LocalizeAuthenticationFailure(SshFailureCode code)
+    private string LocalizeAuthenticationFailure(SshFailureCode code, bool credentialFreeLaunch)
     {
+        // The batch closing line on a launch that did carry credentials (or a key) is not "no
+        // password is configured": the server asked for a second factor, a key passphrase or a
+        // new password, none of which a batch-mode Plink can answer.
+        if (code is SshFailureCode.KeyboardInteractiveNoPassword && !credentialFreeLaunch)
+        {
+            return L(SshLocalizationKeys.SshPlinkInteractivePromptRefused);
+        }
+
         string localized = _localizer is null
             ? string.Empty
             : SshFailureLocalizer.Localize(

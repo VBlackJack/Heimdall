@@ -76,6 +76,6 @@ public sealed class PlinkSizeSessionCleanTests
         string args = SshHandler.BuildPipeModeArguments(
             null, true, true, true, 22, "server01", null, sizeSessionName: "session");
 
-        args.Should().Be("-load session -ssh -t -no-antispoof -C -A -X -P 22 server01");
+        args.Should().Be("-load session -ssh -t -no-antispoof -batch -C -A -X -P 22 server01");
     }
 }

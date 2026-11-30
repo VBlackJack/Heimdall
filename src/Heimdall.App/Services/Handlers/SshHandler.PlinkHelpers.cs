@@ -142,7 +142,6 @@ internal sealed partial class SshHandler
         SshAgentIdentityMatch? chosenAgentKey,
         Heimdall.Terminal.PipeModeSession terminalSession,
         bool firstByteProvesConsumption,
-        bool credentialFree,
         bool usesTunnel = false)
     {
         string? passwordFilePath = null;
@@ -175,7 +174,6 @@ internal sealed partial class SshHandler
                 passwordFilePath,
                 sizeSessionName,
                 agentKeyFilePath,
-                credentialFree,
                 localForwards: server.SshLocalForwards,
                 socksProxyPort: usesTunnel ? 0 : server.SocksProxyPort,
                 remoteBindPort: usesTunnel ? 0 : server.RemoteBindPort,
@@ -322,6 +320,8 @@ internal sealed partial class SshHandler
     /// password nor a key, since that path goes on to ask for a password. A profile with a key and
     /// no password never writes the file, so it is left alone.</para>
     /// <para>Whitespace counts as absent: the launcher would receive a bare host either way.</para>
+    /// <para>Plink runs in batch mode, so a launch without a login name would end at once on its own;
+    /// refusing earlier gives the clearer message and keeps the password file from being written.</para>
     /// </remarks>
     internal static bool RequiresUsernameBeforeWritingPassword(ServerProfileDto server)
     {
@@ -477,7 +477,6 @@ internal sealed partial class SshHandler
         string? passwordFilePath = null,
         string? sizeSessionName = null,
         string? agentPublicKeyFilePath = null,
-        bool batchMode = false,
         IReadOnlyList<string>? localForwards = null,
         int socksProxyPort = 0,
         int remoteBindPort = 0,
@@ -507,13 +506,14 @@ internal sealed partial class SshHandler
         // Press Return to begin session." banner and wait for Return, so without the flag the
         // session would stall there. Residual risk: a server can print a line that imitates a
         // local prompt. The password never travels through that channel, it goes through -pwfile.
-        argParts.AddRange(["-ssh", "-t", "-no-antispoof"]);
-        if (batchMode)
-        {
-            // Plink cannot answer a prompt in batch mode, so a refused sign-in exits with code 1
-            // instead of waiting forever on a console nobody can see.
-            argParts.Add("-batch");
-        }
+        //
+        // -batch is always on in pipe mode. The session runs on a windowless console, so a Plink
+        // prompt (a refused key, a wrong stored password, a second factor, a key passphrase) would
+        // block on a console nobody can see and never exit. In batch mode Plink cannot answer a
+        // prompt and ends with exit code 1, which the exit classifier turns into "Authentication
+        // failed." with the reason. The stored password still travels through -pwfile, which Plink
+        // reads before the batch check.
+        argParts.AddRange(["-ssh", "-t", "-no-antispoof", "-batch"]);
 
         if (!string.IsNullOrWhiteSpace(keyPath))
         {
