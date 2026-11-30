@@ -1782,6 +1782,11 @@ d'éviter toute fuite DNS split-horizon.
   programme lui-même et restent hors périmètre. Une connexion Plink qui
   demanderait la boîte de mot de passe (par exemple une clé Pageant sans fichier
   de clé configuré) s'arrête désormais aussi à "authentification requise".
+  Le compteur de tentatives de la chaîne ne repart de zéro qu'une fois que la
+  session a atteint le shell (la première sortie standard du shell distant pour
+  le client intégré et Plink, la première touche tapée pour une session
+  `ssh.exe` natif ou Telnet) : un refus d'authentification qu'aucun
+  classificateur ne nomme ne peut donc pas être réessayé sans fin.
 
 ### Comparaison des empreintes de clé d'hôte
 

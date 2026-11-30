@@ -111,7 +111,7 @@ internal static class TerminalReconnectPolicy
     /// <param name="authenticationFailure">
     /// The sign-in failure the process named before it ended, when a non-zero exit is known to be one.
     /// It is carried as a classified failure that is never retried: the same credentials would be
-    /// refused again, and the attach restarts the attempt count, so a retry would never end.
+    /// refused again, so a retry would only spend the attempt count on the same refusal.
     /// </param>
     public static SshSessionDisconnectInfo ClassifyProcessExit(
         int exitCode,
@@ -161,8 +161,8 @@ internal static class TerminalReconnectPolicy
 
     /// <summary>
     /// Whether an SSH terminal process that exited with an error inside the connect window, before
-    /// anything was typed, must not be retried automatically: the attach restarts the attempt count,
-    /// so such an exit would otherwise loop without end.
+    /// anything was typed, must not be retried automatically: a process that dies this early never
+    /// reached a shell, so retrying it would only repeat the same connect failure.
     /// </summary>
     /// <param name="isPipeModeSession">
     /// True when the terminal is backed by a process: a plink pipe session or a native ssh.exe
@@ -187,8 +187,8 @@ internal static class TerminalReconnectPolicy
     /// <summary>
     /// Whether a shell session that ended <paramref name="sinceAttach"/> after it was attached
     /// should skip auto-reconnect. A device that closes right after opening the shell (a session
-    /// limit, an access list) would otherwise be retried at the shortest delay forever, because
-    /// every attach restarts the attempt count. A session the user typed into is a real session.
+    /// limit, an access list) would otherwise be retried at the shortest delay on every drop. A
+    /// session the user typed into is a real session.
     /// </summary>
     public static bool SuppressesConnectTimeShellDisconnect(
         bool hasTerminalInput,
@@ -201,6 +201,16 @@ internal static class TerminalReconnectPolicy
             && sinceAttach >= TimeSpan.Zero
             && sinceAttach <= effectiveExitWindow;
     }
+
+    /// <summary>
+    /// Whether a session that just ended had reached the remote shell, which is what restarts the
+    /// auto-reconnect attempt count. A transport that separates the remote output from the client's
+    /// own output (the built-in client, a plink pipe) reaches the shell with the first remote output;
+    /// one that does not (a native ssh.exe or a Telnet console, where a refused sign-in prints on the
+    /// same stream as a shell) reaches it only when the user typed.
+    /// </summary>
+    public static bool HasReachedShell(bool separatesRemoteOutput, bool remoteOutputSeen, bool userTyped)
+        => separatesRemoteOutput ? remoteOutputSeen : userTyped;
 
     public static TimeSpan ResolveConnectTimeExitWindow(int? configuredSeconds)
     {

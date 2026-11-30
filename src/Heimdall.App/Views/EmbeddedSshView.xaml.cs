@@ -387,6 +387,18 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private DateTimeOffset? _terminalSessionAttachedAtUtc;
     private DateTimeOffset? _shellSessionAttachedAtUtc;
     private bool _shellSessionHasInput;
+
+    /// <summary>
+    /// True once the built-in client's shell has written a byte since the attach. Set only by the
+    /// session's own data event, never by the view's markers, so it means the remote shell was
+    /// reached. Written on the reader thread, read on the dispatcher.
+    /// </summary>
+    private volatile bool _shellOutputSeen;
+
+    /// <summary>
+    /// The auto-reconnect attempt this view is on. It is seeded by the reconnect chain and restarts
+    /// only once the shell is reached, not when the session or process starts.
+    /// </summary>
     private int _autoReconnectAttempt;
     private int _autoReconnectMaxAttempts;
     private int _autoReconnectSecondsRemaining;
@@ -683,6 +695,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // delivered inside the Disconnected subscription below.
         _shellSessionAttachedAtUtc = DateTimeOffset.UtcNow;
         _shellSessionHasInput = false;
+
+        // Before the subscription below: output already latched on the session is replayed inside
+        // it, and must not meet the flag of an earlier session. Seeded attempts are not reset here.
+        _shellOutputSeen = false;
         _winRmEarlyOutputDiagnostic = null;
         HotForwardButton.Visibility = Visibility.Visible;
         ShowHealthButton(true);
@@ -707,8 +723,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         UpdateStatus(SessionStatusTokens.Connected);
         StartKeepAliveTimer(keepAliveIntervalSeconds);
         AcquireSleepPrevention();
-        // A successful attach ends the coordinator-owned reconnect chain.
-        _autoReconnectAttempt = 0;
+
         // A Disconnect click made while connecting belongs to the attempt it cancelled, not to
         // the session that is now attached.
         _userInitiatedDisconnect = false;
@@ -795,8 +810,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // this view, and for them the reset is nothing but a stray Enter.
         StartKeepAliveTimer(TerminalKeepAlivePolicy.ResolveIntervalSeconds(_sessionTab?.ConnectionType, keepAliveIntervalSeconds));
         AcquireSleepPrevention();
-        // A successful attach ends the coordinator-owned reconnect chain.
-        _autoReconnectAttempt = 0;
         HideConnectingOverlayWhenEstablished();
 
         TryAutoStartSessionLog();
@@ -1789,6 +1802,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     private void OnDataReceived(byte[] data)
     {
+        if (data.Length > 0)
+        {
+            _shellOutputSeen = true;
+        }
+
         QueueOutput(data);
     }
 
@@ -2039,9 +2057,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 return;
             }
 
-            // The reconnect chain is completed by the attach, so a session that ends right after
-            // it would count as attempt 1 forever. Like the plink path, a session that ends
-            // before the user typed anything, within the connect window, is not retried.
+            // Like the plink path, a session that ends before the user typed anything, within
+            // the connect window, is not retried.
             if (_session is not null
                 && _shellSessionAttachedAtUtc is { } shellAttachedAt
                 && TerminalReconnectPolicy.SuppressesConnectTimeShellDisconnect(
@@ -2056,6 +2073,23 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 return;
             }
 
+            // The attempt count restarts only when the session got as far as the shell. A session
+            // that ended before it (a refused sign-in no classifier named, a connection closed
+            // while connecting) keeps counting, so a chain of such failures stops.
+            Heimdall.Terminal.IRemoteOutputSource? remoteOutputSource = _terminalSession as Heimdall.Terminal.IRemoteOutputSource;
+            bool reachedShell = TerminalReconnectPolicy.HasReachedShell(
+                separatesRemoteOutput: _session is not null || remoteOutputSource is not null,
+                remoteOutputSeen: _session is not null
+                    ? _shellOutputSeen
+                    : remoteOutputSource?.HasReceivedRemoteOutput == true,
+                userTyped: _terminalSessionHasInput);
+            if (_autoReconnectAttempt > 0 && reachedShell)
+            {
+                Core.Logging.FileLogger.Info(
+                    "EmbeddedSSH auto-reconnect attempt count restarted: the session reached the shell");
+                _autoReconnectAttempt = 0;
+            }
+
             int maxAttempts = ResolveMaxAutoReconnectAttempts();
             if (TerminalSettings?.SshAutoReconnect == true
                 && _autoReconnectAttempt < maxAttempts)
@@ -2064,6 +2098,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 int delay = ComputeAutoReconnectDelaySeconds(TerminalSettings, _autoReconnectAttempt);
                 StartAutoReconnectCountdown(delay, _autoReconnectAttempt, maxAttempts);
                 return;
+            }
+
+            if (TerminalSettings?.SshAutoReconnect == true)
+            {
+                Core.Logging.FileLogger.Info(
+                    $"EmbeddedSSH auto-reconnect stopped after {_autoReconnectAttempt} attempts: the shell was not reached");
             }
 
             ShowReconnectOverlay();

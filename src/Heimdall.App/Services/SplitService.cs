@@ -711,7 +711,8 @@ public sealed class SplitService : ISplitService
     internal async Task ReconnectPaneAsync(
         SessionTabViewModel session,
         string paneId,
-        BackgroundPromptRecorder? backgroundPrompts)
+        BackgroundPromptRecorder? backgroundPrompts,
+        int seedAttempt = 0)
     {
         var ct = GetSessionToken(session);
         var pane = SplitTreeHelper.FindPane(session.RootContent, paneId);
@@ -865,6 +866,13 @@ public sealed class SplitService : ISplitService
             {
                 try
                 {
+                    // An automatic reconnect of a pane carries its attempt to the new view. Nothing
+                    // is awaited between this and the creation, so no other host takes it.
+                    if (seedAttempt > 0 && result.Session is TerminalSessionResult or SshSessionResult)
+                    {
+                        EmbeddedSessionManager.QueueReconnectAttempt(session, seedAttempt);
+                    }
+
                     hostControl = _sessionManager.CreateHostControl(
                         session, paneScopedServerDto.DisplayName, effectiveConnectionType,
                         result.Session, settings, pane.SftpReconnectPathHint);
