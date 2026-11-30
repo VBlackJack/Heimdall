@@ -1863,6 +1863,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 // One scope per document: the first refused save asks, the saves after it reuse the answer.
                 SftpSudoConsentScope saveScope = new(SftpRootActKind.InlineSave, SftpSudoScopeKind.Document);
 
+                // A failed save is said in the editor too: the pane's status line is collapsed while
+                // the editor is open.
+                void ReportInlineSaveFailure(Exception failure)
+                    => InlineSaveFailureReporter.Report(_viewModel, editorView.ReportSaveFailure, remotePath, failure);
+
                 // Save → upload back to server
                 editorView.SaveRequested += async (_, savedContent) =>
                 {
@@ -1894,7 +1899,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                 return false;
                             }
 
-                            ShowError(_viewModel.DescribeTransferError(localWriteEx));
+                            ReportInlineSaveFailure(localWriteEx);
                             return false;
                         }
 
@@ -1916,7 +1921,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                         remotePath,
                                         localPath,
                                         file.Name,
-                                        inlineEditorCancellation);
+                                        inlineEditorCancellation,
+                                        editorView.ReportSaveFailure);
                                     if (reloaded is not null && !_disposed)
                                     {
                                         document = reloaded.Document;
@@ -1991,7 +1997,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                     return false;
                                 }
 
-                                ShowError(_viewModel.DescribeTransferError(notRunEx));
+                                ReportInlineSaveFailure(notRunEx);
                                 return false;
                             }
 
@@ -2027,7 +2033,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                     return false;
                                 }
 
-                                ShowError(_viewModel.DescribeTransferError(sudoEx));
+                                ReportInlineSaveFailure(sudoEx);
                                 return false;
                             }
                         }
@@ -2038,7 +2044,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                 return false;
                             }
 
-                            ShowError(_viewModel.DescribeTransferError(uploadEx));
+                            ReportInlineSaveFailure(uploadEx);
                             return false;
                         }
                     }
@@ -2960,7 +2966,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         string remotePath,
         string localPath,
         string fileName,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<string, string> editorReport)
     {
         try
         {
@@ -2999,12 +3006,14 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             catch (OperationCanceledException) when (Volatile.Read(ref downloadExceededSizeLimit) != 0)
             {
                 ShowInlineEditFileTooLarge(fileName);
+                editorReport(LF("SftpStatusEditFileTooLarge", fileName), "reload [file too large]");
                 return null;
             }
 
             if (new FileInfo(localPath).Length > MaxInlineEditFileBytes)
             {
                 ShowInlineEditFileTooLarge(fileName);
+                editorReport(LF("SftpStatusEditFileTooLarge", fileName), "reload [file too large]");
                 return null;
             }
 
@@ -3019,7 +3028,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             if (!_disposed && !ct.IsCancellationRequested)
             {
-                ShowError(_viewModel.DescribeTransferError(ex));
+                InlineSaveFailureReporter.Report(_viewModel, editorReport, remotePath, ex);
             }
 
             return null;

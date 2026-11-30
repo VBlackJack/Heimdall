@@ -1195,18 +1195,24 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// <summary>
     /// Returns a localized transfer error message while keeping raw exception details in logs.
     /// </summary>
-    public string DescribeTransferError(Exception ex)
+    /// <param name="ex">The failure to describe.</param>
+    /// <param name="logUnrecognised">
+    /// Whether an exception with no message of its own is logged here, with its raw text. A caller
+    /// that logs the failure itself, and must not write a remote message that can name an account,
+    /// passes <see langword="false"/>.
+    /// </param>
+    public string DescribeTransferError(Exception ex, bool logUnrecognised = true)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
         if (ex is SftpSudoNotRunException notRun)
         {
-            return DescribeSudoNotRun(notRun, DescribeTransferError(notRun.Refusal));
+            return DescribeSudoNotRun(notRun, DescribeTransferError(notRun.Refusal, logUnrecognised));
         }
 
         if (ex is SudoBatchStoppedException stopped)
         {
-            return DescribeTransferError(stopped.StoppingFailure);
+            return DescribeTransferError(stopped.StoppingFailure, logUnrecognised);
         }
 
         if (ex is LocalDestinationExistsException or RemoteDestinationExistsException)
@@ -1334,8 +1340,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 : L10n("SftpErrorSftpCopyRefusedServerSideUnavailable");
         }
 
-        Core.Logging.FileLogger.Warn(
-            $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.Message}");
+        if (logUnrecognised)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.Message}");
+        }
+
         return L10n("SftpStatusTransferFailed");
     }
 

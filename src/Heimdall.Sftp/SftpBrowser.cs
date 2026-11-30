@@ -1214,6 +1214,10 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         SftpMetadataPreflightVerdict verdict = SftpMetadataPreflight.Classify(result.ExitStatus);
         if (!SftpMetadataPreflight.AllowsReplacement(verdict))
         {
+            // The verdict and the exit status only: no path, and never the remote stderr, which
+            // is unlocalized and can name accounts and files.
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"[SftpBrowser] metadata preflight refused the replacement: {verdict} (exit {result.ExitStatus})");
             throw new SftpMetadataPreservationException(verdict, remotePath);
         }
     }
