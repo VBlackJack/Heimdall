@@ -882,6 +882,29 @@ via `ScanHostKeyPins` (`Heimdall.Ssh`), rattaché à `HostKeyReceived` :
   demande jamais de clé ; pour faire confiance à l'hôte, connectez-vous-y
   normalement.
 
+### Un service injoignable n'est pas testé
+
+Le scanner `DEFAULTCREDS` ne signale jamais une connexion échouée comme un
+identifiant modifié (sécurisé). Une connexion refusée, inaccessible, expirée, en
+échec DNS ou TLS, ou close avant que le service ne réponde, donne une ligne
+`Erreur` dont le détail indique que les identifiants n'ont pas été testés ; seul
+un service qui répond et refuse l'identifiant est `Modifié`.
+
+- Un échec avant l'envoi de tout identifiant arrête ce port : les identifiants
+  restants échoueraient de la même façon, aucun n'est donc essayé. Un échec
+  après l'envoi d'un identifiant (connexion perdue, ou pour HTTP une réponse autre
+  que 401/403/407) est signalé sur sa ligne et le port continue.
+- Une ligne `Erreur` nomme son port dans le résumé, qui ne dit alors jamais que
+  les services semblent sécurisés.
+- Avec la détection automatique désactivée, chaque port TCP fermé du catalogue
+  devient une ligne `Erreur`.
+- SNMP n'est pas encore couvert : une absence de réponse, ou un agent
+  injoignable, se lit toujours `Modifié`.
+- Un détail ne reprend jamais un message d'exception, qui peut contenir la ligne
+  de commande et le mot de passe testé.
+- SSH et SNMP se connectent toujours directement à l'hôte quand une passerelle
+  est sélectionnée ; les autres contrôles passent par la passerelle.
+
 ## Éditeur de diagrammes
 
 L'outil `DIAGRAM` embarque l'éditeur draw.io dans une surface WebView2.

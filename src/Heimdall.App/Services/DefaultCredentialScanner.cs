@@ -76,6 +76,29 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>The locale key of the detail reported when the host key check itself failed.</summary>
     internal const string HostKeyCheckFailedDetailKey = "ToolDefCredHostKeyCheckFailed";
 
+    /// <summary>The locale key of the detail for a service that could not be connected to.</summary>
+    internal const string ConnectFailedDetailKey = "ToolDefCredDetailConnectFailed";
+
+    /// <summary>The locale key of the detail for a service that did not answer in time.</summary>
+    internal const string TimedOutDetailKey = "ToolDefCredDetailTimedOut";
+
+    /// <summary>The locale key of the detail for a connection lost after a credential was sent.</summary>
+    internal const string ConnectionLostDetailKey = "ToolDefCredDetailConnectionLost";
+
+    /// <summary>The locale key of the detail for a reply that is not the service's.</summary>
+    internal const string UnexpectedReplyDetailKey = "ToolDefCredDetailUnexpectedReply";
+
+    /// <summary>The locale key of the detail for a check that failed for an unknown reason.</summary>
+    internal const string UnexpectedDetailKey = "ToolDefCredDetailUnexpected";
+
+    /// <summary>The locale key of the detail for a gateway command that did not finish in time.</summary>
+    internal const string GatewayTimedOutDetailKey = "ToolDefCredDetailGatewayTimedOut";
+
+    /// <summary>The locale key of the detail for a check that failed outside the service exchange.</summary>
+    internal const string CheckFailedDetailKey = "ToolDefCredDetailCheckFailed";
+
+    private const int MillisecondsPerSecond = 1000;
+
     /// <param name="gateway">The gateway the scan goes through, if any.</param>
     /// <param name="hostKeyTrust">
     /// The trust store the SSH checks verify host keys against, read-only. When omitted the
@@ -150,13 +173,15 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 string? gatewayCommand = BuildGatewaySqlCommand(service, host, port, user, pass);
                 if (gatewayCommand is not null)
                 {
+                    CredTestStatus gatewayStatus = await TestGatewaySqlAsync(gatewayCommand, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     return new CredTestResultDto
                     {
                         Service = service,
                         Port = port,
                         Username = user,
                         Password = pass,
-                        Status = await TestGatewaySqlAsync(gatewayCommand, ct).ConfigureAwait(false),
+                        Status = gatewayStatus,
                     };
                 }
             }
@@ -167,7 +192,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 return HostKeyRefusedResult(port, user, pass, refusedBefore);
             }
 
-            var accepted = service switch
+            CredCheckResult? check = service switch
             {
                 "SSH" => await TestSshAsync(host, port, user, pass, ct).ConfigureAwait(false),
                 "Telnet" => await TestTelnetAsync(host, port, user, pass, ct).ConfigureAwait(false),
@@ -177,8 +202,23 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 "PostgreSQL" => await TestPostgreSqlAsync(host, port, user, pass, ct).ConfigureAwait(false),
                 "Redis" => await TestRedisAsync(host, port, ct).ConfigureAwait(false),
                 "VNC" => await TestVncAsync(host, port, pass, ct).ConfigureAwait(false),
-                _ => false,
+                _ => null,
             };
+
+            // A scan that was cancelled never turns a half-finished check into a row.
+            ct.ThrowIfCancellationRequested();
+
+            if (check is not { } verdict)
+            {
+                return new CredTestResultDto
+                {
+                    Service = service,
+                    Port = port,
+                    Username = user,
+                    Password = pass,
+                    Status = CredTestStatus.NotSupported,
+                };
+            }
 
             string? hostKeyFingerprint = null;
             if (service == "SSH")
@@ -199,16 +239,25 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Port = port,
                 Username = user,
                 Password = pass,
-                Status = accepted ? CredTestStatus.Default : CredTestStatus.Changed,
+                Status = verdict.Outcome switch
+                {
+                    CredCheckOutcome.Accepted => CredTestStatus.Default,
+                    CredCheckOutcome.Rejected => CredTestStatus.Changed,
+                    _ => CredTestStatus.Error,
+                },
+                ErrorDetail = verdict.Outcome == CredCheckOutcome.NotTested ? NotTestedDetail(service, verdict) : null,
+                ConnectionFailed = verdict.Outcome == CredCheckOutcome.NotTested && verdict.StopsPort,
                 HostKeyFingerprint = hostKeyFingerprint,
             };
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
+            // Never the exception message: a library message can carry the whole command line,
+            // and with it the credential being tested.
             return new CredTestResultDto
             {
                 Service = service,
@@ -216,9 +265,44 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = CredTestStatus.Error,
-                ErrorDetail = ex.Message,
+                ErrorDetail = FailedCheckDetail(ex, service, _localize),
             };
         }
+    }
+
+    /// <summary>
+    /// The detail of a check that failed outside the service exchange: a fixed localized sentence
+    /// chosen by the kind of exception, never its message, which can carry the command line.
+    /// </summary>
+    internal static string FailedCheckDetail(Exception ex, string service, Func<string, string> localize)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(localize);
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+            ? string.Format(culture, localize(GatewayTimedOutDetailKey), service)
+            : string.Format(culture, localize(CheckFailedDetailKey), service, ex.GetType().Name);
+    }
+
+    /// <summary>The localized text that says why a credential was not tested.</summary>
+    private string NotTestedDetail(string service, CredCheckResult check)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        return check.Reason switch
+        {
+            CredCheckNotTestedReason.TimedOut => string.Format(
+                culture,
+                _localize(TimedOutDetailKey),
+                service,
+                DefaultCredentialEngine.ConnectTimeoutMs / MillisecondsPerSecond),
+            CredCheckNotTestedReason.ConnectFailed => string.Format(
+                culture, _localize(ConnectFailedDetailKey), service, check.Cause ?? string.Empty),
+            CredCheckNotTestedReason.ConnectionLost => string.Format(
+                culture, _localize(ConnectionLostDetailKey), service, check.Cause ?? string.Empty),
+            CredCheckNotTestedReason.UnexpectedReply => string.Format(
+                culture, _localize(UnexpectedReplyDetailKey), service),
+            _ => string.Format(culture, _localize(UnexpectedDetailKey), service),
+        };
     }
 
     private CredTestResultDto HostKeyRefusedResult(int port, string user, string pass, ScanHostKeyRefusal refusal)
@@ -326,46 +410,55 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>
     /// Tests SSH credentials using SSH.NET password authentication.
     /// </summary>
-    private async Task<bool> TestSshAsync(
+    private async Task<CredCheckResult> TestSshAsync(
         string host,
         int port,
         string user,
         string pass,
         CancellationToken ct)
     {
+        // The host key arrives during key exchange, before any credential: a failure before it
+        // stops the port, one after it does not.
+        var hostKeyReceived = false;
         try
         {
             var connInfo = new PasswordConnectionInfo(host, port, user, pass)
             {
-                Timeout = TimeSpan.FromSeconds(5),
+                Timeout = TimeSpan.FromMilliseconds(DefaultCredentialEngine.ConnectTimeoutMs),
             };
 
             using var client = new SshClient(connInfo);
             _hostKeyPins.Attach(client, host, port);
+            client.HostKeyReceived += (_, _) => hostKeyReceived = true;
             await Task.Run(client.Connect, ct).ConfigureAwait(false);
-            client.Disconnect();
-            return true;
+            try
+            {
+                client.Disconnect();
+            }
+            catch (Exception)
+            {
+                // The login was accepted; a failed disconnect changes nothing.
+            }
+
+            return CredCheckResult.Accepted;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: !hostKeyReceived);
         }
     }
 
     /// <summary>
     /// Tests HTTP Basic Authentication by sending a request with an Authorization header.
     /// </summary>
-    private async Task<bool> TestHttpBasicAsync(
+    private async Task<CredCheckResult> TestHttpBasicAsync(
         string host,
         int port,
         string user,
         string pass,
         CancellationToken ct)
     {
+        var beforeCredential = _tunnelClient is null;
         try
         {
             var useTls = port is 443 or 8443;
@@ -379,7 +472,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     $"echo -e \"GET / HTTP/1.0\\r\\nHost: {hostInEcho}\\r\\nAuthorization: Basic {credentials}\\r\\n\\r\\n\" | nc -w 5 {hostArg} {port} 2>/dev/null | head -1";
                 var result = await ExecuteTunnelCommandAsync(httpCmd, DefaultCredentialEngine.ConnectTimeoutMs, ct)
                     .ConfigureAwait(false);
-                return DefaultCredentialEngine.IsHttpSuccessResponse(result.Trim());
+                return DefaultCredentialEngine.ClassifyHttpReply(result.Trim());
             }
 
             using var tcp = new TcpClient();
@@ -408,12 +501,14 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
                 var request =
                     $"GET / HTTP/1.0\r\nHost: {host}\r\nAuthorization: Basic {credentials}\r\n\r\n";
+                beforeCredential = false;
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token).ConfigureAwait(false);
 
                 var buffer = new byte[512];
                 var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-                var response = Encoding.ASCII.GetString(buffer, 0, read);
-                return DefaultCredentialEngine.IsHttpSuccessResponse(response);
+                return read == 0
+                    ? EmptyReply(beforeCredential)
+                    : DefaultCredentialEngine.ClassifyHttpReply(Encoding.ASCII.GetString(buffer, 0, read));
             }
             finally
             {
@@ -423,20 +518,26 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
     }
 
     /// <summary>
+    /// A peer that closed the connection without a byte says nothing about the credential. It is
+    /// not tested; it stops the port only when no credential had been sent yet.
+    /// </summary>
+    private static CredCheckResult EmptyReply(bool beforeCredential)
+        => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, beforeCredential);
+
+    private static CredCheckResult FromAccepted(bool accepted)
+        => accepted ? CredCheckResult.Accepted : CredCheckResult.Rejected;
+
+    /// <summary>
     /// Tests SNMP community strings using the UDP probe engine.
     /// </summary>
-    private static async Task<bool> TestSnmpCommunityAsync(string host, string community, CancellationToken ct)
+    private static async Task<CredCheckResult> TestSnmpCommunityAsync(string host, string community, CancellationToken ct)
     {
         try
         {
@@ -445,28 +546,26 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 community,
                 DefaultCredentialEngine.ConnectTimeoutMs,
                 ct).ConfigureAwait(false);
-            return info is not null;
+            return FromAccepted(info is not null);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            // The community is the credential and it is sent with the first datagram.
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: false);
         }
     }
 
     /// <summary>
     /// Tests FTP credentials using USER/PASS commands.
     /// </summary>
-    private async Task<bool> TestFtpAsync(
+    private async Task<CredCheckResult> TestFtpAsync(
         string host,
         int port,
         string user,
         string pass,
         CancellationToken ct)
     {
+        var beforeCredential = _tunnelClient is null;
         try
         {
             if (_tunnelClient is not null)
@@ -475,7 +574,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     $"(echo -e \"USER {InputValidator.EscapeForDoubleQuotedString(user)}\\r\\nPASS {InputValidator.EscapeForDoubleQuotedString(pass)}\\r\\nQUIT\\r\\n\" | nc -w 5 {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null)";
                 var result = await ExecuteTunnelCommandAsync(ftpScript, DefaultCredentialEngine.ConnectTimeoutMs, ct)
                     .ConfigureAwait(false);
-                return DefaultCredentialEngine.IsFtpLoginAccepted(result);
+                return string.IsNullOrWhiteSpace(result)
+                    ? EmptyReply(beforeCredential)
+                    : FromAccepted(DefaultCredentialEngine.IsFtpLoginAccepted(result));
             }
 
             using var tcp = new TcpClient();
@@ -485,37 +586,48 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             var stream = tcp.GetStream();
 
             var buffer = new byte[512];
-            _ = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
 
+            beforeCredential = false;
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"USER {user}\r\n"), linked.Token).ConfigureAwait(false);
-            _ = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
 
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"PASS {pass}\r\n"), linked.Token).ConfigureAwait(false);
-            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
+
             var response = Encoding.ASCII.GetString(buffer, 0, read);
 
-            return DefaultCredentialEngine.IsFtpLoginAccepted(response);
+            return FromAccepted(DefaultCredentialEngine.IsFtpLoginAccepted(response));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
     }
 
     /// <summary>
     /// Tests Telnet credentials by sending username and password after the initial prompt.
     /// </summary>
-    private async Task<bool> TestTelnetAsync(
+    private async Task<CredCheckResult> TestTelnetAsync(
         string host,
         int port,
         string user,
         string pass,
         CancellationToken ct)
     {
+        var beforeCredential = _tunnelClient is null;
         try
         {
             if (_tunnelClient is not null)
@@ -527,7 +639,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     DefaultCredentialEngine.ConnectTimeoutMs,
                     ct).ConfigureAwait(false);
 
-                return DefaultCredentialEngine.IsTelnetLoginAccepted(result);
+                return string.IsNullOrWhiteSpace(result)
+                    ? EmptyReply(beforeCredential)
+                    : FromAccepted(DefaultCredentialEngine.IsTelnetLoginAccepted(result));
             }
 
             using var tcp = new TcpClient();
@@ -537,31 +651,42 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             var stream = tcp.GetStream();
             var buffer = new byte[1024];
 
-            _ = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
+
             await Task.Delay(500, linked.Token).ConfigureAwait(false);
             if (stream.DataAvailable)
             {
                 _ = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
             }
 
+            beforeCredential = false;
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"{user}\r\n"), linked.Token).ConfigureAwait(false);
             await Task.Delay(500, linked.Token).ConfigureAwait(false);
-            _ = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
 
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"{pass}\r\n"), linked.Token).ConfigureAwait(false);
             await Task.Delay(500, linked.Token).ConfigureAwait(false);
-            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
+
             var response = Encoding.ASCII.GetString(buffer, 0, read);
 
-            return DefaultCredentialEngine.IsTelnetLoginAccepted(response);
+            return FromAccepted(DefaultCredentialEngine.IsTelnetLoginAccepted(response));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
     }
 
@@ -611,13 +736,14 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// Tests PostgreSQL credentials by sending a startup message. Through a gateway the
     /// check is <see cref="TestGatewaySqlAsync"/>.
     /// </summary>
-    private async Task<bool> TestPostgreSqlAsync(
+    private async Task<CredCheckResult> TestPostgreSqlAsync(
         string host,
         int port,
         string user,
         string pass,
         CancellationToken ct)
     {
+        var beforeCredential = true;
         try
         {
             using var tcp = new TcpClient();
@@ -637,27 +763,29 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             msg[7] = 0;
             Array.Copy(paramBytes, 0, msg, 8, paramBytes.Length);
 
+            beforeCredential = false;
             await stream.WriteAsync(msg, linked.Token).ConfigureAwait(false);
             var buffer = new byte[1024];
             var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
 
-            return DefaultCredentialEngine.IsPostgresAuthenticationOk(buffer, read);
+            return read == 0
+                ? EmptyReply(beforeCredential)
+                : FromAccepted(DefaultCredentialEngine.IsPostgresAuthenticationOk(buffer, read));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
     }
 
     /// <summary>
     /// Tests Redis connectivity.
     /// </summary>
-    private async Task<bool> TestRedisAsync(string host, int port, CancellationToken ct)
+    private async Task<CredCheckResult> TestRedisAsync(string host, int port, CancellationToken ct)
     {
+        // No credential is ever sent: a PING is not one, so every direct failure is before a
+        // credential. A failure through the gateway never stops the port.
+        var beforeCredential = _tunnelClient is null;
         try
         {
             if (_tunnelClient is not null)
@@ -668,7 +796,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     redisCmd,
                     DefaultCredentialEngine.ConnectTimeoutMs,
                     ct).ConfigureAwait(false);
-                return result.Contains("+PONG", StringComparison.OrdinalIgnoreCase);
+                return string.IsNullOrWhiteSpace(result)
+                    ? EmptyReply(beforeCredential)
+                    : FromAccepted(result.Contains("+PONG", StringComparison.OrdinalIgnoreCase));
             }
 
             using var tcp = new TcpClient();
@@ -680,17 +810,18 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             await stream.WriteAsync(Encoding.ASCII.GetBytes("PING\r\n"), linked.Token).ConfigureAwait(false);
             var buffer = new byte[256];
             var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential);
+            }
+
             var response = Encoding.ASCII.GetString(buffer, 0, read);
 
-            return response.Contains("+PONG", StringComparison.OrdinalIgnoreCase);
+            return FromAccepted(response.Contains("+PONG", StringComparison.OrdinalIgnoreCase));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
     }
 
@@ -698,7 +829,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// Tests VNC no-auth mode over a direct connection. Through a gateway the check is reported as
     /// not supported (see <see cref="TestCredentialAsync"/>).
     /// </summary>
-    private async Task<bool> TestVncAsync(string host, int port, string pass, CancellationToken ct)
+    private async Task<CredCheckResult> TestVncAsync(string host, int port, string pass, CancellationToken ct)
     {
         _ = pass;
 
@@ -713,23 +844,27 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             var buffer = new byte[256];
             var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return EmptyReply(beforeCredential: true);
+            }
+
             if (!DefaultCredentialEngine.TryParseVncBanner(buffer, read, out var serverMinor))
             {
-                return false;
+                return CredCheckResult.Rejected;
             }
 
             await stream.WriteAsync(DefaultCredentialEngine.BuildVncVersionReply(serverMinor), linked.Token)
                 .ConfigureAwait(false);
             read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-            return DefaultCredentialEngine.IsVncNoAuthOffered(buffer, read, serverMinor);
+            return read == 0
+                ? EmptyReply(beforeCredential: true)
+                : FromAccepted(DefaultCredentialEngine.IsVncNoAuthOffered(buffer, read, serverMinor));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            throw;
-        }
-        catch
-        {
-            return false;
+            // The password is never sent, so every failure is before a credential.
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: true);
         }
     }
 }

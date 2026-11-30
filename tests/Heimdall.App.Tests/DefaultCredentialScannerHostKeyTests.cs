@@ -83,7 +83,7 @@ public class DefaultCredentialScannerHostKeyTests
 
         CredTestResultDto first = await Test(scanner, server.Port, "root", "root");
 
-        Assert.NotEqual(CredTestStatus.Error, first.Status);
+        Assert.False(first.HostKeyRefused);
         Assert.Equal(server.Fingerprint, first.HostKeyFingerprint);
         Assert.Equal(0, storeEvents);
         Assert.Empty(_trust.GetAllEntries());
@@ -116,7 +116,7 @@ public class DefaultCredentialScannerHostKeyTests
 
         CredTestResultDto result = await Test(scanner, server.Port, "root", "root");
 
-        Assert.NotEqual(CredTestStatus.Error, result.Status);
+        Assert.False(result.HostKeyRefused);
         Assert.Equal(server.Fingerprint, result.HostKeyFingerprint);
     }
 

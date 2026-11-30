@@ -816,6 +816,29 @@ audit (ACC-01) decide on the host key before any password is sent, through
 - The trust store is only read. A scan never stores, trusts or prompts for a
   key; to trust the host, connect to it normally.
 
+### A service that cannot be reached is not tested
+
+The `DEFAULTCREDS` scanner never reports a failed connection as a changed
+(secured) credential. A connection that is refused, unreachable, times out, fails
+DNS or the TLS handshake, or ends before the service answers, is an `Error` row
+whose detail says the credentials were not tested; only a service that answers
+and refuses the credential is `Changed`.
+
+- A failure before any credential was sent stops that port: the remaining
+  credentials would fail the same way, so none is tried. A failure after a
+  credential was sent (connection lost, or for HTTP an answer other than 401/403/407) is reported on
+  its row and the port goes on.
+- An `Error` row names its port in the summary, which then never says that the
+  services appear secured.
+- With auto-detect off, every closed catalogue TCP port becomes an `Error`
+  row.
+- SNMP is not covered yet: no reply, or an unreachable agent, still reads as
+  `Changed`.
+- A detail never repeats an exception message, which can hold the command line
+  and the tested password.
+- SSH and SNMP still connect directly to the host when a gateway is selected;
+  the other checks go through the gateway.
+
 ## Diagram Editor
 
 The `DIAGRAM` tool embeds the draw.io editor in a WebView2 surface. The editor
