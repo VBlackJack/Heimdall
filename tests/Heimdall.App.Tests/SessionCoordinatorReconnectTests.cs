@@ -641,6 +641,181 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Same(sshPane, ((SplitContainerModel)tab.RootContent).First);
     }
 
+    // An automatic reconnect of a quick-connect terminal carries its attempt to the replacement view
+    // at the moment the host is created, so the new view counts on from it instead of from zero.
+    // Mutants: the seed passed is always 0; the attempt is queued after the host is created.
+    [Fact]
+    public async Task AutoReconnect_OfAQuickConnectTerminal_CarriesTheAttemptToTheNewView()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        TaskCompletionSource<int> seenAtCreation = CaptureAttemptAtHostCreation(harness);
+        SessionTabViewModel source = AddAdHocReconnectSource(harness);
+
+        RaiseAutomaticReconnect(harness, source, attempt: 2, maxAttempts: 3);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        Assert.Equal(2, await seenAtCreation.Task.WaitAsync(TestTimeout));
+    }
+
+    // A manual reconnect starts a fresh lineage: nothing is queued for the new view.
+    [Fact]
+    public async Task ManualReconnect_OfAQuickConnectTerminal_StartsTheNewViewAtZero()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        TaskCompletionSource<int> seenAtCreation = CaptureAttemptAtHostCreation(harness);
+        SessionTabViewModel source = AddAdHocReconnectSource(harness);
+
+        harness.Main.Session.ReconnectSession(source);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        Assert.Equal(0, await seenAtCreation.Task.WaitAsync(TestTimeout));
+    }
+
+    // A session that is not mounted before its connect completes (a terminal session of a profile
+    // that is not an SSH one, here a remote shell) is materialized in the late branch, which hands
+    // the chain's attempt to the new view as the pre-mounted path does.
+    // Mutant: the late branch does not queue the attempt.
+    [Fact]
+    public async Task AutoReconnect_OfALateMaterializedTerminal_CarriesTheChainAttempt()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ManualReconnectDelayScheduler scheduler = new ManualReconnectDelayScheduler();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        ServerProfileDto server = harness.CreateServer("WINRM");
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel source = harness.Main.Connection.AddSession(
+            "source-runtime",
+            server.DisplayName,
+            "WINRM");
+        source.OriginalServerId = server.Id;
+        ControlledProtocolHandler handler = harness.GetHandler("WINRM");
+        TaskCompletionSource<int> seenAtCreation = CaptureAttemptAtHostCreation(harness);
+
+        RaiseAutomaticReconnect(harness, source, attempt: 2, maxAttempts: 3);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        Assert.Equal(2, await seenAtCreation.Task.WaitAsync(TestTimeout));
+        await WaitUntilAsync(() => harness.Main.Session.ActiveReconnectChainCount == 0);
+        Assert.Equal(0, scheduler.ScheduledCount);
+    }
+
+    // A pane reconnected by the application carries its attempt to the new view; a pane the user
+    // reconnects does not.
+    // Mutant: the pane path queues nothing.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    public async Task PaneReconnect_CarriesItsSeedToTheNewView(int seedAttempt)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        TaskCompletionSource<int> seenAtCreation = CaptureAttemptAtHostCreation(harness);
+        (SessionTabViewModel tab, SessionPaneModel pane) = await AddTwoPaneSshTabAsync(harness);
+
+        Task reconnect = harness.Main.Split.ReconnectPaneAsync(
+            tab,
+            pane.PaneId,
+            backgroundPrompts: null,
+            seedAttempt: seedAttempt);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        await reconnect.WaitAsync(TestTimeout);
+        Assert.Equal(seedAttempt, await seenAtCreation.Task.WaitAsync(TestTimeout));
+    }
+
+    // The host's own Reconnect in a split tab: the attempt the application recorded for the request
+    // is the one the pane reconnect carries.
+    // Mutant: the pane request drops the recorded attempt.
+    [Fact]
+    public async Task HostReconnectRequest_InASplitTab_CarriesTheRecordedAttemptToThePane()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        TaskCompletionSource<int> seenAtCreation = CaptureAttemptAtHostCreation(harness);
+        (SessionTabViewModel tab, SessionPaneModel pane) = await AddTwoPaneSshTabAsync(harness);
+        System.Reflection.MethodInfo route = Assert.IsAssignableFrom<System.Reflection.MethodInfo>(
+            typeof(Heimdall.App.ViewModels.Session.SessionCoordinator).GetMethod(
+                "OnHostReconnectRequested",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic));
+
+        EmbeddedSessionManager.ForwardReconnectRequest(
+            tab,
+            ReconnectRequestContext.Automatic(2, 3),
+            static (_, _, _) => { });
+        route.Invoke(harness.Main.Session, [tab, pane]);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        Assert.Equal(2, await seenAtCreation.Task.WaitAsync(TestTimeout));
+    }
+
+    /// <summary>
+    /// Makes the fake host factory report the attempt a view would start from, read at the moment
+    /// the host is created, which is when the real manager applies a queued attempt.
+    /// </summary>
+    private static TaskCompletionSource<int> CaptureAttemptAtHostCreation(TestHarness harness)
+    {
+        TaskCompletionSource<int> seen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.EmbeddedSessionManager.CreateHostControlBehavior = (tab, _) =>
+        {
+            EmbeddedSshView view = (EmbeddedSshView)System.Runtime.CompilerServices.RuntimeHelpers
+                .GetUninitializedObject(typeof(EmbeddedSshView));
+            EmbeddedSessionManager.ApplyQueuedReconnectAttempt(view, tab);
+            seen.TrySetResult(view.AutoReconnectAttempt);
+            return new object();
+        };
+        return seen;
+    }
+
+    private static SessionTabViewModel AddAdHocReconnectSource(TestHarness harness)
+    {
+        ServerProfileDto snapshot = harness.CreateServer("SSH");
+        snapshot.Id = "adhoc-ssh-demo.example.com";
+        SessionTabViewModel source = harness.Main.Connection.AddSession(
+            snapshot.Id,
+            snapshot.DisplayName,
+            snapshot.ConnectionType);
+        source.MarkAsAdHoc(snapshot);
+        return source;
+    }
+
+    private static async Task<(SessionTabViewModel Tab, SessionPaneModel Pane)> AddTwoPaneSshTabAsync(
+        TestHarness harness)
+    {
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel tab = harness.Main.Connection.AddSession("ssh-session", server.DisplayName, "SSH");
+        tab.OriginalServerId = server.Id;
+        SessionPaneModel first = tab.PrimaryPane;
+        first.ServerId = "ssh-session";
+        first.OriginalServerId = server.Id;
+        first.ConnectionType = "SSH";
+        first.Title = "SSH";
+        first.HostControl = new object();
+        SessionPaneModel second = new()
+        {
+            PaneId = "ssh-second-pane",
+            ServerId = "ssh-second-session",
+            OriginalServerId = server.Id,
+            ConnectionType = "SSH",
+            Title = "SSH 2",
+            HostControl = new object()
+        };
+        tab.RootContent = new SplitContainerModel
+        {
+            First = first,
+            Second = second,
+            Orientation = SplitOrientation.Vertical
+        };
+        return (tab, second);
+    }
+
     private static SessionTabViewModel AddReconnectSource(TestHarness harness, ServerProfileDto server)
     {
         SessionTabViewModel source = harness.Main.Connection.AddSession(

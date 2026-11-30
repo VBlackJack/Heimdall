@@ -26,7 +26,7 @@ namespace Heimdall.Terminal;
 /// required for plink SSH where ConPTY breaks arrow keys.
 /// The -t flag on plink forces remote PTY allocation.
 /// </summary>
-public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IStandardErrorTailSource
+public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRemoteOutputSource, IStandardErrorTailSource
 {
     /// <summary>How many of the newest standard error bytes are kept for <see cref="ReadStandardErrorTail"/>.</summary>
     internal const int StandardErrorTailCapacityBytes = 4096;
@@ -51,6 +51,9 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, ISta
     private long _chunkSequence;
     private long _lastStandardErrorSequence;
     private long _lastStandardOutputSequence;
+
+    /// <inheritdoc />
+    public bool HasReceivedRemoteOutput => Interlocked.Read(ref _lastStandardOutputSequence) != 0;
 
     public event Action<ReadOnlyMemory<byte>>? DataReceived
     {

@@ -1030,19 +1030,44 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         RdpModeOverride rdpModeOverride,
         Task? externalClientExited)
     {
+        // Read here, as OnSessionStarting does: the chain flows with the calling async context,
+        // which the hop to the dispatcher below does not carry.
+        ReconnectChainState? reconnectChain = _currentReconnectChain.Value;
         if (!_uiDispatcher.CheckAccess())
         {
-            InvokeOnUi(() => OnSessionReady(
+            InvokeOnUi(() => OnSessionReadyCore(
                 sessionId,
                 originalServerId,
                 displayName,
                 connectionType,
                 session,
                 rdpModeOverride,
-                externalClientExited));
+                externalClientExited,
+                reconnectChain));
             return;
         }
 
+        OnSessionReadyCore(
+            sessionId,
+            originalServerId,
+            displayName,
+            connectionType,
+            session,
+            rdpModeOverride,
+            externalClientExited,
+            reconnectChain);
+    }
+
+    private void OnSessionReadyCore(
+        string sessionId,
+        string originalServerId,
+        string displayName,
+        string connectionType,
+        ISessionResult? session,
+        RdpModeOverride rdpModeOverride,
+        Task? externalClientExited,
+        ReconnectChainState? reconnectChain)
+    {
         ConnectionHistory.RecordConnect(originalServerId, displayName, connectionType);
         _main.ServerList.NoteOpened(originalServerId, DateTime.UtcNow);
 
@@ -1140,6 +1165,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         bool hostOwnsSession = false;
         try
         {
+            // An automatic reconnect that lands here (a Telnet session, or an SSH one with no
+            // pre-mounted tab) hands its attempt to the new view, which counts on from it. The
+            // chain is not registered by session id: that would change what completes it.
+            if (reconnectChain is not null && session is TerminalSessionResult or SshSessionResult)
+            {
+                EmbeddedSessionManager.QueueReconnectAttempt(tab, reconnectChain.Attempt);
+            }
+
             object hostControl = _embeddedSessionManager.CreateHostControl(
                 tab,
                 displayName,
@@ -1324,7 +1357,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string ServerId,
         string ConnectionType,
         ReconnectRequestContext Context)> _deferredReconnects = new();
-    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic)> _deferredPaneReconnects = new();
+    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic, int Attempt)> _deferredPaneReconnects = new();
 
     private void OnReconnectRequested(SessionTabViewModel tab, string serverId, string connectionType)
     {
@@ -1383,7 +1416,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             // The tab-level request recorded for an SSH host says whether the application asked for
             // this reconnect itself; the pane reconnect keeps that, so it asks nothing either.
             ReconnectRequestContext paneContext = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
-            OnReconnectPaneRequested(owner, pane!, paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null);
+            OnReconnectPaneRequested(
+                owner,
+                pane!,
+                paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null,
+                paneContext.IsAutomatic ? paneContext.Attempt : 0);
             return;
         }
 
@@ -1417,7 +1454,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private void OnReconnectPaneRequested(
         SessionTabViewModel tab,
         SessionPaneModel pane,
-        BackgroundPromptRecorder? backgroundPrompts)
+        BackgroundPromptRecorder? backgroundPrompts,
+        int seedAttempt = 0)
     {
         if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
         {
@@ -1425,14 +1463,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     ReferenceEquals(d.Tab, tab)
                     && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
             {
-                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null));
+                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null, seedAttempt));
                 FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
             }
 
             return;
         }
 
-        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts).SafeFireAndForget();
+        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts, seedAttempt).SafeFireAndForget();
     }
 
     /// <summary>
@@ -1466,13 +1504,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectRequestedAsync(tab, serverId, connectionType, context).SafeFireAndForget();
         }
 
-        foreach ((SessionTabViewModel tab, string paneId, bool automatic) in pendingPanes)
+        foreach ((SessionTabViewModel tab, string paneId, bool automatic, int attempt) in pendingPanes)
         {
             // An automatic request stays automatic after the unlock: a new recorder per attempt.
             _main.Split.ReconnectPaneAsync(
                     tab,
                     paneId,
-                    automatic ? new BackgroundPromptRecorder() : null)
+                    automatic ? new BackgroundPromptRecorder() : null,
+                    attempt)
                 .SafeFireAndForget();
         }
     }
@@ -1681,7 +1720,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 tab,
                 snapshot,
                 CloneAdHocProfileForConnection(snapshot),
-                automatic: context.IsAutomatic);
+                automatic: context.IsAutomatic,
+                seedAttempt: context.IsAutomatic ? context.Attempt : 0);
             return;
         }
 
@@ -1971,7 +2011,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SessionTabViewModel tab,
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
-        bool automatic = false)
+        bool automatic = false,
+        int seedAttempt = 0)
     {
         try
         {
@@ -1989,7 +2030,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 snapshot,
                 runtimeProfile,
                 settings,
-                automatic ? new BackgroundPromptRecorder() : null);
+                automatic ? new BackgroundPromptRecorder() : null,
+                seedAttempt);
         }
         catch (Exception ex)
         {
@@ -2018,7 +2060,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
         AppSettings settings,
-        BackgroundPromptRecorder? backgroundPrompts = null)
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        int seedAttempt = 0)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
         if (backgroundPrompts is not null)
@@ -2049,6 +2092,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.MarkAsAdHoc(snapshot);
             try
             {
+                // An automatic reconnect of a quick-connect terminal carries its attempt, so the
+                // new view counts on from it instead of from zero.
+                if (seedAttempt > 0 && result.Session is TerminalSessionResult or SshSessionResult)
+                {
+                    EmbeddedSessionManager.QueueReconnectAttempt(tab, seedAttempt);
+                }
+
                 tab.HostControl = _embeddedSessionManager.CreateHostControl(
                     tab,
                     runtimeProfile.DisplayName,

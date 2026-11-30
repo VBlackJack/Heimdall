@@ -386,6 +386,13 @@ attend. Cliquez sur **Reconnecter** : cette tentative pose la question comme une
 Une clé d'hôte modifiée est nommée comme telle, pour la distinguer d'une première connexion à un
 nouveau serveur.
 
+Le nombre de tentatives automatiques ne repart de zéro qu'une fois qu'une session a atteint le
+shell distant, et non au démarrage de la connexion ou du processus. Pour le client intégré et pour
+Plink, c'est la première sortie du shell distant ; pour OpenSSH natif et Telnet, où un refus de
+connexion s'affiche sur le même écran qu'un shell, c'est la première touche que vous tapez. Une
+connexion qui n'y arrive jamais s'arrête après le nombre de tentatives que vous avez réglé, et
+l'onglet affiche alors **Reconnecter**.
+
 Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv` ou les
 commandes post-connexion ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
 l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur

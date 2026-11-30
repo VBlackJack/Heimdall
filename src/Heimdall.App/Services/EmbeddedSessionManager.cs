@@ -1039,6 +1039,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             SessionLogService = _sessionLogService
         };
         view.TerminalSizeReport.Hints = SizeHints;
+
+        // Before the view is initialized: the count it starts from is part of how it is built.
+        ApplyQueuedReconnectAttempt(view, tab);
         view.InitializeSession(session, tab, displayName, string.Empty, keepAliveIntervalSeconds);
         WireBroadcast(view);
         WireSaveToLibrary(view, tab);
@@ -1071,6 +1074,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         view.TerminalSizeReport.Hints = SizeHints;
         bool autoReconnectOnProcessExit = TerminalReconnectPolicy.ReconnectsOnProcessExit(
             tab.ConnectionType);
+        ApplyQueuedReconnectAttempt(view, tab);
         view.InitializeTerminalSession(
             terminalSession,
             tab,

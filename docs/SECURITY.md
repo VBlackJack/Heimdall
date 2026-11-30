@@ -1586,7 +1586,11 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   quick-connect tab is kept the same way. Prompts typed inside a native
   `ssh.exe` or Plink terminal are the program's own and are out of scope. A
   Plink sign-in that would need the password dialog (for example a Pageant
-  key with no key file configured) now also stops at "sign-in needed".
+  key with no key file configured) now also stops at "sign-in needed". The
+  attempt count of the chain restarts only once the session has reached the
+  shell (the first standard output of the remote shell for the built-in client
+  and Plink, the first key typed for a native `ssh.exe` or Telnet session), so
+  a sign-in refusal that no classifier names cannot be retried without end.
 
 ### Host-key fingerprint comparison
 
