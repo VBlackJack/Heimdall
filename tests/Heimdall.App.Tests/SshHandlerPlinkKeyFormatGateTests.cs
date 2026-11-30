@@ -140,12 +140,23 @@ public sealed class SshHandlerPlinkKeyFormatGateTests : IDisposable
         Assert.Equal([ServerId], outcome.RetryRelayed);
     }
 
+    [Fact]
+    public async Task AnOpenSshKey_OnAServerOfferingGssapi_IsRetriedThroughPlink()
+    {
+        Outcome outcome = await ConnectAsync(
+            OpenSshBytes(),
+            refusal: "Permission denied (publickey,gssapi-with-mic).");
+
+        Assert.Equal([ServerId], outcome.RetryRelayed);
+    }
+
     private static byte[] OpenSshBytes() => Encoding.ASCII.GetBytes(OpenSshHeader);
 
     private async Task<Outcome> ConnectAsync(
         byte[] keyContent,
         string? storedPassword = null,
-        string? agentName = null)
+        string? agentName = null,
+        string refusal = RefusalText)
     {
         string plinkPath = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".exe");
         string keyPath = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".key");
@@ -172,7 +183,7 @@ public sealed class SshHandlerPlinkKeyFormatGateTests : IDisposable
             plinkPasswordFileJanitor: new PlinkPasswordFileJanitor(enumerateFiles: static _ => []),
             plinkAttestation: static _ => PlinkAttestationLease.NotAttested,
             agentRegistryFactory: _ => new SshAgentRegistry(agents),
-            connectShellSession: (_, _, _, _, _, _, _) => throw new SshAuthenticationException(RefusalText),
+            connectShellSession: (_, _, _, _, _, _, _) => throw new SshAuthenticationException(refusal),
             startPipeModeSession: (_, _, _, _, _, _) => Task.CompletedTask,
             puttySessionRegistry: new InMemoryPuttySessionRegistry());
         handler.PlinkRetryStarting = relayed.Add;

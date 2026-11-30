@@ -563,7 +563,13 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             if (plinkMayRetry)
             {
                 var fallbackAgentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
-                if (!string.IsNullOrWhiteSpace(server.SshKeyPath)
+                // A server that offered GSSAPI is not skipped: Plink falls back to Kerberos once its
+                // -i key is unusable, so the retry can still succeed there. The original exception is
+                // read because the normalized failure message drops the offered methods.
+                bool serverOfferedGssapi = failure.OriginalException?.Message
+                    .Contains("gssapi", StringComparison.OrdinalIgnoreCase) == true;
+                if (!serverOfferedGssapi
+                    && !string.IsNullOrWhiteSpace(server.SshKeyPath)
                     && string.IsNullOrEmpty(server.SshPasswordEncrypted)
                     && !fallbackAgentRegistry.HasPlinkCompatibleAgent()
                     && PlinkKeyFileFormat.IsKnownNotPutty(server.SshKeyPath))
