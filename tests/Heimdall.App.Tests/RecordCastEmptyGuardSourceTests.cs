@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.IO;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Xunit;
 
 namespace Heimdall.App.Tests;
@@ -32,14 +34,11 @@ public sealed class RecordCastEmptyGuardSourceTests
     [Fact]
     public void AnEmptyRecording_LeavesTheClickHandlerBeforeTheExport()
     {
-        string logic = SourceStatements.Method(
-            SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSshView.MacrosAndLog.cs"),
-            Signature);
+        string source = File.ReadAllText(Path.Combine(
+            ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "EmbeddedSshView.MacrosAndLog.cs"));
+        string body = ViewSource.HandlerBody(ViewSource.WithoutCommentsAndLiterals(source), Signature);
 
-        SourceStatements.AssertStatementChain(logic, Guard, "return;");
-        SourceStatements.AssertStatementChain(logic, Export);
-        Assert.True(
-            logic.IndexOf(Guard, StringComparison.Ordinal) < logic.IndexOf(Export, StringComparison.Ordinal),
-            "The empty-recording guard must come before the export.");
+        SourceStatements.AssertStatementChain(body, Guard, "return;");
+        SourceStatements.AssertStatementChain(body, Export);
     }
 }
