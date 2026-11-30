@@ -1310,6 +1310,19 @@ l'accès est régi par son propre mode ou sa propre ACL ne doit pas être
 remplacée par FTP ; utilisez le SFTP, dont le chemin de remplacement préserve
 le mode de permission complet et refuse la validation quand il ne le peut pas.
 
+Avant qu'un remplacement SFTP n'écrive quoi que ce soit, une sonde lancée sur le canal
+d'exécution lit les capacités, les attributs étendus, l'ACL et le propriétaire de la
+destination, et refuse le remplacement quand elle porte ce qu'une remontée sans
+privilège ne peut pas reproduire. La sonde ne cherche ses outils (`getcap`,
+`getfattr`, `getfacl`, `stat`, `id`) que dans une liste fixe de répertoires absolus :
+`/usr/sbin`, `/usr/bin`, `/sbin` et `/bin`, puis `/usr/local/sbin` et `/usr/local/bin`
+en dernier, de sorte qu'un outil placé là ne masque pas un outil du système. Elle
+ignore le `PATH` du compte distant (un utilisateur ordinaire sous Debian n'a aucun
+répertoire `sbin` dans le sien) et toute fonction d'interpréteur du même nom. Un
+serveur où l'un des outils n'est pas installé dans ces répertoires, par exemple sans
+les paquets `attr` ou `acl`, reste refusé, et le message nomme les répertoires
+parcourus.
+
 Les deux faits sont rapportés ensemble. Un remplacement réussi d'une
 destination existante lève exactement un `RemoteOperationWarning` par opération
 sur la surface de session, nommant en un seul message l'absence de garantie

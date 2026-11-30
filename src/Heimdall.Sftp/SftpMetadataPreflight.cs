@@ -98,6 +98,21 @@ public static class SftpMetadataPreflight
     public const int OwnershipStatus = 17;
 
     /// <summary>
+    /// The only places the probe looks for its tools: absolute, fixed, and never taken from the
+    /// remote user's environment.
+    /// </summary>
+    /// <remarks>
+    /// The probe runs under the login PATH of the connecting account, and on Debian an ordinary
+    /// user's PATH has no <c>sbin</c> directory, so <c>getcap</c> (installed in <c>/usr/sbin</c>)
+    /// was reported missing and every replacement was refused. The system directories come first
+    /// and <c>/usr/local</c> is appended, so a tool placed there can never shadow a system one.
+    /// No relative entry, no home directory and nothing read from the session environment: an
+    /// attacker-influenced directory in front of the probe would be able to answer "no
+    /// capabilities" for any file.
+    /// </remarks>
+    internal const string TrustedSearchPath = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin";
+
+    /// <summary>
     /// Builds the probe for one destination path.
     /// </summary>
     /// <remarks>
@@ -117,13 +132,21 @@ public static class SftpMetadataPreflight
         ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
 
         string path = PathEscaper.EscapeForShell(remotePath);
+        string searchPath = PathEscaper.EscapeForShell(TrustedSearchPath);
 
         // env, not a leading assignment, and the login-shell escaper: this string is parsed by the
         // account's login shell, which may be csh, tcsh or zsh, before sh sees the script.
         return "env LC_ALL=C sh -c "
             + PathEscaper.EscapeForLoginShell(
+                // First statement: every tool below is looked up in the fixed directories, never in
+                // the session PATH. Inside the script rather than as an env argument, because the
+                // command must start with the env LC_ALL=C sh -c prefix. Exported shell functions
+                // (bash) are dropped too, so a function named like a tool cannot answer in its place.
+                $"PATH={searchPath}; export PATH; "
+                + "unset -f getcap getfattr getfacl stat id printf command 2>/dev/null; "
+
                 // A destination that is not there cannot lose anything.
-                $"if [ ! -e {path} ]; then exit {NoExistingTargetStatus}; fi; "
+                + $"if [ ! -e {path} ]; then exit {NoExistingTargetStatus}; fi; "
 
                 // Capabilities: refused first because CAP_SETFCAP is required to put them back,
                 // so no amount of remote tooling makes this recoverable for an ordinary user.

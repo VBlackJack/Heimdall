@@ -60,6 +60,13 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
     private long _contentRevision;
     private long _modifiedTransitions;
 
+    // The notice a failed save replaced, the text that failure put up, and whether one is up. Read
+    // and written only while a save holds the gate (the failure is reported by the save's own
+    // handler or catch), and cleared by every load.
+    private bool _saveFailureShown;
+    private string _noticeBeforeSaveFailure = string.Empty;
+    private string _saveFailureText = string.Empty;
+
     /// <summary>
     /// The encoding and byte order mark observed when the current local file was read, kept so the
     /// save writes the same bytes back. Null whenever nothing was captured: a remote document, a load
@@ -179,6 +186,7 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         LoadErrorMessage = null;
         CanSave = true;
         NoticeText = string.Empty;
+        ClearSaveFailure();
         UpdateDisplayTitle();
 
         try
@@ -233,8 +241,66 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         CanSave = true;
         IsModified = false;
         LoadErrorMessage = null;
+
+        // A failure notice belongs to the document it was about: a new one does not inherit it.
+        if (_saveFailureShown && string.Equals(NoticeText, _saveFailureText, StringComparison.Ordinal))
+        {
+            NoticeText = string.Empty;
+        }
+
+        ClearSaveFailure();
         SyntaxName = string.IsNullOrWhiteSpace(syntaxOverride) ? "Plain Text" : syntaxOverride;
         UpdateDisplayTitle();
+    }
+
+    /// <summary>
+    /// Says in the editor's own notice area that a save did not happen, and why.
+    /// </summary>
+    /// <remarks>
+    /// The pane's status bar sits inside the browser surface, which the editor overlay collapses,
+    /// so a failure reported only there is invisible while the user is looking at the editor.
+    /// The text is never saved, never touches <see cref="IsModified"/>, and what it replaced is put
+    /// back by the next save that succeeds.
+    /// </remarks>
+    /// <param name="reason">The localized reason shown to the user.</param>
+    /// <param name="logDetail">What goes to the log: a type name and a path, never the reason.</param>
+    internal void ReportSaveFailure(string reason, string logDetail)
+    {
+        // Captured on the first failure only, so a second failure does not take the first one's
+        // text for the notice to give back.
+        if (!_saveFailureShown)
+        {
+            _noticeBeforeSaveFailure = NoticeText;
+        }
+
+        _saveFailureText = string.Format(L("EditorSaveErrorMessage"), reason);
+        _saveFailureShown = true;
+        NoticeText = _saveFailureText;
+        Heimdall.Core.Logging.FileLogger.Warn($"EmbeddedEditor save failed: {logDetail}");
+    }
+
+    private void ClearSaveFailure()
+    {
+        _saveFailureShown = false;
+        _noticeBeforeSaveFailure = string.Empty;
+        _saveFailureText = string.Empty;
+    }
+
+    private void RestoreNoticeAfterSaveFailure()
+    {
+        if (!_saveFailureShown)
+        {
+            return;
+        }
+
+        // Only while the failure text is still what is shown: any other notice was put there after
+        // it, by something that meant it.
+        if (string.Equals(NoticeText, _saveFailureText, StringComparison.Ordinal))
+        {
+            NoticeText = _noticeBeforeSaveFailure;
+        }
+
+        ClearSaveFailure();
     }
 
     /// <summary>
@@ -282,6 +348,11 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
                 persisted = await PersistRemoteAsync(filePath, currentText);
             }
 
+            if (persisted)
+            {
+                RestoreNoticeAfterSaveFailure();
+            }
+
             if (persisted && saveRevision == Interlocked.Read(ref _contentRevision))
             {
                 IsModified = false;
@@ -297,10 +368,14 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
             if (_dialogService is not null)
             {
                 _dialogService.ShowError(title, message);
+
+                // The dialog is the report; the log still says that it happened. The type only:
+                // the message can quote a path or an account.
+                Heimdall.Core.Logging.FileLogger.Warn($"EmbeddedEditor save failed: {ex.GetType().Name}");
             }
             else
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"EmbeddedEditor save failed: {ex.Message}");
+                ReportSaveFailure(ex.Message, ex.GetType().Name);
             }
 
             return false;
