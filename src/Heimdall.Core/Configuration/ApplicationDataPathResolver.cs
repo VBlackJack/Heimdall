@@ -125,6 +125,13 @@ public static class ApplicationDataPathResolver
         return Path.Combine(dataRoot, AppConstants.RecipesDirectoryName);
     }
 
+    /// <summary>Resolves the folder of the unsaved remote edits kept when a session ends.</summary>
+    public static string GetRecoveredEditsDirectory(string dataRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        return Path.Combine(dataRoot, AppConstants.RecoveredEditsDirectoryName);
+    }
+
     /// <summary>Resolves the restrictive staging root for application updates.</summary>
     public static string GetUpdatesDirectory(string dataRoot)
     {

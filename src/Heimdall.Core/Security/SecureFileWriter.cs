@@ -652,4 +652,239 @@ public static class SecureFileWriter
         return security;
     }
 
+    /// <summary>
+    /// Builds the security of a directory only the current user may use: a protected DACL with
+    /// exactly one Allow FullControl rule for the current user's SID, inherited by sub-folders and
+    /// files, and the current user as the explicit owner. No Administrators, no SYSTEM, never
+    /// CREATOR OWNER.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static DirectorySecurity BuildOwnerOnlyDirectorySecurity()
+        => BuildOwnerOnlyDirectorySecurity(setOwner: true);
+
+    /// <summary>
+    /// Builds the security of a file only the current user may use: a protected DACL with exactly
+    /// one explicit Allow FullControl rule for the current user's SID, no inheritance flags, and
+    /// the current user as the explicit owner.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static FileSecurity BuildOwnerOnlyFileSecurity()
+    {
+        SecurityIdentifier currentUser = GetCurrentUserSid();
+
+        FileSecurity security = new FileSecurity();
+        security.SetOwner(currentUser);
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(
+            currentUser,
+            FileSystemRights.FullControl,
+            InheritanceFlags.None,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        return security;
+    }
+
+    /// <summary>
+    /// Creates the directory with the owner-only security, or brings an existing one to it, then
+    /// reads the result back. Fails closed: any step that cannot be proven throws.
+    /// </summary>
+    /// <remarks>
+    /// A directory owned by someone else is taken over when the account holds the right to, and
+    /// refused otherwise. A junction or symbolic link is refused, as is a path that is a file.
+    /// The security is re-applied on every call, so a directory that was loosened since the last
+    /// write is tightened before anything is put in it.
+    /// </remarks>
+    /// <exception cref="IOException">The directory cannot be proven owner-only.</exception>
+    /// <exception cref="UnauthorizedAccessException">The account may not secure the directory.</exception>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static void EnsureOwnerOnlyDirectory(string directoryPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+
+        DirectoryInfo directory = new(directoryPath);
+        if (File.Exists(directoryPath))
+        {
+            throw new IOException(OwnerOnlyPathIsFileMessage);
+        }
+
+        if (directory.Exists)
+        {
+            RefuseReparsePoint(directory);
+            SecurityIdentifier currentUser = GetCurrentUserSid();
+            bool owned = ReadSecurity(() => directory.GetAccessControl(AccessControlSections.Owner))
+                .GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+                && owner.Equals(currentUser);
+            if (!owned)
+            {
+                DirectorySecurity ownerOnly = new();
+                ownerOnly.SetOwner(currentUser);
+                directory.SetAccessControl(ownerOnly);
+            }
+
+            directory.SetAccessControl(BuildOwnerOnlyDirectorySecurity(setOwner: false));
+        }
+        else
+        {
+            DirectoryInfo? parent = directory.Parent;
+            if (parent is not null && !parent.Exists)
+            {
+                parent.Create();
+            }
+
+            try
+            {
+                directory.Create(BuildOwnerOnlyDirectorySecurity(setOwner: true));
+            }
+            catch (NotSupportedException ex)
+            {
+                throw new IOException(OwnerOnlyUnsupportedMessage, ex);
+            }
+        }
+
+        VerifyOwnerOnlyDirectory(directoryPath);
+    }
+
+    /// <summary>
+    /// Creates a new file for writing, with the owner-only security applied at creation so there is
+    /// no window in which it carries inherited permissions. Fails if the file exists.
+    /// </summary>
+    /// <exception cref="IOException">The volume cannot carry the security, or the file exists.</exception>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static FileStream CreateOwnerOnlyFileStream(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+        try
+        {
+            return new FileInfo(filePath).Create(
+                FileMode.CreateNew,
+                FileSystemRights.WriteData,
+                FileShare.None,
+                OwnerOnlyFileBufferBytes,
+                FileOptions.None,
+                BuildOwnerOnlyFileSecurity());
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new IOException(OwnerOnlyUnsupportedMessage, ex);
+        }
+    }
+
+    /// <summary>
+    /// Reads the directory's security back and throws unless it is exactly the owner-only shape:
+    /// protected, one Allow FullControl rule for the current user with container and object
+    /// inheritance, owned by the current user. A missing DACL or zero rules is a failure.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static void VerifyOwnerOnlyDirectory(string directoryPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+
+        DirectoryInfo directory = new(directoryPath);
+        RefuseReparsePoint(directory);
+        DirectorySecurity security = ReadSecurity(() => directory.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+        VerifyOwnerOnlyShape(
+            security,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit);
+    }
+
+    /// <summary>
+    /// Reads the file's security back and throws unless it is exactly the owner-only shape:
+    /// protected, one explicit Allow FullControl rule for the current user with no inheritance
+    /// flags, owned by the current user.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public static void VerifyOwnerOnlyFile(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+        FileInfo file = new(filePath);
+        FileSecurity security = ReadSecurity(() => file.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+        VerifyOwnerOnlyShape(security, InheritanceFlags.None);
+    }
+
+    private const int OwnerOnlyFileBufferBytes = 4096;
+
+    private const string OwnerOnlyPathIsFileMessage = "The owner-only directory path is a file.";
+
+    private const string OwnerOnlyUnsupportedMessage = "The volume does not support owner-only security.";
+
+    private const string OwnerOnlyNotProvenMessage = "The security is not the owner-only shape.";
+
+    private const string OwnerOnlyReparseMessage = "The owner-only directory is a reparse point.";
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static SecurityIdentifier GetCurrentUserSid()
+        => WindowsIdentity.GetCurrent().User
+            ?? throw new InvalidOperationException("Cannot determine current user SID.");
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static DirectorySecurity BuildOwnerOnlyDirectorySecurity(bool setOwner)
+    {
+        SecurityIdentifier currentUser = GetCurrentUserSid();
+
+        DirectorySecurity security = new DirectorySecurity();
+        if (setOwner)
+        {
+            security.SetOwner(currentUser);
+        }
+
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(
+            currentUser,
+            FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        return security;
+    }
+
+    private static void RefuseReparsePoint(DirectoryInfo directory)
+    {
+        if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint) || directory.LinkTarget is not null)
+        {
+            throw new IOException(OwnerOnlyReparseMessage);
+        }
+    }
+
+    private static T ReadSecurity<T>(Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (ex is NotSupportedException or PlatformNotSupportedException or InvalidOperationException)
+        {
+            throw new IOException(OwnerOnlyUnsupportedMessage, ex);
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void VerifyOwnerOnlyShape(FileSystemSecurity security, InheritanceFlags expectedInheritance)
+    {
+        SecurityIdentifier currentUser = GetCurrentUserSid();
+
+        if (!security.AreAccessRulesProtected
+            || security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner
+            || !owner.Equals(currentUser))
+        {
+            throw new IOException(OwnerOnlyNotProvenMessage);
+        }
+
+        AuthorizationRuleCollection rules = security.GetAccessRules(
+            includeExplicit: true,
+            includeInherited: true,
+            targetType: typeof(SecurityIdentifier));
+        if (rules.Count != 1
+            || rules[0] is not FileSystemAccessRule rule
+            || rule.IsInherited
+            || rule.AccessControlType != AccessControlType.Allow
+            || rule.FileSystemRights != FileSystemRights.FullControl
+            || rule.InheritanceFlags != expectedInheritance
+            || rule.PropagationFlags != PropagationFlags.None
+            || !rule.IdentityReference.Equals(currentUser))
+        {
+            throw new IOException(OwnerOnlyNotProvenMessage);
+        }
+    }
 }
