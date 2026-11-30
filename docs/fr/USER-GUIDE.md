@@ -583,6 +583,11 @@ Appuyez sur **F1** à tout moment pour la liste complète. Ceux qui se rentabili
 | `Alt+Haut` / `Alt+Bas` | Déplacer d'un cran la session ou le dossier en surbrillance parmi ses voisins |
 | `F2` | Renommer la session ou le dossier sélectionné |
 
+**Problème connu : `Alt+R` n'atteint pas Reconnecter.** Les logiciels de surcouche GPU associent `Alt+R` à une
+action globale par défaut (AMD Software: Adrenalin l'appelle "Toggle Radeon Software", et la surcouche NVIDIA
+l'utilise aussi) : la frappe n'arrive donc jamais jusqu'à Heimdall. Supprimez ce raccourci dans ce logiciel, ou
+cliquez sur **Reconnecter**.
+
 ---
 
 ## Toujours bloqué ?

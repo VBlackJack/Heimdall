@@ -1123,7 +1123,7 @@ public sealed class RemoteFileEditor : IDisposable
             + PrivilegedFileTransfer.CleanWriteError(result.Error));
     }
 
-    private static void DrainSession(EditSession session)
+    internal static void DrainSession(EditSession session)
     {
         try
         {
@@ -1164,7 +1164,7 @@ public sealed class RemoteFileEditor : IDisposable
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"RemoteFileEditor upload drain observed a fault for {session.RemotePath}: {ex.Message}");
+                    $"RemoteFileEditor upload drain observed a fault for {session.RemotePath} ({ex.GetBaseException().GetType().Name}).");
             }
         }
 
