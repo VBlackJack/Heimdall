@@ -87,12 +87,13 @@ public sealed partial class EmbeddedSftpViewModel
         SftpSudoConsentScope scope,
         CancellationToken ct = default,
         SftpSudoInitiator initiator = SftpSudoInitiator.User,
-        bool paneArmed = false)
+        bool paneArmed = false,
+        SftpSudoReason reason = SftpSudoReason.ServerRefused)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
         SftpSudoDecision decision = await _sudoGate
-            .DecideAsync(new SftpSudoRequest(act, path, initiator, paneArmed), scope, ct)
+            .DecideAsync(new SftpSudoRequest(act, path, initiator, paneArmed, reason), scope, ct)
             .ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
@@ -118,7 +119,12 @@ public sealed partial class EmbeddedSftpViewModel
     {
         ArgumentNullException.ThrowIfNull(refusal);
 
-        SftpSudoDecision decision = await DecideSudoAsync(act, path, scope, ct).ConfigureAwait(false);
+        // The refusal names its own cause: a replacement Heimdall refused for the owner is worded
+        // for that, every other refusal is the server's.
+        SftpSudoReason reason = IsReplacementOnlyRootCanMake(refusal)
+            ? SftpSudoReason.ReplacementOwnedByAnotherAccount
+            : SftpSudoReason.ServerRefused;
+        SftpSudoDecision decision = await DecideSudoAsync(act, path, scope, ct, reason: reason).ConfigureAwait(false);
         if (decision.IsAllowed())
         {
             return;
@@ -153,7 +159,7 @@ public sealed partial class EmbeddedSftpViewModel
             return false;
         }
 
-        SftpSudoQuestionKeys keys = SftpSudoConsentLocaleKeys.For(question.Scope.QuestionAct);
+        SftpSudoQuestionKeys keys = SftpSudoConsentLocaleKeys.For(question.Scope.QuestionAct, question.Reason);
         string title = L10n(keys.Title);
         string accept = L10n(keys.Accept);
         string decline = L10n(keys.Decline);

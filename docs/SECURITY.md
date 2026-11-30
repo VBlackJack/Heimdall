@@ -639,6 +639,22 @@ the local file system refusing, and a privileged remote transfer would fail on
 the same local path. This trades occasional manual retry prompts for avoiding
 sudo actions on non-permission failures.
 
+One refusal that is not the server's goes to the same setting: replacing a file that
+belongs to another account. An upload or an inline-editor save over such a file is
+refused by Heimdall before anything is written, because a copy written without root would
+belong to the connecting account. That refusal, and only that one, is put to the sudo
+setting. Under Ask first the question says the file belongs to another account and asks
+whether to write it as root while keeping its owner; under Automatic the file is written as
+root without a question; under Never the refusal is shown with the line saying root was not
+tried. A yes covers every refusal reason of the same transfer job or editor document. The
+privileged write copies the replaced file's owner (uid and gid), mode (a setuid or setgid bit
+included, so such a file stays setuid with the new content) and extended attributes onto
+the new content, and refuses, leaving the file as it was, when it cannot; the message says
+so without quoting the server. Whether the SELinux context is kept has not been measured.
+A file the connecting account owns is never offered to root because of a security label,
+capabilities, extended attributes or an ACL: those refusals stay refusals in every mode.
+A file of another account that carries file capabilities stays refused.
+
 Whether a refused operation is run again as root is a setting, **SFTP: retry refused
 operations as root** (Settings, SFTP), with three values:
 
@@ -1178,6 +1194,12 @@ preserves the complete permission mode and refuses the commit when it cannot.
 Before an SFTP replacement writes anything, a probe run over the exec channel reads the
 destination's capabilities, extended attributes, ACL and owner, and refuses the
 replacement when it holds something an unprivileged upload cannot reproduce. The probe
+answers in a fixed order: capabilities, then the owner, then the extended attributes
+(security namespace first), then the ACL. A destination that belongs to another account is
+therefore reported as such even when it also carries a security label, and that report is
+the one the sudo setting may lift (see "SFTP sudo escalation and remote editing"); a
+destination the connecting account owns is refused for what it carries, whatever the
+setting. Only numeric user ids are compared and nothing is printed. The probe
 looks up its tools (`getcap`, `getfattr`, `getfacl`, `stat`, `id`) only in a fixed list
 of absolute directories: `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`, then
 `/usr/local/sbin` and `/usr/local/bin` last, so a tool placed there cannot shadow a

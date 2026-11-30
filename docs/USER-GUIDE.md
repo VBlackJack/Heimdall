@@ -307,6 +307,10 @@ remote machine on the other.
   an edit session asks once. Settings, SFTP, **retry refused operations as root** offers
   **Ask first** (the default), **Automatic (no question)** (a delete still asks) and **Never**. Your
   organisation may have limited this choice.
+- Replacing a file that belongs to another account (an upload, or saving in the built-in editor)
+  is refused first, because a copy written without root would become yours. It then follows the
+  same setting: under **Ask first** you are asked whether to write it as root, keeping its owner.
+  A file you own is never written as root because of its security label, capabilities, extended attributes or ACL.
 - The remote account's login shell must not be fish. When it is, Heimdall refuses, with a
   message, the operations that send a path through that shell (server-side copy, recursive
   delete, replacing or no-overwrite uploads, and every action done as root); browsing, plain

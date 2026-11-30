@@ -55,6 +55,9 @@ public sealed class SftpSudoGateFunnelGuardTests
 
     private static readonly string[] s_gateCalls = ["RequireSudoAsync(", "DecideSudoAsync("];
 
+    // The predicates a catch filter can name to take a refusal to the sudo gate.
+    private static readonly string[] s_permissionPredicates = ["IsPermissionDenied(", "IsReplacementOnlyRootCanMake("];
+
     // What reaches the privileged channel from the pane, in the order a catch would write it.
     private static readonly string[] s_escalations =
     [
@@ -146,6 +149,29 @@ public sealed class SftpSudoGateFunnelGuardTests
         Assert.Empty(CatchOffenders(gated));
         Assert.Empty(CatchOffenders(gatedByDecision));
         Assert.Equal(1, CatchCount(gated));
+    }
+
+    [Fact]
+    public void TheCatchReading_SeesACatchFilteredOnlyByTheOwnershipPredicate_AndCountsABothPredicateCatchOnce()
+    {
+        (string Name, string Text)[] ownershipOnlyUngated =
+        [
+            ("Owner.cs", Member("Site", "try { A(); } catch (Exception ex) when (_s is not null && IsReplacementOnlyRootCanMake(ex)) { await UploadViaSudoAsync(p, r, ct); }")),
+        ];
+        (string Name, string Text)[] ownershipOnlyGated =
+        [
+            ("OwnerGated.cs", Member("Site", "try { A(); } catch (Exception ex) when (IsReplacementOnlyRootCanMake(ex)) { await RequireSudoAsync(k, p, s, ex); await UploadViaSudoAsync(p, r, ct); }")),
+        ];
+        (string Name, string Text)[] both =
+        [
+            ("Both.cs", Member("Site", "try { A(); } catch (Exception ex) when (_s is not null && (IsPermissionDenied(ex) || IsReplacementOnlyRootCanMake(ex))) { await RequireSudoAsync(k, p, s, ex); await UploadViaSudoAsync(p, r, ct); }")),
+        ];
+
+        Assert.Single(CatchOffenders(ownershipOnlyUngated));
+        Assert.Empty(CatchOffenders(ownershipOnlyGated));
+        Assert.Equal(1, CatchCount(ownershipOnlyGated));
+        Assert.Equal(1, CatchCount(both));
+        Assert.Empty(CatchOffenders(both));
     }
 
     // G2 ---------------------------------------------------------------------------------------
@@ -265,7 +291,8 @@ public sealed class SftpSudoGateFunnelGuardTests
     private static string Member(string name, string body)
         => "    private async Task " + name + "()\n    {\n        " + body + "\n    }\n\n";
 
-    // Every catch whose filter names IsPermissionDenied, with its body.
+    // Every catch whose filter names a permission predicate, with its body. A catch that names two
+    // predicates is one catch, counted and read once.
     private static List<(string File, string Member, string Body)> PermissionCatches(
         IReadOnlyList<(string Name, string Text)> sources)
     {
@@ -273,24 +300,28 @@ public sealed class SftpSudoGateFunnelGuardTests
         foreach ((string name, string text) in sources)
         {
             string logic = ViewSource.WithoutCommentsAndLiterals(text);
-            int index = 0;
-            while ((index = logic.IndexOf("IsPermissionDenied(", index, StringComparison.Ordinal)) >= 0)
+            HashSet<int> seen = [];
+            foreach (string predicate in s_permissionPredicates)
             {
-                int position = index;
-                index += "IsPermissionDenied(".Length;
-                int catchStart = logic.LastIndexOf("catch", position, StringComparison.Ordinal);
-                if (catchStart < 0 || !IsInsideCatchHeader(logic, catchStart, position))
+                int index = 0;
+                while ((index = logic.IndexOf(predicate, index, StringComparison.Ordinal)) >= 0)
                 {
-                    continue;
-                }
+                    int position = index;
+                    index += predicate.Length;
+                    int catchStart = logic.LastIndexOf("catch", position, StringComparison.Ordinal);
+                    if (catchStart < 0 || !IsInsideCatchHeader(logic, catchStart, position) || !seen.Add(catchStart))
+                    {
+                        continue;
+                    }
 
-                int open = logic.IndexOf('{', position);
-                if (open < 0)
-                {
-                    continue;
-                }
+                    int open = logic.IndexOf('{', position);
+                    if (open < 0)
+                    {
+                        continue;
+                    }
 
-                catches.Add((Path.GetFileName(name), MemberNameAt(logic, position), logic[open..(BlockEnd(logic, open) + 1)]));
+                    catches.Add((Path.GetFileName(name), MemberNameAt(logic, position), logic[open..(BlockEnd(logic, open) + 1)]));
+                }
             }
         }
 

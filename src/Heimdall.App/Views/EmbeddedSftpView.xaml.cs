@@ -1974,7 +1974,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                             return false;
                         }
                         catch (Exception uploadEx)
-                            when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(uploadEx))
+                            when (_sshParams is not null && (EmbeddedSftpViewModel.IsPermissionDenied(uploadEx) || EmbeddedSftpViewModel.IsReplacementOnlyRootCanMake(uploadEx)))
                         {
                             if (_disposed || inlineEditorCancellation.IsCancellationRequested)
                             {
@@ -2006,7 +2006,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                             }
 
                             Core.Logging.FileLogger.Info(
-                                $"EmbeddedSFTP inline save permission denied, falling back to sudo for {file.Name}");
+                                $"EmbeddedSFTP inline save refused, falling back to sudo ({InlineSaveFailureReporter.Tag(uploadEx)}) for {file.Name}");
 
                             try
                             {

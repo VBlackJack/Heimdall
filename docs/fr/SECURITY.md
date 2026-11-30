@@ -712,6 +712,23 @@ refuse, et un transfert distant privilégié échouerait sur le même chemin loc
 Ce compromis accepte quelques invites de nouvelle tentative manuelle en échange
 de l'absence d'actions sudo sur des échecs qui ne relèvent pas des permissions.
 
+Un refus qui n'est pas celui du serveur passe par le même réglage : le remplacement d'un
+fichier qui appartient à un autre compte. Un envoi ou un enregistrement de l'éditeur intégré
+sur un tel fichier est refusé par Heimdall avant toute écriture, parce qu'une copie écrite
+sans root appartiendrait au compte connecté. Ce refus, et lui seul, est soumis au réglage
+sudo. Avec Demander d'abord, la question dit que le fichier appartient à un autre compte et
+demande s'il faut l'écrire en root en gardant son propriétaire ; en Automatique, le fichier
+est écrit en root sans question ; avec Jamais, le refus s'affiche avec la ligne qui dit que
+root n'a pas été essayé. Un oui couvre toutes les raisons de refus du même transfert ou du
+même document de l'éditeur. L'écriture privilégiée reporte sur le nouveau contenu le
+propriétaire (uid et gid), le mode (bit setuid ou setgid compris : un tel fichier reste setuid
+avec le nouveau contenu) et les attributs étendus du fichier remplacé, et refuse, en laissant
+le fichier tel qu'il était, quand elle ne le peut pas ; le message le dit sans citer le
+serveur. Le maintien du contexte SELinux n'a pas été mesuré. Un fichier dont le compte
+connecté est propriétaire n'est jamais proposé à root à cause d'une étiquette de sécurité,
+de capacités, d'attributs étendus ou d'une ACL : ces refus restent des refus dans tous les
+modes. Un fichier d'un autre compte qui porte des capacités de fichier reste refusé.
+
 Relancer en root une opération refusée dépend d'un réglage, **SFTP : réessayer
 en root les opérations refusées** (Paramètres, SFTP), à trois valeurs :
 
@@ -1325,7 +1342,14 @@ le mode de permission complet et refuse la validation quand il ne le peut pas.
 Avant qu'un remplacement SFTP n'écrive quoi que ce soit, une sonde lancée sur le canal
 d'exécution lit les capacités, les attributs étendus, l'ACL et le propriétaire de la
 destination, et refuse le remplacement quand elle porte ce qu'une remontée sans
-privilège ne peut pas reproduire. La sonde ne cherche ses outils (`getcap`,
+privilège ne peut pas reproduire. La sonde répond dans un ordre fixe : les capacités,
+puis le propriétaire, puis les attributs étendus (espace de noms de sécurité d'abord),
+puis l'ACL. Une destination qui appartient à un autre compte est donc signalée comme telle
+même quand elle porte aussi une étiquette de sécurité, et ce signalement est celui que le
+réglage sudo peut lever (voir "Escalade sudo en SFTP et édition distante") ; une
+destination dont le compte connecté est propriétaire est refusée pour ce qu'elle porte,
+quel que soit le réglage. Seuls les identifiants numériques sont comparés et rien n'est
+affiché. La sonde ne cherche ses outils (`getcap`,
 `getfattr`, `getfacl`, `stat`, `id`) que dans une liste fixe de répertoires absolus :
 `/usr/sbin`, `/usr/bin`, `/sbin` et `/bin`, puis `/usr/local/sbin` et `/usr/local/bin`
 en dernier, de sorte qu'un outil placé là ne masque pas un outil du système. Elle
