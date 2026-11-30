@@ -40,6 +40,14 @@ public static class PlinkSessionExitClassifier
         ("Too many authentication failures", SshFailureCode.TooManyAuthFailures),
     ];
 
+    // Closing lines that already name the cause: the stored password was sent and refused, so the
+    // "Access denied" line printed just before it (plink prints both) must not turn the result into
+    // the broader AuthRejected.
+    private static readonly (string Fragment, SshFailureCode Code)[] DecisiveClosingLines =
+    [
+        ("Configured password was not accepted", SshFailureCode.PasswordRejected),
+    ];
+
     private static readonly (string Fragment, SshFailureCode Code)[] SpecificLines =
     [
         ("Server refused public-key signature despite accepting key", SshFailureCode.KeyRejected),
@@ -60,6 +68,14 @@ public static class PlinkSessionExitClassifier
         }
 
         string closing = lines[^1];
+        foreach ((string fragment, SshFailureCode code) in DecisiveClosingLines)
+        {
+            if (closing.Contains(fragment, StringComparison.OrdinalIgnoreCase))
+            {
+                return code;
+            }
+        }
+
         SshFailureCode? closingCode = null;
         foreach ((string fragment, SshFailureCode code) in ClosingLines)
         {

@@ -724,7 +724,7 @@ public sealed class SshHandlerAgentKeyTests
             agentPublicKeyFilePath: "agent.pub");
 
         Assert.Equal(
-            "-ssh -t -no-antispoof -i \"agent.pub\" -A -P 22 -hostkey \"SHA256:abc\" operator@server01",
+            "-ssh -t -no-antispoof -batch -i \"agent.pub\" -A -P 22 -hostkey \"SHA256:abc\" operator@server01",
             args);
     }
 
@@ -743,28 +743,28 @@ public sealed class SshHandlerAgentKeyTests
     }
 
     [Fact]
-    public void BuildPipeModeArguments_BatchMode_AddsBatchRightAfterNoAntispoof()
+    public void BuildPipeModeArguments_AlwaysAddsBatchRightAfterNoAntispoof()
     {
         string args = SshHandler.BuildPipeModeArguments(
-            null, false, false, false, 22, "server01", null, batchMode: true);
+            null, false, false, false, 22, "server01", null);
 
         Assert.Equal("-ssh -t -no-antispoof -batch -P 22 server01", args);
     }
 
     [Fact]
-    public void BuildPipeModeArguments_BatchMode_CoexistsWithLoadAndIdentityFile()
+    public void BuildPipeModeArguments_AlwaysBatch_CoexistsWithLoadAndIdentityFile()
     {
         string withKeyFile = SshHandler.BuildPipeModeArguments(
-            "id.ppk", false, false, false, 22, "server01", null, sizeSessionName: "session", batchMode: true);
+            "id.ppk", false, false, false, 22, "server01", null, sizeSessionName: "session");
         string withAgentKey = SshHandler.BuildPipeModeArguments(
-            null, false, false, false, 22, "server01", null, agentPublicKeyFilePath: "agent.pub", batchMode: true);
+            null, false, false, false, 22, "server01", null, agentPublicKeyFilePath: "agent.pub");
 
         Assert.Equal("-load session -ssh -t -no-antispoof -batch -i \"id.ppk\" -P 22 server01", withKeyFile);
         Assert.Equal("-ssh -t -no-antispoof -batch -i \"agent.pub\" -P 22 server01", withAgentKey);
     }
 
     [Fact]
-    public void NoChosenKey_PlinkArguments_AreUnchanged()
+    public void NoChosenKey_PlinkArguments_KeepTheirShapeWithBatch()
     {
         string withKeyFile = SshHandler.BuildPipeModeArguments(
             "id.ppk", true, true, false, 2222, "operator@server01", "SHA256:abc", "pw.txt", "session");
@@ -772,9 +772,9 @@ public sealed class SshHandlerAgentKeyTests
             null, false, false, false, 22, "server01", null);
 
         Assert.Equal(
-            "-load session -ssh -t -no-antispoof -i \"id.ppk\" -C -A -P 2222 -hostkey \"SHA256:abc\" -pwfile \"pw.txt\" operator@server01",
+            "-load session -ssh -t -no-antispoof -batch -i \"id.ppk\" -C -A -P 2222 -hostkey \"SHA256:abc\" -pwfile \"pw.txt\" operator@server01",
             withKeyFile);
-        Assert.Equal("-ssh -t -no-antispoof -P 22 server01", withNothing);
+        Assert.Equal("-ssh -t -no-antispoof -batch -P 22 server01", withNothing);
     }
 
     [Fact]

@@ -324,12 +324,12 @@ public sealed class SshHandlerInitialTerminalSizeTests
             sizeSessionName: "HeimdallPtySize-0123abcd");
 
         withSession.Should().Be(
-            "-load HeimdallPtySize-0123abcd -ssh -t -no-antispoof -C -P 2222 -hostkey \"SHA256:abc123\" "
+            "-load HeimdallPtySize-0123abcd -ssh -t -no-antispoof -batch -C -P 2222 -hostkey \"SHA256:abc123\" "
             + "-pwfile \"heimdall-pw\" operator@host.example.test");
     }
 
     /// <summary>
-    /// Byte-identical to the arguments built before the size session existed, spelled out rather
+    /// Byte-identical to the arguments built without a size session (always with -batch), spelled out rather
     /// than derived so a change to the no-session shape cannot pass unnoticed.
     /// </summary>
     [Theory]
@@ -350,7 +350,7 @@ public sealed class SshHandlerInitialTerminalSizeTests
             sizeSessionName: sizeSessionName);
 
         arguments.Should().Be(
-            "-ssh -t -no-antispoof -C -P 2222 -hostkey \"SHA256:abc123\" "
+            "-ssh -t -no-antispoof -batch -C -P 2222 -hostkey \"SHA256:abc123\" "
             + "-pwfile \"heimdall-pw\" operator@host.example.test");
     }
 

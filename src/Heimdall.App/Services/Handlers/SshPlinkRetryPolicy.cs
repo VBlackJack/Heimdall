@@ -37,10 +37,11 @@ internal static class SshPlinkRetryPolicy
     /// <para>
     /// <see cref="SshFailureCode.KeyboardInteractiveUnsupportedPrompt"/> is the member this
     /// predicate exists for. The embedded client cannot answer a verification code: it has one
-    /// secret and no way to ask for another. Plink can, because Heimdall starts it with a real
-    /// console in the terminal pane, so the server's remaining questions reach somebody able to
-    /// type an answer. Retrying is the only thing that turns an unreachable host into a
-    /// reachable one, and it is why this code belongs here.
+    /// secret and no way to ask for another. Plink always runs in batch mode here, on a windowless
+    /// console, so it cannot answer a verification code either: the retry ends fast as a
+    /// classified authentication failure instead of reaching a prompt. It stays in the set so
+    /// the user gets that explicit outcome (and a server that accepts the stored secret on the
+    /// second attempt still gets through), rather than the raw embedded-client refusal.
     /// </para>
     /// <para>
     /// It deliberately does NOT join

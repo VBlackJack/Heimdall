@@ -2900,6 +2900,7 @@
   "WolFailed": "Failed to send Wake-on-LAN packet.",
   "SshDisconnectedMessage": "Session disconnected unexpectedly.",
   "SshAuthenticationFailedMessage": "Authentication failed.",
+  "SshPlinkInteractivePromptRefused": "The server asked for more than Heimdall can answer for this session (a second factor, a key passphrase or a new password), so the sign-in was stopped.",
   "SshSessionEndedMessage": "Session ended.",
   "SshTerminalDisconnectMarker": "[Session ended: {0}]",
   "SshDisconnectRemoteShellExited": "Remote shell exited.",

@@ -101,6 +101,9 @@ internal static class SshLocalizationKeys
     /// <summary>Headline of the disconnected panel when the SSH client ended because the sign-in was refused.</summary>
     public const string SshAuthenticationFailedMessage = "SshAuthenticationFailedMessage";
 
+    /// <summary>Failure sentence of a Plink launch that carried credentials but met a prompt it cannot answer in batch mode.</summary>
+    public const string SshPlinkInteractivePromptRefused = "SshPlinkInteractivePromptRefused";
+
     /// <summary>Disconnect detail of a process-backed terminal whose process exited; {0} is the exit code.</summary>
     public const string SshDisconnectProcessExited = "SshDisconnectProcessExited";
 
