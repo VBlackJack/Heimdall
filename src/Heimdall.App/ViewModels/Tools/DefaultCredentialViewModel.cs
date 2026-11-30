@@ -279,10 +279,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         continue;
                     }
 
-                    foreach (var (user, pass) in credentials)
+                    for (var index = 0; index < credentials.Count; index++)
                     {
                         ct.ThrowIfCancellationRequested();
 
+                        var (user, pass) = credentials[index];
                         var statusText = string.Format(Lk("ToolDefCredTesting"), service, user, pass);
                         progress.Report(new ScanProgressUpdate
                         {
@@ -306,6 +307,14 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         }
 
                         var finished = Interlocked.Increment(ref completedTests);
+                        if (result.HostKeyRefused)
+                        {
+                            // The host key was not accepted: the remaining credentials of this
+                            // port would be refused the same way, so none is tried and the
+                            // progress counts them as done.
+                            finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
+                        }
+
                         progress.Report(new ScanProgressUpdate
                         {
                             Status = statusText,
@@ -314,6 +323,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                             Total = totalTests,
                             ResultsSnapshot = snapshot,
                         });
+
+                        if (result.HostKeyRefused)
+                        {
+                            break;
+                        }
 
                         await _delayProvider(ct).ConfigureAwait(false);
                     }
