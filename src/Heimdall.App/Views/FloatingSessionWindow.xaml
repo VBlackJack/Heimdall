@@ -2,9 +2,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:converters="clr-namespace:Heimdall.App.Converters"
+        xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
         Title=""
         Width="1024" Height="768"
         MinWidth="400" MinHeight="300"
+        behaviors:AccessKeyAltGateBehavior.RequireAlt="True"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BackgroundBrush}">
 
