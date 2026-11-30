@@ -130,6 +130,11 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="TextWrapping" Value="Wrap"/>
                                 <Setter Property="ToolTip" Value="{Binding Notes}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Notes}" Value="">
+                                        <Setter Property="ToolTip" Value="{x:Null}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>

@@ -96,6 +96,41 @@ public sealed class SshAuthorizedKeysDialogTextTests
         Assert.NotEmpty(block);
     }
 
+    [Fact]
+    public void TheLastKeyWarning_NamesTheFileUnlessTheServerReadsEveryFile()
+    {
+        string logic = ViewSource.HandlerBody(
+            ViewSource.WithoutCommentsAndLiterals(ViewModelSource()),
+            "private async Task RemoveSelectedAsync(");
+
+        string statement = SourceStatements.AssertStatementChain(logic, "string confirmMessage = isLastKey")
+            .Split(';')[0] + ";";
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(logic, statement),
+            "The confirmation message is not a step of the method body.");
+        Assert.Equal(
+            "string confirmMessage = isLastKey ? (_filesSource == AuthorizedKeysFileSource.Effective ? _localizer.Format( , targetEntry.Fingerprint) : _localizer.Format( , targetEntry.Fingerprint, targetEntry.DisplayFilePath)) : _localizer.Format( , targetEntry.Fingerprint);",
+            System.Text.RegularExpressions.Regex.Replace(statement, @"\s+", " "));
+    }
+
+    [Fact]
+    public void TheSingleHostDialog_MapsAControlCharacterTargetToItsOwnMessage()
+    {
+        string method = ViewSource.HandlerBody(ViewModelSource(), "private string FormatError(");
+
+        string arm = Assert.Single(
+            method.Split('\n'),
+            line => line.Contains("InvalidTargetControlCharacter", StringComparison.Ordinal)).Trim();
+
+        Assert.Equal(
+            "SshAuthorizedKeysErrorCode.InvalidTargetControlCharacter => _localizer[\"SshAuthKeysErrLineHasControlChar\"],",
+            arm);
+    }
+
+    private static string ViewModelSource() => File.ReadAllText(Path.Combine(
+        ViewSource.RepoRoot(), "src", "Heimdall.App", "ViewModels", "Dialogs", "SshAuthorizedKeysDialogViewModel.cs"));
+
     private static AuthorizedKeyEntry Entry(string sourceFile) =>
         new(1, string.Empty, "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIA", Fingerprint, "ops@host", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA ops@host")
         {
