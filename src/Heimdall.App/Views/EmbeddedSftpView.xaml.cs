@@ -1629,8 +1629,6 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         try
         {
-            UpdateStatus(LF("SftpStatusEditing", name));
-
             try
             {
                 await _editor.EditFileAsync(fullPath);
@@ -1659,6 +1657,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                         CreateSudoSaveAuthorizer(fullPath, editScope)));
             }
 
+            UpdateStatus(LF("SftpStatusEditing", name));
             return true;
         }
         catch (ExternalEditorLaunchException ex)
@@ -1718,7 +1717,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         try
         {
-            UpdateStatus(LF("SftpStatusEditing", file.Name));
+            UpdateStatus(L("SftpStatusLoading"));
 
             // Download file content for embedded editing
             tempPath = EditorTempPaths.CreateWorkingDirectory();
@@ -1797,6 +1796,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                             file.FullPath,
                             sudoParams,
                             CreateSudoSaveAuthorizer(file.FullPath, editScope)));
+                    UpdateStatus(LF("SftpStatusEditing", file.Name));
                     CleanupEditTempDir(tempPath);
                     return;
                 }
