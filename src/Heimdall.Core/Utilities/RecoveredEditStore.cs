@@ -408,7 +408,7 @@ public sealed class RecoveredEditStore
 
     /// <summary>
     /// Deletes entries kept longer than <see cref="Retention"/> and half-written temporary files
-    /// older than <see cref="StrayTempRetention"/>, judged by their last write time. Files that are
+    /// older than <see cref="StrayTempRetention"/>, judged by their last write time (temporary files by creation time). Files that are
     /// not the store's own are left alone.
     /// </summary>
     /// <param name="now">Current time, so the retention rules can be tested.</param>
@@ -425,19 +425,27 @@ public sealed class RecoveredEditStore
     {
         ArgumentNullException.ThrowIfNull(request.Text);
 
-        if (Encoding.UTF8.GetByteCount(request.Text) > MaxEntryTextBytes)
-        {
-            Log("Recovered edit refused: it exceeds the size limit");
-            return false;
-        }
-
         lock (_gate)
         {
             byte[]? textBytes = null;
             try
             {
+                // Strict encoding: a lone surrogate would otherwise become U+FFFD silently and the
+                // kept text would differ from what the user typed.
+                if (StrictUtf8.GetByteCount(request.Text) > MaxEntryTextBytes)
+                {
+                    Log("Recovered edit refused: it exceeds the size limit");
+                    return false;
+                }
+
                 byte[] metaBlob = EncryptMeta(MetaDto.From(request));
-                textBytes = Encoding.UTF8.GetBytes(request.Text);
+                if (metaBlob.Length > MaxMetaBlobBytes)
+                {
+                    Log("Recovered edit refused: its metadata exceeds the size limit");
+                    return false;
+                }
+
+                textBytes = StrictUtf8.GetBytes(request.Text);
                 byte[] textBlob = ProtectedData.Protect(textBytes, Entropy, DataProtectionScope.CurrentUser);
 
                 Publish(id, metaBlob, textBlob, overwrite, lastWriteUtc: null);
@@ -470,10 +478,12 @@ public sealed class RecoveredEditStore
 
         string tempPath = TempPath(id);
         string finalPath = EntryPath(id);
+        bool created = false;
         try
         {
             using (FileStream stream = SecureFileWriter.CreateOwnerOnlyFileStream(tempPath))
             {
+                created = true;
                 Span<byte> header = stackalloc byte[HeaderBytes];
                 Magic.CopyTo(header);
                 header[MagicLength] = FormatVersion;
@@ -494,7 +504,13 @@ public sealed class RecoveredEditStore
         }
         catch
         {
-            TryDelete(tempPath);
+            // Only a temporary file this call created is deleted: a failure to create one (a
+            // stray of the same name already there) must not remove somebody else's file.
+            if (created)
+            {
+                TryDelete(tempPath);
+            }
+
             throw;
         }
     }
@@ -538,7 +554,12 @@ public sealed class RecoveredEditStore
 
             try
             {
-                if (now - File.GetLastWriteTimeUtc(path) < limit)
+                // A temporary file is judged by when it was created: MarkOffered backdates the
+                // write time of the one it is about to publish, which is not a stray.
+                DateTime stamp = limit == StrayTempRetention
+                    ? File.GetCreationTimeUtc(path)
+                    : File.GetLastWriteTimeUtc(path);
+                if (now - stamp < limit)
                 {
                     continue;
                 }

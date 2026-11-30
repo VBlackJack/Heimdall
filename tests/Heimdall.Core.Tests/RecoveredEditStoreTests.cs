@@ -158,14 +158,64 @@ public sealed class RecoveredEditStoreTests : IDisposable
         string old = Path.Combine(EditsDirectory, Guid.NewGuid().ToString("N") + RecoveredEditStore.TempExtension);
         File.WriteAllText(young, "partial");
         File.WriteAllText(old, "partial");
-        File.SetLastWriteTimeUtc(young, (now - TimeSpan.FromMinutes(59)).UtcDateTime);
-        File.SetLastWriteTimeUtc(old, (now - TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1)).UtcDateTime);
+        File.SetCreationTimeUtc(young, (now - TimeSpan.FromMinutes(59)).UtcDateTime);
+        File.SetCreationTimeUtc(old, (now - TimeSpan.FromHours(1) - TimeSpan.FromSeconds(1)).UtcDateTime);
 
         RecoveredEditEntry listed = Assert.Single(store.List(now));
 
         Assert.Equal(keptId, listed.Id);
         Assert.True(File.Exists(young), "a temporary file younger than an hour is kept");
         Assert.False(File.Exists(old), "a temporary file older than an hour is purged");
+    }
+
+    [Fact]
+    public void Purge_JudgesATemporaryFileByCreationTime_NotByAWriteTimeMarkOfferedBackdated()
+    {
+        RecoveredEditStore store = NewStore();
+        Assert.True(store.TryWrite(Request(), out _));
+        string inFlight = Path.Combine(EditsDirectory, Guid.NewGuid().ToString("N") + RecoveredEditStore.TempExtension);
+        File.WriteAllText(inFlight, "being published");
+        File.SetLastWriteTimeUtc(inFlight, DateTime.UtcNow - TimeSpan.FromDays(3));
+
+        Assert.Equal(0, store.Purge(DateTimeOffset.UtcNow));
+
+        Assert.True(File.Exists(inFlight), "a file created just now is not a stray, whatever its write time");
+    }
+
+    [Fact]
+    public void FailedWrite_LeavesAPreExistingTemporaryFileOfTheSameNameAlone()
+    {
+        RecoveredEditStore store = NewStore();
+        Assert.True(store.TryWrite(Request(), out string id));
+        string foreign = Path.Combine(EditsDirectory, id + RecoveredEditStore.TempExtension);
+        File.WriteAllText(foreign, "not created by this write");
+
+        Assert.False(store.TryWriteOrReplace(id, Request()));
+
+        Assert.Equal("not created by this write", File.ReadAllText(foreign));
+    }
+
+    [Fact]
+    public void OversizedMetadata_IsRefused_AndNothingIsLeftOnDisk()
+    {
+        RecoveredEditStore store = NewStore();
+        string hugeTitle = new('t', 2 * 1024 * 1024);
+
+        Assert.False(store.TryWrite(Request(paneTitle: hugeTitle), out string id));
+
+        Assert.Equal(string.Empty, id);
+        Assert.Empty(Directory.Exists(EditsDirectory) ? Directory.GetFiles(EditsDirectory) : []);
+    }
+
+    [Fact]
+    public void TextWithALoneSurrogate_IsRefused_AndNothingIsLeftOnDisk()
+    {
+        RecoveredEditStore store = NewStore();
+
+        Assert.False(store.TryWrite(Request(text: "before \uD800 after"), out _));
+
+        Assert.Empty(Directory.Exists(EditsDirectory) ? Directory.GetFiles(EditsDirectory) : []);
+        Assert.Equal(0, store.CountCached);
     }
 
     [Fact]
@@ -293,13 +343,16 @@ public sealed class RecoveredEditStoreTests : IDisposable
         Assert.Equal(0, fresh.CountCached);
     }
 
-    private RecoveredEditRequest Request(string text = SecretText, DateTimeOffset? created = null) => new(
+    private RecoveredEditRequest Request(
+        string text = SecretText,
+        DateTimeOffset? created = null,
+        string paneTitle = TitleMarker) => new(
         text,
         created ?? DateTimeOffset.UtcNow,
         _processId,
         RecoveredEditReason.WorkspaceLocked,
         ProfileMarker,
-        TitleMarker,
+        paneTitle,
         HostMarker,
         PathMarker,
         FileNameMarker,
