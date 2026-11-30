@@ -892,12 +892,14 @@ un service qui répond et refuse l'identifiant est `Modifié`.
 
 - Un échec avant l'envoi de tout identifiant arrête ce port : les identifiants
   restants échoueraient de la même façon, aucun n'est donc essayé. Un échec
-  après l'envoi d'un identifiant (connexion perdue, réponse inattendue) est
-  signalé sur sa ligne et le port continue.
+  après l'envoi d'un identifiant (connexion perdue, ou pour HTTP une réponse autre
+  que 401/403/407) est signalé sur sa ligne et le port continue.
 - Une ligne `Erreur` nomme son port dans le résumé, qui ne dit alors jamais que
   les services semblent sécurisés.
-- Avec la détection automatique désactivée, chaque port du catalogue fermé
+- Avec la détection automatique désactivée, chaque port TCP fermé du catalogue
   devient une ligne `Erreur`.
+- SNMP n'est pas encore couvert : une absence de réponse, ou un agent
+  injoignable, se lit toujours `Modifié`.
 - Un détail ne reprend jamais un message d'exception, qui peut contenir la ligne
   de commande et le mot de passe testé.
 - SSH et SNMP se connectent toujours directement à l'hôte quand une passerelle

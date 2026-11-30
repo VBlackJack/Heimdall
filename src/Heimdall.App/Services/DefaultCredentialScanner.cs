@@ -173,13 +173,15 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 string? gatewayCommand = BuildGatewaySqlCommand(service, host, port, user, pass);
                 if (gatewayCommand is not null)
                 {
+                    CredTestStatus gatewayStatus = await TestGatewaySqlAsync(gatewayCommand, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     return new CredTestResultDto
                     {
                         Service = service,
                         Port = port,
                         Username = user,
                         Password = pass,
-                        Status = await TestGatewaySqlAsync(gatewayCommand, ct).ConfigureAwait(false),
+                        Status = gatewayStatus,
                     };
                 }
             }
@@ -256,7 +258,6 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         {
             // Never the exception message: a library message can carry the whole command line,
             // and with it the credential being tested.
-            var culture = System.Globalization.CultureInfo.CurrentCulture;
             return new CredTestResultDto
             {
                 Service = service,
@@ -264,11 +265,23 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = CredTestStatus.Error,
-                ErrorDetail = ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
-                    ? string.Format(culture, _localize(GatewayTimedOutDetailKey), service)
-                    : string.Format(culture, _localize(CheckFailedDetailKey), service, ex.GetType().Name),
+                ErrorDetail = FailedCheckDetail(ex, service, _localize),
             };
         }
+    }
+
+    /// <summary>
+    /// The detail of a check that failed outside the service exchange: a fixed localized sentence
+    /// chosen by the kind of exception, never its message, which can carry the command line.
+    /// </summary>
+    internal static string FailedCheckDetail(Exception ex, string service, Func<string, string> localize)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(localize);
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+            ? string.Format(culture, localize(GatewayTimedOutDetailKey), service)
+            : string.Format(culture, localize(CheckFailedDetailKey), service, ex.GetType().Name);
     }
 
     /// <summary>The localized text that says why a credential was not tested.</summary>

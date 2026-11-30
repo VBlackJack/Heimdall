@@ -826,12 +826,14 @@ and refuses the credential is `Changed`.
 
 - A failure before any credential was sent stops that port: the remaining
   credentials would fail the same way, so none is tried. A failure after a
-  credential was sent (connection lost, odd reply) is reported on its row and the
-  port goes on.
+  credential was sent (connection lost, or for HTTP an answer other than 401/403/407) is reported on
+  its row and the port goes on.
 - An `Error` row names its port in the summary, which then never says that the
   services appear secured.
-- With auto-detect off, every catalogue port that is closed becomes an `Error`
+- With auto-detect off, every closed catalogue TCP port becomes an `Error`
   row.
+- SNMP is not covered yet: no reply, or an unreachable agent, still reads as
+  `Changed`.
 - A detail never repeats an exception message, which can hold the command line
   and the tested password.
 - SSH and SNMP still connect directly to the host when a gateway is selected;

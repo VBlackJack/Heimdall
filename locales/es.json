@@ -6011,7 +6011,7 @@
   "ToolDefCredDetailConnectionLost": "{0}: se perdi\u00f3 la conexi\u00f3n ({1}), por lo que no se probaron las credenciales.",
   "ToolDefCredDetailUnexpectedReply": "{0}: el servicio no respondi\u00f3 como lo hace {0}, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailUnexpected": "{0}: la comprobaci\u00f3n fall\u00f3 por un motivo inesperado, por lo que no se probaron las credenciales.",
-  "ToolDefCredDetailGatewayTimedOut": "{0}: el comando de la pasarela no termin\u00f3 a tiempo, por lo que no se probaron las credenciales.",
+  "ToolDefCredDetailGatewayTimedOut": "{0}: la pasarela no respondi\u00f3 a tiempo, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailCheckFailed": "{0}: la comprobaci\u00f3n fall\u00f3 ({1}), por lo que no se probaron las credenciales.",
   "ToolDefCredNoDefaultsPartial": "Las comprobaciones realizadas no encontraron credenciales predeterminadas. Algunas comprobaciones no se pudieron realizar (estado \"No probado\"), por lo que esos servicios no quedan descartados.",
   "ToolDefCredSummaryNotTested": "Algunas comprobaciones no se pudieron realizar (estado \"No probado\").",
