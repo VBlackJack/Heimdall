@@ -129,6 +129,41 @@ public sealed class CommandLibraryBroadcastPowerShellTests
         Assert.Equal(0, viewModel.BroadcastSkippedCount);
     }
 
+    /// <summary>
+    /// When every ticked row turns out to be withheld nothing is sent, and the status line says
+    /// why instead of leaving the operator with a button that did nothing.
+    /// </summary>
+    [Fact]
+    public async Task WhenEveryTickedRowIsWithheld_TheStatusSaysSo()
+    {
+        var broadcaster = new CommandLibraryBroadcastHarness.FakeBroadcaster();
+        broadcaster.Targets.Add(new CommandBroadcastTarget("winrm", "win-01", "WINRM", true) { IsPowerShell = true });
+        using var viewModel = await CreateAsync(broadcaster, windowsTemplate: true);
+        Assert.Equal(1, viewModel.SelectedBroadcastCount);
+
+        viewModel.SelectTemplatePlatform(useWindows: false);
+        await viewModel.BroadcastAsync();
+
+        Assert.Empty(broadcaster.Sent);
+        Assert.True(viewModel.HasBroadcastStatus);
+        Assert.Equal(viewModel.BroadcastSkippedText, viewModel.BroadcastStatus);
+        Assert.Equal(1, viewModel.BroadcastSkippedCount);
+    }
+
+    [Fact]
+    public async Task WithoutABroadcaster_TheSkippedCountIsReset()
+    {
+        var broadcaster = Targets(sshIsOrigin: true);
+        using var viewModel = await CreateAsync(broadcaster, windowsTemplate: false);
+        Assert.Equal(2, viewModel.BroadcastSkippedCount);
+
+        viewModel.CommandBroadcaster = null;
+        viewModel.RefreshBroadcastTargets();
+
+        Assert.Equal(0, viewModel.BroadcastSkippedCount);
+        Assert.False(viewModel.HasBroadcastSkipped);
+    }
+
     private static CommandLibraryBroadcastHarness.FakeBroadcaster Targets(bool sshIsOrigin)
     {
         var fake = new CommandLibraryBroadcastHarness.FakeBroadcaster();

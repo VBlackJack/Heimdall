@@ -4220,7 +4220,7 @@
   "NewTunnelSocksPortLabel": "Port local SOCKS5",
   "NewTunnelRemoteBindPortLabel": "Port d'\u00e9coute distant",
   "NewTunnelRemoteLocalPortLabel": "Port cible local",
-  "NewTunnelRemoteGatewayPortsHint": "Heimdall demande au serveur d'\u00e9couter uniquement sur 127.0.0.1. Avec GatewayPorts yes, le serveur \u00e9coute sur toutes les interfaces ; clientspecified respecte la demande de loopback.",
+  "NewTunnelRemoteGatewayPortsHint": "Heimdall demande au serveur d'\u00e9couter uniquement sur 127.0.0.1. Avec GatewayPorts yes, le serveur \u00e9coute sur toutes les interfaces ; clientspecified respecte la demande d'\u00e9coute sur l'adresse de bouclage.",
   "StatusManualSocksTunnelOpened": "Proxy SOCKS5 ouvert sur 127.0.0.1:{0}",
   "StatusManualRemoteTunnelOpened": "Tunnel inverse ouvert : distant:{0} -> 127.0.0.1:{1}",
   "PaletteToolSshAudit": "Auditeur de cl\u00e9 SSH",

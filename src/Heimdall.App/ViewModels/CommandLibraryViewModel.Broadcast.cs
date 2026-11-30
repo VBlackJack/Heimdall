@@ -144,6 +144,7 @@ public sealed partial class CommandLibraryViewModel
         if (CommandBroadcaster is null)
         {
             ClearBroadcastEntries();
+            BroadcastSkippedCount = 0;
             NotifyBroadcastState();
             return;
         }
@@ -259,7 +260,10 @@ public sealed partial class CommandLibraryViewModel
 
         if (chosen.Count == 0)
         {
+            // Every ticked row was withheld: say so instead of doing nothing.
             RefreshBroadcastTargets();
+            BroadcastStatus = BroadcastSkippedText;
+            OnPropertyChanged(nameof(HasBroadcastStatus));
             return;
         }
 

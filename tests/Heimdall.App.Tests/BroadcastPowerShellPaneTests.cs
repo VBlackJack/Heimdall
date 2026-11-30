@@ -82,6 +82,22 @@ public sealed class BroadcastPowerShellPaneTests
         Assert.True(EmbeddedSessionManager.IsPowerShellBroadcastPane(session, second));
     }
 
+    [Theory]
+    [InlineData("pwsh.exe", true)]
+    [InlineData("C:\\x\\powershell.exe", true)]
+    [InlineData("cmd.exe", false)]
+    [InlineData("bash.exe", false)]
+    [InlineData("wsl.exe", false)]
+    [InlineData("C:\\Program Files\\Git\\bin\\bash.exe", false)]
+    [InlineData("gsudo.exe", null)]
+    [InlineData("nu.exe", null)]
+    [InlineData(null, null)]
+    [InlineData(" ", null)]
+    public void ALocalShell_IsClassifiedAsPowerShellNotPowerShellOrUnknown(string? executable, bool? expected)
+    {
+        Assert.Equal(expected, EmbeddedSessionManager.ClassifyLocalShell(executable));
+    }
+
     private static (SessionTabViewModel Session, SessionPaneModel Pane) Tab(string title, string connectionType)
     {
         var pane = new SessionPaneModel { ConnectionType = connectionType, HostControl = new object() };

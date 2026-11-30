@@ -86,8 +86,16 @@ public static class LoopbackBinding
         }
 
         // The parser takes the bracketed spelling ("[::1]") and refuses a doubled or unbalanced pair,
-        // so the host is handed to it as typed. Equals compares the scope id too: "::1%3" is not ::1.
-        if (IPAddress.TryParse(host!.Trim(), out IPAddress? ipAddress)
+        // but it also takes "[::1]:22" and drops the port, so a host with a port is refused here.
+        // Equals compares the scope id too: "::1%3" is not ::1.
+        string candidate = host!.Trim();
+        if (candidate.Contains("]:", StringComparison.Ordinal))
+        {
+            normalized = DefaultHost;
+            return false;
+        }
+
+        if (IPAddress.TryParse(candidate, out IPAddress? ipAddress)
             && ipAddress.AddressFamily == AddressFamily.InterNetworkV6
             && ipAddress.Equals(IPAddress.IPv6Loopback))
         {
