@@ -154,7 +154,7 @@ public sealed class PrivilegedMountRefusalSentenceTests
         }
 
         // The Git for Windows launcher bin\sh.exe puts its own tool directory first in the search path; the
-        // shell it starts, usrin\sh.exe, leaves the search path as given.
+        // shell it starts, usr\bin\sh.exe, leaves the search path as given.
         private static string RealShell(string found)
         {
             string? directory = Path.GetDirectoryName(found);

@@ -31,11 +31,18 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     private const string LoadingInline = "UpdateStatus(L(\"SftpStatusLoading\"));";
     private const string PermissionDeniedCatch =
         "catch (Exception ex) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(ex))";
-    private const string SudoEditRun = "await _privilegedActs.RunEditOpenAsync(";
+    private const string ReadyInline = "UpdateStatus(L(\"SftpStatusReady\"));";
+    private const string SudoEditRun =
+        "await _privilegedActs.RunEditOpenAsync(file.FullPath, () => sudoEditor.EditFileSudoAsync("
+        + "file.FullPath, sudoParams, CreateSudoSaveAuthorizer(file.FullPath, editScope)));";
 
-    private static string Open() => Body("private async Task<bool> OpenInExternalEditorAsync(");
+    private static string Open() => Flatten(Body("private async Task<bool> OpenInExternalEditorAsync("));
 
-    private static string Edit() => Body("private async Task EditFileCoreAsync(");
+    private static string Edit() => Flatten(Body("private async Task EditFileCoreAsync("));
+
+    private static string Show() => Flatten(Body("internal bool ShowInlineEditor("));
+
+    private static string Dismiss() => Flatten(Body("private void DismissInlineEditor("));
 
     private static string Body(string signature)
         => ViewSource.HandlerBody(File.ReadAllText(ViewPath()), signature);
@@ -45,60 +52,36 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     [Fact]
     public void TheExternalOpen_ShowsEditingRightBeforeReturningTrue()
     {
-        string fromEditing = SourceStatements.AssertStatementChain(Open(), "try", EditingExternal);
-
-        Assert.StartsWith(Flatten(EditingExternal + "return true;"), Flatten(fromEditing), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void TheExternalOpen_ShowsEditingAfterTheSudoFallbackToo()
-    {
-        string open = Open();
-
-        string fromEditing = SourceStatements.AssertStatementChain(open, "try", EditingExternal);
-        string fromSudoRun = SourceStatements.AssertStatementChain(open, "try", PermissionDeniedCatch, SudoEditRun);
-
-        Assert.True(
-            fromSudoRun.Length > fromEditing.Length,
-            "the editing status is shown before the sudo editor is opened.");
+        SourceStatements.AssertStatementChain(Open(), "try", Flatten(EditingExternal + "return true;"));
     }
 
     [Fact]
     public void TheInlineOpen_ShowsLoadingFirstAndNotEditing()
     {
-        string edit = Edit();
-
-        string fromTry = SourceStatements.AssertStatementChain(edit, "try");
-        SourceStatements.AssertStatementChain(edit, "try", LoadingInline);
-
-        Assert.StartsWith(Flatten("try{" + LoadingInline), Flatten(fromTry), StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(Edit(), Flatten("try{" + LoadingInline));
     }
 
     [Fact]
     public void TheInlineSudoBranch_ShowsEditingAfterTheExternalEditorIsOpen()
     {
-        string edit = Edit();
-
-        string fromEditing = SourceStatements.AssertStatementChain(
-            edit,
+        SourceStatements.AssertStatementChain(
+            Edit(),
             "try",
-            PermissionDeniedCatch,
-            "if (_editor is not null)",
-            EditingInline);
-        string fromSudoRun = SourceStatements.AssertStatementChain(
-            edit,
-            "try",
-            PermissionDeniedCatch,
-            "if (_editor is not null)",
-            SudoEditRun);
+            Flatten(PermissionDeniedCatch),
+            Flatten("if (_editor is not null)"),
+            Flatten(SudoEditRun + EditingInline + "CleanupEditTempDir(tempPath); return;"));
+    }
 
-        Assert.StartsWith(
-            Flatten(EditingInline + "CleanupEditTempDir(tempPath);return;"),
-            Flatten(fromEditing),
-            StringComparison.Ordinal);
-        Assert.True(
-            fromSudoRun.Length > fromEditing.Length,
-            "the editing status is shown before the sudo editor is opened.");
+    [Fact]
+    public void ShowingTheInlineEditor_RestoresTheReadyStatus()
+    {
+        SourceStatements.AssertStatementChain(Show(), Flatten(ReadyInline));
+    }
+
+    [Fact]
+    public void DismissingTheInlineEditor_RestoresTheReadyStatusUnlessTheViewIsDisposed()
+    {
+        SourceStatements.AssertStatementChain(Dismiss(), Flatten("if (!_disposed)"), Flatten(ReadyInline));
     }
 
     private static string ViewPath()

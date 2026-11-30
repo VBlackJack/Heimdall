@@ -876,6 +876,8 @@ public static class PrivilegedFileCommands
     public static bool HasEntryRefusalMarker(string? stderr)
         => !string.IsNullOrEmpty(stderr) && IndexOfLineStart(stderr, EntryRefusedMarker) >= 0;
 
+    private const string MountRefusalLinePrefix = "Refusing: ";
+
     /// <summary>
     /// Whether <paramref name="stderr"/> holds, at the start of a line, the refusal the delete script
     /// prints for a mount point (<see cref="MountPointRefusalSentence"/> or
@@ -886,8 +888,6 @@ public static class PrivilegedFileCommands
         => !string.IsNullOrEmpty(stderr)
         && (IndexOfLineStart(stderr, MountRefusalLinePrefix + MountPointRefusalSentence) >= 0
             || IndexOfLineStart(stderr, MountRefusalLinePrefix + OtherFileSystemRefusalSentence) >= 0);
-
-    private const string MountRefusalLinePrefix = "Refusing: ";
 
     // The marker counts only at the start of a line: a file name that holds the same text, echoed
     // in the middle of a line of a message, is not a refusal.

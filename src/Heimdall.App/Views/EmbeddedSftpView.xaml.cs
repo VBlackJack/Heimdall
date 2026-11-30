@@ -322,6 +322,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         InlineEditorHost.Content = editorView;
         InlineEditorHost.Visibility = Visibility.Visible;
         AllowDrop = false;
+        UpdateStatus(L("SftpStatusReady"));
         editorView.FocusEditor();
         return true;
     }
@@ -363,6 +364,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         if (!_disposed)
         {
+            UpdateStatus(L("SftpStatusReady"));
             FileListView.Focus();
         }
     }
