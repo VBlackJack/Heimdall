@@ -350,7 +350,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         if (result.NotInspected.Count > 0)
         {
             string skipped = string.Join(", ", result.NotInspected.Select(AuthorizedKeysFileResolver.FormatDisplayPath));
-            text += " " + _localizer.Format("SshAuthKeysFilesNotInspected", skipped);
+            text += Environment.NewLine + _localizer.Format("SshAuthKeysFilesNotInspected", skipped);
         }
 
         return text;
@@ -372,8 +372,12 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
 
         // Other files count only when the server really reads them all; otherwise the guard stays per file.
         bool isLastKey = AuthorizedKeysScopeRules.IsLastKey(Entries, targetEntry, _filesSource);
+        // The per-file guard names the file the key lives in (its display path, never the expanded
+        // remote path, which can carry the remote user name); across every file there is no single file to name.
         string confirmMessage = isLastKey
-            ? _localizer.Format("SshAuthKeysConfirmRemoveLast", targetEntry.Fingerprint)
+            ? (_filesSource == AuthorizedKeysFileSource.Effective
+                ? _localizer.Format("SshAuthKeysConfirmRemoveLast", targetEntry.Fingerprint)
+                : _localizer.Format("SshAuthKeysConfirmRemoveLastInFile", targetEntry.Fingerprint, targetEntry.DisplayFilePath))
             : _localizer.Format("SshAuthKeysConfirmRemove", targetEntry.Fingerprint);
 
         bool confirmed = await dialogService.ShowConfirmAsync(
@@ -688,6 +692,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         SshAuthorizedKeysErrorCode.NoAwk => _localizer["SshAuthKeysErrNoAwk"],
         SshAuthorizedKeysErrorCode.NoRemoteResult => _localizer["SshAuthKeysErrNoRemoteResult"],
         SshAuthorizedKeysErrorCode.InvalidTarget => _localizer["SshAuthKeysErrInvalidTarget"],
+        SshAuthorizedKeysErrorCode.InvalidTargetControlCharacter => _localizer["SshAuthKeysErrLineHasControlChar"],
         SshAuthorizedKeysErrorCode.FilesDisabled => _localizer["SshAuthKeysErrFilesDisabled"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when exitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),

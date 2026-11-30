@@ -22,10 +22,24 @@ namespace Heimdall.Ssh;
 /// <summary>Raised when the line selected for removal cannot be used as an exact removal target.</summary>
 internal sealed class InvalidRemovalTargetException : ArgumentException
 {
-    public InvalidRemovalTargetException(string message)
+    public InvalidRemovalTargetException(string message, InvalidRemovalTargetReason reason = InvalidRemovalTargetReason.Unusable)
         : base(message)
     {
+        Reason = reason;
     }
+
+    /// <summary>Why the line cannot be used, so the caller can tell the user what to fix.</summary>
+    public InvalidRemovalTargetReason Reason { get; }
+}
+
+/// <summary>The reason a line selected for removal cannot be used as an exact target.</summary>
+internal enum InvalidRemovalTargetReason
+{
+    /// <summary>The line is blank, spans several lines or is otherwise not a key line.</summary>
+    Unusable,
+
+    /// <summary>The line holds a carriage return or a NUL character that a remote line match cannot carry.</summary>
+    ControlCharacter
 }
 
 /// <summary>
@@ -144,12 +158,16 @@ internal static class AuthorizedKeysRemovalScript
         if (exactRawLine is not null)
         {
             string trimmed = exactRawLine.Trim();
-            if (trimmed.Length == 0
-                || exactRawLine.Contains('\r')
-                || exactRawLine.Contains('\n')
-                || exactRawLine.Contains('\0'))
+            if (trimmed.Length == 0 || exactRawLine.Contains('\n'))
             {
                 throw new InvalidRemovalTargetException("The authorized_keys line to remove is not usable.");
+            }
+
+            if (exactRawLine.Contains('\r') || exactRawLine.Contains('\0'))
+            {
+                throw new InvalidRemovalTargetException(
+                    "The authorized_keys line to remove holds a carriage return or a NUL character.",
+                    InvalidRemovalTargetReason.ControlCharacter);
             }
 
             mode = ModeExact;

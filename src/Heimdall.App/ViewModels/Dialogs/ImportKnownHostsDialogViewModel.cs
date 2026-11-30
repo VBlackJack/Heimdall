@@ -122,6 +122,12 @@ public partial class ImportKnownHostsDialogViewModel(
     }
 
     /// <summary>
+    /// True when at least one row can be ticked. The select-all box is disabled otherwise, and an
+    /// empty selectable set never reads as "all selected".
+    /// </summary>
+    public bool HasSelectableItems => Items.Any(item => item.IsSelectable);
+
+    /// <summary>
     /// Confirm needs at least one ticked row, key or rule: a file that only holds an unticked CA
     /// imports nothing, and the dialog says so by keeping the button off.
     /// </summary>
@@ -350,7 +356,7 @@ public partial class ImportKnownHostsDialogViewModel(
         _syncingSelection = true;
         try
         {
-            AllSelected = Items.Count > 0 && Items.Where(item => item.IsSelectable).All(item => item.IsSelected);
+            AllSelected = HasSelectableItems && Items.Where(item => item.IsSelectable).All(item => item.IsSelected);
         }
         finally
         {
@@ -370,6 +376,7 @@ public partial class ImportKnownHostsDialogViewModel(
         DiagnosticsHeader = _localizer.Format("LabelDiagnosticsExpander", Diagnostics.Count);
         OnPropertyChanged(nameof(HasDiagnostics));
         OnPropertyChanged(nameof(CanConfirm));
+        OnPropertyChanged(nameof(HasSelectableItems));
         ConfirmCommand.NotifyCanExecuteChanged();
     }
 }

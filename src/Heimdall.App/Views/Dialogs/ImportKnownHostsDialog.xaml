@@ -49,6 +49,7 @@
                   Margin="0,12,0,0"
                   Content="{loc:Translate ChkImportAll}"
                   IsChecked="{Binding AllSelected, Mode=TwoWay}"
+                  IsEnabled="{Binding HasSelectableItems, Mode=OneWay}"
                   AutomationProperties.Name="{loc:Translate ChkImportAll}"/>
 
         <Grid Grid.Row="2" Margin="0,12,0,0">
@@ -94,7 +95,14 @@
                     <DataGridTextColumn Header="{Binding HostColumnHeader, Mode=OneWay}"
                                         Binding="{Binding Host, Mode=OneWay}"
                                         IsReadOnly="True"
-                                        Width="*"/>
+                                        Width="*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                <Setter Property="ToolTip" Value="{Binding Host}"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                     <DataGridTextColumn Header="{Binding PortColumnHeader, Mode=OneWay}"
                                         Binding="{Binding PortDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
@@ -117,7 +125,14 @@
                     <DataGridTextColumn Header="{Binding NotesColumnHeader, Mode=OneWay}"
                                         Binding="{Binding Notes, Mode=OneWay}"
                                         IsReadOnly="True"
-                                        Width="2*"/>
+                                        Width="2*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="TextWrapping" Value="Wrap"/>
+                                <Setter Property="ToolTip" Value="{Binding Notes}"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
 
