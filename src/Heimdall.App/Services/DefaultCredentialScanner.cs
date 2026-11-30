@@ -230,6 +230,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             Username = user,
             Password = pass,
             Status = CredTestStatus.Error,
+            HostKeyRefused = true,
             ErrorDetail = refusal.Reason == ScanHostKeyRefusalReason.CheckFailed
                 ? _localize(HostKeyCheckFailedDetailKey)
                 : string.Format(

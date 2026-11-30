@@ -77,6 +77,12 @@ public sealed class CredTestResultDto
     /// over SSH. Null for every other service.
     /// </summary>
     public string? HostKeyFingerprint { get; init; }
+
+    /// <summary>
+    /// True when the SSH check did not run because the host key was not accepted (refused, or the
+    /// trust check itself failed): no credential was sent, so the service was not tested.
+    /// </summary>
+    public bool HostKeyRefused { get; init; }
 }
 
 /// <summary>
@@ -404,15 +410,32 @@ public static class DefaultCredentialEngine
             .Count();
 
         bool anyNotTested = results.Any(r => r.Status == CredTestStatus.NotSupported);
+        ICountLocalizer counts = countLocalizer ?? DelegateCountLocalizer.English(key => L(localize, key));
+        var refusedPorts = results
+            .Where(r => r.HostKeyRefused)
+            .Select(r => r.Port)
+            .Distinct()
+            .Order()
+            .ToList();
+        string hostKeySentence = refusedPorts.Count == 0
+            ? string.Empty
+            : " " + counts.FormatCount(
+                refusedPorts.Count,
+                "ToolDefCredSummaryHostKeyNotTestedOne",
+                "ToolDefCredSummaryHostKeyNotTested",
+                string.Join(", ", refusedPorts));
         if (defaultCount == 0)
         {
-            // "No defaults" would claim more than was tested when some checks could not run.
-            return anyNotTested
+            // "No defaults" would claim more than was tested when some checks could not run, and
+            // "all tested services appear secured" would say nothing of a host whose key was refused.
+            string head = anyNotTested
                 ? L(localize, "ToolDefCredNoDefaultsPartial")
-                : L(localize, "ToolDefCredNoDefaults");
+                : refusedPorts.Count > 0
+                    ? L(localize, "ToolDefCredNoDefaultsRefused")
+                    : L(localize, "ToolDefCredNoDefaults");
+            return head + hostKeySentence;
         }
 
-        ICountLocalizer counts = countLocalizer ?? DelegateCountLocalizer.English(key => L(localize, key));
         string summary = string.Format(
             L(localize, "ToolDefCredSummary"),
             counts.FormatCount(
@@ -421,7 +444,8 @@ public static class DefaultCredentialEngine
                 "ToolDefCredSummaryCredentials",
                 defaultCount),
             counts.FormatCount(serviceCount, "ToolDefCredSummaryServicesOne", "ToolDefCredSummaryServices", serviceCount));
-        return anyNotTested ? summary + " " + L(localize, "ToolDefCredSummaryNotTested") : summary;
+        return (anyNotTested ? summary + " " + L(localize, "ToolDefCredSummaryNotTested") : summary)
+            + hostKeySentence;
     }
 
     /// <summary>
