@@ -40,7 +40,7 @@ public class DefaultCredentialSummaryPartlyTestedTests
 
         string summary = DefaultCredentialEngine.BuildSummaryText(results, Localize);
 
-        Assert.Equal("ToolDefCredNoDefaultsRefused partly 22.", summary);
+        Assert.Equal("ToolDefCredNoDefaultsRefused partly-one 22.", summary);
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public class DefaultCredentialSummaryPartlyTestedTests
 
         string summary = DefaultCredentialEngine.BuildSummaryText(results, Localize);
 
-        Assert.Equal("1 default on 1 service not-tested 2222. partly 22.", summary);
+        Assert.Equal("1 default on 1 service nottested-one 2222. partly-one 22.", summary);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class DefaultCredentialSummaryPartlyTestedTests
 
         string summary = DefaultCredentialEngine.BuildSummaryText(results, Localize);
 
-        Assert.Equal("ToolDefCredNoDefaultsRefused partly 22, 2222.", summary);
+        Assert.Equal("ToolDefCredNoDefaultsRefused partly-many 22, 2222.", summary);
     }
 
     private static CredTestResultDto Make(int port, CredTestStatus status, bool hostKeyRefused = false)
@@ -94,10 +94,10 @@ public class DefaultCredentialSummaryPartlyTestedTests
             "ToolDefCredSummaryCredentialsOne" => "{0} default",
             "ToolDefCredSummaryServices" => "{0} services",
             "ToolDefCredSummaryServicesOne" => "{0} service",
-            NotTestedOne => "not-tested {0}.",
-            NotTestedMany => "not-tested {0}.",
-            PartlyOne => "partly {0}.",
-            PartlyMany => "partly {0}.",
+            NotTestedOne => "nottested-one {0}.",
+            NotTestedMany => "nottested-many {0}.",
+            PartlyOne => "partly-one {0}.",
+            PartlyMany => "partly-many {0}.",
             _ => key,
         };
     }

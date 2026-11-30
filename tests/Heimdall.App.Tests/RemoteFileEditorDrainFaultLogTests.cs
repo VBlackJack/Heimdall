@@ -66,7 +66,7 @@ public sealed class RemoteFileEditorDrainFaultLogTests : IDisposable
         };
         session.TrackUploadIfReplaceable(Task.Run(async () =>
         {
-            await Task.Delay(100);
+            await Task.Delay(500);
             throw new IOException(SecretText);
         }));
 
