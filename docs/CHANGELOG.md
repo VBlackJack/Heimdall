@@ -64,6 +64,9 @@ All notable changes to Heimdall are documented in this file.
 - Fixed a rejected SSH or SFTP host key, or a cancelled SSH or SFTP connection (a cancelled Plink password prompt included), opening an error dialog on top of the failed tab: refusing the key or cancelling is an answer, so the tab now reports it alone (a revoked key and every other failure keep their dialog).
 - Fixed the session header and the reconnect overlay of an SSH tab both offering Reconnect with the access key R, so the key moved focus between the two buttons instead of reconnecting: the header button now hides while the overlay carries the action.
 - Fixed a second click on the close button of a connected tab, made while the confirmation was open, stacking another confirmation: a tab asks its close question once.
+- Fixed the Plink retry after a refused sign-in being made with a key file Plink cannot read: when the profile's key file is certainly not a PuTTY key (an OpenSSH or PEM key), no password is stored and Pageant is not available, the embedded client's failure is now shown with a sentence explaining why Plink was not tried, instead of a second, later failure from Plink. An unreadable, empty or short key file, a stored password or Pageant keep the retry as before.
+- Fixed an SFTP sudo question that never returned after its caller was cancelled: the wait for the answer now ends with the cancellation, so the next question is asked. Known residual: the question's dialog stays open until it is answered, so a later question can stack behind it.
+- Fixed the remote file editor's auto-upload failure log line carrying the text of the failure, which can hold remote content: it now records the exception type only.
 
 ### Phase 8: Post-Phase-7 SSH audit hardening, native Windows OpenSSH ConPTY backend, fleet `authorized_keys` manager, enriched `.cast` replay, and opt-in tunnel auto-reconnect
 

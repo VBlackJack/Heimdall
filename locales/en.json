@@ -2715,6 +2715,7 @@
   "ErrorPlinkPassphraseUnsupported": "Plink fallback cannot unlock a passphrase-protected key file. Load the key in Pageant instead.",
   "ErrorPlinkCleanSessionUnavailable": "The Plink fallback could not prepare a clean PuTTY session in the registry, so the tunnel was not started.",
   "ErrorPlinkOpenSshAgentUnsupported": "Plink fallback cannot use the Windows OpenSSH Agent. Load the key in Pageant or configure it directly in Heimdall.",
+  "ErrorPlinkKeyFileNotPpk": "Plink fallback cannot use this key file because it is not a PuTTY (.ppk) key. Convert it with PuTTYgen, or load the key in Pageant.",
   "ErrorPlinkForwardingModeUnsupported": "Plink fallback cannot provide the SOCKS proxy or remote port forward this profile needs. Fix the gateway sign-in for the built-in SSH client, or remove those forwards from the profile.",
   "ErrorPuttyNotConfigured": "PuTTY not found. Set the path in Settings or install PuTTY alongside Plink.",
   "ErrorInvalidSshUsername": "Invalid SSH username (rejected by input validation).",

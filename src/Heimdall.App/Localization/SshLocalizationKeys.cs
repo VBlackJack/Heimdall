@@ -35,6 +35,7 @@ internal static class SshLocalizationKeys
     public const string ErrorPlinkNotConfigured = "ErrorPlinkNotConfigured";
     public const string ErrorPlinkNotConfiguredWithReason = "ErrorPlinkNotConfiguredWithReason";
     public const string ErrorPlinkOpenSshAgentUnsupported = "ErrorPlinkOpenSshAgentUnsupported";
+    public const string ErrorPlinkKeyFileNotPpk = "ErrorPlinkKeyFileNotPpk";
 
     /// <summary>
     /// The Plink fallback only opens a local forward; a profile that needs a

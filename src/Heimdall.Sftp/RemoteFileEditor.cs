@@ -688,7 +688,7 @@ public sealed class RemoteFileEditor : IDisposable
         {
             success = false;
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor auto-upload failed for {session.RemotePath}: {ex.Message}");
+                $"RemoteFileEditor auto-upload failed for {session.RemotePath} ({ex.GetType().Name}).");
             ArmDebounceTimer(session);
         }
         finally

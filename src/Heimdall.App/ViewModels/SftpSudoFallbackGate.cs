@@ -243,7 +243,12 @@ internal sealed class SftpSudoFallbackGate
                 return settled ? SftpSudoDecision.Allowed : SftpSudoDecision.Declined;
             }
 
-            bool granted = await _ask(new SftpSudoQuestion(scope, request.Act, request.Path)).ConfigureAwait(false);
+            // The wait is abandoned when the caller cancels, so the gate's semaphore is released and a
+            // later question can be asked. Residual: the question's own dialog is synchronous and
+            // stays open until it is answered, so a later question can stack behind it.
+            bool granted = await _ask(new SftpSudoQuestion(scope, request.Act, request.Path))
+                .WaitAsync(ct)
+                .ConfigureAwait(false);
             scope.Answer = granted;
             return granted ? SftpSudoDecision.AllowedAfterQuestion : SftpSudoDecision.Declined;
         }
