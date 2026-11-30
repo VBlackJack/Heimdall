@@ -173,7 +173,7 @@ public sealed record TunnelInfo(
             string port = LocalPort.ToString(CultureInfo.InvariantCulture);
             if (IsRemoteOnly
                 || string.IsNullOrEmpty(LocalBindHost)
-                || string.Equals(LocalBindHost, LoopbackBinding.DefaultHost, StringComparison.Ordinal))
+                || LoopbackBinding.IsDefaultHost(LocalBindHost))
             {
                 return port;
             }
@@ -190,5 +190,10 @@ public sealed record TunnelInfo(
     /// or a clipboard through it.
     /// </summary>
     public override string ToString()
-        => $"{(string.IsNullOrWhiteSpace(Label) ? ServerName : Label)} {LocalDisplay} -> {RemoteHost}:{RemotePort.ToString(CultureInfo.InvariantCulture)}";
+    {
+        string head = $"{(string.IsNullOrWhiteSpace(Label) ? ServerName : Label)} {LocalDisplay}";
+        return string.IsNullOrEmpty(RemoteHost)
+            ? head
+            : $"{head} -> {RemoteHost}:{RemotePort.ToString(CultureInfo.InvariantCulture)}";
+    }
 }
