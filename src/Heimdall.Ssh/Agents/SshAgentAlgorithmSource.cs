@@ -61,7 +61,12 @@ internal sealed class SshAgentAlgorithmSource : IPrivateKeySource
         (RsaKeyType, SshAgentSignFlags.None),
     ];
 
+    private static readonly IReadOnlyCollection<HostAlgorithm> NoAlgorithms = [];
+
     private readonly IReadOnlyCollection<HostAlgorithm> _algorithms;
+    private readonly SshAgentDeclineLedger? _declineLedger;
+    private readonly int _attemptIndex;
+    private readonly string _fingerprint;
 
     public SshAgentAlgorithmSource(
         SshAgentAttempt attempt,
@@ -69,10 +74,17 @@ internal sealed class SshAgentAlgorithmSource : IPrivateKeySource
         Action<ISshAgentKey>? onBeforeSign = null,
         Func<ISshAgentKey, bool>? confirmSign = null,
         string? targetHost = null,
-        int targetPort = 22)
+        int targetPort = 22,
+        SshAgentDeclineLedger? declineLedger = null,
+        int attemptIndex = 0)
     {
         ArgumentNullException.ThrowIfNull(attempt.Key);
         ArgumentException.ThrowIfNullOrEmpty(attempt.Algorithm);
+        _declineLedger = declineLedger;
+        _attemptIndex = attemptIndex;
+        _fingerprint = declineLedger is null
+            ? string.Empty
+            : SshAgentKeyFingerprints.Compute(attempt.Key.PublicKeyBlob);
         _algorithms =
         [
             new SshAgentHostAlgorithm(
@@ -83,11 +95,20 @@ internal sealed class SshAgentAlgorithmSource : IPrivateKeySource
                 onBeforeSign,
                 confirmSign,
                 targetHost,
-                targetPort)
+                targetPort,
+                declineLedger,
+                attemptIndex)
         ];
     }
 
-    public IReadOnlyCollection<HostAlgorithm> HostKeyAlgorithms => _algorithms;
+    /// <summary>
+    /// The one algorithm of this attempt, or nothing once the user declined this key (or an
+    /// attempt that came before this one) in the same connection.
+    /// </summary>
+    public IReadOnlyCollection<HostAlgorithm> HostKeyAlgorithms =>
+        _declineLedger is not null && _declineLedger.IsSpent(_attemptIndex, _fingerprint)
+            ? NoAlgorithms
+            : _algorithms;
 
     /// <summary>
     /// Orders the attempts algorithm by algorithm: a pass over every key (agent
@@ -126,16 +147,19 @@ internal sealed class SshAgentAlgorithmSource : IPrivateKeySource
         Action<ISshAgentKey>? onBeforeSign = null,
         Func<ISshAgentKey, bool>? confirmSign = null,
         string? targetHost = null,
-        int targetPort = 22)
+        int targetPort = 22,
+        SshAgentDeclineLedger? declineLedger = null)
     {
         return Order(keys)
-            .Select(attempt => (IPrivateKeySource)new SshAgentAlgorithmSource(
+            .Select((attempt, index) => (IPrivateKeySource)new SshAgentAlgorithmSource(
                 attempt,
                 onSigned,
                 onBeforeSign,
                 confirmSign,
                 targetHost,
-                targetPort))
+                targetPort,
+                declineLedger,
+                index))
             .ToArray();
     }
 

@@ -99,7 +99,12 @@ public sealed class SshConnectionParams
 
     /// <summary>
     /// Optional confirmation gate invoked before an SSH agent signs an authentication challenge.
-    /// Returning <see langword="false"/> aborts authentication with <see cref="SshAgentSigningDeclinedException"/>.
+    /// Returning <see langword="false"/> declines that key: the key file and the password are tried
+    /// before the agent keys, and a declined key moves on to the next agent key and to any method of
+    /// the profile that the server still accepts and that has not run yet. The key is never signed
+    /// without a confirmation. When nothing else can sign in, the connection fails with
+    /// <see cref="SshAgentSigningDeclinedException"/>, or with a failure classified as
+    /// <see cref="SshFailureCode.AgentSigningDeclined"/> once another method has been refused too.
     /// </summary>
     public Func<ISshAgentKey, bool>? ConfirmAgentSign { get; init; }
 
@@ -194,6 +199,15 @@ public sealed class SshConnectionParams
     /// needs.
     /// </summary>
     public KeyboardInteractiveObservation KeyboardInteractive { get; init; } = new();
+
+    /// <summary>
+    /// Whether the user declined an agent signing confirmation with these parameters. Set by the
+    /// agent authentication method and read by the failure classifier and by every retry that
+    /// would otherwise sign without a prompt (the Plink fallback, a password retry), so a
+    /// declined key is never signed behind the user's back. Never reset, and shared by
+    /// reference with every copy made for a gateway hop.
+    /// </summary>
+    public SshAgentSigningObservation AgentSigning { get; init; } = new();
 
     /// <summary>
     /// Optional, attempt-scoped responder for server authentication questions. Called on

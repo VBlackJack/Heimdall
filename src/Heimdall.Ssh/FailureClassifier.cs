@@ -63,7 +63,7 @@ public static class FailureClassifier
             return ClassifyHostKeyRejected(rejectedHostKey);
         }
 
-        return ex switch
+        SshFailureInfo classified = ex switch
         {
             HostKeyRejectedException directHostKeyRejected =>
                 ClassifyHostKeyRejected(directHostKeyRejected),
@@ -113,7 +113,35 @@ public static class FailureClassifier
 
             _ => new SshFailureInfo(SshFailureCode.Unknown, ex.Message, true, ex)
         };
+
+        // A declined agent signature does not end the connection, so the refusal that ends it
+        // may come from another method. It is still the decline that decides what follows: any
+        // retry that signs without a prompt (Plink, a password retry) would sign the key the
+        // user refused. Fail closed: an authentication refusal after a decline is reported as the
+        // decline.
+        if (connectionParams?.AgentSigning.AnyDeclined == true && IsAuthenticationRefusal(classified.Code))
+        {
+            return new SshFailureInfo(
+                SshFailureCode.AgentSigningDeclined,
+                AgentSigningDeclinedMessage,
+                true,
+                ex);
+        }
+
+        return classified;
     }
+
+    /// <summary>The message of a refusal that follows a declined agent signature.</summary>
+    private const string AgentSigningDeclinedMessage = "SSH agent signing was declined by the user.";
+
+    private static bool IsAuthenticationRefusal(SshFailureCode code) =>
+        code is SshFailureCode.AuthRejected
+            or SshFailureCode.KeyRejected
+            or SshFailureCode.PasswordRejected
+            or SshFailureCode.NoSupportedAuth
+            or SshFailureCode.KeyboardInteractiveNoPassword
+            or SshFailureCode.KeyboardInteractiveUnsupportedPrompt
+            or SshFailureCode.PassphraseRejected;
 
     private static TException? FindNested<TException>(Exception ex) where TException : Exception
     {

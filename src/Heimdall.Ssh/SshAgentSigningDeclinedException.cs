@@ -17,8 +17,14 @@
 namespace Heimdall.Ssh;
 
 /// <summary>
-/// Thrown when the user declines an interactive SSH agent signing confirmation prompt.
+/// Raised when the user declines an interactive SSH agent signing confirmation prompt.
 /// </summary>
+/// <remarks>
+/// A decline moves authentication on to the next agent key and the profile's other sign-in
+/// methods, so this exception reaches the caller only when nothing else could sign in. It is
+/// the signal that decides what a failure is called afterwards: every refusal that follows a
+/// decline is classified as <see cref="SshFailureCode.AgentSigningDeclined"/>.
+/// </remarks>
 public sealed class SshAgentSigningDeclinedException : Exception
 {
     public SshAgentSigningDeclinedException(string host, int port, string fingerprint)
