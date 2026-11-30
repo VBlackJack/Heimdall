@@ -17,8 +17,10 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Heimdall.App.Behaviors;
 using Heimdall.App.UiTests.Infrastructure;
 
@@ -135,8 +137,9 @@ public sealed class AccessKeyAltGateTests
     }
 
     [Fact]
-    public async Task GatedWindow_FocusedListBoxWithNoMatchingItem_DoesNotPressTheAccessKey()
+    public async Task GatedWindow_FocusedListBoxWithNoMatchingItem_StillDoesNotPressTheAccessKey_NonRegression()
     {
+        // ItemsControl.OnTextInput already handles every character, so this cannot fail on its own.
         await WpfTestHost.Dispatcher.InvokeAsync(() =>
         {
             using Harness harness = new(requireAlt: true);
@@ -147,12 +150,41 @@ public sealed class AccessKeyAltGateTests
         }).Task;
     }
 
+    [Fact]
+    public async Task GatedWindow_PlainLetterInAPopup_StillPressesItsAccessKey()
+    {
+        // A popup input route stops at the popup, so the window gate never sees it: this pins that a
+        // popup keeps its plain-letter access keys; the root check itself is pinned by the unit tests.
+        await WpfTestHost.Dispatcher.InvokeAsync(() =>
+        {
+            using Harness harness = new(requireAlt: true);
+
+            harness.TypeFrom(harness.PopupButton, "m", system: false);
+            Assert.Equal(1, harness.PopupClicks);
+        }).Task;
+    }
+
+    [Fact]
+    public async Task ControlWindow_PlainLetterInAPopup_PressesItsAccessKey()
+    {
+        await WpfTestHost.Dispatcher.InvokeAsync(() =>
+        {
+            using Harness harness = new(requireAlt: false);
+
+            harness.TypeFrom(harness.PopupButton, "m", system: false);
+
+            Assert.Equal(1, harness.PopupClicks);
+        }).Task;
+    }
+
     private sealed class Harness : IDisposable
     {
         private static readonly MethodInfo MakeSystem = typeof(TextComposition).GetMethod(
-            "MakeSystem", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            "MakeSystem", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("TextComposition.MakeSystem was not found.");
 
         private readonly Window _window;
+        private readonly Popup _popup;
 
         public Harness(bool requireAlt)
         {
@@ -169,6 +201,10 @@ public sealed class AccessKeyAltGateTests
             TextBlock linkHost = new(hyperlink);
             List = new ListBox();
             List.Items.Add("alpha");
+
+            PopupButton = new Button { Content = "_Menu" };
+            PopupButton.Click += (_, _) => PopupClicks++;
+            _popup = new Popup { Child = PopupButton, PlacementTarget = Other, IsOpen = true };
 
             StackPanel panel = new();
             foreach (UIElement child in new UIElement[] { disconnect, Other, accept, cancel, Box, linkHost, List })
@@ -194,6 +230,11 @@ public sealed class AccessKeyAltGateTests
 
             _window.Show();
             _window.UpdateLayout();
+
+            // The popup content is loaded, and its access key registered, once the pending loads ran.
+            DispatcherFrame frame = new();
+            _ = _window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => frame.Continue = false);
+            Dispatcher.PushFrame(frame);
         }
 
         public int DisconnectClicks { get; private set; }
@@ -201,6 +242,10 @@ public sealed class AccessKeyAltGateTests
         public int DefaultClicks { get; private set; }
 
         public int CancelClicks { get; private set; }
+
+        public int PopupClicks { get; private set; }
+
+        public Button PopupButton { get; }
 
         public Button Other { get; }
 
@@ -222,6 +267,10 @@ public sealed class AccessKeyAltGateTests
             TextCompositionManager.StartComposition(composition);
         }
 
-        public void Dispose() => _window.Close();
+        public void Dispose()
+        {
+            _popup.IsOpen = false;
+            _window.Close();
+        }
     }
 }
