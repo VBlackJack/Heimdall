@@ -49,6 +49,15 @@ public static class AppConstants
     public const string RecipesDirectoryName = "recipes";
 
     /// <summary>
+    /// Writable subfolder holding the unsaved remote edits kept when a session ends: encrypted,
+    /// readable by the current user only.
+    /// </summary>
+    public const string RecoveredEditsDirectoryName = "recovered-edits";
+
+    /// <summary>How many days a kept unsaved remote edit stays before it is deleted.</summary>
+    public const int RecoveredEditsRetentionDays = 7;
+
+    /// <summary>
     /// Subfolder of the user's temporary folder holding one fresh working folder per recipe run; emptied
     /// at start. It sits apart from the data directory, so a program does not start next to the settings.
     /// </summary>

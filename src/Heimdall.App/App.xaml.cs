@@ -363,6 +363,10 @@ public partial class App : System.Windows.Application
                     Heimdall.Core.Logging.FileLogger.Info(
                         $"Swept {staging} stale update staging director{(staging == 1 ? "y" : "ies")} and {logs} relauncher transcript{(logs == 1 ? "" : "s")}");
                 }
+
+                // Unsaved remote edits kept for the user are deleted once their retention is
+                // over. The store logs the count itself and never throws.
+                _ = new RecoveredEditStore(dataRoot).Purge(DateTimeOffset.UtcNow);
             });
 
             // Respect Windows "Show animations" accessibility setting (WCAG 2.1 § 2.3.3).
