@@ -26,7 +26,15 @@ public enum HostKeyImportStatus
     AlreadyTrusted,
 
     /// <summary>Something is stored for the host (or the key is revoked): nothing was written.</summary>
-    Refused
+    Refused,
+
+    /// <summary>
+    /// The only stored thing that holds the key is a pin under a hashed known_hosts token with no main
+    /// key (an unattached hashed pin): such a pin never trusts a key by itself, so the key is not
+    /// "already trusted" and is not imported either. Nothing was written; the key is confirmed on the
+    /// first connection.
+    /// </summary>
+    RefusedUnattachedHashedPin
 }
 
 /// <summary>
@@ -35,6 +43,7 @@ public enum HostKeyImportStatus
 /// <param name="Status">What happened.</param>
 /// <param name="ConflictingFingerprint">
 /// For a refusal, the fingerprint of the stored key that stands in the way (null when the key is
-/// refused for another reason, for example because it is revoked).
+/// refused for another reason, for example because it is revoked, and always null for
+/// <see cref="HostKeyImportStatus.RefusedUnattachedHashedPin"/>).
 /// </param>
 public sealed record HostKeyImportResult(HostKeyImportStatus Status, string? ConflictingFingerprint = null);

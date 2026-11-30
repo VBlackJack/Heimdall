@@ -819,15 +819,71 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
 
-        // A revoked key is never imported, whatever the store holds.
-        if (_store.IsRevoked(host, port, fingerprint))
-        {
-            return new HostKeyImportResult(HostKeyImportStatus.Refused);
-        }
-
         // Never goes through Store(): an import must not take the changed-key path, which forgets
         // every other pin of the host. Anything stored for the host, under any spelling, is a refusal
-        // (or "already trusted" when it holds this very key).
+        // (or "already trusted" when it holds this very key); a revoked key is refused first.
+        HostKeyImportResult? decision = DecideImport(host, port, fingerprint, algorithm);
+        if (decision is not null)
+        {
+            return decision;
+        }
+
+        var added = new HostKeyEntry(
+            fingerprint,
+            importedAt,
+            importedAt,
+            NormalizeAlgorithm(algorithm),
+            HostKeySource.ImportedKnownHosts)
+        { PublicKeyBase64 = publicKeyBase64 };
+
+        if (_store.TryAddEntry(host, port, added, raiseEvent: true))
+        {
+            EntryTrusted?.Invoke(HostKeyFormats.MakeKey(host, port), added);
+            return new HostKeyImportResult(HostKeyImportStatus.Imported);
+        }
+
+        // Lost the race with a concurrent writer: decide again against what it stored.
+        var winner = _store.GetEntry(host, port);
+        return winner is not null && HostKeyStore.ConstantTimeEquals(winner.Fingerprint, fingerprint)
+            ? new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted)
+            : new HostKeyImportResult(HostKeyImportStatus.Refused, winner?.Fingerprint);
+    }
+
+    /// <summary>
+    /// True when the only thing stored for <paramref name="host"/>:<paramref name="port"/> that holds
+    /// <paramref name="fingerprint"/> is a pin under a hashed known_hosts token with no main key
+    /// (a pin of that kind never trusts a key by itself, so an import cannot count it as trusted).
+    /// Pure check: it takes the very decision <see cref="TryImportNew"/> takes and writes nothing.
+    /// </summary>
+    public bool IsHeldOnlyByUnattachedHashedPin(string host, int port, string fingerprint, string algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // Without a hashed pin that can match the host there is nothing to look at. A hashed token
+        // host is never short-circuited: its own token is where such a pin lives.
+        if (!KnownHostsHash.IsHashedToken(host) && HashedAdditionalEntries(host, port).Count == 0)
+        {
+            return false;
+        }
+
+        return DecideImport(host, port, fingerprint, algorithm)?.Status
+            == HostKeyImportStatus.RefusedUnattachedHashedPin;
+    }
+
+    /// <summary>
+    /// The verdict of an import without any write: a revoked key is refused, then whatever is stored
+    /// for the host decides. Null when nothing is stored for the host under any spelling.
+    /// </summary>
+    private HostKeyImportResult? DecideImport(string host, int port, string fingerprint, string algorithm)
+    {
+        return _store.IsRevoked(host, port, fingerprint)
+            ? new HostKeyImportResult(HostKeyImportStatus.Refused)
+            : DecideImportAgainstStore(host, port, fingerprint, algorithm);
+    }
+
+    private HostKeyImportResult? DecideImportAgainstStore(string host, int port, string fingerprint, string algorithm)
+    {
         var matches = FindStoredEntries(host, port);
         var plainAdditional = _store.FindAdditionalSpellings(host, port);
         var hashedAdditional = HashedAdditionalEntries(host, port);
@@ -835,25 +891,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
 
         if (matches.Count == 0 && plainAdditional.Count == 0 && hashedAdditional.Count == 0 && exactEntries.Count == 0)
         {
-            var added = new HostKeyEntry(
-                fingerprint,
-                importedAt,
-                importedAt,
-                NormalizeAlgorithm(algorithm),
-                HostKeySource.ImportedKnownHosts)
-            { PublicKeyBase64 = publicKeyBase64 };
-
-            if (_store.TryAddEntry(host, port, added, raiseEvent: true))
-            {
-                EntryTrusted?.Invoke(HostKeyFormats.MakeKey(host, port), added);
-                return new HostKeyImportResult(HostKeyImportStatus.Imported);
-            }
-
-            // Lost the race with a concurrent writer: decide again against what it stored.
-            var winner = _store.GetEntry(host, port);
-            return winner is not null && HostKeyStore.ConstantTimeEquals(winner.Fingerprint, fingerprint)
-                ? new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted)
-                : new HostKeyImportResult(HostKeyImportStatus.Refused, winner?.Fingerprint);
+            return null;
         }
 
         string? conflicting = FindConflictFingerprint(host, port, fingerprint);
@@ -880,12 +918,17 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                     StringComparison.Ordinal))
                 .Select(static item => item.Entry)
                 .ToList();
-            var hashedSameType = hashedAdditional
-                .Where(item => string.Equals(
-                    KnownHostsParser.CanonicalizeKeyType(item.Entry.Algorithm),
+
+            // For a hashed token host the pins live under its own token (no primary: matches is
+            // empty), which HashedAdditionalEntries never reports for a token host.
+            IEnumerable<HostKeyEntry> hashedPins = KnownHostsHash.IsHashedToken(host)
+                ? exactEntries
+                : hashedAdditional.Select(static item => item.Entry);
+            var hashedSameType = hashedPins
+                .Where(entry => string.Equals(
+                    KnownHostsParser.CanonicalizeKeyType(entry.Algorithm),
                     presentedType,
                     StringComparison.Ordinal))
-                .Select(static item => item.Entry)
                 .ToList();
 
             if (sameType.Count > 0 || hashedSameType.Count > 0)
@@ -896,10 +939,32 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                     !HostKeyStore.ConstantTimeEquals(entry.Fingerprint, fingerprint));
                 if (differing is null)
                 {
-                    return new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted);
+                    // A plain pin of the key type holding the key trusts it (as Verify does); a pin
+                    // under a hashed token alone never does.
+                    return sameType.Count > 0
+                        ? new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted)
+                        : new HostKeyImportResult(HostKeyImportStatus.RefusedUnattachedHashedPin);
                 }
 
                 conflicting = differing.Fingerprint;
+            }
+        }
+
+        if (conflicting is null)
+        {
+            // Never report the presented key itself as the conflict. A pin under a hashed token can
+            // be stored with no usable key type, so it can reach this point holding the very key
+            // presented: with no plain pin holding it either, nothing trusts the key.
+            conflicting = matches.Select(static item => item.Entry)
+                .Concat(plainAdditional.Select(static item => item.Entry))
+                .Concat(hashedAdditional.Select(static item => item.Entry))
+                .Concat(exactEntries)
+                .Select(static entry => entry.Fingerprint)
+                .FirstOrDefault(stored => !HostKeyStore.ConstantTimeEquals(stored, fingerprint));
+            if (conflicting is null
+                && !plainAdditional.Any(item => HostKeyStore.ConstantTimeEquals(item.Entry.Fingerprint, fingerprint)))
+            {
+                return new HostKeyImportResult(HostKeyImportStatus.RefusedUnattachedHashedPin);
             }
         }
 

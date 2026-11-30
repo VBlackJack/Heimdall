@@ -146,7 +146,8 @@ public sealed class KnownHostsImporter
                 decision.Status,
                 decision.ExistingFingerprint,
                 decision.ExistingHostPort,
-                decision.BudgetRefused))
+                decision.BudgetRefused,
+                decision.HeldOnlyByUnattachedHashedPin))
             .ToList();
 
         return new KnownHostsImportPreview(
@@ -232,6 +233,18 @@ public sealed class KnownHostsImporter
         }
 
         CrossCheckHashed(decisions, storedPlain, diagnostics);
+
+        // A hashed row is judged only now: the comparison with the plain entries above has the last word on
+        // a row it refuses or merges, and only a row still new is looked at for an unattached hashed pin.
+        foreach (var decision in decisions.Where(static decision =>
+                     decision.IsHashed
+                     && !decision.Dropped
+                     && !decision.BudgetRefused
+                     && decision.Status == KnownHostsCandidateStatus.New))
+        {
+            MarkIfHeldOnlyByUnattachedHashedPin(decision);
+        }
+
         decisions.RemoveAll(static decision => decision.Dropped);
         return new Classification(decisions, storedPlain);
     }
@@ -432,7 +445,34 @@ public sealed class KnownHostsImporter
             {
                 MarkConflict(decision, hashedEntry.Fingerprint, null, exactKey);
             }
+
+            return;
         }
+
+        MarkIfHeldOnlyByUnattachedHashedPin(decision);
+    }
+
+    /// <summary>
+    /// A key that only a pin under a hashed token with no main key holds is not trusted, so it is neither
+    /// "already trusted" nor new: it is a refused conflict with no stored key to show, to be confirmed on the
+    /// first connection. Nothing is written for it.
+    /// </summary>
+    private void MarkIfHeldOnlyByUnattachedHashedPin(Decision decision)
+    {
+        var candidate = decision.Candidate;
+        if (!_hostKeyTrustService.IsHeldOnlyByUnattachedHashedPin(
+                candidate.Host,
+                candidate.Port,
+                candidate.Fingerprint,
+                candidate.Algorithm))
+        {
+            return;
+        }
+
+        decision.Status = KnownHostsCandidateStatus.Conflict;
+        decision.ExistingFingerprint = null;
+        decision.ExistingHostPort = null;
+        decision.HeldOnlyByUnattachedHashedPin = true;
     }
 
     private void ResolveHashedAgainstStore(Decision decision, AppSettings settings)
@@ -458,6 +498,7 @@ public sealed class KnownHostsImporter
     private static void MarkConflict(Decision decision, string existingFingerprint, string? existingHostPort, string exactKey)
     {
         decision.Status = KnownHostsCandidateStatus.Conflict;
+        decision.HeldOnlyByUnattachedHashedPin = false;
         decision.ExistingFingerprint = existingFingerprint;
         decision.ExistingHostPort = existingHostPort is not null
             && !string.Equals(existingHostPort, exactKey, StringComparison.Ordinal)
@@ -568,6 +609,7 @@ public sealed class KnownHostsImporter
             foreach (var hashedDecision in hashed)
             {
                 hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.HeldOnlyByUnattachedHashedPin = false;
                 hashedDecision.BudgetRefused = true;
             }
 
@@ -620,7 +662,9 @@ public sealed class KnownHostsImporter
                 }
 
                 hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.HeldOnlyByUnattachedHashedPin = false;
                 inFile.Status = KnownHostsCandidateStatus.Conflict;
+                inFile.HeldOnlyByUnattachedHashedPin = false;
                 diagnostics.Add(new KnownHostsImportDiagnostic(
                     KnownHostsDiagnosticLevel.Warning,
                     Math.Min(hashedDecision.Candidate.SourceLineNumber, inFile.Candidate.SourceLineNumber),
@@ -636,6 +680,7 @@ public sealed class KnownHostsImporter
                     !string.Equals(pin.Fingerprint, hashedDecision.Candidate.Fingerprint, StringComparison.Ordinal)
                     && KnownHostsParser.KeyTypesConflict(pin.Algorithm, hashedDecision.Algorithm));
                 hashedDecision.Status = KnownHostsCandidateStatus.Conflict;
+                hashedDecision.HeldOnlyByUnattachedHashedPin = false;
                 hashedDecision.ExistingFingerprint = pin.Fingerprint;
                 hashedDecision.ExistingHostPort = pin.HostPort;
             }
@@ -819,6 +864,15 @@ public sealed class KnownHostsImporter
                 // pin under a hashed token, a key written meanwhile): the row just merged is withdrawn, and
                 // a key of a new type is still a legitimate additional pin.
                 rollbacks.Add((item.Key, item.Candidate.Fingerprint));
+                if (result.Status == HostKeyImportStatus.RefusedUnattachedHashedPin)
+                {
+                    // A pin under a hashed token with no main key appeared after the classification: it
+                    // never trusts the key, and no connection confirmed it, so it is not trusted as a new
+                    // key type either.
+                    skippedConflict++;
+                    continue;
+                }
+
                 var canonicalAlgo = KnownHostsParser.CanonicalizeKeyType(item.Candidate.Algorithm);
                 if (_hostKeyTrustService.TrustNewAlgorithm(
                         item.Candidate.Host,
@@ -1084,6 +1138,9 @@ public sealed class KnownHostsImporter
 
         /// <summary>True when the hashed comparison was skipped for lack of budget.</summary>
         public bool BudgetRefused { get; set; }
+
+        /// <summary>True when only a pin under a hashed token with no main key holds the key (refused as a conflict).</summary>
+        public bool HeldOnlyByUnattachedHashedPin { get; set; }
     }
 }
 
@@ -1129,12 +1186,17 @@ public enum KnownHostsCandidateStatus
 /// For a conflict with a key stored under another spelling of the host, that stored <c>host:port</c> key; else null.
 /// </param>
 /// <param name="HashedCrossCheckSkipped">True for a hashed row refused because the hashed comparison was over budget.</param>
+/// <param name="HeldOnlyByUnattachedHashedPin">
+/// True for a conflict row whose key is held only by a pin under a hashed token with no main key: there is no
+/// stored key to show, and the key is confirmed on the first connection.
+/// </param>
 public sealed record KnownHostsPreviewRow(
     KnownHostsImportCandidate Candidate,
     KnownHostsCandidateStatus Status,
     string? ExistingFingerprint,
     string? ExistingHostPort = null,
-    bool HashedCrossCheckSkipped = false);
+    bool HashedCrossCheckSkipped = false,
+    bool HeldOnlyByUnattachedHashedPin = false);
 
 public sealed record KnownHostsImportPreview(
     IReadOnlyList<KnownHostsPreviewRow> Rows,

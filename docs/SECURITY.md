@@ -283,6 +283,16 @@ trust of the same host under another spelling makes the import refuse that host
 (it fails loud, never silently); a crash between the settings merge and its
 withdrawal leaves a loud conflict. The Replace choice of the conflict dialog is
 an explicit decision and still replaces the key under every spelling.
+A key that only a pin under a hashed token with no main key holds (an
+unattached hashed pin, left behind when the hashed primary was removed) is not
+"already trusted": such a pin never trusts a key on a connection, so the import
+must not count it either. The preview shows the key as a refused conflict with a
+note to confirm it on the first connection, nothing is written for it, and the
+startup sync and the Settings import count it separately (no Keep or Replace
+row). A hashed line whose own token holds the pin is refused the same way. No
+import path trusts such a key without a connection. A line re-hashed with a new
+salt (`ssh-keygen -H`) cannot be correlated with the old token, so it imports as
+a new host.
 
 OpenSSH v01 host certificates are parsed (`OpenSshCertificateParser`) and
 cryptographically verified (`OpenSshCertificateVerifier`) against

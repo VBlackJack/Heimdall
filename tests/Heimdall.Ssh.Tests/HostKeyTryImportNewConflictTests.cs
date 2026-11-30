@@ -61,7 +61,7 @@ public sealed class HostKeyTryImportNewConflictTests
     }
 
     [Fact]
-    public void AHashedOrphanOfThePresentedKeyAlone_IsAlreadyTrusted()
+    public void AHashedOrphanOfThePresentedKeyAlone_IsRefusedAsUnattachedHashedPin()
     {
         var (store, service) = Create();
         var token = HashedTokenOf("[localhost]:2222");
@@ -69,9 +69,10 @@ public sealed class HostKeyTryImportNewConflictTests
 
         var result = service.TryImportNew("localhost", 2222, Fp(1), Rsa, Seen);
 
-        Assert.Equal(HostKeyImportStatus.AlreadyTrusted, result.Status);
+        Assert.Equal(HostKeyImportStatus.RefusedUnattachedHashedPin, result.Status);
         Assert.Null(result.ConflictingFingerprint);
         Assert.Empty(store.GetAllEntries());
+        Assert.False(service.Verify("localhost", 2222, Fp(1), Rsa).Trusted);
     }
 
     [Fact]

@@ -159,6 +159,8 @@ public partial class ImportKnownHostsDialogViewModel(
             var notes = row.Status switch
             {
                 KnownHostsCandidateStatus.Existing => _localizer["NotesExistingSameFingerprint"],
+                KnownHostsCandidateStatus.Conflict when row.HeldOnlyByUnattachedHashedPin =>
+                    _localizer["NotesConflictUnattachedHashedPin"],
                 KnownHostsCandidateStatus.Conflict when !string.IsNullOrWhiteSpace(row.ExistingFingerprint)
                     && !string.IsNullOrWhiteSpace(row.ExistingHostPort) =>
                     _localizer.Format(
