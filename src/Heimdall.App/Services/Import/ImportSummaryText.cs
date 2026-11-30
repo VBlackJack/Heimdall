@@ -165,6 +165,10 @@ internal static class ImportSummaryText
     internal static string IgnoredCertAuthorities(LocalizationManager localizer, int count) =>
         localizer.FormatCount(count, "ToastImportIgnoredCertAuthoritiesOne", "ToastImportIgnoredCertAuthorities", count);
 
+    /// <summary>The line telling how many keys a file import left to their first connection (held only by an unattached hashed pin).</summary>
+    internal static string UnattachedHashedPins(LocalizationManager localizer, int count) =>
+        localizer.FormatCount(count, "ToastImportUnattachedHashedPinOne", "ToastImportUnattachedHashedPin", count);
+
     /// <summary>The rule part of the known_hosts preview line, "3 rules: 1 selected".</summary>
     internal static string KnownHostsRulesPreview(LocalizationManager localizer, int rules, int selected) =>
         localizer.Format(

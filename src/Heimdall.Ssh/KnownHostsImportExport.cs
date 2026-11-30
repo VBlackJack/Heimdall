@@ -41,11 +41,16 @@ public sealed record KnownHostsImportConflict(
 /// <c>@cert-authority</c> rules present in the file and not imported: a CA is trusted only after an
 /// explicit decision in the import dialog.
 /// </param>
+/// <param name="UnattachedHashedPins">
+/// Host keys not imported because the only stored thing holding them is a pin under a hashed token
+/// with no main key: they are neither trusted nor a conflict, and are confirmed on the first connection.
+/// </param>
 public sealed record KnownHostsImportReport(
     int Imported,
     int Matched,
     IReadOnlyList<KnownHostsImportConflict> Conflicts,
-    int IgnoredCertAuthorities = 0);
+    int IgnoredCertAuthorities = 0,
+    int UnattachedHashedPins = 0);
 
 public sealed record KnownHostsExportReport(
     int Written,
@@ -114,6 +119,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
 
         var imported = 0;
         var matched = 0;
+        var unattachedHashedPins = 0;
         var conflicts = new List<KnownHostsImportConflict>();
         var importedPrimaryHosts = new HashSet<string>(StringComparer.Ordinal);
 
@@ -149,6 +155,16 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                 if (result.Status == HostKeyImportStatus.AlreadyTrusted)
                 {
                     matched++;
+                    continue;
+                }
+
+                if (result.Status == HostKeyImportStatus.RefusedUnattachedHashedPin)
+                {
+                    // Held only by a pin under a hashed token with no main key: not trusted, so neither
+                    // matched nor a conflict (there is no stored key to keep or replace). Confirmed on the
+                    // first connection.
+                    unattachedHashedPins++;
+                    FileLogger.Info($"known_hosts import left {entry.Host}:{entry.Port} to its first connection: only an unattached hashed pin holds the key");
                     continue;
                 }
 
@@ -230,7 +246,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             AddConflict(conflicts, entry, existing.Fingerprint, fingerprint);
         }
 
-        return new KnownHostsImportReport(imported, matched, conflicts);
+        return new KnownHostsImportReport(imported, matched, conflicts, UnattachedHashedPins: unattachedHashedPins);
     }
 
     private static void AddConflict(
@@ -239,6 +255,14 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         string existingFingerprint,
         string importedFingerprint)
     {
+        // A stored key equal to the imported one is no conflict: offering it for replacement would let
+        // a "replace" decision trust a key no connection has confirmed.
+        if (string.Equals(existingFingerprint, importedFingerprint, StringComparison.Ordinal))
+        {
+            FileLogger.Info($"known_hosts import skipped a conflict row for {entry.Host}:{entry.Port}: the stored key is the imported key");
+            return;
+        }
+
         conflicts.Add(new KnownHostsImportConflict(
             entry.Host,
             entry.Port,

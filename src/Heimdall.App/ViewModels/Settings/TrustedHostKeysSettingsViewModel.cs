@@ -261,9 +261,11 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
             if (resolution is null)
             {
                 RefreshPolicySummary();
-                StatusMessage = WithIgnoredCertAuthorities(
-                    _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
-                    report.IgnoredCertAuthorities);
+                StatusMessage = WithUnattachedHashedPins(
+                    WithIgnoredCertAuthorities(
+                        _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
+                        report.IgnoredCertAuthorities),
+                    report.UnattachedHashedPins);
                 return;
             }
 
@@ -288,12 +290,23 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         }
 
         RefreshPolicySummary();
-        StatusMessage = WithIgnoredCertAuthorities(
-            report.Conflicts.Count == 0
-                ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
-                : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
-            report.IgnoredCertAuthorities);
+        StatusMessage = WithUnattachedHashedPins(
+            WithIgnoredCertAuthorities(
+                report.Conflicts.Count == 0
+                    ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
+                    : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
+                report.IgnoredCertAuthorities),
+            report.UnattachedHashedPins);
     }
+
+    /// <summary>
+    /// Adds the count of keys the file import left to their first connection because only a hashed entry
+    /// with no main key holds them, so a key that was not imported is never mistaken for one that was.
+    /// </summary>
+    private string WithUnattachedHashedPins(string message, int unattachedHashedPins)
+        => unattachedHashedPins > 0
+            ? $"{message} {Heimdall.App.Services.Import.ImportSummaryText.UnattachedHashedPins(_localizer, unattachedHashedPins)}"
+            : message;
 
     /// <summary>
     /// Adds the count of <c>@cert-authority</c> rules the file import left out, so a CA that was not

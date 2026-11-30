@@ -313,6 +313,18 @@ façon atomique, donc une confiance concurrente du même hôte sous une autre
 silencieux) ; un arrêt brutal entre la fusion des paramètres et son retrait
 laisse un conflit bruyant. Le choix Remplacer du dialogue de conflit est une
 décision explicite et remplace toujours la clé sous toutes les écritures.
+Une clé que seule une épingle sous un jeton haché sans clé principale détient
+(une épingle hachée détachée, laissée quand la clé principale hachée a été
+retirée) n'est pas "déjà approuvée" : une telle épingle n'approuve jamais une
+clé lors d'une connexion, l'import ne doit donc pas la compter non plus.
+L'aperçu montre la clé comme un conflit refusé, avec une note qui invite à la
+confirmer à la première connexion, rien n'est écrit pour elle, et la
+synchronisation au démarrage et l'import des paramètres la comptent à part
+(aucune ligne Garder ou Remplacer). Une ligne hachée dont le jeton détient
+lui-même l'épingle est refusée de la même façon. Aucun chemin d'import
+n'approuve une telle clé sans connexion. Une ligne re-hachée avec un nouveau sel
+(`ssh-keygen -H`) ne peut pas être rapprochée de l'ancien jeton : elle s'importe
+comme un nouvel hôte.
 
 Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
 vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des

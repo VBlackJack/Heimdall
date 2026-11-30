@@ -76,11 +76,20 @@ public interface IHostKeyTrustService
     /// Returns <see cref="HostKeyImportStatus.Imported"/> after a write,
     /// <see cref="HostKeyImportStatus.AlreadyTrusted"/> when what is stored already holds
     /// <paramref name="fingerprint"/> (nothing written), and <see cref="HostKeyImportStatus.Refused"/> otherwise
-    /// (nothing written). The default refuses, so an implementation that does not know about the
-    /// verdict fails closed.
+    /// (nothing written), with <see cref="HostKeyImportStatus.RefusedUnattachedHashedPin"/> when the only stored
+    /// thing holding <paramref name="fingerprint"/> is a pin under a hashed token with no main key. The default
+    /// refuses, so an implementation that does not know about the verdict fails closed.
     /// </summary>
     HostKeyImportResult TryImportNew(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null)
         => new(HostKeyImportStatus.Refused, null);
+
+    /// <summary>
+    /// Pure check (no store write): true when <see cref="TryImportNew"/> would answer
+    /// <see cref="HostKeyImportStatus.RefusedUnattachedHashedPin"/> for this key, so a preview can say so before
+    /// anything is imported. The default is false, which is fail-closed because the default
+    /// <see cref="TryImportNew"/> refuses every key.
+    /// </summary>
+    bool IsHeldOnlyByUnattachedHashedPin(string host, int port, string fingerprint, string algorithm) => false;
 
     void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null);
 
