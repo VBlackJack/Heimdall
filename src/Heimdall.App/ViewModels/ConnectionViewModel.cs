@@ -504,6 +504,9 @@ public partial class ConnectionViewModel : ObservableObject
             .Any(pane => ConnectionStateSets.IsConnected(pane.Status));
         if (confirm && anyConnected)
         {
+            string title = _localizer["ConfirmCloseSessionTitle"];
+            string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
+
             // The confirmation is a modal that pumps messages: a second click on the tab's close
             // button lands while the first question is still open. One tab asks one question.
             if (!_closeConfirmPending.Add(session))
@@ -516,8 +519,6 @@ public partial class ConnectionViewModel : ObservableObject
                 return PaneCloseResult.Blocked(CloseGuardLocaleKeys.BlockedGeneric);
             }
 
-            string title = _localizer["ConfirmCloseSessionTitle"];
-            string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
             bool confirmed;
             try
             {

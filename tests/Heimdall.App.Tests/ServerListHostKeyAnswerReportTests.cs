@@ -91,6 +91,20 @@ public sealed class ServerListHostKeyAnswerReportTests
         Assert.Single(fixture.Errors);
     }
 
+    [Fact]
+    public async Task ASilentAttempt_StaysSilentWhateverTheFailure()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync("SSH", SshLocalizationKeys.ErrorHostKeyMismatch);
+
+        await fixture.ViewModel.RestoreServerAsync(
+            Fixture.ServerId,
+            CancellationToken.None,
+            failureReport: ConnectFailureReport.Silent);
+
+        Assert.Empty(fixture.Errors);
+        Assert.Equal(0, fixture.SessionFailedCount);
+    }
+
     private sealed class FailingHandler(string protocol, SessionDiagnostic failure) : IProtocolHandler
     {
         public string Protocol { get; } = protocol;
@@ -173,7 +187,7 @@ public sealed class ServerListHostKeyAnswerReportTests
 
     private sealed class Fixture : IAsyncDisposable
     {
-        private const string ServerId = "host-key-answer-test";
+        internal const string ServerId = "host-key-answer-test";
 
         private readonly string _rootPath;
 

@@ -1627,8 +1627,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 }
             }
 
-            // Rejecting a host key at the trust prompt is an answer, not a fault: the failed tab
-            // says it, and a modal on top would make the user dismiss their own choice.
+            // Rejecting a host key at the trust prompt, or cancelling the connection (a cancelled
+            // Plink password prompt included), is an answer, not a fault: the failed tab says it,
+            // and a modal on top would make the user dismiss their own choice.
             if (failureReport == ConnectFailureReport.Dialog
                 && outcome.Status == BulkConnectOutcomeStatus.ConnectionFailed
                 && IsHostKeyAnswerFailure(serverDto, outcome.Failure))
