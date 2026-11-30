@@ -360,6 +360,20 @@ public sealed class ConnectionService : IConnectionService
             : null;
     }
 
+    /// <summary>
+    /// The stop of an automatic connection whose post-connect commands are not confirmed. Logs the
+    /// host and the protocol only: the display name of a quick-connect profile carries a user name.
+    /// </summary>
+    private ConnectionResult PostConnectConsentStop(ServerProfileDto server, string protocol)
+    {
+        Core.Logging.FileLogger.Info(
+            $"Post-connect commands of '{server.RemoteServer}' need confirmation: background connection stopped (protocol={protocol}).");
+        return new ConnectionResult(
+            false,
+            _localizer.Format(BackgroundPrompts.PostConnectNeedKey, BackgroundPrompts.NameFor(server)),
+            null);
+    }
+
     private async Task<ConnectionResult> DispatchAsync(
         string protocol,
         ServerProfileDto server,
@@ -411,6 +425,17 @@ public sealed class ConnectionService : IConnectionService
                 null);
         }
 
+        // The steps run only on the embedded client (the SSH.NET path): an external or OpenSSH
+        // connection never reaches them, so an unconfirmed set of steps does not stop it.
+        if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
+            && BackgroundConnectGate.Peek(server) is { PostConnectStepsPending: true } stepsRecorder
+            && !string.Equals(server.SshMode, "External", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(server.SshMode, "OpenSsh", StringComparison.OrdinalIgnoreCase))
+        {
+            stepsRecorder.PostConnectConsentNeeded = true;
+            return PostConnectConsentStop(server, protocol);
+        }
+
         bool startupDeclined = false;
         if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(server.SshMode, "External", StringComparison.OrdinalIgnoreCase)
@@ -421,6 +446,14 @@ public sealed class ConnectionService : IConnectionService
             {
                 bool startupApproved = _confirmSshStartupTrust is not null
                     && await _confirmSshStartupTrust(server).ConfigureAwait(false);
+                if (!startupApproved
+                    && BackgroundConnectGate.Peek(server) is { PostConnectConsentNeeded: true })
+                {
+                    // The question was refused for an automatic connection: nothing is written to
+                    // the trust gate, the status line or the forward; the tab offers Reconnect.
+                    return PostConnectConsentStop(server, protocol);
+                }
+
                 startupDeclined = !startupApproved && _confirmSshStartupTrust is not null;
                 SshStartupTrustGate.Set(server, startupApproved);
                 if (!startupApproved && _confirmSshStartupTrust is not null)

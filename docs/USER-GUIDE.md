@@ -348,6 +348,11 @@ stays open and says which one is waiting for you. Click **Reconnect**: that atte
 question as a normal connection does. A changed host key is named as changed, so you can tell it
 from a first connection to a new server.
 
+The same goes for a profile whose startup command, `SetEnv` variables or post-connect commands you
+have not approved yet: the automatic attempts stop and the tab says its post-connect commands need
+your confirmation. Click **Reconnect** and you are asked, as on any connection. A profile you
+already approved reconnects by itself, and opening your saved sessions at launch still asks.
+
 If the reason on screen is not enough, the log will have more.
 
 For a disconnected SSH or SFTP session, choose **Edit profile** to correct its saved settings,

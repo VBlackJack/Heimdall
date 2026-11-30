@@ -1699,7 +1699,24 @@ d'éviter toute fuite DNS split-horizon.
   présentée comme un échec générique. La chaîne s'arrête alors (aucune autre
   tentative) et l'onglet reste avec la raison et un bouton **Reconnecter** ; le
   clic est une reconnexion interactive normale, le seul moment où ces invites
-  peuvent s'ouvrir. Un onglet de connexion rapide est conservé de la même façon.
+  peuvent s'ouvrir. Il en va de même pour les commandes post-connexion d'un
+  profil non approuvé (sa commande de démarrage, ses variables `SetEnv` et ses
+  étapes post-connexion) : une reconnexion automatique ne pose jamais la
+  question, pas même une fois connectée. Quand le profil n'est pas approuvé
+  (son indicateur `ExecutionConfirmed`, ou pour une session partagée
+  l'approbation enregistrée de ses commandes actuelles), la tentative
+  s'arrête avant de se connecter, la chaîne prend fin et l'onglet dit que ses
+  commandes post-connexion demandent une confirmation ; **Reconnecter** pose la
+  question habituelle. Les étapes ne s'exécutent qu'avec le client intégré :
+  un profil OpenSSH ou à client externe dont les étapes ne sont pas
+  approuvées se reconnecte quand même et ses étapes sont ignorées avec le
+  statut de refus. Cas limite connu : quand le client intégré échoue puis que
+  Plink réussit avec des étapes non approuvées, la chaîne s'arrête et
+  Reconnecter ne pose pas la question. Un refus n'est jamais mémorisé : une
+  reconnexion automatique ultérieure s'arrête à nouveau. L'ouverture des
+  sessions enregistrées au lancement n'est pas une reconnexion automatique et
+  pose toujours la question. Un onglet de connexion rapide est conservé de la
+  même façon.
   Les invites saisies dans un terminal `ssh.exe` natif ou Plink sont celles du
   programme lui-même et restent hors périmètre. Une connexion Plink qui
   demanderait la boîte de mot de passe (par exemple une clé Pageant sans fichier
@@ -1824,7 +1841,7 @@ une barrière unique afin que la suppression s'exécute exactement une fois, et 
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
-L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter.
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut).
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
