@@ -3302,7 +3302,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     PrivilegedTransferRefusedException transferRefused => transferRefused.Reason,
                     _ => null,
                 };
-                return new DeleteEntryFailure(file.Name, null, Refusal: refusal);
+                bool mountRefused = sudoException is SudoEntryRefusedException mountRefusal
+                    && PrivilegedFileCommands.HasMountRefusal(mountRefusal.RemoteDiagnostic);
+                return new DeleteEntryFailure(file.Name, null, Refusal: refusal, MountRefused: mountRefused);
             }
         }
         catch (RemoteRecursiveDeleteException ex)
@@ -3419,9 +3421,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (firstFailure.Refusal is EntryRefusalReason refusal)
             {
-                return refusal is EntryRefusalReason.PathLink or EntryRefusalReason.HardLink
-                    ? DescribeTransferRefusal(refusal, firstFailure.Name)
-                    : LF("SftpDeleteRootRefusedEntry", ExecutionTrustDescriber.Visible(firstFailure.Name));
+                if (refusal is EntryRefusalReason.PathLink or EntryRefusalReason.HardLink)
+                {
+                    return DescribeTransferRefusal(refusal, firstFailure.Name);
+                }
+
+                return LF(
+                    firstFailure.MountRefused ? "SftpDeleteRootRefusedMount" : "SftpDeleteRootRefusedEntry",
+                    ExecutionTrustDescriber.Visible(firstFailure.Name));
             }
 
             return firstFailure.Reason switch
@@ -4121,7 +4128,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         bool IsProtectedRoot = false,
         bool SudoNotAttempted = false,
         EntryRefusalReason? Refusal = null,
-        bool LoginShellUnsupported = false);
+        bool LoginShellUnsupported = false,
+        bool MountRefused = false);
 
     private string L10n(string key) => _localizer?.GetString(key) ?? key;
 

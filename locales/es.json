@@ -1374,6 +1374,7 @@
   "SftpRootRefusedPathLink": "\"{0}\" no se trat\u00f3 como root: se llega a una carpeta superior mediante un enlace simb\u00f3lico que root no sigue. Abre la carpeta por su ruta real.",
   "SftpRootRefusedHardLink": "\"{0}\" no se trat\u00f3 como root: tiene otro enlace f\u00edsico y su carpeta puede ser modificada por otras cuentas.",
   "SftpDeleteRootRefusedEntry": "\"{0}\" no se elimin\u00f3 como root: no se pudo verificar el elemento antes de eliminarlo.",
+  "SftpDeleteRootRefusedMount": "\"{0}\" no se elimin\u00f3 como root: la carpeta contiene un punto de montaje u otro sistema de archivos, y eliminarla podr\u00eda afectar a archivos fuera de ella.",
   "SftpChmodRootRefusedUnverifiable": "No se cambiaron los permisos de \"{0}\" como root: el servidor no permite el m\u00e9todo seguro (una carpeta privada y un enlace f\u00edsico junto al elemento), y root nunca cambia permisos por una ruta que pueda seguir un enlace. C\u00e1mbialos en un terminal del servidor.",
   "SftpErrorMkdirExists": "No se cre\u00f3 la carpeta: \"{0}\" ya existe.",
   "SftpRootRefusedChanged": "No se cambi\u00f3 nada como root: una carpeta en la ruta de \"{0}\" cambi\u00f3 o ya no existe.",

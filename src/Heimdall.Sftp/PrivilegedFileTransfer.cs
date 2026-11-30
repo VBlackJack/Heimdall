@@ -461,6 +461,12 @@ public static class PrivilegedFileCommands
         "set -eu; umask 077; target=$1; "
         + HeldEntryPrologue;
 
+    /// <summary>The sentence the delete script prints when the folder to remove is itself a mount point.</summary>
+    public const string MountPointRefusalSentence = "the folder is a mount point.";
+
+    /// <summary>The sentence the delete script prints when a folder inside the one to remove is on another file system.</summary>
+    public const string OtherFileSystemRefusalSentence = "a folder inside is on another file system.";
+
     // The tail of the delete of a file or a link: a folder at that name is refused, untouched.
     private const string HeldDeleteFileTail =
         "if [ -L \"./$name\" ]; then :; elif [ -d \"./$name\" ]; then refuse "
@@ -476,11 +482,11 @@ public static class PrivilegedFileCommands
         + "command -v find >/dev/null 2>&1 || { printf '%s\\n' 'Refusing: find is not available on the server.' >&2; exit "
         + ToolingUnavailableExitStatusText + "; }; "
         + "edev=$(stat -c %d -- \"./$name\" 2>/dev/null) || refuse " + RefusalReasonChanged + " 'the entry changed during the check.'; "
-        + "[ \"$(stat -c %d . 2>/dev/null)\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable + " 'the folder is a mount point.'; "
+        + "[ \"$(stat -c %d . 2>/dev/null)\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable + " '" + MountPointRefusalSentence + "'; "
         + "devs=$(find \"./$name\" -type d -printf '%D\\n' 2>/dev/null) || refuse " + RefusalReasonUnverifiable
         + " 'the folder could not be checked for mount points.'; "
         + "for d in $devs; do [ \"$d\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable
-        + " 'a folder inside is on another file system.'; done; fi; "
+        + " '" + OtherFileSystemRefusalSentence + "'; done; fi; "
         + "rm -rf --one-file-system -- \"./$name\"";
 
     /// <summary>
@@ -869,6 +875,19 @@ public static class PrivilegedFileCommands
     /// </summary>
     public static bool HasEntryRefusalMarker(string? stderr)
         => !string.IsNullOrEmpty(stderr) && IndexOfLineStart(stderr, EntryRefusedMarker) >= 0;
+
+    private const string MountRefusalLinePrefix = "Refusing: ";
+
+    /// <summary>
+    /// Whether <paramref name="stderr"/> holds, at the start of a line, the refusal the delete script
+    /// prints for a mount point (<see cref="MountPointRefusalSentence"/> or
+    /// <see cref="OtherFileSystemRefusalSentence"/>). The same text in the middle of a line (an
+    /// echoed file name) does not count, and the generic find failure is not a mount refusal.
+    /// </summary>
+    public static bool HasMountRefusal(string? stderr)
+        => !string.IsNullOrEmpty(stderr)
+        && (IndexOfLineStart(stderr, MountRefusalLinePrefix + MountPointRefusalSentence) >= 0
+            || IndexOfLineStart(stderr, MountRefusalLinePrefix + OtherFileSystemRefusalSentence) >= 0);
 
     // The marker counts only at the start of a line: a file name that holds the same text, echoed
     // in the middle of a line of a message, is not a refusal.

@@ -1374,6 +1374,7 @@
   "SftpRootRefusedPathLink": "\"{0}\" was not handled as root: a folder above it is reached through a symbolic link that root does not follow. Open the folder by its real path.",
   "SftpRootRefusedHardLink": "\"{0}\" was not handled as root: it has another hard link and its folder can be written by other accounts.",
   "SftpDeleteRootRefusedEntry": "\"{0}\" was not deleted as root: the entry could not be verified before the deletion.",
+  "SftpDeleteRootRefusedMount": "\"{0}\" was not deleted as root: the folder holds a mount point or another file system, and deleting it could reach files outside it.",
   "SftpChmodRootRefusedUnverifiable": "Permissions of \"{0}\" were not changed as root: the server does not allow the safe method (a private folder and a hard link next to the entry), and root never changes permissions through a path that could follow a link. Change them in a terminal on the server.",
   "SftpErrorMkdirExists": "The folder was not created: \"{0}\" already exists.",
   "SftpRootRefusedChanged": "Nothing was changed as root: a folder on the way to \"{0}\" changed or no longer exists.",
