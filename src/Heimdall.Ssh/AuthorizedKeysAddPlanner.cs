@@ -78,16 +78,49 @@ public static class AuthorizedKeysAddPlanner
 public static class AuthorizedKeysScopeRules
 {
     /// <summary>
-    /// Number of key lines that count for the last-key guard of a line in <paramref name="sourceFile"/>: every inspected
-    /// file when the server really reads them all (effective configuration), otherwise only the file itself.
+    /// Whether a key held in <paramref name="otherFile"/> keeps the host reachable when the last key of
+    /// <paramref name="targetFile"/> is removed: every inspected file when the server really reads them all (effective
+    /// configuration), the file itself, and, for the default configuration only, the primary file when the target is
+    /// the secondary one (sshd reads both by default; the reverse does not hold).
+    /// </summary>
+    public static bool CountsForLastKey(string targetFile, string otherFile, AuthorizedKeysFileSource source)
+        => source == AuthorizedKeysFileSource.Effective
+            || string.Equals(otherFile, targetFile, StringComparison.Ordinal)
+            || (source == AuthorizedKeysFileSource.Default
+                && string.Equals(targetFile, AuthorizedKeysFileResolver.DefaultSecondaryPath, StringComparison.Ordinal)
+                && string.Equals(otherFile, AuthorizedKeysFileResolver.DefaultPrimaryPath, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Number of key lines that count for the last-key guard of a line in <paramref name="sourceFile"/>
+    /// (see <see cref="CountsForLastKey"/>).
     /// </summary>
     public static int KeysInScope(IReadOnlyList<AuthorizedKeyEntry> entries, string sourceFile, AuthorizedKeysFileSource source)
     {
         ArgumentNullException.ThrowIfNull(entries);
 
-        return source == AuthorizedKeysFileSource.Effective
-            ? entries.Count
-            : entries.Count(e => string.Equals(e.SourceFile, sourceFile, StringComparison.Ordinal));
+        return entries.Count(e => CountsForLastKey(sourceFile, e.SourceFile, source));
+    }
+
+    /// <summary>
+    /// The same count from per-file totals (the fleet view). The total is used when the configuration is effective or
+    /// the file is not in <paramref name="countsByFile"/>.
+    /// </summary>
+    public static int KeysInScope(
+        IReadOnlyDictionary<string, int> countsByFile,
+        int totalKeyCount,
+        string sourceFile,
+        AuthorizedKeysFileSource source)
+    {
+        ArgumentNullException.ThrowIfNull(countsByFile);
+
+        if (source == AuthorizedKeysFileSource.Effective || !countsByFile.ContainsKey(sourceFile))
+        {
+            return totalKeyCount;
+        }
+
+        return countsByFile
+            .Where(pair => CountsForLastKey(sourceFile, pair.Key, source))
+            .Sum(static pair => pair.Value);
     }
 
     /// <summary>Returns <see langword="true"/> when removing one line would leave no key in scope.</summary>

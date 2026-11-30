@@ -415,8 +415,9 @@ public static class SshAuthorizedKeysService
             appendLine: replacementLine);
     }
 
-    // Without other files the text is the historical guard. With other files (the server really reads them) the
-    // key list is only considered empty when none of them holds a usable line either.
+    // Without other files the text is the historical guard. With other files in the last-key scope (see
+    // AuthorizedKeysScopeRules.CountsForLastKey) the key list is only considered empty when none of them holds a
+    // non-comment line either.
     private static string BuildLastKeyGuard(IReadOnlyList<string>? effectiveOtherFiles)
     {
         const string stagedHasKey = "if ! grep -Eq '^[[:space:]]*[^[:space:]#]' \"$tmp\"; then ";
@@ -555,7 +556,7 @@ public static class SshAuthorizedKeysService
             {
                 // The file to work on was named: count the other files the server reads before the last-key guard.
                 AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
-                IReadOnlyList<string>? others = OtherEffectiveFiles(files, authorizedKeysFile);
+                IReadOnlyList<string>? others = OtherFilesInLastKeyScope(files, authorizedKeysFile);
                 if (others is not null
                     && !TryBuildRemoveCommand(
                         keyType,
@@ -1401,15 +1402,19 @@ public static class SshAuthorizedKeysService
         return ParseListResponse(listExit, listOut, listErr, files, nonce);
     }
 
-    // The files inspected next to the one being worked on, only when the server really reads them all.
-    internal static IReadOnlyList<string>? OtherEffectiveFiles(AuthorizedKeysFileSet files, string currentFile)
+    // The files inspected next to the one being worked on whose keys also count for its last-key guard
+    // (AuthorizedKeysScopeRules.CountsForLastKey).
+    internal static IReadOnlyList<string>? OtherFilesInLastKeyScope(AuthorizedKeysFileSet files, string currentFile)
     {
-        if (files.Source != AuthorizedKeysFileSource.Effective || !files.RelativePaths.Contains(currentFile))
+        if (!files.RelativePaths.Contains(currentFile))
         {
             return null;
         }
 
-        List<string> others = files.RelativePaths.Where(p => !string.Equals(p, currentFile, StringComparison.Ordinal)).ToList();
+        List<string> others = files.RelativePaths
+            .Where(p => !string.Equals(p, currentFile, StringComparison.Ordinal)
+                && AuthorizedKeysScopeRules.CountsForLastKey(currentFile, p, files.Source))
+            .ToList();
         return others.Count == 0 ? null : others;
     }
 
@@ -1464,7 +1469,7 @@ public static class SshAuthorizedKeysService
             AuthorizedKeysFileSet files = await ResolveFilesAsync(client, ct).ConfigureAwait(false);
             if (authorizedKeysFile is not null)
             {
-                IReadOnlyList<string>? others = OtherEffectiveFiles(files, authorizedKeysFile);
+                IReadOnlyList<string>? others = OtherFilesInLastKeyScope(files, authorizedKeysFile);
                 if (others is not null
                     && !TryBuildRemoveCommand(
                         keyType,

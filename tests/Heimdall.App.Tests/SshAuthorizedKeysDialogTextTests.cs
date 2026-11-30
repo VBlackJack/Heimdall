@@ -37,8 +37,6 @@ public sealed class SshAuthorizedKeysDialogTextTests
     {
         var (viewModel, dialog) = await CreateAsync();
         var lone = Entry(AuthorizedKeysFileResolver.DefaultSecondaryPath);
-        viewModel.Entries.Add(Entry(AuthorizedKeysFileResolver.DefaultPrimaryPath));
-        viewModel.Entries.Add(Entry(AuthorizedKeysFileResolver.DefaultPrimaryPath));
         viewModel.Entries.Add(lone);
         viewModel.SelectedEntry = lone;
 
