@@ -307,11 +307,12 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         }
 
                         var finished = Interlocked.Increment(ref completedTests);
-                        if (result.HostKeyRefused)
+                        if (result.HostKeyRefused || result.ConnectionFailed)
                         {
-                            // The host key was not accepted: the remaining credentials of this
-                            // port would be refused the same way, so none is tried and the
-                            // progress counts them as done.
+                            // The host key was not accepted, or the service could not be reached
+                            // before any credential was sent: the remaining credentials of this
+                            // port would fail the same way, so none is tried and the progress
+                            // counts them as done.
                             finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
                         }
 
@@ -324,7 +325,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                             ResultsSnapshot = snapshot,
                         });
 
-                        if (result.HostKeyRefused)
+                        if (result.HostKeyRefused || result.ConnectionFailed)
                         {
                             break;
                         }

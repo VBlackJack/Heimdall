@@ -83,6 +83,14 @@ public sealed class CredTestResultDto
     /// trust check itself failed): no credential was sent, so the service was not tested.
     /// </summary>
     public bool HostKeyRefused { get; init; }
+
+    /// <summary>
+    /// True when the check ended with status <see cref="CredTestStatus.Error"/> because the service
+    /// could not be reached before any credential was sent (connection refused, unreachable, DNS,
+    /// connect timeout, TLS handshake, no greeting): the credentials were not tested, and the
+    /// remaining credentials of the port would fail the same way, so none is tried.
+    /// </summary>
+    public bool ConnectionFailed { get; init; }
 }
 
 /// <summary>
@@ -111,6 +119,9 @@ public static class DefaultCredentialEngine
     private const int HttpStatusDigits = 3;
     private const int HttpFirstSuccessStatus = 200;
     private const int HttpFirstClientErrorStatus = 400;
+    private const int HttpUnauthorizedStatus = 401;
+    private const int HttpForbiddenStatus = 403;
+    private const int HttpProxyAuthRequiredStatus = 407;
 
     private const string FtpLoginAcceptedCode = "230";
     private const int FtpReplyCodeLength = 3;
@@ -237,7 +248,32 @@ public static class DefaultCredentialEngine
     /// was reported as accepted credentials.
     /// </remarks>
     public static bool IsHttpSuccessResponse(string responseLine)
+        => TryParseHttpStatus(responseLine, out var statusCode)
+            && statusCode is >= HttpFirstSuccessStatus and < HttpFirstClientErrorStatus;
+
+    /// <summary>
+    /// Reads what a web server answered to a request that carried a credential. A success status is
+    /// accepted; only 401, 403 and 407 say the credential was refused. Every other answer (400,
+    /// 404, 408, 429, a 5xx, nothing at all, or text that is not an HTTP status line) says nothing
+    /// about the credential: it is <see cref="CredCheckOutcome.NotTested"/>.
+    /// </summary>
+    /// <param name="response">The first bytes the server sent, or its status line.</param>
+    public static CredCheckResult ClassifyHttpReply(string? response)
     {
+        if (IsHttpSuccessResponse(response ?? string.Empty))
+        {
+            return CredCheckResult.Accepted;
+        }
+
+        return TryParseHttpStatus(response ?? string.Empty, out var statusCode)
+            && statusCode is HttpUnauthorizedStatus or HttpForbiddenStatus or HttpProxyAuthRequiredStatus
+                ? CredCheckResult.Rejected
+                : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+    }
+
+    private static bool TryParseHttpStatus(string responseLine, out int statusCode)
+    {
+        statusCode = 0;
         if (string.IsNullOrEmpty(responseLine))
         {
             return false;
@@ -259,8 +295,8 @@ public static class DefaultCredentialEngine
             return false;
         }
 
-        var statusCode = int.Parse(parts[1], CultureInfo.InvariantCulture);
-        return statusCode is >= HttpFirstSuccessStatus and < HttpFirstClientErrorStatus;
+        statusCode = int.Parse(parts[1], CultureInfo.InvariantCulture);
+        return true;
     }
 
     /// <summary>

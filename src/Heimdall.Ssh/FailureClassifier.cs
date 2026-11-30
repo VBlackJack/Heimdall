@@ -42,7 +42,7 @@ public static class FailureClassifier
     /// <summary>
     /// The description OpenSSH sends when a client exhausts the server's MaxAuthTries.
     /// </summary>
-    private const string TooManyAuthFailuresText = "too many authentication failures";
+    public const string TooManyAuthFailuresText = "too many authentication failures";
 
     /// <summary>The message of a session the library reported as disconnected or lost.</summary>
     internal const string SessionDisconnectedMessage = "SSH session was disconnected.";
