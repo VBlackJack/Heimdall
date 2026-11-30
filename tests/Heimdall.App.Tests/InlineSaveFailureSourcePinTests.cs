@@ -15,82 +15,136 @@
  */
 
 using System.Text.RegularExpressions;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
 
 namespace Heimdall.App.Tests;
 
 /// <summary>
 /// Where the inline save handler and the reload report their failures, read from source: the
-/// handler needs a desktop to run, so what can be pinned is that every failure goes through the
-/// reporter and returns.
+/// handler needs a desktop to run, so what can be pinned is that every failure is reported through
+/// the reporter as a step of its catch block, and that the catch returns.
 /// </summary>
+/// <remarks>
+/// Every anchor goes through <see cref="ViewSource.IsStatementOfTheMethodBody"/>, so a call folded
+/// behind a term that is false by construction does not satisfy it. Whitespace is normalised to a
+/// single space, never removed, so an anchor reads as the statement is written.
+/// </remarks>
 public sealed class InlineSaveFailureSourcePinTests
 {
-    private const string HandlerStart = "editorView.SaveRequested += async (_, savedContent) =>";
+    private const string HandlerSignature = "editorView.SaveRequested += async (_, savedContent) =>";
 
-    private const string HandlerEnd = "editorView.CloseRequested += () =>";
+    private const string ReloadSignature = "private async Task<InlineReload?> ReloadInlineDocumentAsync(";
+
+    private const string WhenFilteredCatch =
+        "catch (Exception uploadEx) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(uploadEx)) {";
 
     [Fact]
-    public void EveryFailureOfTheInlineSave_GoesThroughTheReporter_AndReturnsFalse()
+    public void TheLocalWriteFailure_IsReportedAndTheSaveReturnsFalse()
     {
-        string handler = SaveHandler();
+        SourceStatements.AssertStatementChain(
+            Handler(),
+            "try",
+            "catch (Exception localWriteEx) {",
+            "ReportInlineSaveFailure(localWriteEx); return false;");
+    }
 
-        // The four sites: the local write, the refusal to run as root, the sudo upload, the rest.
-        foreach (string variable in new[] { "localWriteEx", "notRunEx", "sudoEx", "uploadEx" })
-        {
-            Assert.Single(
-                Regex.Matches(handler, @"ReportInlineSaveFailure\(" + variable + @"\);\s*return false;"));
-        }
+    [Fact]
+    public void TheRefusalToRunAsRoot_IsReportedAndTheSaveReturnsFalse()
+    {
+        SourceStatements.AssertStatementChain(
+            Handler(),
+            "try",
+            WhenFilteredCatch,
+            "catch (Exception notRunEx) {",
+            "ReportInlineSaveFailure(notRunEx); return false;");
+    }
 
-        Assert.Equal(4, Regex.Matches(handler, @"ReportInlineSaveFailure\(").Count);
+    [Fact]
+    public void TheSudoUploadFailure_IsReportedAndTheSaveReturnsFalse()
+    {
+        SourceStatements.AssertStatementChain(
+            Handler(),
+            "try",
+            WhenFilteredCatch,
+            "catch (Exception sudoEx) {",
+            "ReportInlineSaveFailure(sudoEx); return false;");
+    }
 
-        // The old route, status line only, is gone from the handler.
+    [Fact]
+    public void EveryOtherUploadFailure_IsReportedAndTheSaveReturnsFalse()
+    {
+        SourceStatements.AssertStatementChain(
+            Handler(),
+            "try",
+            "catch (Exception uploadEx) {",
+            "ReportInlineSaveFailure(uploadEx); return false;");
+    }
+
+    [Fact]
+    public void TheHandler_NoLongerReportsOnTheStatusLineAlone()
+    {
+        // The handler ends where the close handler starts.
+        string handler = Handler().Split("editorView.CloseRequested += () =>")[0];
+
         Assert.DoesNotContain("ShowError(", handler, StringComparison.Ordinal);
         Assert.DoesNotContain("DescribeTransferError(", handler, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheLocalReport_ReachesTheEditorAndTheStatusLine()
+    {
+        string local = ViewSource.HandlerBody(Logic(), "void ReportInlineSaveFailure(Exception failure)");
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                local,
+                "InlineSaveFailureReporter.Report(_viewModel, editorView.ReportSaveFailure, remotePath, failure);"),
+            "the local report hands the failure to the reporter with the editor's own report");
+    }
+
+    [Fact]
+    public void AFailedReload_IsReportedToTheEditorByTheHandlerAndByTheReload()
+    {
+        SourceStatements.AssertStatementChain(
+            Handler(),
+            "try",
+            "try { RemoteFileStamp? current",
+            "if (RemoteFileConflictCheck.IsConflict(inlineBaseline, current)) {",
+            "if (choice == RemoteEditConflictChoice.Reload) {",
+            "InlineReload? reloaded = await ReloadInlineDocumentAsync( operationsBrowser, remotePath, localPath, file.Name, "
+                + "inlineEditorCancellation, editorView.ReportSaveFailure);");
 
         SourceStatements.AssertStatementChain(
-            handler,
-            "try",
-            "catch (Exception localWriteEx)",
-            "ReportInlineSaveFailure(localWriteEx);");
+            Reload(),
+            "catch (Exception ex) {",
+            "if (!_disposed && !ct.IsCancellationRequested) {",
+            "InlineSaveFailureReporter.Report(_viewModel, editorReport, remotePath, ex);");
     }
 
     [Fact]
-    public void TheReportOfTheView_ReachesTheEditorAndTheStatusLine()
+    public void ARefusedReloadForSize_IsReportedToTheEditorOnBothRoads()
     {
-        string logic = SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs");
-
-        Assert.Contains(
-            "InlineSaveFailureReporter.Report(_viewModel, editorView.ReportSaveFailure, remotePath, failure);",
-            Regex.Replace(logic, @"\s+", " "),
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AFailedReload_IsShownInTheEditor_NotOnlyOnTheStatusLine()
-    {
-        string logic = SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs");
-        string reload = SourceStatements.Method(logic, "private async Task<InlineReload?> ReloadInlineDocumentAsync(");
+        string reload = Reload();
 
         SourceStatements.AssertStatementChain(
             reload,
-            "catch (Exception ex)",
-            "if (!_disposed && !ct.IsCancellationRequested)",
-            "InlineSaveFailureReporter.Report(_viewModel, editorReport, remotePath, ex);");
-
-        // Both ways a reload can be refused for size say so in the editor as well.
-        Assert.Equal(2, Regex.Matches(reload, @"editorReport\(LF\(").Count);
-
-        string handler = SaveHandler();
-        Assert.Matches(@"ReloadInlineDocumentAsync\([^;]*editorView\.ReportSaveFailure\);", handler);
+            "try",
+            "catch (OperationCanceledException) when (Volatile.Read(ref downloadExceededSizeLimit) != 0) {",
+            "ShowInlineEditFileTooLarge(fileName); editorReport(");
+        SourceStatements.AssertStatementChain(
+            reload,
+            "try",
+            "if (new FileInfo(localPath).Length > MaxInlineEditFileBytes) {",
+            "ShowInlineEditFileTooLarge(fileName); editorReport(");
     }
 
-    private static string SaveHandler()
-    {
-        string logic = SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs");
-        int start = logic.IndexOf(HandlerStart, StringComparison.Ordinal);
-        Assert.True(start >= 0, "the save handler was not found");
-        int end = logic.IndexOf(HandlerEnd, start, StringComparison.Ordinal);
-        Assert.True(end > start, "the end of the save handler was not found");
-        return logic[start..end];
-    }
+    private static string Logic()
+        => Regex.Replace(
+            SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs"),
+            @"\s+",
+            " ");
+
+    private static string Handler() => ViewSource.HandlerBody(Logic(), HandlerSignature);
+
+    private static string Reload() => ViewSource.HandlerBody(Logic(), ReloadSignature);
 }

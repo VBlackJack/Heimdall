@@ -1866,7 +1866,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 // A failed save is said in the editor too: the pane's status line is collapsed while
                 // the editor is open.
                 void ReportInlineSaveFailure(Exception failure)
-                    => InlineSaveFailureReporter.Report(_viewModel, editorView.ReportSaveFailure, remotePath, failure);
+                {
+                    InlineSaveFailureReporter.Report(_viewModel, editorView.ReportSaveFailure, remotePath, failure);
+                }
 
                 // Save → upload back to server
                 editorView.SaveRequested += async (_, savedContent) =>
@@ -3006,14 +3008,14 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             catch (OperationCanceledException) when (Volatile.Read(ref downloadExceededSizeLimit) != 0)
             {
                 ShowInlineEditFileTooLarge(fileName);
-                editorReport(LF("SftpStatusEditFileTooLarge", fileName), "reload [file too large]");
+                editorReport(LF("SftpStatusEditFileTooLarge", fileName), $"{remotePath} [reload: file too large]");
                 return null;
             }
 
             if (new FileInfo(localPath).Length > MaxInlineEditFileBytes)
             {
                 ShowInlineEditFileTooLarge(fileName);
-                editorReport(LF("SftpStatusEditFileTooLarge", fileName), "reload [file too large]");
+                editorReport(LF("SftpStatusEditFileTooLarge", fileName), $"{remotePath} [reload: file too large]");
                 return null;
             }
 

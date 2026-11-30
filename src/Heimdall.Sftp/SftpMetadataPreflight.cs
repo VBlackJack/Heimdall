@@ -143,7 +143,7 @@ public static class SftpMetadataPreflight
                 // command must start with the env LC_ALL=C sh -c prefix. Exported shell functions
                 // (bash) are dropped too, so a function named like a tool cannot answer in its place.
                 $"PATH={searchPath}; export PATH; "
-                + "unset -f getcap getfattr getfacl stat id 2>/dev/null; "
+                + "unset -f getcap getfattr getfacl stat id printf command 2>/dev/null; "
 
                 // A destination that is not there cannot lose anything.
                 + $"if [ ! -e {path} ]; then exit {NoExistingTargetStatus}; fi; "

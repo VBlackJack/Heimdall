@@ -1165,6 +1165,17 @@ preservation it cannot perform. A destination whose access is governed by its ow
 mode or ACL must not be replaced over FTP; use SFTP, whose replacement path
 preserves the complete permission mode and refuses the commit when it cannot.
 
+Before an SFTP replacement writes anything, a probe run over the exec channel reads the
+destination's capabilities, extended attributes, ACL and owner, and refuses the
+replacement when it holds something an unprivileged upload cannot reproduce. The probe
+looks up its tools (`getcap`, `getfattr`, `getfacl`, `stat`, `id`) only in a fixed list
+of absolute directories: `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`, then
+`/usr/local/sbin` and `/usr/local/bin` last, so a tool placed there cannot shadow a
+system one. It ignores the `PATH` of the remote account (an ordinary user on Debian has
+no `sbin` directory on it) and any shell function of that name. A server where one of
+the tools is not installed in those directories, such as one without the `attr` or
+`acl` packages, is still refused, and the message names the directories searched.
+
 Both facts are reported together. A successful replacement of an existing
 destination raises exactly one per-operation `RemoteOperationWarning` on the
 session surface, naming the missing atomicity guarantee and the metadata loss in

@@ -148,6 +148,23 @@ public sealed class EmbeddedEditorSaveFailureNoticeTests
     }
 
     [Fact]
+    public async Task ANewDocument_DoesNotInheritTheFailureNoticeOfTheOldOne()
+    {
+        LocalizationManager localizer = await EditorTestSupport.EnglishAsync();
+        EmbeddedEditorViewModel editor = EditorTestSupport.RemoteEditor(localizer);
+        editor.SaveRequested += (_, _) =>
+        {
+            editor.ReportSaveFailure(Reason, "detail");
+            return Task.FromResult(false);
+        };
+
+        Assert.False(await editor.SaveAsync("one"));
+        editor.LoadContent("other.txt");
+
+        Assert.Equal(string.Empty, editor.NoticeText);
+    }
+
+    [Fact]
     public async Task AReloadAfterAFailure_KeepsTheReloadNotice_AcrossTheNextSuccessfulSave()
     {
         LocalizationManager localizer = await EditorTestSupport.EnglishAsync();

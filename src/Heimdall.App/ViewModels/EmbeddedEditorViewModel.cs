@@ -241,6 +241,13 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         CanSave = true;
         IsModified = false;
         LoadErrorMessage = null;
+
+        // A failure notice belongs to the document it was about: a new one does not inherit it.
+        if (_saveFailureShown && string.Equals(NoticeText, _saveFailureText, StringComparison.Ordinal))
+        {
+            NoticeText = string.Empty;
+        }
+
         ClearSaveFailure();
         SyntaxName = string.IsNullOrWhiteSpace(syntaxOverride) ? "Plain Text" : syntaxOverride;
         UpdateDisplayTitle();

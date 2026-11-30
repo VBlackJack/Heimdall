@@ -99,6 +99,9 @@ public sealed class SftpMetadataPreflightSearchPathRunTests
 
         Assert.Equal(1, Occurrences(command, SftpMetadataPreflight.TrustedSearchPath));
 
+        // The assignment is the first statement of the script, inside it rather than an env argument.
+        Assert.StartsWith("env LC_ALL=C sh -c 'PATH=", command, StringComparison.Ordinal);
+
         int assignment = command.IndexOf("PATH=", StringComparison.Ordinal);
         int constant = command.IndexOf(SftpMetadataPreflight.TrustedSearchPath, StringComparison.Ordinal);
         int firstLookup = command.IndexOf("command -v", StringComparison.Ordinal);
@@ -110,7 +113,7 @@ public sealed class SftpMetadataPreflightSearchPathRunTests
 
         // Functions inherited from the environment of the session are dropped before any tool is
         // called, so a function named like a tool cannot answer in its place.
-        int unset = command.IndexOf("unset -f getcap getfattr getfacl stat id", StringComparison.Ordinal);
+        int unset = command.IndexOf("unset -f getcap getfattr getfacl stat id printf command 2>/dev/null;", StringComparison.Ordinal);
         Assert.True(unset > constant && unset < firstLookup, "exported functions are dropped before the first lookup");
     }
 
