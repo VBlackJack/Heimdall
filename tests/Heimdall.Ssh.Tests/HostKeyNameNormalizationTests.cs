@@ -351,7 +351,10 @@ public sealed class HostKeyNameNormalizationTests
     public void Verify_AnAdditionalPinStoredUnderAnotherSpelling_IsRefreshedUnderItsOwnKey()
     {
         StoreAs("WEB01.corp", FpA, Ed25519);
-        StoreAdditionalAs("WEB01.corp", FpRsa, Rsa);
+        _store.LoadAdditionalEntriesFromConfig(
+        [
+            new("WEB01.corp:22|ssh-rsa", new HostKeyEntry(FpRsa, Old, Old, Rsa, HostKeySource.UserConfirmed)),
+        ]);
         string[] additionalBefore = Sorted(_store.GetAllAdditionalEntries().Keys);
         List<string> refreshed = [];
         _store.AdditionalKeyTrusted += (key, _) => refreshed.Add(key);
