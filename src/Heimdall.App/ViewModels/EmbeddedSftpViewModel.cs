@@ -1248,6 +1248,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             return L10n("SftpErrorSudoToolingUnavailable");
         }
 
+        if (ex is SudoMetadataNotPreservedException)
+        {
+            return L10n("SftpErrorSudoMetadataNotPreserved");
+        }
+
         if (ex is RemoteLoginShellUnsupportedException)
         {
             return L10n("SftpErrorLoginShellUnsupported");
@@ -1707,7 +1712,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 await _browser.UploadFileAsync(op.LocalPath, resolved.EffectiveTargetPath, resolved.Overwrite, ct);
             }
-            catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
+            catch (Exception ex) when (_sshParams is not null
+                && (IsPermissionDenied(ex) || IsReplacementOnlyRootCanMake(ex)))
             {
                 await RequireSudoAsync(
                     resolved.Overwrite ? SftpRootActKind.Overwrite : SftpRootActKind.Upload,
@@ -1716,7 +1722,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     ex,
                     ct);
                 Core.Logging.FileLogger.Info(
-                    $"EmbeddedSFTP upload permission denied, falling back to sudo for {fileName}");
+                    $"EmbeddedSFTP upload refused, falling back to sudo ({InlineSaveFailureReporter.Tag(ex)}) for {fileName}");
                 try
                 {
                     await UploadViaSudoAsync(
@@ -2737,6 +2743,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused by the tooling probe: {error}");
             throw new SudoToolingUnavailableException(error);
+        }
+
+        // The script could not carry the replaced file's owner and attributes over, so it refused
+        // before publishing anything. Its stderr is a fixed sentence and is not shown.
+        if (exitStatus == PrivilegedFileCommands.MetadataPreservationFailedExitStatus)
+        {
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused: the owner and attributes could not be kept");
+            throw new SudoMetadataNotPreservedException();
         }
 
         // The script found an entry at the name it was to create.
@@ -3812,6 +3826,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Reason: RemoteRecursiveDeleteFailureReason.PermissionDenied,
         };
+    }
+
+    /// <summary>
+    /// Whether a replacement was refused for a reason only root removes: the file belongs to another
+    /// account, and replacing it without root would make it the connecting user's. Only the two
+    /// catches that replace a file use it; every other act keeps <see cref="IsPermissionDenied"/>.
+    /// </summary>
+    internal static bool IsReplacementOnlyRootCanMake(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+
+        return ex is SftpMetadataPreservationException refusal
+            && SftpMetadataPreflight.IsLiftedByPrivilegedWrite(refusal.Verdict);
     }
 
     /// <summary>

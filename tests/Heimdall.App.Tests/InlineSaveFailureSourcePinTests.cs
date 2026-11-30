@@ -36,7 +36,7 @@ public sealed class InlineSaveFailureSourcePinTests
     private const string ReloadSignature = "private async Task<InlineReload?> ReloadInlineDocumentAsync(";
 
     private const string WhenFilteredCatch =
-        "catch (Exception uploadEx) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(uploadEx)) {";
+        "catch (Exception uploadEx) when (_sshParams is not null && (EmbeddedSftpViewModel.IsPermissionDenied(uploadEx) || EmbeddedSftpViewModel.IsReplacementOnlyRootCanMake(uploadEx))) {";
 
     [Fact]
     public void TheLocalWriteFailure_IsReportedAndTheSaveReturnsFalse()

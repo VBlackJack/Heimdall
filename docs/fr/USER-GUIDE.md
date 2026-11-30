@@ -336,6 +336,11 @@ machine d'un côté, la machine distante de l'autre.
   ou une session d'édition demande une fois. Paramètres, SFTP, **réessayer en root les opérations
   refusées** propose **Demander d'abord** (par défaut), **Automatique (sans question)** (une
   suppression demande toujours) et **Jamais**. Votre organisation a pu limiter ce choix.
+- Remplacer un fichier qui appartient à un autre compte (un envoi, ou un enregistrement dans
+  l'éditeur intégré) est d'abord refusé, car une copie écrite sans root vous appartiendrait. Il suit
+  ensuite le même réglage : avec **Demander d'abord**, la question demande s'il faut l'écrire en root
+  en gardant son propriétaire. Un fichier dont vous êtes propriétaire n'est jamais écrit en root pour
+  cette raison.
 - Le shell de connexion du compte distant ne doit pas être fish. Quand il l'est, Heimdall refuse,
   avec un message, les opérations qui envoient un chemin par ce shell (copie côté serveur,
   suppression récursive, téléversements qui remplacent ou sans écrasement, et toute action faite

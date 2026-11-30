@@ -117,9 +117,18 @@ public static class SftpMetadataPreflight
     /// </summary>
     /// <remarks>
     /// Ordering is the contract, and it is ordered by severity rather than by cost: capabilities
-    /// first, because that is the class an unprivileged user can never restore, then the security
-    /// xattr namespace, then ACLs. A destination carrying several classes is reported by its worst
-    /// one, so the operator is told the reason that will not go away by changing tooling.
+    /// first, because that is the class an unprivileged user can never restore, then ownership,
+    /// then the security xattr namespace, then ACLs. A destination carrying several classes is
+    /// reported by its worst one, so the operator is told the reason that will not go away by
+    /// changing tooling.
+    /// <para>
+    /// Ownership comes before the xattr classes on purpose. It is the one refusal that
+    /// <see cref="IsLiftedByPrivilegedWrite"/> hands to the sudo question, and it must be
+    /// answered first so a file that belongs to another account is routed there even when it also
+    /// carries a security label. A file the connecting user owns and that carries a security
+    /// label (or capabilities) is still refused, whatever the sudo setting: it is never written as
+    /// root because of its label. Only numeric uids are compared and nothing is printed.
+    /// </para>
     /// <para>
     /// Absence of a tool is NOT read as absence of metadata. <c>getcap</c> missing means the
     /// question "does this file carry capabilities" is unanswered, and an unanswered question
@@ -161,22 +170,6 @@ public static class SftpMetadataPreflight
                 // disabled while splitting so an entry containing '*' cannot expand to filenames.
                 + "oldifs=$IFS; IFS=$(printf '\\nx'); IFS=${IFS%x}; set -f; "
 
-                // The security namespace is privileged; listing it is not. NAMES are inspected,
-                // never values: an attribute that exists with an empty value is still an attribute
-                // this session cannot write back, and reading it by value would report it absent.
-                + "if command -v getfattr >/dev/null 2>&1; then "
-                + $"xattr_raw=$(getfattr --absolute-names -m - -- {path} 2>/dev/null) "
-                + $"|| {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
-                + "sec_found=0; xattr_found=0; "
-                + "for line in $xattr_raw; do case \"$line\" in "
-                + "''|'#'*) ;; "
-                + "security.*) sec_found=1 ;; "
-                + "*) xattr_found=1 ;; "
-                + "esac; done; "
-                + $"if [ \"$sec_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {SecurityXattrStatus}; fi; "
-                + $"if [ \"$xattr_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {ExtendedAttributeStatus}; fi; "
-                + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
-
                 // Ownership. A replacement creates a new inode owned by the connecting user, and
                 // handing it back to another owner needs CAP_CHOWN, so a destination belonging to
                 // somebody else cannot be reproduced. Timestamps are deliberately NOT refused
@@ -194,6 +187,22 @@ public static class SftpMetadataPreflight
                 + "if [ -z \"$owner_uid\" ] || [ -z \"$self_uid\" ]; then "
                 + $"IFS=$oldifs; set +f; exit {UnreadableStatus}; fi; "
                 + $"if [ \"$owner_uid\" != \"$self_uid\" ]; then IFS=$oldifs; set +f; exit {OwnershipStatus}; fi; "
+                + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
+
+                // The security namespace is privileged; listing it is not. NAMES are inspected,
+                // never values: an attribute that exists with an empty value is still an attribute
+                // this session cannot write back, and reading it by value would report it absent.
+                + "if command -v getfattr >/dev/null 2>&1; then "
+                + $"xattr_raw=$(getfattr --absolute-names -m - -- {path} 2>/dev/null) "
+                + $"|| {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
+                + "sec_found=0; xattr_found=0; "
+                + "for line in $xattr_raw; do case \"$line\" in "
+                + "''|'#'*) ;; "
+                + "security.*) sec_found=1 ;; "
+                + "*) xattr_found=1 ;; "
+                + "esac; done; "
+                + $"if [ \"$sec_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {SecurityXattrStatus}; fi; "
+                + $"if [ \"$xattr_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {ExtendedAttributeStatus}; fi; "
                 + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
 
                 // An ACL beyond the base entries cannot be reproduced by mode bits alone. The
@@ -256,6 +265,23 @@ public static class SftpMetadataPreflight
     {
         return verdict is SftpMetadataPreflightVerdict.Proceed
             or SftpMetadataPreflightVerdict.NoExistingTarget;
+    }
+
+    /// <summary>
+    /// Whether a refusal is one the privileged write path removes, so it may be offered to the sudo
+    /// question instead of ending as a refusal.
+    /// </summary>
+    /// <remarks>
+    /// Only <see cref="SftpMetadataPreflightVerdict.OwnershipNotReproducible"/>: the privileged
+    /// atomic write keeps the owner and group of the file it replaces, which an unprivileged
+    /// session cannot. Written as an allow-list with exactly one entry so a verdict added later
+    /// stays a plain refusal until somebody decides otherwise. Capabilities, security attributes,
+    /// extended attributes and ACLs are not in it: a file the user owns is never written as root
+    /// because of its metadata.
+    /// </remarks>
+    public static bool IsLiftedByPrivilegedWrite(SftpMetadataPreflightVerdict verdict)
+    {
+        return verdict is SftpMetadataPreflightVerdict.OwnershipNotReproducible;
     }
 
     /// <summary>
