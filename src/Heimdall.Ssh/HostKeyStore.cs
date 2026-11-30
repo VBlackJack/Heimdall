@@ -846,6 +846,25 @@ public sealed class HostKeyStore
     }
 
     /// <summary>
+    /// Confirms that the primary entry under <paramref name="hostPortKey"/> still equals
+    /// <paramref name="expected"/> and drops the session trust of its host, as a refresh does,
+    /// but writes nothing and raises no event: a LastSeen move that is not yet due to be persisted.
+    /// </summary>
+    internal bool TryTouchEntry(string hostPortKey, HostKeyEntry expected)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostPortKey);
+        ArgumentNullException.ThrowIfNull(expected);
+
+        if (!_trustedKeys.TryGetValue(hostPortKey, out var current) || current != expected)
+        {
+            return false;
+        }
+
+        _sessionTrustedKeys.TryRemove(HostKeyHostName.CanonicalKeyOfStored(hostPortKey), out _);
+        return true;
+    }
+
+    /// <summary>
     /// Replaces the additional entry of <c>(host, port, algorithm)</c> only while it still holds
     /// <paramref name="expected"/>, so a pin wiped meanwhile is never brought back.
     /// </summary>

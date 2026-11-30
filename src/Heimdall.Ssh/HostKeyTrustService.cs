@@ -455,16 +455,24 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         }
 
         var (hostPort, existing) = matches[matchedIndex];
+        var now = DateTimeOffset.UtcNow;
         var refreshed = existing with
         {
-            LastSeen = DateTimeOffset.UtcNow,
+            LastSeen = now,
             Algorithm = NormalizeAlgorithm(algorithm, existing.Algorithm)
         };
+
+        // Record equality covers every field but LastSeen: any difference is a trust-relevant
+        // change and is persisted at once. A pure LastSeen move is persisted at most once an hour.
+        bool trustChange = (refreshed with { LastSeen = existing.LastSeen }) != existing;
+        bool refreshOk = trustChange || IsLastSeenPersistDue(existing.LastSeen, now)
+            ? _store.TryRefreshEntry(hostPort, existing, refreshed, raiseEvent: true)
+            : _store.TryTouchEntry(hostPort, existing);
 
         // Compare-and-set: a concurrent accept of a different key (or a removal) must not be
         // overwritten by this LastSeen refresh. When the swap loses, the entry is read again and
         // the presented key is trusted only if it is still the stored one.
-        if (!_store.TryRefreshEntry(hostPort, existing, refreshed, raiseEvent: true))
+        if (!refreshOk)
         {
             var current = _store.TryGetEntryByKey(hostPort);
             if (current is null
@@ -665,6 +673,19 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         return true;
     }
 
+    /// <summary>The shortest interval between two persisted LastSeen-only refreshes of one trusted host key.</summary>
+    internal static readonly TimeSpan LastSeenPersistInterval = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// True when a LastSeen-only refresh must be persisted: the stored time is at least one
+    /// interval old, or lies in the future (clock moved back), so it can never stay stuck.
+    /// </summary>
+    internal static bool IsLastSeenPersistDue(DateTimeOffset stored, DateTimeOffset now)
+    {
+        var elapsed = now - stored;
+        return elapsed < TimeSpan.Zero || elapsed >= LastSeenPersistInterval;
+    }
+
     private bool RefreshAdditionalOrConfirm(
         string compositeKey,
         string algorithm,
@@ -672,17 +693,19 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         string presentedFingerprint)
     {
         var now = DateTimeOffset.UtcNow;
-        var refreshed = new HostKeyEntry(
-            additional.Fingerprint,
-            now,
-            now,
-            NormalizeAlgorithm(algorithm, additional.Algorithm),
-            additional.Source)
-        { PublicKeyBase64 = additional.PublicKeyBase64 };
+        var refreshed = additional with
+        {
+            LastSeen = now,
+            Algorithm = NormalizeAlgorithm(algorithm, additional.Algorithm)
+        };
+
+        bool trustChange = (refreshed with { LastSeen = additional.LastSeen }) != additional;
 
         // Refreshed under the key the pin is stored under, whatever spelling the host was
         // presented with: a presented-spelling key would miss it and could write a second pin.
-        if (_store.TryRefreshAdditionalEntryByKey(compositeKey, additional, refreshed))
+        // A pure LastSeen move is persisted at most once an hour; otherwise nothing is written.
+        if ((trustChange || IsLastSeenPersistDue(additional.LastSeen, now))
+            && _store.TryRefreshAdditionalEntryByKey(compositeKey, additional, refreshed))
         {
             return true;
         }
