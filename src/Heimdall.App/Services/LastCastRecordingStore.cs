@@ -39,6 +39,12 @@ public sealed class LastCastRecordingStore
     /// <summary>Raised when the kept recording is replaced or cleared; may be raised on any thread.</summary>
     public event EventHandler? Changed;
 
+    /// <summary>
+    /// Raised when a stopped recording without any event is refused, so the person is told it was not
+    /// kept instead of finding the previous recording (or none) later; may be raised on any thread.
+    /// </summary>
+    public event EventHandler? EmptyRecordingDropped;
+
     /// <summary>The kept recording, or null when there is none.</summary>
     public KeptCastRecording? Current => Volatile.Read(ref _current);
 
@@ -51,14 +57,30 @@ public sealed class LastCastRecordingStore
     public bool Keep(AsciinemaCastRecorder recorder, string? displayName)
     {
         ArgumentNullException.ThrowIfNull(recorder);
-        if (recorder.IsRecording || recorder.EventCount == 0)
+        if (recorder.IsRecording)
         {
+            return false;
+        }
+
+        if (!HasEventsToExport(recorder))
+        {
+            EmptyRecordingDropped?.Invoke(this, EventArgs.Empty);
             return false;
         }
 
         Interlocked.Exchange(ref _current, new KeptCastRecording(recorder, displayName ?? string.Empty));
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="recorder"/> holds at least one event, so an export or a keep has
+    /// something to work on. A recording with none is neither kept nor exported.
+    /// </summary>
+    public static bool HasEventsToExport(AsciinemaCastRecorder recorder)
+    {
+        ArgumentNullException.ThrowIfNull(recorder);
+        return recorder.EventCount > 0;
     }
 
     /// <summary>Clears the slot only if it still holds <paramref name="expected"/>.</summary>

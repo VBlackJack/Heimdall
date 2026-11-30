@@ -7099,6 +7099,7 @@
   "CastKeptPromptMessage": "Exporter le dernier enregistrement asciinema (.cast) avec les secrets d\u00e9tect\u00e9s (jetons, mots de passe, cl\u00e9s priv\u00e9es) masqu\u00e9s, ou non masqu\u00e9s ? Annuler ou \u00c9chap conserve l'enregistrement pour l'exporter plus tard.",
   "CastKeptExportCancelled": "Export annul\u00e9 ; le dernier enregistrement est toujours conserv\u00e9.",
   "CastKeptStatus": "Un enregistrement a \u00e9t\u00e9 conserv\u00e9. Utilisez \"Exporter le dernier enregistrement\" dans le menu de la barre lat\u00e9rale ou la palette de commandes.",
+  "CastRecordEmptyNotKept": "L'enregistrement \u00e9tait vide, il n'a donc pas \u00e9t\u00e9 conserv\u00e9.",
   "MenuCopyLastCommandOutput": "Copier la sortie de la derni\u00e8re commande (secrets masqu\u00e9s)",
   "Osc133NoLastCommand": "Aucune sortie de commande OSC 133 termin\u00e9e n'a \u00e9t\u00e9 captur\u00e9e.",
   "ToolSshAuditFleetTitle": "Conformit\u00e9 du parc SSH (profils locaux)",

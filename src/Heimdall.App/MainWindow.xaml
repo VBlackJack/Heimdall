@@ -2622,9 +2622,9 @@
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTextColumn x:Name="Mw_TpColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding ServerName}" Width="*"/>
+                                        <DataGridTextColumn x:Name="Mw_TpColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding GatewayDisplay}" Width="*"/>
                                         <DataGridTextColumn x:Name="Mw_TpColLabel" Header="{loc:Translate TunnelPanelColLabel}" Binding="{Binding Label}" Width="90"/>
-                                        <DataGridTextColumn x:Name="Mw_TpColLocal" Header="{loc:Translate TunnelPanelColLocal}" Binding="{Binding LocalPort}" Width="60"/>
+                                        <DataGridTextColumn x:Name="Mw_TpColLocal" Header="{loc:Translate TunnelPanelColLocal}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="110"/>
                                         <DataGridTextColumn x:Name="Mw_TpColRemote" Header="{loc:Translate TunnelPanelColRemote}" Binding="{Binding RemoteHost}" Width="*"/>
                                         <DataGridTextColumn x:Name="Mw_TpColPort" Header="{loc:Translate TunnelPanelColPort}" Binding="{Binding RemotePort}" Width="64"/>
                                         <DataGridTextColumn x:Name="Mw_TpColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="64"/>
@@ -2850,9 +2850,9 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding ServerName}" Width="*"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding GatewayDisplay}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColLabel" Header="{loc:Translate TunnelsColLabel}" Binding="{Binding Label}" Width="120"/>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalPort}" Width="90"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="130"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemoteHost" Header="{loc:Translate TunnelsColRemoteHost}" Binding="{Binding RemoteHost}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemotePort" Header="{loc:Translate TunnelsColRemotePort}" Binding="{Binding RemotePort}" Width="90"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" Binding="{Binding State}" Width="96"/>
