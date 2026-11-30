@@ -5988,7 +5988,7 @@
   "ToolDefCredStatusError": "Erreur",
   "ToolDefCredDetecting": "D\u00e9tection des services...",
   "ToolDefCredTesting": "Test de {0} {1} :{2}...",
-  "ToolDefCredSummary": "{0} sur {1}",
+  "ToolDefCredSummary": "{0} sur {1}.",
   "ToolDefCredSummaryCredentials": "{0} identifiants par d\u00e9faut trouv\u00e9s",
   "ToolDefCredSummaryCredentialsOne": "{0} identifiant par d\u00e9faut trouv\u00e9",
   "ToolDefCredSummaryServices": "{0} services",

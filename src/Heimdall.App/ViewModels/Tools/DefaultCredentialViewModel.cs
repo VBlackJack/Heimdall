@@ -307,6 +307,14 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         }
 
                         var finished = Interlocked.Increment(ref completedTests);
+                        if (result.HostKeyRefused)
+                        {
+                            // The host key was not accepted: the remaining credentials of this
+                            // port would be refused the same way, so none is tried and the
+                            // progress counts them as done.
+                            finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
+                        }
+
                         progress.Report(new ScanProgressUpdate
                         {
                             Status = statusText,
@@ -318,18 +326,6 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
 
                         if (result.HostKeyRefused)
                         {
-                            // The host key was not accepted: the remaining credentials of this
-                            // port would be refused the same way, so none is tried and the
-                            // progress counts them as done.
-                            var skipped = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
-                            progress.Report(new ScanProgressUpdate
-                            {
-                                Status = statusText,
-                                IsIndeterminate = false,
-                                Completed = skipped,
-                                Total = totalTests,
-                                ResultsSnapshot = snapshot,
-                            });
                             break;
                         }
 
