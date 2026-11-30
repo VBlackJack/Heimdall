@@ -932,7 +932,8 @@ public static class SshConnectionFactory
         // key file is read, so a configured password or key file cannot let the connection
         // proceed without the key the session asked for. Nothing below catches this exception.
         // Once built, that one key is declined like any other: the user may refuse to let it sign,
-        // and the connection then moves on to the profile's other sign-in methods.
+        // and the connection then moves on to any method of the profile that has not run yet and
+        // that the server still accepts (the agent method is added last, so usually there is none).
         ISshAgentKey? chosenAgentKey = ResolveChosenAgentKey(connectionParams, agentRegistry);
 
         var methods = new List<AuthenticationMethod>();

@@ -99,9 +99,10 @@ public sealed class SshConnectionParams
 
     /// <summary>
     /// Optional confirmation gate invoked before an SSH agent signs an authentication challenge.
-    /// Returning <see langword="false"/> declines that key: authentication moves on to the next agent
-    /// key and then to the profile's other sign-in methods, as OpenSSH does, and the key is never
-    /// signed without a confirmation. When nothing else can sign in, the connection fails with
+    /// Returning <see langword="false"/> declines that key: the key file and the password are tried
+    /// before the agent keys, and a declined key moves on to the next agent key and to any method of
+    /// the profile that the server still accepts and that has not run yet. The key is never signed
+    /// without a confirmation. When nothing else can sign in, the connection fails with
     /// <see cref="SshAgentSigningDeclinedException"/>, or with a failure classified as
     /// <see cref="SshFailureCode.AgentSigningDeclined"/> once another method has been refused too.
     /// </summary>

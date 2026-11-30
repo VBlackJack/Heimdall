@@ -1310,11 +1310,12 @@ tunnels, public-key deployment, and key rotation. Connections that run through p
 (every session with agent forwarding on, and the retry through plink after the
 built-in client is refused, for a session or for a single SSH gateway), external
 PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
-use the agent's own confirmation if it has one. Declining a key does not end the
-connection: as OpenSSH does, Heimdall moves on to the next agent key and then to
-the profile's other sign-in methods, and a key you declined is never offered, or
-asked about, again in that connection (a new connection asks again). When nothing
-else can sign in, the failure is classified as `SshFailureCode.AgentSigningDeclined`
+use the agent's own confirmation if it has one. Heimdall tries the key file and
+the password before the agent keys. Declining a key moves on to the next agent
+key, and to any method of the profile that the server still accepts and that has
+not run yet; otherwise the connection fails as a declined signature. A key you
+declined is never offered, or asked about, again in that connection (a new
+connection asks again). When nothing else can sign in, the failure is classified as `SshFailureCode.AgentSigningDeclined`
 (`SshAgentSigningDeclinedException`), and so is any authentication refusal that
 follows a decline. After a decline no retry may sign the declined key without the
 prompt: the retry through plink, the plink fallback of a single SSH gateway and

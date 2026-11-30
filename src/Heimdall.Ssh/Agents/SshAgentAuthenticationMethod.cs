@@ -25,8 +25,8 @@ namespace Heimdall.Ssh.Agents;
 /// </summary>
 /// <remarks>
 /// SSH.NET's own method lets the decline exception travel out of the connection, so one
-/// refused key ended every later key and every other sign-in method. OpenSSH moves on, and so
-/// does this method: the declined key is recorded in the <see cref="SshAgentDeclineLedger"/>,
+/// refused key ended every later key and every other sign-in method. This method moves on
+/// instead (the key file and the password already ran, as the agent method is added last): the declined key is recorded in the <see cref="SshAgentDeclineLedger"/>,
 /// the attempt sources stop offering it, and the library is asked again with what is left.
 /// Nothing is signed without a confirmation: a key the user declined is never offered again in
 /// the same connection, and the decline stays on the parameter set's

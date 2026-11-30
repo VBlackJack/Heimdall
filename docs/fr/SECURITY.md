@@ -1474,11 +1474,13 @@ déploiement de clé publique et rotation de clé. Les connexions qui passent pa
 après un refus du client intégré, pour une session ou pour une passerelle SSH
 unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
 l'agent sans cette confirmation ; utilisez la confirmation propre à
-l'agent s'il en a une. Refuser une clé ne met pas fin à la connexion : comme
-OpenSSH, Heimdall passe à la clé d'agent suivante puis aux autres méthodes de
-connexion du profil, et une clé refusée n'est plus jamais proposée, ni confirmée,
-dans cette connexion (une nouvelle connexion demande à nouveau). Quand plus rien
-d'autre ne peut ouvrir la session, l'échec est classé
+l'agent s'il en a une. Heimdall essaie le fichier de clé et
+le mot de passe avant les clés de l'agent. Refuser une clé passe à la clé d'agent
+suivante, et à toute méthode du profil que le serveur accepte encore et qui n'a
+pas encore été essayée ; sinon la connexion échoue comme une signature refusée.
+Une clé refusée n'est plus jamais proposée, ni confirmée, dans cette connexion
+(une nouvelle connexion demande à nouveau). Quand plus rien d'autre ne peut ouvrir
+la session, l'échec est classé
 `SshFailureCode.AgentSigningDeclined` (`SshAgentSigningDeclinedException`), tout
 comme chaque refus d'authentification qui suit un refus de signature. Après un
 refus, aucune nouvelle tentative ne peut signer la clé refusée sans la

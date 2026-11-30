@@ -475,9 +475,10 @@ de clé). Les connexions qui passent par plink (toutes les sessions avec transfe
 nouvel essai par plink après un refus du client intégré, pour une session ou pour une passerelle
 SSH unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
 cette confirmation ; utilisez la confirmation propre à
-l'agent s'il en a une. Si vous refusez une clé, Heimdall passe à la clé d'agent suivante puis aux
-autres méthodes de connexion du profil, comme OpenSSH, et ne redemande pas cette clé dans la même
-connexion ; si rien d'autre ne vous connecte, la connexion échoue comme une signature refusée. Après
+l'agent s'il en a une. Heimdall essaie le fichier de clé et le mot de passe avant les clés de
+l'agent. Si vous refusez une clé, il passe à la clé d'agent suivante, et à toute méthode du profil que
+le serveur accepte encore et qui n'a pas encore été essayée ; sinon la connexion échoue comme une
+signature refusée. Il ne redemande pas cette clé dans la même connexion. Après
 un refus, aucun nouvel essai (plink, repli plink d'une passerelle, nouvel essai du mot de passe
 SFTP) ne signe cette clé sans demander. Tant que le réglage est activé, un profil qui utilise l'un de ces chemins
 affiche un avertissement dans son éditeur et à la connexion ; la connexion n'est jamais refusée. **Délai d'interrogation
