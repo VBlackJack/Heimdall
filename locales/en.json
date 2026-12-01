@@ -6003,7 +6003,7 @@
   "ToolDefCredSummaryServices": "{0} services",
   "ToolDefCredSummaryServicesOne": "{0} service",
   "ToolDefCredNoDefaults": "No default credentials found - all tested services appear secured.",
-  "ToolDefCredNoDefaultsYet": "No default credentials found so far. The scan is still running.",
+  "ToolDefCredNoDefaultsYet": "No default credentials found so far.",
   "ToolDefCredBtnCopy": "Copy report",
   "ToolDefCredBtnExport": "Export CSV",
   "ToolDefCredEmptyState": "Enter a host to scan for default credentials on common services",

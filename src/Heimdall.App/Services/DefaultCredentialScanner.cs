@@ -464,8 +464,16 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         try
         {
             var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-            using var udp = new UdpClient(addresses[0].AddressFamily);
-            udp.Connect(addresses[0], port);
+            if (addresses.Length == 0)
+            {
+                return false;
+            }
+
+            // The first IPv4 address when there is one, else the first address.
+            var address = Array.Find(addresses, static candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
+                ?? addresses[0];
+            using var udp = new UdpClient(address.AddressFamily);
+            udp.Connect(address, port);
             var community = Convert.ToHexString(RandomNumberGenerator.GetBytes(SnmpProbeCommunityBytes));
             var datagram = DefaultCredentialEngine.BuildSnmpProbeDatagram(community, RandomNumberGenerator.GetInt32(int.MaxValue));
             await udp.SendAsync(datagram, ct).ConfigureAwait(false);
@@ -487,12 +495,15 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         {
             throw;
         }
-        catch (SocketException ex) when (DefaultCredentialEngine.IsUdpPortUnreachable(ex.SocketErrorCode))
+        catch (SocketException ex)
         {
-            return false;
+            // Only the host's own ICMP answer says the port is closed; any other socket error says
+            // nothing, so the community checks decide.
+            return !DefaultCredentialEngine.IsUdpPortUnreachable(ex.SocketErrorCode);
         }
-        catch
+        catch (ArgumentException)
         {
+            // An address or port the socket cannot use: nothing to test.
             return false;
         }
     }

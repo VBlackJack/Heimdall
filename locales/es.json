@@ -6003,7 +6003,7 @@
   "ToolDefCredSummaryServices": "{0} servicios",
   "ToolDefCredSummaryServicesOne": "{0} servicio",
   "ToolDefCredNoDefaults": "No se encontraron credenciales predeterminadas: todos los servicios probados parecen seguros.",
-  "ToolDefCredNoDefaultsYet": "Todav\u00eda no se han encontrado credenciales predeterminadas. El an\u00e1lisis sigue en curso.",
+  "ToolDefCredNoDefaultsYet": "Todav\u00eda no se han encontrado credenciales predeterminadas.",
   "ToolDefCredBtnCopy": "Copiar informe",
   "ToolDefCredBtnExport": "Exportar CSV",
   "ToolDefCredEmptyState": "Introduce un host para escanear en busca de credenciales predeterminadas en servicios comunes",

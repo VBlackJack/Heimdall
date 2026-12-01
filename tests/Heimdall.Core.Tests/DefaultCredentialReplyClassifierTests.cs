@@ -33,12 +33,26 @@ public class DefaultCredentialReplyClassifierTests
     private const byte Se = 240;
 
     /// <summary>
-    /// The reasons a PostgreSQL or VNC row can be not tested: a reply that is not the service's, or a
-    /// password request the check does not send. The exact reason of each is pinned in
-    /// <c>DefaultCredentialPasswordNotSentTests</c>.
+    /// The six rows that ask for a password the check does not send (PostgreSQL R3, R5, R10 and
+    /// VNC authentication on 3.8, 3.7 and 3.3): their reason is PasswordNotSent, every other
+    /// not-tested row keeps UnexpectedReply. Keyed by the minor version and the bytes.
     /// </summary>
-    private static readonly CredCheckNotTestedReason[] NotTestedReasons =
-        [CredCheckNotTestedReason.UnexpectedReply, CredCheckNotTestedReason.PasswordNotSent];
+    private static readonly HashSet<string> PasswordRequestRows =
+    [
+        RowKey(0, Authentication(3)),
+        RowKey(0, Authentication(5, 1, 2, 3, 4)),
+        RowKey(0, Authentication(10, (byte)'S', (byte)'C', 0, 0)),
+        RowKey(8, Bytes(2, 2, 16)),
+        RowKey(7, Bytes(1, 2)),
+        RowKey(3, Bytes(0, 0, 0, 2)),
+    ];
+
+    private static string RowKey(int minor, byte[] reply) => minor + ":" + Convert.ToHexString(reply);
+
+    private static CredCheckNotTestedReason ExpectedReason(int minor, byte[] reply)
+        => PasswordRequestRows.Contains(RowKey(minor, reply))
+            ? CredCheckNotTestedReason.PasswordNotSent
+            : CredCheckNotTestedReason.UnexpectedReply;
 
     /// <summary>A read of <c>ErrorResponse("28P01")</c> that ends inside the SQLSTATE value.</summary>
     private const int TruncatedInsideTheSqlState = 16;
@@ -180,7 +194,7 @@ public class DefaultCredentialReplyClassifierTests
         Assert.False(result.StopsPort);
         if (outcome == CredCheckOutcome.NotTested)
         {
-            Assert.Contains(result.Reason, NotTestedReasons);
+            Assert.Equal(ExpectedReason(0, reply), result.Reason);
         }
     }
 
@@ -221,7 +235,7 @@ public class DefaultCredentialReplyClassifierTests
         Assert.Equal(outcome == CredCheckOutcome.NotTested, result.StopsPort);
         if (outcome == CredCheckOutcome.NotTested)
         {
-            Assert.Contains(result.Reason, NotTestedReasons);
+            Assert.Equal(ExpectedReason(minor, reply), result.Reason);
         }
     }
 

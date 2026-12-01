@@ -6003,7 +6003,7 @@
   "ToolDefCredSummaryServices": "{0} services",
   "ToolDefCredSummaryServicesOne": "{0} service",
   "ToolDefCredNoDefaults": "Aucun identifiant par d\u00e9faut trouv\u00e9 - tous les services test\u00e9s semblent s\u00e9curis\u00e9s.",
-  "ToolDefCredNoDefaultsYet": "Aucun identifiant par d\u00e9faut trouv\u00e9 pour l'instant. L'analyse est toujours en cours.",
+  "ToolDefCredNoDefaultsYet": "Aucun identifiant par d\u00e9faut trouv\u00e9 pour l'instant.",
   "ToolDefCredBtnCopy": "Copier le rapport",
   "ToolDefCredBtnExport": "Exporter CSV",
   "ToolDefCredEmptyState": "Saisissez un h\u00f4te pour rechercher des identifiants par d\u00e9faut sur les services courants",

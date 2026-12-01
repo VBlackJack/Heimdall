@@ -274,6 +274,40 @@ public class DefaultCredentialLabelsScanTests
         Assert.Equal("ToolDefCredNoDefaults", vm.SummaryText);
     }
 
+    [Fact]
+    public async Task AScanThatIsStopped_NeverSaysTheServicesAppearSecured()
+    {
+        var calls = 0;
+        var scanner = new GatedScanner(async (port, service, user, pass, ct) =>
+        {
+            if (Interlocked.Increment(ref calls) > 1)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            return new CredTestResultDto { Service = service, Port = port, Username = user, Password = pass, Status = CredTestStatus.Changed };
+        });
+        var vm = new DefaultCredentialViewModel();
+        vm.Initialize(null);
+        vm.SetScanner(scanner);
+        vm.SetDelayProvider(_ => Task.CompletedTask);
+        vm.Host = "10.0.0.1";
+        vm.AutoDetect = false;
+
+        Task scan = vm.ScanCommand.ExecuteAsync(null);
+        DateTime limit = DateTime.UtcNow + PollLimit;
+        while (vm.SummaryText.Length == 0 && DateTime.UtcNow < limit)
+        {
+            await Task.Delay(10);
+        }
+
+        vm.CancelCommand.Execute(null);
+        await scan;
+
+        Assert.NotEqual("ToolDefCredNoDefaults", vm.SummaryText);
+        Assert.Equal("ToolDefCredNoDefaultsYet", vm.SummaryText);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────
 
     /// <summary>

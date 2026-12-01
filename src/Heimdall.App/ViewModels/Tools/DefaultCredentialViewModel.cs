@@ -142,7 +142,12 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         }
         catch (OperationCanceledException)
         {
-            SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
+            // A stopped scan has not tested every service: it never reads as secured.
+            SummaryText = DefaultCredentialEngine.BuildSummaryText(
+                ScanResults,
+                CreateLocalize(),
+                _localizer,
+                scanFinished: false);
         }
         catch (Exception ex)
         {
@@ -248,8 +253,9 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         var collectedResults = new List<CredTestResultDto>();
         var sync = new object();
 
-        // Set once every port has been worked through. A snapshot summary built before that is an
-        // interim one: no default found so far is not a verdict, so it never reads as secured.
+        // Set once every port has been worked through, never when the scan was stopped or failed. A
+        // snapshot summary built before that is an interim one: no default found so far is not a
+        // verdict, so it never reads as secured.
         var scanEnded = 0;
 
         IProgress<ScanProgressUpdate> progress = new Progress<ScanProgressUpdate>(update =>
@@ -348,14 +354,8 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
             }
         });
 
-        try
-        {
-            await Task.WhenAll(serviceTasks).ConfigureAwait(false);
-        }
-        finally
-        {
-            Volatile.Write(ref scanEnded, 1);
-        }
+        await Task.WhenAll(serviceTasks).ConfigureAwait(false);
+        Volatile.Write(ref scanEnded, 1);
     }
 
     private void ResetState()
