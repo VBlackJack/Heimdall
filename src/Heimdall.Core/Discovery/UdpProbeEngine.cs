@@ -19,6 +19,7 @@ using System.Net.Sockets;
 using System.Text;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Network;
+using Heimdall.Core.Security;
 
 namespace Heimdall.Core.Discovery;
 
@@ -267,6 +268,49 @@ public static class UdpProbeEngine
         {
             FileLogger.Log("DEBUG", $"SNMP query to {ip} failed: {ex.Message}");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Tests one SNMP community against an agent and says what the answer proves. A parsed SNMP
+    /// reply accepts the community. Any other datagram is a rejection: something answered, and it
+    /// is not an agent that takes the community. The ICMP unreachable of the host (a reset on
+    /// receive) is a connect failure that stops the port. Silence is not tested, since an agent
+    /// drops a wrong community without a word.
+    /// </summary>
+    /// <param name="address">The agent's address; its family picks the socket's.</param>
+    /// <param name="port">The agent's UDP port.</param>
+    /// <param name="community">The community string to test.</param>
+    /// <param name="timeoutMs">How long to wait for the answer.</param>
+    /// <param name="ct">Cancels the check; a cancellation is thrown, never turned into silence.</param>
+    public static async Task<CredCheckResult> QuerySnmpCommunityAsync(
+        IPAddress address, int port, string community, int timeoutMs, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(community);
+        try
+        {
+            using var udp = new UdpClient(address.AddressFamily);
+            udp.Connect(address, port);
+            var packet = BuildSnmpGetRequest(community);
+            await udp.SendAsync(packet, ct).ConfigureAwait(false);
+
+            using var timeout = new CancellationTokenSource(timeoutMs);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+            var received = await udp.ReceiveAsync(linked.Token).ConfigureAwait(false);
+            return ParseSnmpResponse(received.Buffer) is null ? CredCheckResult.Rejected : CredCheckResult.Accepted;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.SnmpNoReply, null, stopsPort: false);
+        }
+        catch (SocketException ex) when (DefaultCredentialEngine.IsUdpPortUnreachable(ex.SocketErrorCode))
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.ConnectFailed, ex.SocketErrorCode.ToString(), stopsPort: true);
         }
     }
 

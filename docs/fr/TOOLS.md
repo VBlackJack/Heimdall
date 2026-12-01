@@ -898,8 +898,11 @@ un service qui répond et refuse l'identifiant est `Modifié`.
   les services semblent sécurisés.
 - Avec la détection automatique désactivée, chaque port TCP fermé du catalogue
   devient une ligne `Erreur`.
-- SNMP n'est pas encore couvert : une absence de réponse, ou un agent
-  injoignable, se lit toujours `Modifié`.
+- Une communauté SNMP se lit sur le datagramme reçu en retour : une réponse SNMP valide est un
+  identifiant par défaut, tout autre datagramme est `Modifié`, et l'ICMP injoignable de l'hôte arrête
+  le port comme un échec de connexion. Le silence est `Erreur` (non testé), car un agent ignore
+  une mauvaise communauté sans rien répondre ; une fois qu'un hôte a répondu à une communauté
+  dans la même analyse, son silence pour une autre communauté se lit `Modifié`.
 - Un détail ne reprend jamais un message d'exception, qui peut contenir la ligne
   de commande et le mot de passe testé.
 - L'audit SecNumCloud (ACC-01) applique la même règle à ses contrôles SSH et HTTP Basic : un service

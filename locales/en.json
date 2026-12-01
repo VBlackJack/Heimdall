@@ -6017,6 +6017,7 @@
   "ToolDefCredDetailUnexpectedReply": "{0}: the service did not answer as {0} does, so the credentials were not tested.",
   "ToolDefCredDetailAuthMethodNotOffered": "{0}: the server does not offer password login, so the credentials were not tested.",
   "ToolDefCredDetailUnexpected": "{0}: the check failed for an unexpected reason, so the credentials were not tested.",
+  "ToolDefCredDetailSnmpNoReply": "{0}: no answer, so the community was not tested. An SNMP agent stays silent for a wrong community, and a host with no agent stays silent too.",
   "ToolDefCredDetailGatewayTimedOut": "{0}: the gateway did not answer in time, so the credentials were not tested.",
   "ToolDefCredDetailCheckFailed": "{0}: the check failed ({1}), so the credentials were not tested.",
   "ToolDefCredDetailPasswordNotSent": "{0}: the server asks for a password, which this check does not send, so the credentials were not tested.",

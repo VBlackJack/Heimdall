@@ -832,8 +832,12 @@ and refuses the credential is `Changed`.
   services appear secured.
 - With auto-detect off, every closed catalogue TCP port becomes an `Error`
   row.
-- SNMP is not covered yet: no reply, or an unreachable agent, still reads as
-  `Changed`.
+- An SNMP community is read from the datagram it gets back: a valid SNMP reply is
+  a default credential, any other datagram is `Changed`, and the host's ICMP
+  unreachable stops the port as a connection failure. Silence is `Error` (not
+  tested), since an agent drops a wrong community without a word; once a host has
+  answered any community in the same scan, its silence for another community is
+  read as `Changed`.
 - A detail never repeats an exception message, which can hold the command line
   and the tested password.
 - The SecNumCloud audit (ACC-01) follows the same rule for its SSH and HTTP Basic checks: a service
