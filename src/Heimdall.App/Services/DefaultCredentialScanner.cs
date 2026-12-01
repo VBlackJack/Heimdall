@@ -76,11 +76,11 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private readonly ConcurrentDictionary<(string Host, int Port), bool> _answersWithoutAuthentication = new();
 
     /// <summary>
-    /// The hosts that answered an SNMP datagram earlier in this scan, by host name. An agent that
+    /// The hosts and ports that answered an SNMP datagram earlier in this scan (host name in lower case). An agent that
     /// answered one community and then stays silent drops the others on purpose. Kept for the
     /// scanner's life only, never shared between scans.
     /// </summary>
-    private readonly ConcurrentDictionary<string, bool> _snmpAnsweringHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Host, int Port), bool> _snmpAnsweringHosts = new();
 
     private SshClient? _tunnelClient;
     private SemaphoreSlim? _commandLock;
@@ -826,11 +826,11 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             if (check.Outcome != CredCheckOutcome.NotTested)
             {
                 // Any datagram back, a reply or not, says an agent is there.
-                _snmpAnsweringHosts[host] = true;
+                _snmpAnsweringHosts[(host.ToLowerInvariant(), port)] = true;
                 return check;
             }
 
-            return check.Reason == CredCheckNotTestedReason.SnmpNoReply && _snmpAnsweringHosts.ContainsKey(host)
+            return check.Reason == CredCheckNotTestedReason.SnmpNoReply && _snmpAnsweringHosts.ContainsKey((host.ToLowerInvariant(), port))
                 ? CredCheckResult.Rejected
                 : check;
         }

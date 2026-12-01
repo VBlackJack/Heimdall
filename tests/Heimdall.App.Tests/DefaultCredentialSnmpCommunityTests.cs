@@ -166,4 +166,45 @@ public class DefaultCredentialSnmpCommunityTests
         Assert.True(result.ConnectionFailed);
         Assert.Contains(DefaultCredentialScanner.ConnectFailedDetailKey, result.ErrorDetail, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task SilenceOnAnotherPortOfTheSameHost_IsStillNotTested()
+    {
+        using var answering = new FakeAgent(_ => ValidReply());
+        using var silent = new FakeAgent(_ => null);
+        DefaultCredentialScanner scanner = NewScanner();
+
+        CredTestResultDto first = await Test(scanner, answering.Port, "public");
+        CredTestResultDto second = await Test(scanner, silent.Port, "public");
+
+        Assert.Equal(CredTestStatus.Default, first.Status);
+        Assert.Equal(CredTestStatus.Error, second.Status);
+        Assert.Contains(DefaultCredentialScanner.SnmpNoReplyDetailKey, second.ErrorDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SilenceAfterAGarbageDatagramFromTheSameHostAndPort_IsAChangedCommunity()
+    {
+        using var agent = new FakeAgent(index => index == 0 ? [0x01, 0x02, 0x03] : null);
+        DefaultCredentialScanner scanner = NewScanner();
+
+        CredTestResultDto first = await Test(scanner, agent.Port, "public");
+        CredTestResultDto second = await Test(scanner, agent.Port, "private");
+
+        Assert.Equal(CredTestStatus.Changed, first.Status);
+        Assert.Equal(CredTestStatus.Changed, second.Status);
+    }
+
+    [Fact]
+    public async Task AnAnswerSeenByOneScanner_IsNotKnownToAFreshScanner()
+    {
+        using var agent = new FakeAgent(index => index == 0 ? ValidReply() : null);
+
+        CredTestResultDto first = await Test(NewScanner(), agent.Port, "public");
+        CredTestResultDto second = await Test(NewScanner(), agent.Port, "private");
+
+        Assert.Equal(CredTestStatus.Default, first.Status);
+        Assert.Equal(CredTestStatus.Error, second.Status);
+        Assert.Contains(DefaultCredentialScanner.SnmpNoReplyDetailKey, second.ErrorDetail, StringComparison.Ordinal);
+    }
 }
