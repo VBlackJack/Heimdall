@@ -6017,6 +6017,7 @@
   "ToolDefCredDetailUnexpectedReply": "{0}: el servicio no respondi\u00f3 como lo hace {0}, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailAuthMethodNotOffered": "{0}: el servidor no ofrece inicio de sesi\u00f3n con contrase\u00f1a, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailUnexpected": "{0}: la comprobaci\u00f3n fall\u00f3 por un motivo inesperado, por lo que no se probaron las credenciales.",
+  "ToolDefCredDetailSnmpNoReply": "{0}: sin respuesta, por lo que no se prob\u00f3 la comunidad. Un agente SNMP guarda silencio ante una comunidad incorrecta, igual que un host sin agente.",
   "ToolDefCredDetailGatewayTimedOut": "{0}: la pasarela no respondi\u00f3 a tiempo, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailCheckFailed": "{0}: la comprobaci\u00f3n fall\u00f3 ({1}), por lo que no se probaron las credenciales.",
   "ToolDefCredDetailPasswordNotSent": "{0}: el servidor solicita una contrase\u00f1a, que esta comprobaci\u00f3n no env\u00eda, por lo que no se probaron las credenciales.",

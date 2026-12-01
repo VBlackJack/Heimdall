@@ -55,6 +55,12 @@ public enum CredCheckNotTestedReason
     /// <summary>The check failed for a reason this scanner does not know.</summary>
     Unexpected,
 
+    /// <summary>
+    /// An SNMP agent stayed silent: it ignores a wrong community the same way it ignores a
+    /// request nobody listens to, so silence alone proves nothing about the community.
+    /// </summary>
+    SnmpNoReply,
+
     /// <summary>The server does not offer the authentication method the check uses (SSH without password).</summary>
     AuthMethodNotOffered,
 

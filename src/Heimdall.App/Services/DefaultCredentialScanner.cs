@@ -75,6 +75,13 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// </summary>
     private readonly ConcurrentDictionary<(string Host, int Port), bool> _answersWithoutAuthentication = new();
 
+    /// <summary>
+    /// The hosts that answered an SNMP datagram earlier in this scan, by host name. An agent that
+    /// answered one community and then stays silent drops the others on purpose. Kept for the
+    /// scanner's life only, never shared between scans.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _snmpAnsweringHosts = new(StringComparer.OrdinalIgnoreCase);
+
     private SshClient? _tunnelClient;
     private SemaphoreSlim? _commandLock;
 
@@ -107,6 +114,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
     /// <summary>The locale key of the detail for an HTTP port that answers without authentication.</summary>
     internal const string NoAuthenticationRequiredDetailKey = "ToolDefCredDetailNoAuthenticationRequired";
+
+    /// <summary>The locale key of the detail for an SNMP agent that stayed silent.</summary>
+    internal const string SnmpNoReplyDetailKey = "ToolDefCredDetailSnmpNoReply";
 
     /// <summary>The locale key of the detail for a check that failed for an unknown reason.</summary>
     internal const string UnexpectedDetailKey = "ToolDefCredDetailUnexpected";
@@ -238,7 +248,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 "Telnet" => await TestTelnetAsync(host, port, user, pass, ct).ConfigureAwait(false),
                 "HTTP" => await TestHttpBasicAsync(host, port, user, pass, ct).ConfigureAwait(false),
                 "FTP" => await TestFtpAsync(host, port, user, pass, ct).ConfigureAwait(false),
-                "SNMP" => await TestSnmpCommunityAsync(host, user, ct).ConfigureAwait(false),
+                "SNMP" => await TestSnmpCommunityAsync(host, port, user, ct).ConfigureAwait(false),
                 "PostgreSQL" => await TestPostgreSqlAsync(host, port, user, pass, ct).ConfigureAwait(false),
                 "Redis" => await TestRedisAsync(host, port, ct).ConfigureAwait(false),
                 "VNC" => await TestVncAsync(host, port, pass, ct).ConfigureAwait(false),
@@ -343,6 +353,8 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 culture, _localize(UnexpectedReplyDetailKey), service),
             CredCheckNotTestedReason.AuthMethodNotOffered => string.Format(
                 culture, _localize(AuthMethodNotOfferedDetailKey), service),
+            CredCheckNotTestedReason.SnmpNoReply => string.Format(
+                culture, _localize(SnmpNoReplyDetailKey), service),
             CredCheckNotTestedReason.PasswordNotSent => string.Format(
                 culture, _localize(PasswordNotSentDetailKey), service),
             CredCheckNotTestedReason.NoAuthenticationRequired => string.Format(
@@ -463,15 +475,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     {
         try
         {
-            var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-            if (addresses.Length == 0)
+            var address = await ResolveUdpAddressAsync(host, ct).ConfigureAwait(false);
+            if (address is null)
             {
                 return false;
             }
 
-            // The first IPv4 address when there is one, else the first address.
-            var address = Array.Find(addresses, static candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
-                ?? addresses[0];
             using var udp = new UdpClient(address.AddressFamily);
             udp.Connect(address, port);
             var community = Convert.ToHexString(RandomNumberGenerator.GetBytes(SnmpProbeCommunityBytes));
@@ -506,6 +515,22 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             // An address or port the socket cannot use: nothing to test.
             return false;
         }
+    }
+
+    /// <summary>
+    /// The address a UDP check talks to: the first IPv4 address of the host when there is one, else
+    /// the first address, or null when the host has none.
+    /// </summary>
+    private static async Task<IPAddress?> ResolveUdpAddressAsync(string host, CancellationToken ct)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+        if (addresses.Length == 0)
+        {
+            return null;
+        }
+
+        return Array.Find(addresses, static candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
+            ?? addresses[0];
     }
 
     /// <summary>
@@ -774,27 +799,45 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private static CredCheckResult EmptyReply(bool beforeCredential)
         => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, beforeCredential);
 
-    private static CredCheckResult FromAccepted(bool accepted)
-        => accepted ? CredCheckResult.Accepted : CredCheckResult.Rejected;
-
     /// <summary>
-    /// Tests SNMP community strings using the UDP probe engine.
+    /// Tests one SNMP community over UDP. A parsed reply accepts it, any other datagram rejects it,
+    /// the host's ICMP unreachable stops the port, and silence is not tested, unless this host
+    /// already answered another community in this scan: an agent that answered once and is silent
+    /// now is dropping a wrong community.
     /// </summary>
-    private static async Task<CredCheckResult> TestSnmpCommunityAsync(string host, string community, CancellationToken ct)
+    private async Task<CredCheckResult> TestSnmpCommunityAsync(string host, int port, string community, CancellationToken ct)
     {
+        var credentialSent = false;
         try
         {
-            var info = await UdpProbeEngine.QuerySnmpAsync(
-                host,
+            var address = await ResolveUdpAddressAsync(host, ct).ConfigureAwait(false);
+            if (address is null)
+            {
+                return CredCheckResult.NotTested(CredCheckNotTestedReason.ConnectFailed, null, stopsPort: true);
+            }
+
+            credentialSent = true;
+            var check = await UdpProbeEngine.QuerySnmpCommunityAsync(
+                address,
+                port,
                 community,
                 DefaultCredentialEngine.ConnectTimeoutMs,
                 ct).ConfigureAwait(false);
-            return FromAccepted(info is not null);
+            if (check.Outcome != CredCheckOutcome.NotTested)
+            {
+                // Any datagram back, a reply or not, says an agent is there.
+                _snmpAnsweringHosts[host] = true;
+                return check;
+            }
+
+            return check.Reason == CredCheckNotTestedReason.SnmpNoReply && _snmpAnsweringHosts.ContainsKey(host)
+                ? CredCheckResult.Rejected
+                : check;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // The community is the credential and it is sent with the first datagram.
-            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: false);
+            // The community is the credential and it is sent with the datagram.
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: !credentialSent);
         }
     }
 
