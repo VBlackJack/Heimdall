@@ -847,6 +847,23 @@ and refuses the credential is `Changed`.
   own `snmpget` (net-snmp). A gateway without `snmpget` leaves the SNMP row
   as `Not tested`.
 
+### What each protocol counts as accepted, refused or not tested
+
+A reply that is not the service's, an error that is not about the login, and a
+connection the server refused are never a refused credential: the row is `Error`
+(not tested) and says so.
+
+| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`) |
+|---|---|---|---|
+| FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
+| Redis | `+PONG` (or `+OK`) | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |
+| PostgreSQL | AuthenticationOk | a request for a password (cleartext, MD5, SASL), an error of SQLSTATE class 28 | any other error or message, nothing, bytes that are not PostgreSQL |
+| VNC | the "None" security type is offered | security types offered without "None" | not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
+| Telnet | a shell or device prompt | any other text | only option negotiation, or no visible text |
+| SSH | the login succeeds | permission denied, too many authentication failures | the server offers no password login (keyboard-interactive or public key only): the port is not stopped |
+
+The same FTP rules read the direct exchange and the transcript a gateway returns.
+
 ## Diagram Editor
 
 The `DIAGRAM` tool embeds the draw.io editor in a WebView2 surface. The editor

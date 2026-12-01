@@ -97,7 +97,6 @@ public class CredentialCheckFailureClassifierTests
 
     [Theory]
     [InlineData("Permission denied (password).")]
-    [InlineData("No suitable authentication method found to complete authentication (publickey).")]
     public void ARefusedLogin_IsARejection(string message)
     {
         CredCheckResult result = CredentialCheckFailureClassifier.Classify(

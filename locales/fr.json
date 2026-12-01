@@ -6014,6 +6014,7 @@
   "ToolDefCredDetailTimedOut": "{0} : aucune r\u00e9ponse en {1} s, les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
   "ToolDefCredDetailConnectionLost": "{0} : la connexion a \u00e9t\u00e9 perdue ({1}), les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
   "ToolDefCredDetailUnexpectedReply": "{0} : le service n'a pas r\u00e9pondu comme le fait {0}, les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
+  "ToolDefCredDetailAuthMethodNotOffered": "{0} : le serveur ne propose pas l'authentification par mot de passe, les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
   "ToolDefCredDetailUnexpected": "{0} : la v\u00e9rification a \u00e9chou\u00e9 pour une raison inattendue, les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
   "ToolDefCredDetailGatewayTimedOut": "{0} : la passerelle n'a pas r\u00e9pondu \u00e0 temps, les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
   "ToolDefCredDetailCheckFailed": "{0} : la v\u00e9rification a \u00e9chou\u00e9 ({1}), les identifiants n'ont donc pas \u00e9t\u00e9 test\u00e9s.",
