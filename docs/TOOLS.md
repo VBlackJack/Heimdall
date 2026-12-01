@@ -836,8 +836,11 @@ and refuses the credential is `Changed`.
   `Changed`.
 - A detail never repeats an exception message, which can hold the command line
   and the tested password.
-- SSH and SNMP still connect directly to the host when a gateway is selected;
-  the other checks go through the gateway.
+- With a gateway selected, every check goes through it, SSH and SNMP included:
+  SSH logs in over a loopback forward opened on the gateway (the host key is
+  still checked against the real target), and SNMP is asked by the gateway's
+  own `snmpget` (net-snmp). A gateway without `snmpget` leaves the SNMP row
+  as `Not tested`.
 
 ## Diagram Editor
 

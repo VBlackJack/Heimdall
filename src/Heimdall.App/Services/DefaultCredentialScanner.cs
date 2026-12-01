@@ -97,6 +97,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>The locale key of the detail for a check that failed outside the service exchange.</summary>
     internal const string CheckFailedDetailKey = "ToolDefCredDetailCheckFailed";
 
+    /// <summary>The sysDescr OID an SNMP agent answers for any valid community.</summary>
+    private const string GatewaySnmpSystemDescriptionOid = "1.3.6.1.2.1.1.1.0";
+
     private const int MillisecondsPerSecond = 1000;
 
     /// <param name="gateway">The gateway the scan goes through, if any.</param>
@@ -170,10 +173,14 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             if (_tunnelClient is not null)
             {
-                string? gatewayCommand = BuildGatewaySqlCommand(service, host, port, user, pass);
+                // SNMP never sends its datagram from here when a gateway is selected: the
+                // community is the credential, so the gateway's own client asks the host.
+                string? gatewayCommand = service == "SNMP"
+                    ? BuildGatewaySnmpCommand(host, user)
+                    : BuildGatewaySqlCommand(service, host, port, user, pass);
                 if (gatewayCommand is not null)
                 {
-                    CredTestStatus gatewayStatus = await TestGatewaySqlAsync(gatewayCommand, ct).ConfigureAwait(false);
+                    CredTestStatus gatewayStatus = await TestGatewayCommandAsync(gatewayCommand, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     return new CredTestResultDto
                     {
@@ -420,9 +427,21 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         // The host key arrives during key exchange, before any credential: a failure before it
         // stops the port, one after it does not.
         var hostKeyReceived = false;
+        ForwardedPortLocal? forward = null;
         try
         {
-            var connInfo = new PasswordConnectionInfo(host, port, user, pass)
+            // Through a gateway the client dials a loopback forward that ends at the target; the
+            // host key pin below stays keyed by the real target, never by the loopback endpoint.
+            var connectHost = host;
+            var connectPort = port;
+            if (_tunnelClient is not null)
+            {
+                forward = await OpenForwardAsync(host, port, ct).ConfigureAwait(false);
+                connectHost = LoopbackBinding.DefaultHost;
+                connectPort = (int)forward.BoundPort;
+            }
+
+            var connInfo = new PasswordConnectionInfo(connectHost, connectPort, user, pass)
             {
                 Timeout = TimeSpan.FromMilliseconds(DefaultCredentialEngine.ConnectTimeoutMs),
             };
@@ -445,6 +464,83 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: !hostKeyReceived);
+        }
+        finally
+        {
+            if (forward is not null)
+            {
+                await CloseForwardAsync(forward).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Opens a loopback forward on the gateway client that ends at the target. Adding and starting
+    /// the forward is serialized with the gateway's other commands; the login that follows is not.
+    /// </summary>
+    private async Task<ForwardedPortLocal> OpenForwardAsync(string host, int port, CancellationToken ct)
+    {
+        var gatewayClient = _tunnelClient!;
+        await _commandLock!.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
+            try
+            {
+                gatewayClient.AddForwardedPort(forward);
+                forward.Start();
+                return forward;
+            }
+            catch
+            {
+                forward.Dispose();
+                throw;
+            }
+        }
+        finally
+        {
+            _commandLock.Release();
+        }
+    }
+
+    /// <summary>Stops and removes a forward opened by <see cref="OpenForwardAsync"/>; best effort.</summary>
+    private async Task CloseForwardAsync(ForwardedPortLocal forward)
+    {
+        var gatewayClient = _tunnelClient;
+        var gate = _commandLock;
+        if (gatewayClient is null || gate is null)
+        {
+            forward.Dispose();
+            return;
+        }
+
+        try
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            forward.Dispose();
+            return;
+        }
+
+        try
+        {
+            if (forward.IsStarted)
+            {
+                forward.Stop();
+            }
+
+            gatewayClient.RemoveForwardedPort(forward);
+        }
+        catch (Exception)
+        {
+            // Best-effort cleanup once the login attempt is over.
+        }
+        finally
+        {
+            forward.Dispose();
+            gate.Release();
         }
     }
 
@@ -712,12 +808,25 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>
-    /// Runs a gateway SQL client and reads its exit status and result. Default credentials only
-    /// when the client exited 0 and printed the query's result; a client that is not installed on
-    /// the gateway, or printed nothing, is not tested rather than accepted or rejected. A timeout
-    /// surfaces as an error through <see cref="TestCredentialAsync"/>.
+    /// The SNMP GET the gateway sends to the host with its own net-snmp client. The community is
+    /// the credential and is shell-escaped like the host; options come before the positionals,
+    /// and the command prints <see cref="GatewaySqlExpectedLine"/> only when the agent answered.
     /// </summary>
-    private async Task<CredTestStatus> TestGatewaySqlAsync(string command, CancellationToken ct)
+    internal static string BuildGatewaySnmpCommand(string host, string community)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(community);
+        return $"snmpget -v2c -c {InputValidator.EscapeShellArg(community)} -t 2 -r 0 "
+            + $"{InputValidator.EscapeShellArg(host)} {GatewaySnmpSystemDescriptionOid} >/dev/null 2>&1 && echo {GatewaySqlExpectedLine}";
+    }
+
+    /// <summary>
+    /// Runs a gateway client (SQL or SNMP) and reads its exit status and result. Default
+    /// credentials only when the client exited 0 and printed the expected line; a client that is
+    /// not installed on the gateway, or printed nothing, is not tested rather than accepted or
+    /// rejected. A timeout surfaces as an error through <see cref="TestCredentialAsync"/>.
+    /// </summary>
+    private async Task<CredTestStatus> TestGatewayCommandAsync(string command, CancellationToken ct)
     {
         string output = await ExecuteTunnelCommandAsync(
             DefaultCredentialEngine.BuildTunnelQueryScript(command),
@@ -734,7 +843,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
     /// <summary>
     /// Tests PostgreSQL credentials by sending a startup message. Through a gateway the
-    /// check is <see cref="TestGatewaySqlAsync"/>.
+    /// check is <see cref="TestGatewayCommandAsync"/>.
     /// </summary>
     private async Task<CredCheckResult> TestPostgreSqlAsync(
         string host,
