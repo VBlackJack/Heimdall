@@ -6014,6 +6014,7 @@
   "ToolDefCredDetailTimedOut": "{0}: sin respuesta en {1} s, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailConnectionLost": "{0}: se perdi\u00f3 la conexi\u00f3n ({1}), por lo que no se probaron las credenciales.",
   "ToolDefCredDetailUnexpectedReply": "{0}: el servicio no respondi\u00f3 como lo hace {0}, por lo que no se probaron las credenciales.",
+  "ToolDefCredDetailAuthMethodNotOffered": "{0}: el servidor no ofrece inicio de sesi\u00f3n con contrase\u00f1a, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailUnexpected": "{0}: la comprobaci\u00f3n fall\u00f3 por un motivo inesperado, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailGatewayTimedOut": "{0}: la pasarela no respondi\u00f3 a tiempo, por lo que no se probaron las credenciales.",
   "ToolDefCredDetailCheckFailed": "{0}: la comprobaci\u00f3n fall\u00f3 ({1}), por lo que no se probaron las credenciales.",

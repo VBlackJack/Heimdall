@@ -39,6 +39,9 @@ internal static class CredentialCheckFailureClassifier
 {
     private const int MaxChainDepth = 8;
 
+    /// <summary>The start of the SSH.NET message for a server that offers no method the client can use.</summary>
+    private const string NoSuitableMethodText = "No suitable authentication method";
+
     /// <summary>The verdict for <paramref name="exception"/>, read along its inner-exception chain.</summary>
     /// <param name="exception">What the check threw; it is not a cancellation requested by the caller.</param>
     /// <param name="beforeCredential">True when no credential had been sent yet (for SSH: no host key received yet).</param>
@@ -47,9 +50,14 @@ internal static class CredentialCheckFailureClassifier
         ArgumentNullException.ThrowIfNull(exception);
         List<Exception> chain = Chain(exception);
 
-        if (chain.Exists(static candidate => candidate is SshAuthenticationException))
+        SshAuthenticationException? authentication = chain.OfType<SshAuthenticationException>().FirstOrDefault();
+        if (authentication is not null)
         {
-            return CredCheckResult.Rejected;
+            // SSH.NET says this only when none of the server's methods is one the check can use:
+            // the password was never tried, so it was neither accepted nor refused.
+            return authentication.Message.Contains(NoSuitableMethodText, StringComparison.OrdinalIgnoreCase)
+                ? CredCheckResult.NotTested(CredCheckNotTestedReason.AuthMethodNotOffered, null, stopsPort: false)
+                : CredCheckResult.Rejected;
         }
 
         SshConnectionException? disconnect = chain

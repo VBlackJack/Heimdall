@@ -125,6 +125,35 @@ public static class DefaultCredentialEngine
 
     private const string FtpLoginAcceptedCode = "230";
     private const int FtpReplyCodeLength = 3;
+    private const int FtpServiceReadyCode = 220;
+    private const int FtpLoginAcceptedStatus = 230;
+    private const int FtpCommandSuperfluousStatus = 202;
+    private const int FtpNotLoggedInStatus = 530;
+    private const int FtpPasswordNeededStatus = 331;
+    private const int FtpAccountNeededStatus = 332;
+    private const int FtpTranscriptReplies = 3;
+
+    /// <summary>The most bytes read for one FTP reply before it is called not an FTP reply.</summary>
+    public const int FtpMaxReplyBytes = 4096;
+
+    private const string RedisPongReply = "+PONG";
+    private const string RedisErrorPrefix = "-";
+    private static readonly string[] RedisCredentialErrors = ["NOAUTH", "WRONGPASS", "NOPERM", "DENIED"];
+
+    private const byte PostgresErrorMessage = (byte)'E';
+    private const byte PostgresSqlStateField = (byte)'C';
+    private const int PostgresAuthenticationCleartext = 3;
+    private const int PostgresAuthenticationMd5 = 5;
+    private const int PostgresAuthenticationSasl = 10;
+    private const string PostgresInvalidAuthorizationClass = "28";
+
+    private const byte TelnetIac = 255;
+    private const byte TelnetSubnegotiation = 250;
+    private const byte TelnetSubnegotiationEnd = 240;
+    private const byte TelnetWill = 251;
+    private const byte TelnetDont = 254;
+    private const byte TelnetFirstPrintable = 0x20;
+    private const byte TelnetLastPrintable = 0x7E;
 
     private const byte PostgresAuthenticationMessage = (byte)'R';
     private const int PostgresAuthenticationMessageLength = 8;
@@ -141,6 +170,7 @@ public static class DefaultCredentialEngine
     private const int VncFirstSecurityTypeListMinor = 7;
     private const int VncFirstVersion38Minor = 8;
     private const byte VncSecurityTypeNone = 1;
+    private const byte VncSecurityTypeVncAuth = 2;
 
     private const string TunnelExitStatusPrefix = "RC=";
     private const string TunnelExitStatusSuccess = "RC=0";
@@ -420,6 +450,407 @@ public static class DefaultCredentialEngine
         }
 
         return false;
+    }
+
+    /// <summary>One complete FTP reply: its code, its whole text (every line) and where it ends in the input.</summary>
+    /// <param name="Code">The three-digit reply code.</param>
+    /// <param name="Text">The reply, from its first line to its final line.</param>
+    /// <param name="End">The index just after the reply's last line in the parsed text.</param>
+    public readonly record struct FtpReply(int Code, string Text, int End);
+
+    /// <summary>What reading one FTP reply from a text found.</summary>
+    public enum FtpReplyParse
+    {
+        /// <summary>A whole reply was read.</summary>
+        Complete,
+
+        /// <summary>The text ends inside a reply: more bytes could complete it.</summary>
+        Incomplete,
+
+        /// <summary>The text does not start with a reply line, so no byte can make it one.</summary>
+        Invalid
+    }
+
+    /// <summary>
+    /// Reads one FTP reply starting at <paramref name="start"/>. A reply is a line <c>ddd text</c>, or
+    /// a first line <c>ddd-text</c> followed by any lines up to the final line <c>ddd text</c> that
+    /// carries the same code.
+    /// </summary>
+    /// <param name="text">What the server sent so far.</param>
+    /// <param name="start">Where the reply starts.</param>
+    /// <param name="reply">The reply, when the result is <see cref="FtpReplyParse.Complete"/>.</param>
+    public static FtpReplyParse TryParseFtpReply(string text, int start, out FtpReply reply)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        reply = default;
+        var code = -1;
+        var position = start;
+        while (position < text.Length)
+        {
+            var lineEnd = text.IndexOf('\n', position);
+            if (lineEnd < 0)
+            {
+                return FtpReplyParse.Incomplete;
+            }
+
+            var line = text[position..lineEnd].TrimEnd('\r');
+            var next = lineEnd + 1;
+            var isReplyLine = TryReadFtpLineCode(line, out var lineCode, out var isFinal);
+            if (code < 0)
+            {
+                if (!isReplyLine)
+                {
+                    return FtpReplyParse.Invalid;
+                }
+
+                code = lineCode;
+            }
+
+            if (isReplyLine && lineCode == code && isFinal)
+            {
+                reply = new FtpReply(code, text[start..next], next);
+                return FtpReplyParse.Complete;
+            }
+
+            position = next;
+        }
+
+        return FtpReplyParse.Incomplete;
+    }
+
+    private static bool TryReadFtpLineCode(string line, out int code, out bool isFinal)
+    {
+        code = 0;
+        isFinal = false;
+        if (line.Length < FtpReplyCodeLength
+            || line.AsSpan(0, FtpReplyCodeLength).ContainsAnyExceptInRange('0', '9'))
+        {
+            return false;
+        }
+
+        if (line.Length > FtpReplyCodeLength && line[FtpReplyCodeLength] is not (' ' or '-'))
+        {
+            return false;
+        }
+
+        code = int.Parse(line.AsSpan(0, FtpReplyCodeLength), NumberStyles.None, CultureInfo.InvariantCulture);
+        isFinal = line.Length == FtpReplyCodeLength || line[FtpReplyCodeLength] == ' ';
+        return true;
+    }
+
+    /// <summary>
+    /// The verdict of the FTP greeting: it must be a 220, anything else is not an FTP server that is
+    /// ready. Nothing has been sent yet, so the failure stops the port when the caller says so.
+    /// </summary>
+    /// <param name="greeting">The first reply the server sent.</param>
+    /// <param name="stopsPort">Whether a bad greeting stops the port (no credential was sent).</param>
+    /// <returns>Null when the greeting is a 220 and the login may go on.</returns>
+    public static CredCheckResult? ClassifyFtpGreeting(FtpReply greeting, bool stopsPort)
+        => greeting.Code == FtpServiceReadyCode
+            ? null
+            : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort);
+
+    /// <summary>
+    /// The verdict of the reply to <c>USER</c>: 230 logs in without a password, 530 refuses, 331 and
+    /// 332 ask for one, anything else says nothing about the credential.
+    /// </summary>
+    /// <returns>Null when the password must be sent.</returns>
+    public static CredCheckResult? ClassifyFtpUserReply(FtpReply reply)
+    {
+        switch (reply.Code)
+        {
+            case FtpLoginAcceptedStatus when IsFtpLoginAccepted(reply.Text):
+                return CredCheckResult.Accepted;
+            case FtpNotLoggedInStatus:
+                return CredCheckResult.Rejected;
+            case FtpPasswordNeededStatus:
+            case FtpAccountNeededStatus:
+                return null;
+            default:
+                return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        }
+    }
+
+    /// <summary>The verdict of the reply to <c>PASS</c>: 230 and 202 log in, 530 refuses, anything else is not tested.</summary>
+    public static CredCheckResult ClassifyFtpPasswordReply(FtpReply reply)
+        => reply.Code switch
+        {
+            FtpLoginAcceptedStatus when IsFtpLoginAccepted(reply.Text) => CredCheckResult.Accepted,
+            FtpCommandSuperfluousStatus => CredCheckResult.Accepted,
+            FtpNotLoggedInStatus => CredCheckResult.Rejected,
+            _ => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false),
+        };
+
+    /// <summary>
+    /// The verdict of a whole FTP exchange read back as text: the greeting, the reply to
+    /// <c>USER</c> and the reply to <c>PASS</c>. The direct check and the gateway check, whose
+    /// <c>nc</c> output is the same transcript, both end here.
+    /// </summary>
+    /// <param name="transcript">What the server sent, in order.</param>
+    /// <param name="greetingStopsPort">Whether a transcript with no valid greeting stops the port.</param>
+    public static CredCheckResult ClassifyFtpTranscript(string? transcript, bool greetingStopsPort)
+    {
+        var replies = new List<FtpReply>();
+        var position = 0;
+        while (replies.Count < FtpTranscriptReplies
+            && TryParseFtpReply(transcript ?? string.Empty, position, out var reply) == FtpReplyParse.Complete)
+        {
+            replies.Add(reply);
+            position = reply.End;
+        }
+
+        if (replies.Count == 0)
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, greetingStopsPort);
+        }
+
+        if (ClassifyFtpGreeting(replies[0], greetingStopsPort) is { } badGreeting)
+        {
+            return badGreeting;
+        }
+
+        if (replies.Count < 2)
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        }
+
+        if (ClassifyFtpUserReply(replies[1]) is { } userVerdict)
+        {
+            return userVerdict;
+        }
+
+        return replies.Count < FtpTranscriptReplies
+            ? CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false)
+            : ClassifyFtpPasswordReply(replies[2]);
+    }
+
+    /// <summary>
+    /// The verdict of the first reply a Redis server gave to <c>PING</c>. <c>+PONG</c> is an open
+    /// server; <c>-NOAUTH</c>, <c>-WRONGPASS</c>, <c>-NOPERM</c> and
+    /// <c>-DENIED</c> say a credential is needed; every other error, a non-RESP text or nothing says
+    /// nothing about it.
+    /// </summary>
+    /// <param name="reply">What the server sent.</param>
+    /// <param name="stopsPort">Whether a reply that says nothing stops the port (no credential was sent).</param>
+    public static CredCheckResult ClassifyRedisReply(string? reply, bool stopsPort)
+    {
+        var text = (reply ?? string.Empty).TrimStart();
+        if (text.StartsWith(RedisPongReply, StringComparison.OrdinalIgnoreCase))
+        {
+            return CredCheckResult.Accepted;
+        }
+
+        if (text.StartsWith(RedisErrorPrefix, StringComparison.Ordinal))
+        {
+            var wordEnd = text.IndexOfAny([' ', '\r', '\n'], 1);
+            var word = wordEnd < 0 ? text[1..] : text[1..wordEnd];
+            if (RedisCredentialErrors.Contains(word, StringComparer.OrdinalIgnoreCase))
+            {
+                return CredCheckResult.Rejected;
+            }
+        }
+
+        return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort);
+    }
+
+    /// <summary>
+    /// The verdict of the first message a PostgreSQL server answered to the startup message.
+    /// AuthenticationOk is accepted; a request for a password (cleartext, MD5, SASL) and an
+    /// ErrorResponse of SQLSTATE class 28 are refusals; any other message, nothing, or bytes that
+    /// are not a PostgreSQL message are not tested.
+    /// </summary>
+    /// <param name="reply">The bytes read from the server.</param>
+    /// <param name="length">How many of them are valid.</param>
+    public static CredCheckResult ClassifyPostgresReply(byte[] reply, int length)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var notTested = CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        if (length < PostgresMinReplyBytes || length > reply.Length)
+        {
+            return notTested;
+        }
+
+        if (reply[0] == PostgresAuthenticationMessage)
+        {
+            if (IsPostgresAuthenticationOk(reply, length))
+            {
+                return CredCheckResult.Accepted;
+            }
+
+            var messageLength = BinaryPrimitives.ReadInt32BigEndian(reply.AsSpan(1, sizeof(int)));
+            var code = BinaryPrimitives.ReadInt32BigEndian(reply.AsSpan(1 + sizeof(int), sizeof(int)));
+            return messageLength >= PostgresAuthenticationMessageLength
+                && code is PostgresAuthenticationCleartext or PostgresAuthenticationMd5 or PostgresAuthenticationSasl
+                    ? CredCheckResult.Rejected
+                    : notTested;
+        }
+
+        return reply[0] == PostgresErrorMessage
+            && PostgresSqlState(reply, length) is { } sqlState
+            && sqlState.StartsWith(PostgresInvalidAuthorizationClass, StringComparison.Ordinal)
+                ? CredCheckResult.Rejected
+                : notTested;
+    }
+
+    /// <summary>The SQLSTATE (field <c>C</c>) of an ErrorResponse, or null when it carries none.</summary>
+    private static string? PostgresSqlState(byte[] reply, int length)
+    {
+        var messageLength = BinaryPrimitives.ReadInt32BigEndian(reply.AsSpan(1, sizeof(int)));
+        var end = (int)Math.Min((long)length, 1L + Math.Max(messageLength, 0));
+        var index = 1 + sizeof(int);
+        while (index < end && reply[index] != 0)
+        {
+            var fieldType = reply[index];
+            var valueStart = index + 1;
+            var valueEnd = Array.IndexOf(reply, (byte)0, valueStart, end - valueStart);
+            if (valueEnd < 0)
+            {
+                return null;
+            }
+
+            if (fieldType == PostgresSqlStateField)
+            {
+                return Encoding.ASCII.GetString(reply, valueStart, valueEnd - valueStart);
+            }
+
+            index = valueEnd + 1;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The verdict of the security handshake a VNC server answered to the version line. A list of
+    /// zero types, or the single type 0 of 3.3, is a connection the server refused: it says nothing
+    /// about a password. Otherwise "None" offered is accepted and a list without it is a refusal.
+    /// </summary>
+    /// <param name="reply">The bytes read from the server.</param>
+    /// <param name="length">How many of them are valid.</param>
+    /// <param name="serverMinor">The minor version of the banner.</param>
+    /// <param name="stopsPort">Whether a reply that says nothing stops the port (the check sends no password).</param>
+    public static CredCheckResult ClassifyVncHandshake(byte[] reply, int length, int serverMinor, bool stopsPort)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var notTested = CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort);
+        if (length < 1 || length > reply.Length)
+        {
+            return notTested;
+        }
+
+        if (serverMinor < VncFirstSecurityTypeListMinor)
+        {
+            // 3.3 sends one type: "None" (1) or VNC authentication (2); 0 is a refused connection.
+            if (length < sizeof(uint)
+                || BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) is not (VncSecurityTypeNone or VncSecurityTypeVncAuth))
+            {
+                return notTested;
+            }
+        }
+        else if (reply[0] == 0 || length < 1 + reply[0])
+        {
+            // No type at all (a refused connection), or a list cut short.
+            return notTested;
+        }
+
+        return IsVncNoAuthOffered(reply, length, serverMinor) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
+    }
+
+    /// <summary>
+    /// Takes the Telnet option negotiation out of what a server sent and keeps the text: printable
+    /// ASCII and line breaks. An <c>IAC</c> command takes its option byte, a subnegotiation takes
+    /// everything up to <c>IAC SE</c>.
+    /// </summary>
+    /// <param name="reply">The bytes read from the server.</param>
+    /// <param name="length">How many of them are valid.</param>
+    public static string StripTelnetNegotiation(byte[] reply, int length)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var count = Math.Clamp(length, 0, reply.Length);
+        var text = new StringBuilder(count);
+        for (var index = 0; index < count; index++)
+        {
+            var value = reply[index];
+            if (value != TelnetIac)
+            {
+                if (value is (byte)'\r' or (byte)'\n' or (byte)'\t' or (>= TelnetFirstPrintable and <= TelnetLastPrintable))
+                {
+                    text.Append((char)value);
+                }
+
+                continue;
+            }
+
+            index++;
+            if (index >= count)
+            {
+                break;
+            }
+
+            var command = reply[index];
+            if (command is >= TelnetWill and <= TelnetDont)
+            {
+                index++;
+            }
+            else if (command == TelnetSubnegotiation)
+            {
+                while (index + 1 < count && !(reply[index] == TelnetIac && reply[index + 1] == TelnetSubnegotiationEnd))
+                {
+                    // IAC IAC inside the payload is a data byte, not the start of IAC SE.
+                    index += reply[index] == TelnetIac && reply[index + 1] == TelnetIac ? 2 : 1;
+                }
+
+                index++;
+            }
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The verdict of what a Telnet service printed after the credentials: the negotiation is taken
+    /// out first, and a reply with no visible text left says nothing about the login. Otherwise a
+    /// prompt (<see cref="IsTelnetLoginAccepted"/>) is accepted and any other text is a refusal.
+    /// </summary>
+    /// <param name="reply">The bytes read from the server.</param>
+    /// <param name="length">How many of them are valid.</param>
+    public static CredCheckResult ClassifyTelnetReply(byte[] reply, int length)
+    {
+        var text = StripTelnetNegotiation(reply, length);
+        if (!text.Any(static character => character > ' '))
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        }
+
+        return IsTelnetLoginAccepted(text) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
+    }
+
+    /// <summary>
+    /// The verdict of Telnet output a gateway printed as a hex dump (<c>od -An -tx1 -v</c>), so no
+    /// byte is lost to a text decoding: the dump is read back into bytes, the negotiation is taken
+    /// out, and the last line of text left is classified like <see cref="ClassifyTelnetReply(byte[], int)"/>.
+    /// A dump that holds anything but hex pairs says nothing about the login.
+    /// </summary>
+    /// <param name="hexDump">The dump: pairs of hex digits separated by white space.</param>
+    public static CredCheckResult ClassifyTelnetHexDump(string? hexDump)
+    {
+        var notTested = CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        var pairs = (hexDump ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var bytes = new byte[pairs.Length];
+        for (var index = 0; index < pairs.Length; index++)
+        {
+            if (pairs[index].Length != 2
+                || !byte.TryParse(pairs[index], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out bytes[index]))
+            {
+                return notTested;
+            }
+        }
+
+        var lastLine = StripTelnetNegotiation(bytes, bytes.Length)
+            .Split('\n')
+            .LastOrDefault(static line => line.Any(static character => character > ' '));
+        return lastLine is null
+            ? notTested
+            : IsTelnetLoginAccepted(lastLine) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
     }
 
     /// <summary>

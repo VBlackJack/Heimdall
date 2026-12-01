@@ -88,6 +88,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>The locale key of the detail for a reply that is not the service's.</summary>
     internal const string UnexpectedReplyDetailKey = "ToolDefCredDetailUnexpectedReply";
 
+    /// <summary>The locale key of the detail for a server that offers no password authentication.</summary>
+    internal const string AuthMethodNotOfferedDetailKey = "ToolDefCredDetailAuthMethodNotOffered";
+
     /// <summary>The locale key of the detail for a check that failed for an unknown reason.</summary>
     internal const string UnexpectedDetailKey = "ToolDefCredDetailUnexpected";
 
@@ -292,7 +295,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>The localized text that says why a credential was not tested.</summary>
-    private string NotTestedDetail(string service, CredCheckResult check)
+    internal string NotTestedDetail(string service, CredCheckResult check)
     {
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         return check.Reason switch
@@ -308,6 +311,8 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 culture, _localize(ConnectionLostDetailKey), service, check.Cause ?? string.Empty),
             CredCheckNotTestedReason.UnexpectedReply => string.Format(
                 culture, _localize(UnexpectedReplyDetailKey), service),
+            CredCheckNotTestedReason.AuthMethodNotOffered => string.Format(
+                culture, _localize(AuthMethodNotOfferedDetailKey), service),
             _ => string.Format(culture, _localize(UnexpectedDetailKey), service),
         };
     }
@@ -672,7 +677,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     .ConfigureAwait(false);
                 return string.IsNullOrWhiteSpace(result)
                     ? EmptyReply(beforeCredential)
-                    : FromAccepted(DefaultCredentialEngine.IsFtpLoginAccepted(result));
+                    : DefaultCredentialEngine.ClassifyFtpTranscript(result, greetingStopsPort: beforeCredential);
             }
 
             using var tcp = new TcpClient();
@@ -681,36 +686,79 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
             var stream = tcp.GetStream();
 
-            var buffer = new byte[512];
-            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-            if (read == 0)
+            var greeting = await ReadFtpReplyAsync(stream, linked.Token).ConfigureAwait(false);
+            if (greeting.Reply is not { } greetingReply)
             {
-                return EmptyReply(beforeCredential);
+                return greeting.Closed
+                    ? EmptyReply(beforeCredential)
+                    : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, beforeCredential);
+            }
+
+            if (DefaultCredentialEngine.ClassifyFtpGreeting(greetingReply, stopsPort: beforeCredential) is { } badGreeting)
+            {
+                return badGreeting;
             }
 
             beforeCredential = false;
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"USER {user}\r\n"), linked.Token).ConfigureAwait(false);
-            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-            if (read == 0)
+            var userAnswer = await ReadFtpReplyAsync(stream, linked.Token).ConfigureAwait(false);
+            if (userAnswer.Reply is not { } userReply)
             {
-                return EmptyReply(beforeCredential);
+                return userAnswer.Closed
+                    ? EmptyReply(beforeCredential)
+                    : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, beforeCredential);
+            }
+
+            if (DefaultCredentialEngine.ClassifyFtpUserReply(userReply) is { } userVerdict)
+            {
+                return userVerdict;
             }
 
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"PASS {pass}\r\n"), linked.Token).ConfigureAwait(false);
-            read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-            if (read == 0)
-            {
-                return EmptyReply(beforeCredential);
-            }
-
-            var response = Encoding.ASCII.GetString(buffer, 0, read);
-
-            return FromAccepted(DefaultCredentialEngine.IsFtpLoginAccepted(response));
+            var passAnswer = await ReadFtpReplyAsync(stream, linked.Token).ConfigureAwait(false);
+            return passAnswer.Reply is { } passReply
+                ? DefaultCredentialEngine.ClassifyFtpPasswordReply(passReply)
+                : passAnswer.Closed
+                    ? EmptyReply(beforeCredential)
+                    : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, beforeCredential);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
         }
+    }
+
+    /// <summary>
+    /// Reads one whole FTP reply: every line up to the final <c>ddd </c> line that carries the
+    /// code of the first. The reply is null when the peer closed first (<c>Closed</c>), or when
+    /// what it sent is not a reply or outgrew <see cref="DefaultCredentialEngine.FtpMaxReplyBytes"/>.
+    /// </summary>
+    private static async Task<(DefaultCredentialEngine.FtpReply? Reply, bool Closed)> ReadFtpReplyAsync(
+        NetworkStream stream,
+        CancellationToken ct)
+    {
+        var buffer = new byte[DefaultCredentialEngine.FtpMaxReplyBytes];
+        var received = new StringBuilder();
+        while (received.Length < DefaultCredentialEngine.FtpMaxReplyBytes)
+        {
+            var read = await stream.ReadAsync(
+                buffer.AsMemory(0, DefaultCredentialEngine.FtpMaxReplyBytes - received.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return (null, true);
+            }
+
+            received.Append(Encoding.ASCII.GetString(buffer, 0, read));
+            switch (DefaultCredentialEngine.TryParseFtpReply(received.ToString(), 0, out var reply))
+            {
+                case DefaultCredentialEngine.FtpReplyParse.Complete:
+                    return (reply, false);
+                case DefaultCredentialEngine.FtpReplyParse.Invalid:
+                    return (null, false);
+            }
+        }
+
+        return (null, false);
     }
 
     /// <summary>
@@ -729,7 +777,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             if (_tunnelClient is not null)
             {
                 var telnetScript =
-                    $"(echo -e \"{InputValidator.EscapeForDoubleQuotedString(user)}\\n{InputValidator.EscapeForDoubleQuotedString(pass)}\\n\" | nc -w 5 {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null) | tail -1";
+                    $"(echo -e \"{InputValidator.EscapeForDoubleQuotedString(user)}\\n{InputValidator.EscapeForDoubleQuotedString(pass)}\\n\" | nc -w 5 {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null) | od -An -tx1 -v";
                 var result = await ExecuteTunnelCommandAsync(
                     telnetScript,
                     DefaultCredentialEngine.ConnectTimeoutMs,
@@ -737,7 +785,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
                 return string.IsNullOrWhiteSpace(result)
                     ? EmptyReply(beforeCredential)
-                    : FromAccepted(DefaultCredentialEngine.IsTelnetLoginAccepted(result));
+                    : DefaultCredentialEngine.ClassifyTelnetHexDump(result);
             }
 
             using var tcp = new TcpClient();
@@ -776,9 +824,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 return EmptyReply(beforeCredential);
             }
 
-            var response = Encoding.ASCII.GetString(buffer, 0, read);
-
-            return FromAccepted(DefaultCredentialEngine.IsTelnetLoginAccepted(response));
+            return DefaultCredentialEngine.ClassifyTelnetReply(buffer, read);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -879,7 +925,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             return read == 0
                 ? EmptyReply(beforeCredential)
-                : FromAccepted(DefaultCredentialEngine.IsPostgresAuthenticationOk(buffer, read));
+                : DefaultCredentialEngine.ClassifyPostgresReply(buffer, read);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -907,7 +953,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     ct).ConfigureAwait(false);
                 return string.IsNullOrWhiteSpace(result)
                     ? EmptyReply(beforeCredential)
-                    : FromAccepted(result.Contains("+PONG", StringComparison.OrdinalIgnoreCase));
+                    : DefaultCredentialEngine.ClassifyRedisReply(result, stopsPort: beforeCredential);
             }
 
             using var tcp = new TcpClient();
@@ -926,7 +972,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             var response = Encoding.ASCII.GetString(buffer, 0, read);
 
-            return FromAccepted(response.Contains("+PONG", StringComparison.OrdinalIgnoreCase));
+            return DefaultCredentialEngine.ClassifyRedisReply(response, stopsPort: beforeCredential);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -960,7 +1006,8 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             if (!DefaultCredentialEngine.TryParseVncBanner(buffer, read, out var serverMinor))
             {
-                return CredCheckResult.Rejected;
+                // Not an RFB banner: the port is not a VNC server, whatever the password.
+                return EmptyReply(beforeCredential: true);
             }
 
             await stream.WriteAsync(DefaultCredentialEngine.BuildVncVersionReply(serverMinor), linked.Token)
@@ -968,7 +1015,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
             return read == 0
                 ? EmptyReply(beforeCredential: true)
-                : FromAccepted(DefaultCredentialEngine.IsVncNoAuthOffered(buffer, read, serverMinor));
+                : DefaultCredentialEngine.ClassifyVncHandshake(buffer, read, serverMinor, stopsPort: true);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

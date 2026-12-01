@@ -53,7 +53,10 @@ public enum CredCheckNotTestedReason
     UnexpectedReply,
 
     /// <summary>The check failed for a reason this scanner does not know.</summary>
-    Unexpected
+    Unexpected,
+
+    /// <summary>The server does not offer the authentication method the check uses (SSH without password).</summary>
+    AuthMethodNotOffered
 }
 
 /// <summary>
