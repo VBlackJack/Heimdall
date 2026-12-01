@@ -902,8 +902,8 @@ un service qui répond et refuse l'identifiant est `Modifié`.
   injoignable, se lit toujours `Modifié`.
 - Un détail ne reprend jamais un message d'exception, qui peut contenir la ligne
   de commande et le mot de passe testé.
-- Avec une passerelle sélectionnée, tous les contrôles passent par elle, SSH et
-  SNMP compris : SSH se connecte par une redirection locale ouverte sur la
+- Avec une passerelle sélectionnée, SSH et SNMP passent par elle comme les
+  autres contrôles (VNC n'est pas testé à travers une passerelle) : SSH se connecte par une redirection locale ouverte sur la
   passerelle (la clé d'hôte reste vérifiée contre la vraie cible), et SNMP est
   interrogé par le `snmpget` (net-snmp) de la passerelle. Une passerelle sans
   `snmpget` laisse la ligne SNMP en `Non testé`.
