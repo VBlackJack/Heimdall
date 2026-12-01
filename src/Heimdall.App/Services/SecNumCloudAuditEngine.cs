@@ -1938,6 +1938,11 @@ public sealed class SecNumCloudAuditEngine
         {
             return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: !hostKeyReceived);
         }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // A failure that raced the cancellation is the cancellation, not a result.
+            throw new OperationCanceledException(ct);
+        }
     }
 
     /// <summary>The evidence line of a service whose credentials were not tested, with a fixed reason.</summary>
@@ -2009,6 +2014,12 @@ public sealed class SecNumCloudAuditEngine
                 }
 
                 var response = Encoding.ASCII.GetString(buf, 0, Math.Min(read, 64));
+                if (!response.StartsWith("HTTP/", StringComparison.Ordinal))
+                {
+                    // Not an HTTP reply: it says nothing about the credential.
+                    return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+                }
+
                 // 200 OK or 302 redirect (logged in) vs 401/403 (denied)
                 return response.Contains(" 200 ") || response.Contains(" 302 ")
                     ? CredCheckResult.Accepted
@@ -2023,6 +2034,11 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // A failure that raced the cancellation is the cancellation, not a result.
+            throw new OperationCanceledException(ct);
         }
     }
 

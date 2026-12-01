@@ -839,7 +839,7 @@ and refuses the credential is `Changed`.
 - The SecNumCloud audit (ACC-01) follows the same rule for its SSH and HTTP Basic checks: a service
   that is refused, unreachable, times out or closes without answering counts as not tested, never as
   a credential that was checked and refused. Each one gets an evidence line with a fixed reason, and a
-  run where no service answered ends as a Warning, never a Pass or a Skipped.
+  run with any service not tested ends as a Warning (a Fail still wins), never a Pass or a Skipped.
 - With a gateway selected, SSH and SNMP go through it like the other checks
   (VNC is not tested through a gateway):
   SSH logs in over a loopback forward opened on the gateway (the host key is

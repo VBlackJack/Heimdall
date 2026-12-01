@@ -905,7 +905,8 @@ un service qui répond et refuse l'identifiant est `Modifié`.
 - L'audit SecNumCloud (ACC-01) applique la même règle à ses contrôles SSH et HTTP Basic : un service
   refusé, injoignable, expiré ou qui ferme sans répondre compte comme non testé, jamais comme un
   identifiant vérifié et refusé. Chacun reçoit une ligne de preuve avec une raison fixe, et une
-  exécution où aucun service n'a répondu se termine en avertissement, jamais en réussite ni en ignoré.
+  exécution avec un service non testé se termine en avertissement (un échec l'emporte), jamais en
+  réussite ni en ignoré.
 - Avec une passerelle sélectionnée, SSH et SNMP passent par elle comme les
   autres contrôles (VNC n'est pas testé à travers une passerelle) : SSH se connecte par une redirection locale ouverte sur la
   passerelle (la clé d'hôte reste vérifiée contre la vraie cible), et SNMP est
