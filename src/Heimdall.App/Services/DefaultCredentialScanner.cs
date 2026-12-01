@@ -14,13 +14,17 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Discovery;
+using Heimdall.Core.Models;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
@@ -64,6 +68,13 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private readonly SshGatewayDto? _gateway;
     private readonly ScanHostKeyPins _hostKeyPins;
     private readonly Func<string, string> _localize;
+
+    /// <summary>
+    /// Whether an HTTP port answers a request that carries no credential with a success, by host
+    /// and port. Kept for the scanner's life only, never shared between scans.
+    /// </summary>
+    private readonly ConcurrentDictionary<(string Host, int Port), bool> _answersWithoutAuthentication = new();
+
     private SshClient? _tunnelClient;
     private SemaphoreSlim? _commandLock;
 
@@ -91,6 +102,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// <summary>The locale key of the detail for a server that offers no password authentication.</summary>
     internal const string AuthMethodNotOfferedDetailKey = "ToolDefCredDetailAuthMethodNotOffered";
 
+    /// <summary>The locale key of the detail for a server that asked for a password the check does not send.</summary>
+    internal const string PasswordNotSentDetailKey = "ToolDefCredDetailPasswordNotSent";
+
+    /// <summary>The locale key of the detail for an HTTP port that answers without authentication.</summary>
+    internal const string NoAuthenticationRequiredDetailKey = "ToolDefCredDetailNoAuthenticationRequired";
+
     /// <summary>The locale key of the detail for a check that failed for an unknown reason.</summary>
     internal const string UnexpectedDetailKey = "ToolDefCredDetailUnexpected";
 
@@ -104,6 +121,8 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private const string GatewaySnmpSystemDescriptionOid = "1.3.6.1.2.1.1.1.0";
 
     private const int MillisecondsPerSecond = 1000;
+
+    private const int SnmpProbeCommunityBytes = 8;
 
     /// <param name="gateway">The gateway the scan goes through, if any.</param>
     /// <param name="hostKeyTrust">
@@ -130,6 +149,15 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
     public async Task<bool> ProbePortAsync(string host, int port, CancellationToken ct)
     {
+        // The SNMP port is UDP: it is probed with a datagram, never with a TCP connection.
+        var isSnmp = port == DefaultPorts.Snmp;
+        if (isSnmp && _gateway is not null)
+        {
+            // SNMP is UDP: a TCP probe of its port is always closed. Through a gateway nothing is
+            // probed, the gateway's own snmpget decides when the community is tested.
+            return true;
+        }
+
         if (_gateway is not null)
         {
             await EnsureTunnelAsync(ct).ConfigureAwait(false);
@@ -140,7 +168,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             return string.Equals(result.Trim(), "OPEN", StringComparison.OrdinalIgnoreCase);
         }
 
-        return await ProbePortDirectAsync(host, port, ct).ConfigureAwait(false);
+        return isSnmp
+            ? await ProbeSnmpPortAsync(host, port, ct).ConfigureAwait(false)
+            : await ProbePortDirectAsync(host, port, ct).ConfigureAwait(false);
     }
 
     public async Task<CredTestResultDto> TestCredentialAsync(
@@ -255,7 +285,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                     CredCheckOutcome.Rejected => CredTestStatus.Changed,
                     _ => CredTestStatus.Error,
                 },
-                ErrorDetail = verdict.Outcome == CredCheckOutcome.NotTested ? NotTestedDetail(service, verdict) : null,
+                ErrorDetail = verdict.Outcome == CredCheckOutcome.NotTested ? NotTestedDetail(service, verdict, port) : null,
                 ConnectionFailed = verdict.Outcome == CredCheckOutcome.NotTested && verdict.StopsPort,
                 HostKeyFingerprint = hostKeyFingerprint,
             };
@@ -295,7 +325,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>The localized text that says why a credential was not tested.</summary>
-    internal string NotTestedDetail(string service, CredCheckResult check)
+    internal string NotTestedDetail(string service, CredCheckResult check, int port = 0)
     {
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         return check.Reason switch
@@ -313,6 +343,10 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 culture, _localize(UnexpectedReplyDetailKey), service),
             CredCheckNotTestedReason.AuthMethodNotOffered => string.Format(
                 culture, _localize(AuthMethodNotOfferedDetailKey), service),
+            CredCheckNotTestedReason.PasswordNotSent => string.Format(
+                culture, _localize(PasswordNotSentDetailKey), service),
+            CredCheckNotTestedReason.NoAuthenticationRequired => string.Format(
+                culture, _localize(NoAuthenticationRequiredDetailKey), service, port),
             _ => string.Format(culture, _localize(UnexpectedDetailKey), service),
         };
     }
@@ -415,6 +449,61 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         }
         catch
         {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Probes the SNMP port over UDP: one SNMP GET with a random community. The host answering that
+    /// nothing listens (the ICMP unreachable, a reset on receive) is closed; a reply or silence is
+    /// open, since an agent that ignores an unknown community looks the same as no agent, and the
+    /// community checks that follow decide.
+    /// </summary>
+    internal static async Task<bool> ProbeSnmpPortAsync(string host, int port, CancellationToken ct)
+    {
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+            if (addresses.Length == 0)
+            {
+                return false;
+            }
+
+            // The first IPv4 address when there is one, else the first address.
+            var address = Array.Find(addresses, static candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
+                ?? addresses[0];
+            using var udp = new UdpClient(address.AddressFamily);
+            udp.Connect(address, port);
+            var community = Convert.ToHexString(RandomNumberGenerator.GetBytes(SnmpProbeCommunityBytes));
+            var datagram = DefaultCredentialEngine.BuildSnmpProbeDatagram(community, RandomNumberGenerator.GetInt32(int.MaxValue));
+            await udp.SendAsync(datagram, ct).ConfigureAwait(false);
+
+            using var timeout = new CancellationTokenSource(DefaultCredentialEngine.PortProbeTimeoutMs);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+            try
+            {
+                _ = await udp.ReceiveAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Silence: nothing says the port is closed.
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (SocketException ex)
+        {
+            // Only the host's own ICMP answer says the port is closed; any other socket error says
+            // nothing, so the community checks decide.
+            return !DefaultCredentialEngine.IsUdpPortUnreachable(ex.SocketErrorCode);
+        }
+        catch (ArgumentException)
+        {
+            // An address or port the socket cannot use: nothing to test.
             return false;
         }
     }
@@ -550,7 +639,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>
-    /// Tests HTTP Basic Authentication by sending a request with an Authorization header.
+    /// Tests HTTP Basic Authentication by sending a request with an Authorization header. A success
+    /// proves a credential only when the same port refuses a request that carries none: a port that
+    /// answers a success to both needs no credential, so nothing was tested.
     /// </summary>
     private async Task<CredCheckResult> TestHttpBasicAsync(
         string host,
@@ -562,66 +653,117 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         var beforeCredential = _tunnelClient is null;
         try
         {
-            var useTls = port is 443 or 8443;
-
-            if (_tunnelClient is not null)
-            {
-                var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
-                var hostInEcho = InputValidator.EscapeForDoubleQuotedString(host);
-                var hostArg = InputValidator.EscapeShellArg(host);
-                var httpCmd =
-                    $"echo -e \"GET / HTTP/1.0\\r\\nHost: {hostInEcho}\\r\\nAuthorization: Basic {credentials}\\r\\n\\r\\n\" | nc -w 5 {hostArg} {port} 2>/dev/null | head -1";
-                var result = await ExecuteTunnelCommandAsync(httpCmd, DefaultCredentialEngine.ConnectTimeoutMs, ct)
-                    .ConfigureAwait(false);
-                return DefaultCredentialEngine.ClassifyHttpReply(result.Trim());
-            }
-
-            using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultCredentialEngine.ConnectTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
-
-            Stream stream = tcp.GetStream();
-            SslStream? ssl = null;
-
-            try
-            {
-                if (useTls)
-                {
-                    ssl = new SslStream(stream, leaveInnerStreamOpen: true, (_, _, _, _) => true);
-                    await ssl.AuthenticateAsClientAsync(
-                        new SslClientAuthenticationOptions
-                        {
-                            TargetHost = host,
-                            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                        },
-                        linked.Token).ConfigureAwait(false);
-                    stream = ssl;
-                }
-
-                var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
-                var request =
-                    $"GET / HTTP/1.0\r\nHost: {host}\r\nAuthorization: Basic {credentials}\r\n\r\n";
-                beforeCredential = false;
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token).ConfigureAwait(false);
-
-                var buffer = new byte[512];
-                var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
-                return read == 0
-                    ? EmptyReply(beforeCredential)
-                    : DefaultCredentialEngine.ClassifyHttpReply(Encoding.ASCII.GetString(buffer, 0, read));
-            }
-            finally
-            {
-                if (ssl is not null)
-                {
-                    await ssl.DisposeAsync().ConfigureAwait(false);
-                }
-            }
+            var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
+            var reply = await ExchangeHttpAsync(host, port, credentials, () => beforeCredential = false, ct)
+                .ConfigureAwait(false);
+            var verdict = DefaultCredentialEngine.ClassifyHttpReply(reply);
+            return verdict.Outcome == CredCheckOutcome.Accepted
+                ? await ConfirmAuthenticationRequiredAsync(host, port, verdict, ct).ConfigureAwait(false)
+                : verdict;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
+        }
+    }
+
+    /// <summary>
+    /// Asks the port once, with no credential, what a success to a credential is worth. A 2xx
+    /// there means no credential is needed: every pair of the port would read the same, so the row
+    /// is not tested and the port stops. The answer is kept for the scanner's life. A probe that
+    /// cannot be made leaves the verdict as it was and is not kept.
+    /// </summary>
+    private async Task<CredCheckResult> ConfirmAuthenticationRequiredAsync(
+        string host,
+        int port,
+        CredCheckResult accepted,
+        CancellationToken ct)
+    {
+        if (!_answersWithoutAuthentication.TryGetValue((host, port), out var answersWithout))
+        {
+            try
+            {
+                var reply = await ExchangeHttpAsync(host, port, credentials: null, onRequestSent: null, ct)
+                    .ConfigureAwait(false);
+                answersWithout = DefaultCredentialEngine.IsHttpUnauthenticatedSuccess(reply);
+                _answersWithoutAuthentication[(host, port)] = answersWithout;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                return accepted;
+            }
+        }
+
+        return answersWithout
+            ? CredCheckResult.NotTested(CredCheckNotTestedReason.NoAuthenticationRequired, null, stopsPort: true)
+            : accepted;
+    }
+
+    /// <summary>
+    /// Sends one HTTP request, direct or through the gateway, and returns the first bytes of the
+    /// reply (empty when the peer closed without one). The request is the same with and without
+    /// <paramref name="credentials"/>, which is the Basic value of the Authorization header.
+    /// </summary>
+    /// <param name="onRequestSent">Called just before the request is written, once any TLS handshake is done.</param>
+    private async Task<string> ExchangeHttpAsync(
+        string host,
+        int port,
+        string? credentials,
+        Action? onRequestSent,
+        CancellationToken ct)
+    {
+        if (_tunnelClient is not null)
+        {
+            var hostInEcho = InputValidator.EscapeForDoubleQuotedString(host);
+            var hostArg = InputValidator.EscapeShellArg(host);
+            var authorization = credentials is null ? string.Empty : $"Authorization: Basic {credentials}\\r\\n";
+            var httpCmd =
+                $"echo -e \"GET / HTTP/1.0\\r\\nHost: {hostInEcho}\\r\\n{authorization}\\r\\n\" | nc -w 5 {hostArg} {port} 2>/dev/null | head -1";
+            onRequestSent?.Invoke();
+            var result = await ExecuteTunnelCommandAsync(httpCmd, DefaultCredentialEngine.ConnectTimeoutMs, ct)
+                .ConfigureAwait(false);
+            return result.Trim();
+        }
+
+        var useTls = port is 443 or 8443;
+        using var tcp = new TcpClient();
+        using var timeout = new CancellationTokenSource(DefaultCredentialEngine.ConnectTimeoutMs);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
+
+        Stream stream = tcp.GetStream();
+        SslStream? ssl = null;
+
+        try
+        {
+            if (useTls)
+            {
+                ssl = new SslStream(stream, leaveInnerStreamOpen: true, (_, _, _, _) => true);
+                await ssl.AuthenticateAsClientAsync(
+                    new SslClientAuthenticationOptions
+                    {
+                        TargetHost = host,
+                        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    },
+                    linked.Token).ConfigureAwait(false);
+                stream = ssl;
+            }
+
+            var authorizationLine = credentials is null ? string.Empty : $"Authorization: Basic {credentials}\r\n";
+            var request = $"GET / HTTP/1.0\r\nHost: {host}\r\n{authorizationLine}\r\n";
+            onRequestSent?.Invoke();
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token).ConfigureAwait(false);
+
+            var buffer = new byte[512];
+            var read = await stream.ReadAsync(buffer, linked.Token).ConfigureAwait(false);
+            return read == 0 ? string.Empty : Encoding.ASCII.GetString(buffer, 0, read);
+        }
+        finally
+        {
+            if (ssl is not null)
+            {
+                await ssl.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 

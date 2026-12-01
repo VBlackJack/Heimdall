@@ -56,7 +56,19 @@ public enum CredCheckNotTestedReason
     Unexpected,
 
     /// <summary>The server does not offer the authentication method the check uses (SSH without password).</summary>
-    AuthMethodNotOffered
+    AuthMethodNotOffered,
+
+    /// <summary>
+    /// The server asked for a password and the check does not send one (PostgreSQL password
+    /// request, VNC authentication): nothing was tested about the credential.
+    /// </summary>
+    PasswordNotSent,
+
+    /// <summary>
+    /// The service answers a request that carries no credential as it answers one that does, so
+    /// no credential is needed and none was tested (HTTP).
+    /// </summary>
+    NoAuthenticationRequired
 }
 
 /// <summary>

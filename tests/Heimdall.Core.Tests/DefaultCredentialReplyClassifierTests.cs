@@ -32,6 +32,28 @@ public class DefaultCredentialReplyClassifierTests
     private const byte Sb = 250;
     private const byte Se = 240;
 
+    /// <summary>
+    /// The six rows that ask for a password the check does not send (PostgreSQL R3, R5, R10 and
+    /// VNC authentication on 3.8, 3.7 and 3.3): their reason is PasswordNotSent, every other
+    /// not-tested row keeps UnexpectedReply. Keyed by the minor version and the bytes.
+    /// </summary>
+    private static readonly HashSet<string> PasswordRequestRows =
+    [
+        RowKey(0, Authentication(3)),
+        RowKey(0, Authentication(5, 1, 2, 3, 4)),
+        RowKey(0, Authentication(10, (byte)'S', (byte)'C', 0, 0)),
+        RowKey(8, Bytes(2, 2, 16)),
+        RowKey(7, Bytes(1, 2)),
+        RowKey(3, Bytes(0, 0, 0, 2)),
+    ];
+
+    private static string RowKey(int minor, byte[] reply) => minor + ":" + Convert.ToHexString(reply);
+
+    private static CredCheckNotTestedReason ExpectedReason(int minor, byte[] reply)
+        => PasswordRequestRows.Contains(RowKey(minor, reply))
+            ? CredCheckNotTestedReason.PasswordNotSent
+            : CredCheckNotTestedReason.UnexpectedReply;
+
     /// <summary>A read of <c>ErrorResponse("28P01")</c> that ends inside the SQLSTATE value.</summary>
     private const int TruncatedInsideTheSqlState = 16;
 
@@ -146,9 +168,9 @@ public class DefaultCredentialReplyClassifierTests
     public static TheoryData<byte[], CredCheckOutcome> PostgresReplies => new()
     {
         { Authentication(0), CredCheckOutcome.Accepted },
-        { Authentication(3), CredCheckOutcome.Rejected },
-        { Authentication(5, 1, 2, 3, 4), CredCheckOutcome.Rejected },
-        { Authentication(10, (byte)'S', (byte)'C', 0, 0), CredCheckOutcome.Rejected },
+        { Authentication(3), CredCheckOutcome.NotTested },
+        { Authentication(5, 1, 2, 3, 4), CredCheckOutcome.NotTested },
+        { Authentication(10, (byte)'S', (byte)'C', 0, 0), CredCheckOutcome.NotTested },
         { Authentication(2), CredCheckOutcome.NotTested },
         { Authentication(12, 0, 0), CredCheckOutcome.NotTested },
         { ErrorResponse("28P01"), CredCheckOutcome.Rejected },
@@ -172,7 +194,7 @@ public class DefaultCredentialReplyClassifierTests
         Assert.False(result.StopsPort);
         if (outcome == CredCheckOutcome.NotTested)
         {
-            Assert.Equal(CredCheckNotTestedReason.UnexpectedReply, result.Reason);
+            Assert.Equal(ExpectedReason(0, reply), result.Reason);
         }
     }
 
@@ -190,12 +212,12 @@ public class DefaultCredentialReplyClassifierTests
     public static TheoryData<byte[], int, CredCheckOutcome> VncHandshakes => new()
     {
         { Bytes(1, 1), 8, CredCheckOutcome.Accepted },
-        { Bytes(2, 2, 16), 8, CredCheckOutcome.Rejected },
-        { Bytes(1, 2), 7, CredCheckOutcome.Rejected },
+        { Bytes(2, 2, 16), 8, CredCheckOutcome.NotTested },
+        { Bytes(1, 2), 7, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0, 6, "refused"), 8, CredCheckOutcome.NotTested },
         { Bytes(0), 7, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0, 1), 3, CredCheckOutcome.Accepted },
-        { Bytes(0, 0, 0, 2), 3, CredCheckOutcome.Rejected },
+        { Bytes(0, 0, 0, 2), 3, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0, 0, 0, 0, 0, 6, "refused"), 3, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0), 3, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0, 5), 3, CredCheckOutcome.NotTested },
@@ -213,7 +235,7 @@ public class DefaultCredentialReplyClassifierTests
         Assert.Equal(outcome == CredCheckOutcome.NotTested, result.StopsPort);
         if (outcome == CredCheckOutcome.NotTested)
         {
-            Assert.Equal(CredCheckNotTestedReason.UnexpectedReply, result.Reason);
+            Assert.Equal(ExpectedReason(minor, reply), result.Reason);
         }
     }
 

@@ -923,12 +923,29 @@ identifiant refusé : la ligne est `Erreur` (non testé) et le dit.
 |---|---|---|---|
 | FTP | `230` après `USER` (aucun `PASS` n'est envoyé), ou `230` ou `202` après `PASS` | `530` | un accueil qui n'est pas `220` (arrête le port), tout autre code, un texte qui n'est pas une réponse FTP, une réponse de plus de 4 Kio |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
-| PostgreSQL | AuthenticationOk | une demande de mot de passe (clair, MD5, SASL), une erreur de classe SQLSTATE 28 | toute autre erreur ou tout autre message, rien, des octets qui ne sont pas du PostgreSQL |
-| VNC | le type de sécurité "None" est proposé | des types de sécurité proposés sans "None" | pas de bannière `RFB`, aucun type de sécurité proposé, type 0 en RFB 3.3 |
+| HTTP | une réponse 2xx ou 3xx à une requête avec identifiants, quand le même port ne répond pas par un succès (2xx) à une requête sans | `401`, `403`, `407` | une réponse 2xx à une requête sans identifiants (aucune authentification n'est requise : le port est arrêté), tout autre statut, un texte qui n'est pas une ligne de statut HTTP |
+| PostgreSQL | AuthenticationOk | une erreur de classe SQLSTATE 28 | une demande de mot de passe (clair, MD5, SASL), que la vérification n'envoie jamais (le port n'est pas arrêté, l'utilisateur change à chaque paire), toute autre erreur ou tout autre message, rien, des octets qui ne sont pas du PostgreSQL |
+| VNC | le type de sécurité "None" est proposé | des types de sécurité proposés qui ne sont ni "None" ni l'authentification VNC | l'authentification VNC (type 2), qui demande un mot de passe que la vérification n'envoie jamais (le port est arrêté), pas de bannière `RFB`, aucun type de sécurité proposé, type 0 en RFB 3.3 |
 | Telnet | une invite de shell ou d'équipement | tout autre texte | seulement la négociation d'options, ou aucun texte visible |
 | SSH | la connexion réussit | permission refusée, trop d'échecs d'authentification | le serveur ne propose pas la connexion par mot de passe (keyboard-interactive ou clé publique seulement) : le port n'est pas arrêté |
 
 Les mêmes règles FTP lisent l'échange direct et la transcription que renvoie une passerelle.
+
+Une ligne n'affirme jamais plus que ce qui a été testé :
+
+- Un serveur qui demande un mot de passe (demande de mot de passe PostgreSQL, authentification VNC) donne
+  `Erreur` avec le détail "mot de passe non envoyé", jamais `Modifié` : le scanner n'envoie pas le mot de
+  passe.
+- Un port HTTP est interrogé une fois sans identifiants après qu'une requête avec identifiants a reçu un
+  succès. S'il répond aussi par un succès, la ligne dit que le port répond sans authentification et que les
+  identifiants n'ont pas été testés, et les autres paires du port sont ignorées. La réponse est conservée
+  par hôte et par port pour la durée de l'analyse. Cette requête n'est envoyée qu'après qu'un identifiant a
+  été accepté : un port qui refuse tous les identifiants reste `Modifié`.
+- Avec la détection automatique, SNMP est sondé en UDP et non en TCP : une requête avec une communauté
+  aléatoire. Un hôte qui répond que rien n'écoute (un ICMP injoignable) fait ignorer le port ; une réponse
+  ou le silence le laisse à tester. Avec une passerelle, SNMP n'est jamais sondé et toujours testé, par le
+  `snmpget` de la passerelle.
+- Le résumé ne dit jamais que les services testés semblent sécurisés avant la fin de l'analyse.
 
 ## Éditeur de diagrammes
 
