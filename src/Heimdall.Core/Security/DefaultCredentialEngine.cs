@@ -16,6 +16,7 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Net.Sockets;
 using System.Text;
 using Heimdall.Core.Localization;
 
@@ -122,6 +123,7 @@ public static class DefaultCredentialEngine
     private const int HttpUnauthorizedStatus = 401;
     private const int HttpForbiddenStatus = 403;
     private const int HttpProxyAuthRequiredStatus = 407;
+    private const int HttpFirstRedirectStatus = 300;
 
     private const string FtpLoginAcceptedCode = "230";
     private const int FtpReplyCodeLength = 3;
@@ -171,6 +173,24 @@ public static class DefaultCredentialEngine
     private const int VncFirstVersion38Minor = 8;
     private const byte VncSecurityTypeNone = 1;
     private const byte VncSecurityTypeVncAuth = 2;
+
+    private const byte SnmpSequenceTag = 0x30;
+    private const byte SnmpIntegerTag = 0x02;
+    private const byte SnmpOctetStringTag = 0x04;
+    private const byte SnmpNullTag = 0x05;
+    private const byte SnmpOidTag = 0x06;
+    private const byte SnmpGetRequestTag = 0xA0;
+    private const byte SnmpVersion2c = 1;
+    private const int SnmpMaxShortLength = 127;
+    private const int SnmpRequestIdBytes = 4;
+    private const byte SnmpRequestIdSignMask = 0x7F;
+    private const int BitsPerByte = 8;
+
+    /// <summary>The longest community the probe datagram carries, so every length stays one byte.</summary>
+    public const int SnmpProbeMaxCommunityLength = 64;
+
+    /// <summary>The sysDescr object identifier (1.3.6.1.2.1.1.1.0) in its encoded form.</summary>
+    private static readonly byte[] SnmpSystemDescriptionOid = [0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00];
 
     private const string TunnelExitStatusPrefix = "RC=";
     private const string TunnelExitStatusSuccess = "RC=0";
@@ -300,6 +320,16 @@ public static class DefaultCredentialEngine
                 ? CredCheckResult.Rejected
                 : CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
     }
+
+    /// <summary>
+    /// Whether what a web server answered to a request that carried no credential is a success
+    /// (a 2xx status line). A server that answers so needs no credential: a "success" to a
+    /// request that carried one proves nothing about it.
+    /// </summary>
+    /// <param name="response">The first bytes the server sent, or its status line.</param>
+    public static bool IsHttpUnauthenticatedSuccess(string? response)
+        => TryParseHttpStatus(response ?? string.Empty, out var statusCode)
+            && statusCode is >= HttpFirstSuccessStatus and < HttpFirstRedirectStatus;
 
     private static bool TryParseHttpStatus(string responseLine, out int statusCode)
     {
@@ -655,8 +685,10 @@ public static class DefaultCredentialEngine
 
     /// <summary>
     /// The verdict of the first message a PostgreSQL server answered to the startup message.
-    /// AuthenticationOk is accepted; a request for a password (cleartext, MD5, SASL) and an
-    /// ErrorResponse of SQLSTATE class 28 are refusals; any other message, nothing, or bytes that
+    /// AuthenticationOk is accepted; an ErrorResponse of SQLSTATE class 28 is a refusal. A request
+    /// for a password (cleartext, MD5, SASL) is not a refusal: the check never sends the password,
+    /// so it is not tested (<see cref="CredCheckNotTestedReason.PasswordNotSent"/>), and the port
+    /// is not stopped because the user differs per pair. Any other message, nothing, or bytes that
     /// are not a PostgreSQL message are not tested.
     /// </summary>
     /// <param name="reply">The bytes read from the server.</param>
@@ -681,7 +713,7 @@ public static class DefaultCredentialEngine
             var code = BinaryPrimitives.ReadInt32BigEndian(reply.AsSpan(1 + sizeof(int), sizeof(int)));
             return messageLength >= PostgresAuthenticationMessageLength
                 && code is PostgresAuthenticationCleartext or PostgresAuthenticationMd5 or PostgresAuthenticationSasl
-                    ? CredCheckResult.Rejected
+                    ? CredCheckResult.NotTested(CredCheckNotTestedReason.PasswordNotSent, null, stopsPort: false)
                     : notTested;
         }
 
@@ -722,7 +754,10 @@ public static class DefaultCredentialEngine
     /// <summary>
     /// The verdict of the security handshake a VNC server answered to the version line. A list of
     /// zero types, or the single type 0 of 3.3, is a connection the server refused: it says nothing
-    /// about a password. Otherwise "None" offered is accepted and a list without it is a refusal.
+    /// about a password. "None" offered is accepted. A server that requires VNC authentication
+    /// (type 2) asks for a password the check never sends: it is not tested
+    /// (<see cref="CredCheckNotTestedReason.PasswordNotSent"/>) and stops the port, since every
+    /// pair would end the same. A list with neither is a refusal.
     /// </summary>
     /// <param name="reply">The bytes read from the server.</param>
     /// <param name="length">How many of them are valid.</param>
@@ -752,8 +787,86 @@ public static class DefaultCredentialEngine
             return notTested;
         }
 
-        return IsVncNoAuthOffered(reply, length, serverMinor) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
+        if (IsVncNoAuthOffered(reply, length, serverMinor))
+        {
+            return CredCheckResult.Accepted;
+        }
+
+        return IsVncAuthenticationOffered(reply, length, serverMinor)
+            ? CredCheckResult.NotTested(CredCheckNotTestedReason.PasswordNotSent, null, stopsPort: true)
+            : CredCheckResult.Rejected;
     }
+
+    /// <summary>
+    /// Checks whether the security handshake offers VNC authentication (type 2), which asks for a
+    /// password. Read like <see cref="IsVncNoAuthOffered"/>.
+    /// </summary>
+    private static bool IsVncAuthenticationOffered(byte[] reply, int length, int serverMinor)
+    {
+        if (serverMinor < VncFirstSecurityTypeListMinor)
+        {
+            return length >= sizeof(uint)
+                && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) == VncSecurityTypeVncAuth;
+        }
+
+        var count = reply[0];
+        for (var index = 1; index <= count && index < length; index++)
+        {
+            if (reply[index] == VncSecurityTypeVncAuth)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Builds the SNMPv2c GET (sysDescr) the auto-detect probe sends to UDP 161. The community is
+    /// random: the datagram only asks whether something listens, it is not a credential check.
+    /// </summary>
+    /// <param name="community">The community string, at most <see cref="SnmpProbeMaxCommunityLength"/> characters.</param>
+    /// <param name="requestId">The request identifier; its sign bit is dropped.</param>
+    public static byte[] BuildSnmpProbeDatagram(string community, int requestId)
+    {
+        ArgumentNullException.ThrowIfNull(community);
+        var communityBytes = Encoding.ASCII.GetBytes(community);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(communityBytes.Length, SnmpProbeMaxCommunityLength);
+
+        var oid = SnmpTlv(SnmpOidTag, SnmpSystemDescriptionOid);
+        var nullValue = SnmpTlv(SnmpNullTag, []);
+        var varbind = SnmpTlv(SnmpSequenceTag, [.. oid, .. nullValue]);
+        var varbindList = SnmpTlv(SnmpSequenceTag, varbind);
+
+        var id = new byte[SnmpRequestIdBytes];
+        for (var index = 0; index < SnmpRequestIdBytes; index++)
+        {
+            id[index] = (byte)(requestId >> (BitsPerByte * (SnmpRequestIdBytes - 1 - index)));
+        }
+
+        id[0] &= SnmpRequestIdSignMask;
+        var pdu = SnmpTlv(
+            SnmpGetRequestTag,
+            [.. SnmpTlv(SnmpIntegerTag, id), .. SnmpTlv(SnmpIntegerTag, [0]), .. SnmpTlv(SnmpIntegerTag, [0]), .. varbindList]);
+        return SnmpTlv(
+            SnmpSequenceTag,
+            [.. SnmpTlv(SnmpIntegerTag, [SnmpVersion2c]), .. SnmpTlv(SnmpOctetStringTag, communityBytes), .. pdu]);
+    }
+
+    private static byte[] SnmpTlv(byte tag, byte[] value)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value.Length, SnmpMaxShortLength);
+        return [tag, (byte)value.Length, .. value];
+    }
+
+    /// <summary>
+    /// Whether a socket error received after a UDP datagram was sent is the host answering that
+    /// nothing listens (the ICMP unreachable that Windows reports as a reset). Silence is not
+    /// such an error: a service that drops the datagram looks the same as one that ignores it.
+    /// </summary>
+    /// <param name="error">The error of the receive.</param>
+    public static bool IsUdpPortUnreachable(SocketError error)
+        => error is SocketError.ConnectionReset or SocketError.HostUnreachable or SocketError.NetworkReset;
 
     /// <summary>
     /// Takes the Telnet option negotiation out of what a server sent and keeps the text: printable
@@ -862,10 +975,15 @@ public static class DefaultCredentialEngine
     /// Words the counts in the language of <paramref name="localize"/>; when omitted, through
     /// <paramref name="localize"/> under the English rule.
     /// </param>
+    /// <param name="scanFinished">
+    /// False while the scan is still running: no default found so far is then not a verdict, so
+    /// the summary never says that the tested services appear secured.
+    /// </param>
     public static string BuildSummaryText(
         IReadOnlyList<CredTestResultDto> results,
         Func<string, string>? localize = null,
-        ICountLocalizer? countLocalizer = null)
+        ICountLocalizer? countLocalizer = null,
+        bool scanFinished = true)
     {
         ArgumentNullException.ThrowIfNull(results);
 
@@ -938,7 +1056,7 @@ public static class DefaultCredentialEngine
                 ? L(localize, "ToolDefCredNoDefaultsPartial")
                 : refusedPorts.Count > 0 || errorPorts.Count > 0
                     ? L(localize, "ToolDefCredNoDefaultsRefused")
-                    : L(localize, "ToolDefCredNoDefaults");
+                    : L(localize, scanFinished ? "ToolDefCredNoDefaults" : "ToolDefCredNoDefaultsYet");
             return head + hostKeySentence;
         }
 

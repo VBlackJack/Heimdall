@@ -123,8 +123,8 @@ public class DefaultCredentialScannerReplyClassificationTests
     }
 
     [Theory]
-    [InlineData(5, CredTestStatus.Changed)]
-    [InlineData(10, CredTestStatus.Changed)]
+    [InlineData(5, CredTestStatus.Error)]
+    [InlineData(10, CredTestStatus.Error)]
     [InlineData(0, CredTestStatus.Default)]
     public async Task APostgresAuthenticationRequest_IsClassifiedByItsCode(int code, CredTestStatus expected)
     {
