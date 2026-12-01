@@ -137,7 +137,6 @@ public static class DefaultCredentialEngine
     public const int FtpMaxReplyBytes = 4096;
 
     private const string RedisPongReply = "+PONG";
-    private const string RedisOkReply = "+OK";
     private const string RedisErrorPrefix = "-";
     private static readonly string[] RedisCredentialErrors = ["NOAUTH", "WRONGPASS", "NOPERM", "DENIED"];
 
@@ -171,6 +170,7 @@ public static class DefaultCredentialEngine
     private const int VncFirstSecurityTypeListMinor = 7;
     private const int VncFirstVersion38Minor = 8;
     private const byte VncSecurityTypeNone = 1;
+    private const byte VncSecurityTypeVncAuth = 2;
 
     private const string TunnelExitStatusPrefix = "RC=";
     private const string TunnelExitStatusSuccess = "RC=0";
@@ -625,8 +625,8 @@ public static class DefaultCredentialEngine
     }
 
     /// <summary>
-    /// The verdict of the first reply a Redis server gave to <c>PING</c>. <c>+PONG</c> (or
-    /// <c>+OK</c>) is an open server; <c>-NOAUTH</c>, <c>-WRONGPASS</c>, <c>-NOPERM</c> and
+    /// The verdict of the first reply a Redis server gave to <c>PING</c>. <c>+PONG</c> is an open
+    /// server; <c>-NOAUTH</c>, <c>-WRONGPASS</c>, <c>-NOPERM</c> and
     /// <c>-DENIED</c> say a credential is needed; every other error, a non-RESP text or nothing says
     /// nothing about it.
     /// </summary>
@@ -635,8 +635,7 @@ public static class DefaultCredentialEngine
     public static CredCheckResult ClassifyRedisReply(string? reply, bool stopsPort)
     {
         var text = (reply ?? string.Empty).TrimStart();
-        if (text.StartsWith(RedisPongReply, StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith(RedisOkReply, StringComparison.OrdinalIgnoreCase))
+        if (text.StartsWith(RedisPongReply, StringComparison.OrdinalIgnoreCase))
         {
             return CredCheckResult.Accepted;
         }
@@ -740,13 +739,16 @@ public static class DefaultCredentialEngine
 
         if (serverMinor < VncFirstSecurityTypeListMinor)
         {
-            if (length < sizeof(uint) || BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) == 0)
+            // 3.3 sends one type: "None" (1) or VNC authentication (2); 0 is a refused connection.
+            if (length < sizeof(uint)
+                || BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) is not (VncSecurityTypeNone or VncSecurityTypeVncAuth))
             {
                 return notTested;
             }
         }
-        else if (reply[0] == 0)
+        else if (reply[0] == 0 || length < 1 + reply[0])
         {
+            // No type at all (a refused connection), or a list cut short.
             return notTested;
         }
 
@@ -793,7 +795,8 @@ public static class DefaultCredentialEngine
             {
                 while (index + 1 < count && !(reply[index] == TelnetIac && reply[index + 1] == TelnetSubnegotiationEnd))
                 {
-                    index++;
+                    // IAC IAC inside the payload is a data byte, not the start of IAC SE.
+                    index += reply[index] == TelnetIac && reply[index + 1] == TelnetIac ? 2 : 1;
                 }
 
                 index++;
@@ -821,11 +824,33 @@ public static class DefaultCredentialEngine
         return IsTelnetLoginAccepted(text) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
     }
 
-    /// <summary>The verdict of Telnet output read back as text, as <see cref="ClassifyTelnetReply(byte[], int)"/>.</summary>
-    public static CredCheckResult ClassifyTelnetReply(string? reply)
+    /// <summary>
+    /// The verdict of Telnet output a gateway printed as a hex dump (<c>od -An -tx1 -v</c>), so no
+    /// byte is lost to a text decoding: the dump is read back into bytes, the negotiation is taken
+    /// out, and the last line of text left is classified like <see cref="ClassifyTelnetReply(byte[], int)"/>.
+    /// A dump that holds anything but hex pairs says nothing about the login.
+    /// </summary>
+    /// <param name="hexDump">The dump: pairs of hex digits separated by white space.</param>
+    public static CredCheckResult ClassifyTelnetHexDump(string? hexDump)
     {
-        var bytes = Encoding.UTF8.GetBytes(reply ?? string.Empty);
-        return ClassifyTelnetReply(bytes, bytes.Length);
+        var notTested = CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+        var pairs = (hexDump ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var bytes = new byte[pairs.Length];
+        for (var index = 0; index < pairs.Length; index++)
+        {
+            if (pairs[index].Length != 2
+                || !byte.TryParse(pairs[index], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out bytes[index]))
+            {
+                return notTested;
+            }
+        }
+
+        var lastLine = StripTelnetNegotiation(bytes, bytes.Length)
+            .Split('\n')
+            .LastOrDefault(static line => line.Any(static character => character > ' '));
+        return lastLine is null
+            ? notTested
+            : IsTelnetLoginAccepted(lastLine) ? CredCheckResult.Accepted : CredCheckResult.Rejected;
     }
 
     /// <summary>

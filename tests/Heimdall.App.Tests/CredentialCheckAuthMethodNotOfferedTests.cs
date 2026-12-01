@@ -15,7 +15,6 @@
  */
 
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Heimdall.App.Services;
@@ -69,11 +68,9 @@ public class CredentialCheckAuthMethodNotOfferedTests
     public void TheDetail_NamesTheServiceAndSaysNothingWasTested()
     {
         var scanner = new DefaultCredentialScanner(gateway: null, hostKeyTrust: null, localize: key => key + "|{0}");
-        MethodInfo detail = typeof(DefaultCredentialScanner).GetMethod(
-            "NotTestedDetail", BindingFlags.Instance | BindingFlags.NonPublic)!;
         CredCheckResult check = CredCheckResult.NotTested(CredCheckNotTestedReason.AuthMethodNotOffered, null, stopsPort: false);
 
-        var text = (string)detail.Invoke(scanner, ["SSH", check])!;
+        string text = scanner.NotTestedDetail("SSH", check);
 
         Assert.Equal(DefaultCredentialScanner.AuthMethodNotOfferedDetailKey + "|SSH", text);
     }

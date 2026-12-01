@@ -115,7 +115,7 @@ public class DefaultCredentialReplyClassifierTests
 
     [Theory]
     [InlineData("+PONG\r\n", CredCheckOutcome.Accepted)]
-    [InlineData("+OK\r\n", CredCheckOutcome.Accepted)]
+    [InlineData("+OK\r\n", CredCheckOutcome.NotTested)]
     [InlineData("-NOAUTH Authentication required.\r\n", CredCheckOutcome.Rejected)]
     [InlineData("-WRONGPASS invalid username-password pair\r\n", CredCheckOutcome.Rejected)]
     [InlineData("-NOPERM this user has no permissions\r\n", CredCheckOutcome.Rejected)]
@@ -198,6 +198,8 @@ public class DefaultCredentialReplyClassifierTests
         { Bytes(0, 0, 0, 2), 3, CredCheckOutcome.Rejected },
         { Bytes(0, 0, 0, 0, 0, 0, 0, 6, "refused"), 3, CredCheckOutcome.NotTested },
         { Bytes(0, 0, 0), 3, CredCheckOutcome.NotTested },
+        { Bytes(0, 0, 0, 5), 3, CredCheckOutcome.NotTested },
+        { Bytes(3, 2), 8, CredCheckOutcome.NotTested },
         { Array.Empty<byte>(), 8, CredCheckOutcome.NotTested },
     };
 
@@ -247,18 +249,43 @@ public class DefaultCredentialReplyClassifierTests
         }
     }
 
-    [Fact]
-    public void ATelnetReplyReadBackAsText_IsClassifiedLikeItsBytes()
+    public static TheoryData<string, CredCheckOutcome> TelnetHexDumps => new()
     {
-        Assert.Equal(CredCheckOutcome.Accepted, DefaultCredentialEngine.ClassifyTelnetReply("user@host:~$ ").Outcome);
-        Assert.Equal(CredCheckOutcome.NotTested, DefaultCredentialEngine.ClassifyTelnetReply("��").Outcome);
-        Assert.Equal(CredCheckOutcome.NotTested, DefaultCredentialEngine.ClassifyTelnetReply((string?)null).Outcome);
+        { Hex(Bytes(Iac, Do, 35)), CredCheckOutcome.NotTested },
+        { "ff fd 23", CredCheckOutcome.NotTested },
+        { " ff fd 23\n", CredCheckOutcome.NotTested },
+        { Hex(Bytes(Iac, Will, 1, "user@host:~$ ")), CredCheckOutcome.Accepted },
+        { Hex(Bytes("Last failed login: today\r\nuser@host:~$ ")), CredCheckOutcome.Accepted },
+        { Hex(Bytes("Welcome\r\nLogin incorrect\r\n")), CredCheckOutcome.Rejected },
+        { Hex(Bytes("\r\n \t\r\n")), CredCheckOutcome.NotTested },
+        { "zz 41", CredCheckOutcome.NotTested },
+        { "414", CredCheckOutcome.NotTested },
+        { "41 4", CredCheckOutcome.NotTested },
+        { "not hex at all", CredCheckOutcome.NotTested },
+        { "", CredCheckOutcome.NotTested },
+    };
+
+    [Theory]
+    [MemberData(nameof(TelnetHexDumps))]
+    public void ATelnetHexDump_IsReadBackIntoBytesBeforeItIsClassified(string dump, CredCheckOutcome outcome)
+    {
+        CredCheckResult result = DefaultCredentialEngine.ClassifyTelnetHexDump(dump);
+
+        Assert.Equal(outcome, result.Outcome);
+        Assert.False(result.StopsPort);
+    }
+
+    [Fact]
+    public void ANullTelnetHexDump_IsNotTested()
+    {
+        Assert.Equal(CredCheckOutcome.NotTested, DefaultCredentialEngine.ClassifyTelnetHexDump(null).Outcome);
     }
 
     [Theory]
     [InlineData(new byte[] { 255, 253, 36, (byte)'a', (byte)'b' }, "ab")]
     [InlineData(new byte[] { (byte)'a', 255, 255, (byte)'b' }, "ab")]
     [InlineData(new byte[] { 255, 250, 24, 0, (byte)'x', 255, 240, (byte)'o', (byte)'k' }, "ok")]
+    [InlineData(new byte[] { 255, 250, 24, 255, 255, 240, (byte)'x', 255, 240, (byte)'o', (byte)'k' }, "ok")]
     [InlineData(new byte[] { (byte)'o', (byte)'k', 255 }, "ok")]
     [InlineData(new byte[] { (byte)'o', (byte)'k', 255, 251 }, "ok")]
     [InlineData(new byte[] { (byte)'o', 255, 250, 24, 1, 2, 3 }, "o")]
@@ -278,6 +305,10 @@ public class DefaultCredentialReplyClassifierTests
     }
 
     // ── Builders ────────────────────────────────────────────────────
+
+    /// <summary>The bytes as <c>od -An -tx1 -v</c> prints them: lowercase pairs, one space before each.</summary>
+    private static string Hex(byte[] bytes)
+        => " " + string.Join(" ", bytes.Select(static value => value.ToString("x2", System.Globalization.CultureInfo.InvariantCulture)));
 
     /// <summary>Bytes of the parts: a string as ASCII, a char or an int as one byte.</summary>
     private static byte[] Bytes(params object[] parts)

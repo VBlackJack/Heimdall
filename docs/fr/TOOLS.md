@@ -922,7 +922,7 @@ identifiant refusé : la ligne est `Erreur` (non testé) et le dit.
 | Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`) |
 |---|---|---|---|
 | FTP | `230` après `USER` (aucun `PASS` n'est envoyé), ou `230` ou `202` après `PASS` | `530` | un accueil qui n'est pas `220` (arrête le port), tout autre code, un texte qui n'est pas une réponse FTP, une réponse de plus de 4 Kio |
-| Redis | `+PONG` (ou `+OK`) | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
+| Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
 | PostgreSQL | AuthenticationOk | une demande de mot de passe (clair, MD5, SASL), une erreur de classe SQLSTATE 28 | toute autre erreur ou tout autre message, rien, des octets qui ne sont pas du PostgreSQL |
 | VNC | le type de sécurité "None" est proposé | des types de sécurité proposés sans "None" | pas de bannière `RFB`, aucun type de sécurité proposé, type 0 en RFB 3.3 |
 | Telnet | une invite de shell ou d'équipement | tout autre texte | seulement la négociation d'options, ou aucun texte visible |

@@ -295,7 +295,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>The localized text that says why a credential was not tested.</summary>
-    private string NotTestedDetail(string service, CredCheckResult check)
+    internal string NotTestedDetail(string service, CredCheckResult check)
     {
         var culture = System.Globalization.CultureInfo.CurrentCulture;
         return check.Reason switch
@@ -777,7 +777,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             if (_tunnelClient is not null)
             {
                 var telnetScript =
-                    $"(echo -e \"{InputValidator.EscapeForDoubleQuotedString(user)}\\n{InputValidator.EscapeForDoubleQuotedString(pass)}\\n\" | nc -w 5 {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null) | tail -1";
+                    $"(echo -e \"{InputValidator.EscapeForDoubleQuotedString(user)}\\n{InputValidator.EscapeForDoubleQuotedString(pass)}\\n\" | nc -w 5 {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null) | od -An -tx1 -v";
                 var result = await ExecuteTunnelCommandAsync(
                     telnetScript,
                     DefaultCredentialEngine.ConnectTimeoutMs,
@@ -785,7 +785,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
                 return string.IsNullOrWhiteSpace(result)
                     ? EmptyReply(beforeCredential)
-                    : DefaultCredentialEngine.ClassifyTelnetReply(result);
+                    : DefaultCredentialEngine.ClassifyTelnetHexDump(result);
             }
 
             using var tcp = new TcpClient();
