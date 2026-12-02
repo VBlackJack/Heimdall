@@ -151,11 +151,10 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"DefaultCredential scanner failed: {ex.Message}");
-            var message = _selectedGateway is not null
-                ? string.Format(Lk("ToolTunnelFailed"), ex.Message)
-                : ex.Message;
-            SetError(message);
+            // Never the exception message: a library message can carry a command line, and with it a credential.
+            Core.Logging.FileLogger.Warn(
+                $"DefaultCredential scanner failed: {ex.GetType().Name} (HResult 0x{ex.HResult:X8})");
+            SetError(ScanFailureMessage(ex, _selectedGateway is not null, Lk));
         }
         finally
         {
@@ -377,6 +376,36 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         ResetState();
         ErrorMessage = message;
         ShowError = true;
+    }
+
+    /// <summary>The locale key of the message for a scan that failed.</summary>
+    internal const string ScanFailedKey = "ToolDefCredScanFailed";
+
+    /// <summary>The locale key of the message for a scan that ran out of time.</summary>
+    internal const string ScanTimedOutKey = "ToolDefCredScanTimedOut";
+
+    /// <summary>The locale key of the message for a scan whose gateway failed.</summary>
+    internal const string ScanGatewayFailedKey = "ToolTunnelFailed";
+
+    /// <summary>
+    /// The message of a scan that failed outside the checks: a fixed localized sentence chosen by
+    /// the kind of exception, with its type name, never its message.
+    /// </summary>
+    internal static string ScanFailureMessage(Exception ex, bool throughGateway, Func<string, string> localize)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(localize);
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        if (throughGateway)
+        {
+            // Through a gateway, any failure (a connect timeout included) is the gateway's.
+            return string.Format(culture, localize(ScanGatewayFailedKey), ex.GetType().Name);
+        }
+
+        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+            ? localize(ScanTimedOutKey)
+            : string.Format(culture, localize(ScanFailedKey), ex.GetType().Name);
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;

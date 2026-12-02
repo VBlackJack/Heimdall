@@ -915,6 +915,15 @@ un service qui répond et refuse l'identifiant est `Modifié`.
   passerelle (la clé d'hôte reste vérifiée contre la vraie cible), et SNMP est
   interrogé par le `snmpget` (net-snmp) de la passerelle. Une passerelle sans
   `snmpget` laisse la ligne SNMP en `Non testé`.
+- Les contrôles HTTP, FTP, Telnet et Redis à travers une passerelle lancent `nc`
+  (netcat) sur la passerelle et lisent d'abord son code de sortie. Une passerelle
+  sans `nc` laisse la ligne en `Non testé` (le contrôle n'a pas pu s'exécuter).
+  Une connexion que `nc` n'a pas pu établir, et une commande que la passerelle ne
+  termine pas à temps, sont des lignes `Erreur` qui disent que les identifiants
+  n'ont pas été testés. HTTPS (ports 443 et 8443) n'est pas testé à travers une
+  passerelle, car `nc` ne sait pas parler TLS : la ligne est `Non testé` et le dit.
+  Un échec de la connexion à la passerelle elle-même donne une ligne `Erreur` ou
+  une erreur d'analyse qui nomme le genre d'échec, jamais le message de l'exception.
 
 ### Ce que chaque protocole compte comme accepté, refusé ou non testé
 

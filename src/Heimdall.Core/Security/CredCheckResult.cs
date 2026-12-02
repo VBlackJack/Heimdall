@@ -74,7 +74,13 @@ public enum CredCheckNotTestedReason
     /// The service answers a request that carries no credential as it answers one that does, so
     /// no credential is needed and none was tested (HTTP).
     /// </summary>
-    NoAuthenticationRequired
+    NoAuthenticationRequired,
+
+    /// <summary>
+    /// The gateway has no nc, or cannot run it, so the exchange with the service never took place
+    /// and nothing was tested.
+    /// </summary>
+    GatewayToolMissing
 }
 
 /// <summary>
