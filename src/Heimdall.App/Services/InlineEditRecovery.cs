@@ -575,6 +575,12 @@ internal sealed class InlineEditRecovery
                 _reconnectNoticeSuffix = null;
                 _reconnectNoticeSuffixProfile = null;
             }
+
+            // A notice still queued for this profile must not store a suffix once it runs.
+            if (string.Equals(_pendingReconnectProfile, profileId, StringComparison.Ordinal))
+            {
+                _pendingReconnectProfile = null;
+            }
         }
     }
 

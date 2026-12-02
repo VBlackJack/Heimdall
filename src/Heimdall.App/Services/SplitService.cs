@@ -825,6 +825,9 @@ public sealed class SplitService : ISplitService
 
             if (!result.Success || result.Session is null)
             {
+                // The pane never takes its kept-edit notice on any failure below.
+                ForgetReconnectSuffix(serverId);
+
                 // Protocol handlers own transport rollback before returning failure.
                 // Remove only the pane state key to avoid releasing a shared tunnel twice.
                 TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane failure");
@@ -834,7 +837,6 @@ public sealed class SplitService : ISplitService
                         _localizer,
                         BackgroundPrompts.NameFor(paneScopedServerDto)) is { } needMessage)
                 {
-                    ForgetReconnectSuffix(serverId);
                     pane.Status = needMessage;
                     pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
                     SetStatusText?.Invoke(needMessage);
@@ -868,6 +870,7 @@ public sealed class SplitService : ISplitService
                 || !activeSessions.Contains(session)
                 || SplitTreeHelper.FindPane(session.RootContent, paneId) is null)
             {
+                ForgetReconnectSuffix(serverId);
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
                 Core.Logging.FileLogger.Info(
@@ -917,6 +920,7 @@ public sealed class SplitService : ISplitService
         }
         catch (OperationCanceledException)
         {
+            ForgetReconnectSuffix(serverId);
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane cancellation");
             ReleaseOldConnectionStateOnce("ReconnectPane cancellation");
             Core.Logging.FileLogger.Info(

@@ -23,6 +23,7 @@ using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Heimdall.Core.SessionDiagnostics;
 using Heimdall.Core.StateMachine;
 using Heimdall.Core.Utilities;
 using Heimdall.Ssh;
@@ -48,6 +49,7 @@ public sealed class InlineEditRecoveryLeftoversTests : IDisposable
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
     private readonly QueueDispatcher _dispatcher = new();
     private readonly TunnelManager _tunnels = new();
+    private readonly ConfigManager _config;
     private readonly EmbeddedSessionManager _manager = new(
         null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, AlwaysAvailableToolAvailability.Instance);
 
@@ -55,6 +57,7 @@ public sealed class InlineEditRecoveryLeftoversTests : IDisposable
     {
         FileLogger.SetEnabled(true);
         Directory.CreateDirectory(Path.Combine(_root, "config"));
+        _config = new ConfigManager(_root);
     }
 
     public void Dispose()
@@ -107,25 +110,76 @@ public sealed class InlineEditRecoveryLeftoversTests : IDisposable
         _ = recovery.Keep(Request(document, ProfileA));
         _dispatcher.RunQueued();
         SplitService split = NewSplitService();
-        SessionPaneModel pane = new()
-        {
-            PaneId = "pane-under-test",
-            HostControl = new DisposableHost(),
-            OriginalServerId = ProfileA,
-        };
-        SessionTabViewModel tab = new()
-        {
-            RootContent = new SplitContainerModel
-            {
-                First = pane,
-                Second = new SessionPaneModel { PaneId = "sibling", ConnectionType = "TOOL:NOTES" },
-                Orientation = SplitOrientation.Horizontal,
-            },
-        };
+        (SessionTabViewModel tab, SessionPaneModel pane) = NewTab();
 
         await split.ReconnectPaneAsync(tab, pane.PaneId);
 
         Assert.Equal(SessionStatusTokens.Error, pane.Status);
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task AReconnectThatFailsBeforeTheNoticeRuns_StoresNoSuffixAfterwards()
+    {
+        InlineEditRecovery recovery = NewRecovery(new RecoveredEditStore(_root));
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, ProfileA));
+
+        recovery.ForgetReconnectSuffix(ProfileA);
+        _dispatcher.RunQueued();
+
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task AFailedSplitPaneReconnect_BeforeTheNoticeRuns_LeavesNoSuffix()
+    {
+        InlineEditRecovery recovery = NewRecovery(new RecoveredEditStore(_root));
+        _manager.EditRecovery = recovery;
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, ProfileA));
+        SplitService split = NewSplitService();
+        (SessionTabViewModel tab, SessionPaneModel pane) = NewTab();
+
+        await split.ReconnectPaneAsync(tab, pane.PaneId);
+        _dispatcher.RunQueued();
+
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task AHandlerFailureWithADiagnostic_LeavesNoSuffix()
+    {
+        InlineEditRecovery recovery = NewRecovery(new RecoveredEditStore(_root));
+        _manager.EditRecovery = recovery;
+        await SaveProfileAsync();
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, ProfileA));
+        _dispatcher.RunQueued();
+        SplitService split = NewSplitService(new FailingConnectionService(withDiagnostic: true));
+        (SessionTabViewModel tab, SessionPaneModel pane) = NewTab();
+
+        await split.ReconnectPaneAsync(tab, pane.PaneId);
+
+        Assert.Equal(SessionStatusTokens.Error, pane.Status);
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task AReconnectThatStopsOnAQuestion_LeavesNoSuffix()
+    {
+        InlineEditRecovery recovery = NewRecovery(new RecoveredEditStore(_root));
+        _manager.EditRecovery = recovery;
+        await SaveProfileAsync();
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, ProfileA));
+        _dispatcher.RunQueued();
+        SplitService split = NewSplitService(new FailingConnectionService(withDiagnostic: false));
+        (SessionTabViewModel tab, SessionPaneModel pane) = NewTab();
+        BackgroundPromptRecorder recorder = new() { SignInNeeded = true };
+
+        await split.ReconnectPaneAsync(tab, pane.PaneId, recorder);
+
         Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
@@ -161,14 +215,41 @@ public sealed class InlineEditRecoveryLeftoversTests : IDisposable
             SetStatusText = _ => { },
         };
 
-    private SplitService NewSplitService()
+    private (SessionTabViewModel Tab, SessionPaneModel Pane) NewTab()
+    {
+        SessionPaneModel pane = new()
+        {
+            PaneId = "pane-under-test",
+            HostControl = new DisposableHost(),
+            OriginalServerId = ProfileA,
+            ConnectionType = "SSH",
+        };
+        SessionTabViewModel tab = new()
+        {
+            RootContent = new SplitContainerModel
+            {
+                First = pane,
+                Second = new SessionPaneModel { PaneId = "sibling", ConnectionType = "TOOL:NOTES" },
+                Orientation = SplitOrientation.Horizontal,
+            },
+        };
+        return (tab, pane);
+    }
+
+    private Task SaveProfileAsync()
+        => _config.SaveServersAsync(
+        [
+            new ServerProfileDto { Id = ProfileA, DisplayName = "Server A", ConnectionType = "SSH" },
+        ]);
+
+    private SplitService NewSplitService(IConnectionService? connectionService = null)
         => new(
-            new ConfigManager(_root),
+            _config,
             new LocalizationManager(),
             new ConnectionStateMachine(),
             _tunnels,
             _manager,
-            null!,
+            connectionService!,
             new ToolRegistry(),
             null!,
             new PaneCloseArbiter(),
@@ -198,6 +279,61 @@ public sealed class InlineEditRecoveryLeftoversTests : IDisposable
         string path = Path.Combine(_root, "read-" + Guid.NewGuid().ToString("N"));
         await File.WriteAllBytesAsync(path, Encoding.UTF8.GetBytes("downloaded content"));
         return await RemoteTextFileCodec.ReadAsync(path);
+    }
+
+    private sealed class FailingConnectionService(bool withDiagnostic) : IConnectionService
+    {
+        public AppSettings? CurrentSettings => null;
+
+        public PreflightResult RunPreflight(ServerProfileDto server, AppSettings settings)
+            => PreflightResult.Ok();
+
+        public Task<ConnectionResult> ConnectSshAsync(
+            ServerProfileDto server,
+            AppSettings settings,
+            CancellationToken ct = default)
+            => Task.FromResult(new ConnectionResult(
+                false,
+                "refused",
+                null,
+                withDiagnostic
+                    ? new SessionDiagnostic(SessionFailureStage.GenericFailure, "ErrorSplitSessionFailed", Detail: null)
+                    : null));
+
+        public Task<ConnectionResult> ConnectRdpAsync(
+            ServerProfileDto server,
+            AppSettings settings,
+            CancellationToken ct = default,
+            RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectSftpAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectVncAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectWebAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectTelnetAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectFtpAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectCitrixAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectLocalShellAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public Task<ConnectionResult> ConnectWinRmAsync(ServerProfileDto server, AppSettings settings, CancellationToken ct = default)
+            => Task.FromException<ConnectionResult>(new NotSupportedException());
+
+        public void Dispose()
+        {
+        }
     }
 
     private sealed class DisposableHost : IDisposable
