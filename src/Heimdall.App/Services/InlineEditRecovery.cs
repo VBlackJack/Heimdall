@@ -41,6 +41,9 @@ internal static class RecoveredEditLocaleKeys
     /// <summary>Nothing could keep the text.</summary>
     public const string LostStatus = "RecoveredEditLostStatus";
 
+    /// <summary>The title of the warning shown when an edit is only in the editor folder, or lost.</summary>
+    public const string WarningTitle = "RecoveredEditWarningTitle";
+
     /// <summary>The command palette entry that opens the dialog.</summary>
     public const string PaletteCommand = "RecoveredEditsPaletteCommand";
 
@@ -114,6 +117,24 @@ internal enum InlineEditKeepOutcome
 /// </param>
 internal readonly record struct InlineEditKeepResult(InlineEditKeepOutcome Outcome, string EntryId);
 
+/// <summary>The outcomes that deserve a warning on top of the status line, weakest first.</summary>
+internal enum InlineEditWarning
+{
+    /// <summary>No warning.</summary>
+    None,
+
+    /// <summary>The edit is only in a temporary, unencrypted copy.</summary>
+    KeptInEditorFolder,
+
+    /// <summary>The edit could not be kept at all.</summary>
+    Lost
+}
+
+/// <summary>A notice for the pane that comes back, taken once by <see cref="InlineEditRecovery.TakePaneNotice"/>.</summary>
+/// <param name="Text">The wording, the same as the main status line carried.</param>
+/// <param name="IsWarning">Whether the edit is only in a temporary copy, or lost.</param>
+internal readonly record struct InlineEditPaneNotice(string Text, bool IsWarning);
+
 /// <summary>An unsaved inline edit the teardown of its pane would lose.</summary>
 /// <param name="Text">The text as the user left it. Never logged.</param>
 /// <param name="ProfileId">The profile of the session.</param>
@@ -143,6 +164,12 @@ internal sealed record InlineEditKeepRequest(
 {
     /// <summary>Whether the workspace lock noted that it is tearing the pane down.</summary>
     public bool LockNoted { get; init; }
+
+    /// <summary>
+    /// The identifier of the pane the edit belonged to, or null. A pane that comes back under the
+    /// same identifier (a split-pane reconnect) is told, in its own view, what became of the edit.
+    /// </summary>
+    public string? PaneId { get; init; }
 }
 
 /// <summary>
@@ -173,6 +200,12 @@ internal sealed class InlineEditRecovery
     /// </summary>
     private static readonly TimeSpan ExitPreserveBudget = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// How long a notice waits for its pane to come back. A reconnect that takes longer, or one
+    /// that gives the pane a new identifier, is told on the main status line only.
+    /// </summary>
+    private static readonly TimeSpan PaneNoticeLifetime = TimeSpan.FromMinutes(2);
+
     private readonly RecoveredEditStore _store;
     private readonly IUiDispatcher _dispatcher;
     private readonly LocalizationManager _localizer;
@@ -186,6 +219,10 @@ internal sealed class InlineEditRecovery
     private int _pendingKept;
     private int _pendingKeptInFolder;
     private int _pendingLost;
+    private InlineEditWarning _queuedWarning;
+    private bool _warningDrainPosted;
+    private bool _warningShowing;
+    private readonly Dictionary<string, PaneCounts> _paneNotices = new(StringComparer.Ordinal);
     private bool _noticeScheduled;
     private bool _exitSweepActive;
     private int _sweepKept;
@@ -223,6 +260,14 @@ internal sealed class InlineEditRecovery
     /// UI thread. Left null, the notice is dropped and only the log says what happened.
     /// </summary>
     public Action<string>? SetStatusText { get; set; }
+
+    /// <summary>
+    /// Where a warning goes, with its title and its message: shown when an edit is only in a
+    /// temporary copy or is lost, on top of the status line. Called on the UI thread, through the
+    /// dispatcher, never from inside a teardown and never while the workspace is locked or the
+    /// application is shutting down. Left null (the default, and in every test), no warning is shown.
+    /// </summary>
+    public Action<string, string>? ShowWarning { get; set; }
 
     /// <summary>
     /// Called on the UI thread each time a notice is flushed, so the command that opens the kept
@@ -412,7 +457,7 @@ internal sealed class InlineEditRecovery
             result = new InlineEditKeepResult(InlineEditKeepOutcome.Lost, earlierId);
         }
 
-        Report(result.Outcome);
+        Report(result.Outcome, request.PaneId);
         return result;
     }
 
@@ -542,9 +587,10 @@ internal sealed class InlineEditRecovery
             or NotSupportedException
             or ArgumentException;
 
-    private void Report(InlineEditKeepOutcome outcome)
+    private void Report(InlineEditKeepOutcome outcome, string? paneId)
     {
         bool schedule;
+        bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
         {
             switch (outcome)
@@ -560,8 +606,14 @@ internal sealed class InlineEditRecovery
                     break;
             }
 
-            schedule = !_noticeScheduled;
-            _noticeScheduled = true;
+            RecordPaneNoticeLocked(paneId, outcome);
+
+            // While the workspace is locked the counts wait: FlushQueuedNotices posts them on unlock.
+            schedule = !_noticeScheduled && !deferred;
+            if (schedule)
+            {
+                _noticeScheduled = true;
+            }
         }
 
         if (_exitSweepActive)
@@ -581,11 +633,16 @@ internal sealed class InlineEditRecovery
         }
 
         FileLogger.Info($"Unsaved inline edit outcome: {outcome}");
-        if (!schedule)
+        if (schedule)
         {
-            return;
+            PostNotice();
         }
+    }
 
+    private bool IsLockedAndNotShuttingDown() => !_isShuttingDown() && _isWorkspaceLocked();
+
+    private void PostNotice()
+    {
         try
         {
             // A dispatcher that is shutting down aborts what it was given: the task ends cancelled
@@ -616,13 +673,53 @@ internal sealed class InlineEditRecovery
         }
     }
 
+    /// <summary>
+    /// Posts what was kept back while the workspace was locked, now that it may be unlocked. Safe
+    /// to call from any thread; does nothing while the workspace is still locked.
+    /// </summary>
+    public void FlushQueuedNotices()
+    {
+        if (IsLockedAndNotShuttingDown())
+        {
+            return;
+        }
+
+        bool schedule;
+        lock (_noticeGate)
+        {
+            schedule = !_noticeScheduled && (_pendingKept > 0 || _pendingKeptInFolder > 0 || _pendingLost > 0);
+            if (schedule)
+            {
+                _noticeScheduled = true;
+            }
+        }
+
+        // The notice raises the warning its counts call for, next to the one held back, and posts
+        // the highest of them once; posting the held one here as well would show two.
+        if (schedule)
+        {
+            PostNotice();
+            return;
+        }
+
+        PostQueuedWarning();
+    }
+
     private void ShowNotice()
     {
         int kept;
         int keptInFolder;
         int lost;
+        bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
         {
+            if (deferred)
+            {
+                // The counts stay pending; no text of any kind reaches the screen while locked.
+                _noticeScheduled = false;
+                return;
+            }
+
             kept = _pendingKept;
             keptInFolder = _pendingKeptInFolder;
             lost = _pendingLost;
@@ -632,26 +729,235 @@ internal sealed class InlineEditRecovery
             _noticeScheduled = false;
         }
 
+        if (_isShuttingDown())
+        {
+            FileLogger.Info(
+                $"Unsaved inline edit notice skipped at shutdown: {kept} kept, {keptInFolder} in editor folder, {lost} lost");
+            return;
+        }
+
         try
         {
-            string? text = lost > 0
-                ? _localizer[RecoveredEditLocaleKeys.LostStatus]
-                : keptInFolder > 0
-                    ? _localizer[RecoveredEditLocaleKeys.KeptInEditorFolderStatus]
-                    : kept > 0
-                        ? _localizer.FormatCount(kept, RecoveredEditLocaleKeys.KeptStatusOne, RecoveredEditLocaleKeys.KeptStatus, kept)
-                        : null;
+            string? text = ComposeNotice(kept, keptInFolder, lost);
             if (text is not null)
             {
                 SetStatusText?.Invoke(text);
             }
 
             KeptCountChanged?.Invoke();
+
+            InlineEditWarning warning = lost > 0
+                ? InlineEditWarning.Lost
+                : keptInFolder > 0 ? InlineEditWarning.KeptInEditorFolder : InlineEditWarning.None;
+            if (warning != InlineEditWarning.None && ShowWarning is not null)
+            {
+                lock (_noticeGate)
+                {
+                    if (warning > _queuedWarning)
+                    {
+                        _queuedWarning = warning;
+                    }
+                }
+            }
+
+            PostQueuedWarning();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // The task of a posted action is never awaited, so nothing may escape it.
             LogFailure("Unsaved inline edit notice could not be shown", ex);
+        }
+    }
+
+    /// <summary>
+    /// The wording of one turn: a lost edit outranks a copy in the editor folder, and the count of
+    /// edits kept encrypted is said as well rather than dropped.
+    /// </summary>
+    private string? ComposeNotice(int kept, int keptInFolder, int lost)
+    {
+        string? problem = lost > 0
+            ? _localizer[RecoveredEditLocaleKeys.LostStatus]
+            : keptInFolder > 0 ? _localizer[RecoveredEditLocaleKeys.KeptInEditorFolderStatus] : null;
+        string? count = kept > 0
+            ? _localizer.FormatCount(kept, RecoveredEditLocaleKeys.KeptStatusOne, RecoveredEditLocaleKeys.KeptStatus, kept)
+            : null;
+        return problem is null ? count : count is null ? problem : problem + " " + count;
+    }
+
+    /// <summary>Posts one drain of the held warning, when there is one and none is already posted.</summary>
+    private void PostQueuedWarning()
+    {
+        lock (_noticeGate)
+        {
+            if (_queuedWarning == InlineEditWarning.None || _warningDrainPosted)
+            {
+                return;
+            }
+
+            _warningDrainPosted = true;
+        }
+
+        try
+        {
+            _ = _dispatcher.InvokeAsync(ShowQueuedWarning);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            lock (_noticeGate)
+            {
+                _warningDrainPosted = false;
+            }
+
+            LogFailure("Unsaved inline edit warning could not be posted", ex);
+        }
+    }
+
+    /// <summary>
+    /// Shows the highest held warning, on the UI thread. One at a time: while one is open (the hook
+    /// can pump messages) a later one stays held and is shown when that one closes. Held back while
+    /// the workspace is locked, dropped when the application is shutting down.
+    /// </summary>
+    private void ShowQueuedWarning()
+    {
+        InlineEditWarning warning;
+        lock (_noticeGate)
+        {
+            _warningDrainPosted = false;
+        }
+
+        try
+        {
+            if (_isShuttingDown())
+            {
+                lock (_noticeGate)
+                {
+                    _queuedWarning = InlineEditWarning.None;
+                }
+
+                return;
+            }
+
+            if (_isWorkspaceLocked() || _warningShowing)
+            {
+                return;
+            }
+
+            Action<string, string>? hook = ShowWarning;
+            lock (_noticeGate)
+            {
+                warning = _queuedWarning;
+                if (hook is null || warning == InlineEditWarning.None)
+                {
+                    return;
+                }
+
+                _queuedWarning = InlineEditWarning.None;
+            }
+
+            _warningShowing = true;
+            try
+            {
+                hook(
+                    _localizer[RecoveredEditLocaleKeys.WarningTitle],
+                    _localizer[warning == InlineEditWarning.Lost
+                        ? RecoveredEditLocaleKeys.LostStatus
+                        : RecoveredEditLocaleKeys.KeptInEditorFolderStatus]);
+            }
+            finally
+            {
+                _warningShowing = false;
+            }
+
+            PostQueuedWarning();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogFailure("Unsaved inline edit warning could not be shown", ex);
+        }
+    }
+
+    private readonly record struct PaneCounts(int Kept, int KeptInFolder, int Lost, long Stamp);
+
+    private void RecordPaneNoticeLocked(string? paneId, InlineEditKeepOutcome outcome)
+    {
+        if (string.IsNullOrEmpty(paneId))
+        {
+            return;
+        }
+
+        PrunePaneNoticesLocked();
+        _ = _paneNotices.TryGetValue(paneId, out PaneCounts counts);
+        counts = outcome switch
+        {
+            InlineEditKeepOutcome.Kept => counts with { Kept = counts.Kept + 1 },
+            InlineEditKeepOutcome.KeptInEditorFolder => counts with { KeptInFolder = counts.KeptInFolder + 1 },
+            _ => counts with { Lost = counts.Lost + 1 },
+        };
+        _paneNotices[paneId] = counts with { Stamp = _time.GetTimestamp() };
+    }
+
+    private void PrunePaneNoticesLocked()
+    {
+        List<string>? expired = null;
+        foreach (KeyValuePair<string, PaneCounts> pair in _paneNotices)
+        {
+            if (_time.GetElapsedTime(pair.Value.Stamp) >= PaneNoticeLifetime)
+            {
+                (expired ??= []).Add(pair.Key);
+            }
+        }
+
+        if (expired is null)
+        {
+            return;
+        }
+
+        foreach (string key in expired)
+        {
+            _ = _paneNotices.Remove(key);
+        }
+    }
+
+    /// <summary>
+    /// Takes, once, the notice kept for a pane that comes back under the same identifier. Null for
+    /// a pane that has none, for a new identifier, for a notice older than its lifetime, while the
+    /// application is shutting down, and (the notice is kept) while the workspace is locked. The main status line has said the same already.
+    /// </summary>
+    /// <param name="paneId">The identifier of the pane that came back.</param>
+    internal InlineEditPaneNotice? TakePaneNotice(string paneId)
+    {
+        ArgumentNullException.ThrowIfNull(paneId);
+
+        // While locked nothing is said and the notice stays, until its lifetime ends.
+        if (IsLockedAndNotShuttingDown())
+        {
+            return null;
+        }
+
+        PaneCounts counts;
+        lock (_noticeGate)
+        {
+            PrunePaneNoticesLocked();
+            if (!_paneNotices.Remove(paneId, out counts))
+            {
+                return null;
+            }
+        }
+
+        if (_isShuttingDown())
+        {
+            return null;
+        }
+
+        try
+        {
+            string? text = ComposeNotice(counts.Kept, counts.KeptInFolder, counts.Lost);
+            return text is null ? null : new InlineEditPaneNotice(text, counts.Lost > 0 || counts.KeptInFolder > 0);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            LogFailure("Unsaved inline edit pane notice could not be worded", ex);
+            return null;
         }
     }
 

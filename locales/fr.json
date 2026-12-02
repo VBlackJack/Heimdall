@@ -997,6 +997,7 @@
   "RecoveredEditsKeptStatus": "{0} modifications non enregistr\u00e9es ont \u00e9t\u00e9 conserv\u00e9es, chiffr\u00e9es, sur cet ordinateur.",
   "RecoveredEditKeptInEditorFolderStatus": "Votre modification non enregistr\u00e9e n'a pas pu \u00eatre conserv\u00e9e chiffr\u00e9e. Une copie temporaire a \u00e9t\u00e9 enregistr\u00e9e sur cet ordinateur pour environ un jour.",
   "RecoveredEditLostStatus": "Une modification non enregistr\u00e9e n'a pas pu \u00eatre conserv\u00e9e.",
+  "RecoveredEditWarningTitle": "Modification non enregistr\u00e9e",
   "RecoveredEditsTitle": "Modifications r\u00e9cup\u00e9r\u00e9es",
   "RecoveredEditsMenu": "Modifications r\u00e9cup\u00e9r\u00e9es...",
   "RecoveredEditsPaletteCommand": "Ouvrir les modifications r\u00e9cup\u00e9r\u00e9es",

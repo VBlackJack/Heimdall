@@ -997,6 +997,7 @@
   "RecoveredEditsKeptStatus": "{0} modificaciones sin guardar se conservaron, cifradas, en este equipo.",
   "RecoveredEditKeptInEditorFolderStatus": "Su modificaci\u00f3n sin guardar no se pudo conservar cifrada. Se guard\u00f3 una copia temporal en este equipo durante aproximadamente un d\u00eda.",
   "RecoveredEditLostStatus": "No se pudo conservar una modificaci\u00f3n sin guardar.",
+  "RecoveredEditWarningTitle": "Modificaci\u00f3n sin guardar",
   "RecoveredEditsTitle": "Modificaciones recuperadas",
   "RecoveredEditsMenu": "Modificaciones recuperadas...",
   "RecoveredEditsPaletteCommand": "Abrir las modificaciones recuperadas",
