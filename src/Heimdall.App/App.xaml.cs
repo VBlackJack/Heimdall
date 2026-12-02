@@ -1154,6 +1154,13 @@ public partial class App : System.Windows.Application
         {
             EmbeddedSessionManager manager = ActivatorUtilities.CreateInstance<EmbeddedSessionManager>(sp);
             manager.EditRecovery = sp.GetRequiredService<InlineEditRecovery>();
+
+            // The warning for an edit that is only in a temporary copy, or lost, goes through the
+            // dialog service; a lock of the workspace holds the notices back until it is lifted.
+            manager.EditRecovery.ShowWarning = (title, message) =>
+                sp.GetRequiredService<IDialogService>().ShowWarning(title, message);
+            sp.GetRequiredService<WorkspaceLockService>().LockStateChanged +=
+                manager.EditRecovery.FlushQueuedNotices;
             return manager;
         });
         services.AddSingleton<EmbeddedSessionManager>(sp =>

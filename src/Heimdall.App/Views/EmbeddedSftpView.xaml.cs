@@ -222,6 +222,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// <summary>The content revision the entry in <see cref="_keptEditEntryId"/> holds.</summary>
     private long _keptEditRevision = -1;
 
+    /// <summary>The first directory load of this view, which a notice for a returning pane waits for.</summary>
+    private Task _initialNavigation = Task.CompletedTask;
+
     /// <summary>
     /// Raised when the user clicks the Split button in the header strip.
     /// The subscriber (EmbeddedSessionManager) shows the split picker context menu.
@@ -266,6 +269,56 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         _ownerPane = pane;
         _ownerPane.SftpFollowSshDirectory = IsFollowSshDirectoryEnabled;
         _viewModel.OwnerPane = pane;
+        ShowKeptEditNoticeOfThisPane(pane.PaneId);
+    }
+
+    /// <summary>
+    /// Says in this view what became of the unsaved edit the same pane left behind when it was torn
+    /// down to reconnect. Only a pane that comes back under the same identifier has one: a tab or a
+    /// quick connect gets a new identifier and the main status line has said it already.
+    /// </summary>
+    /// <remarks>
+    /// Shown after the first directory is loaded, because that load writes the status line.
+    /// </remarks>
+    private void ShowKeptEditNoticeOfThisPane(string paneId)
+    {
+        InlineEditPaneNotice? notice = EditRecovery?.TakePaneNotice(paneId);
+        if (notice is not { } taken)
+        {
+            return;
+        }
+
+        _ = ObserveFaultedTask(ShowKeptEditNoticeAfterNavigationAsync(taken), "kept edit notice");
+    }
+
+    private async Task ShowKeptEditNoticeAfterNavigationAsync(InlineEditPaneNotice notice)
+    {
+        try
+        {
+            await _initialNavigation.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The navigation reports its own failure; the notice is shown over whatever it left.
+            Core.Logging.FileLogger.Warn($"Initial navigation ended with {ex.GetType().Name} before a kept edit notice");
+        }
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (notice.IsWarning)
+            {
+                ShowError(notice.Text);
+            }
+            else
+            {
+                UpdateStatus(notice.Text);
+            }
+        });
     }
 
     internal SessionPaneModel? OwningPane => _ownerPane;
@@ -524,7 +577,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         UpdateStatus(_localizer["SftpStatusConnected"]);
         StartHealthTimer();
 
-        _ = ObserveFaultedTask(NavigateInitialAsync(initialRemotePath), "initial navigation");
+        _initialNavigation = NavigateInitialAsync(initialRemotePath);
+        _ = ObserveFaultedTask(_initialNavigation, "initial navigation");
     }
 
     /// <summary>
@@ -1018,7 +1072,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 editorFolder,
                 _keptEditEntryId)
             {
-                LockNoted = _editConsent.LockNoted
+                LockNoted = _editConsent.LockNoted,
+                PaneId = _ownerPane?.PaneId
             });
 
             switch (result.Outcome)

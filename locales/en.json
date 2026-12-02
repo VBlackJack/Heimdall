@@ -997,6 +997,7 @@
   "RecoveredEditsKeptStatus": "{0} unsaved edits were kept, encrypted, on this computer.",
   "RecoveredEditKeptInEditorFolderStatus": "Your unsaved edit could not be kept encrypted. A temporary copy was saved on this computer for about a day.",
   "RecoveredEditLostStatus": "An unsaved edit could not be kept.",
+  "RecoveredEditWarningTitle": "Unsaved edit",
   "RecoveredEditsTitle": "Recovered edits",
   "RecoveredEditsMenu": "Recovered edits...",
   "RecoveredEditsPaletteCommand": "Open the recovered edits",
