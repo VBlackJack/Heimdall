@@ -597,6 +597,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         // Before the editor is dismissed, which clears the text and the file this reads: moved
         // after DismissInlineEditor it would find nothing to keep.
         KeepUnsavedInlineEdit();
+        EditRecovery?.Unregister(this);
 
         _disposed = true;
         DismissInlineEditor();
@@ -697,6 +698,16 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     void IInlineEditTeardownTarget.RevokeExitConsent()
     {
         _editConsent.Revoke();
+    }
+
+    void IInlineEditTeardownTarget.NoteLockTeardown()
+    {
+        _editConsent.NoteLockTeardown();
+    }
+
+    void IInlineEditTeardownTarget.KeepUnsavedEdit()
+    {
+        KeepUnsavedInlineEdit();
     }
 
     /// <summary>
@@ -1005,7 +1016,10 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 source.Document(),
                 _editConsent.NotedReason,
                 editorFolder,
-                _keptEditEntryId));
+                _keptEditEntryId)
+            {
+                LockNoted = _editConsent.LockNoted
+            });
 
             switch (result.Outcome)
             {
@@ -1093,9 +1107,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     /// <summary>Deletes the store entry this view kept for its own edit, when it kept one.</summary>
     /// <remarks>
-    /// Not reachable from production in this lot: the only production <c>Keep</c> runs in
-    /// <see cref="Dispose"/>, after which the view can neither save nor be dismissed. It becomes
-    /// live once a keep can happen on a view that stays open (PreserveAllNow at session end).
+    /// Reachable since the session-end sweep (<c>InlineEditRecovery.PreserveAllNow</c>) keeps an edit
+    /// on a view that stays open: a save in flight can complete, or the editor can close clean,
+    /// between that sweep and <see cref="Dispose"/>, and the entry it wrote is then out of date.
     /// </remarks>
     private void ForgetKeptEditEntry()
     {

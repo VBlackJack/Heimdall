@@ -776,6 +776,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// </remarks>
     private void DisconnectAllSessionsForLock()
     {
+        // Before the teardowns start: they are fire and forget, and a disposal that runs after the
+        // unlock must still know the pane was torn down by the lock.
+        Connection.NoteLockTeardown();
+
         foreach (var tab in Connection.AllOpenSessions.ToList())
         {
             Connection.CloseSessionAsync(

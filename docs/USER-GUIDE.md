@@ -322,9 +322,9 @@ remote machine on the other.
 - In the built-in editor, **Ctrl+S** saves and **Ctrl+W** closes. A file that is not UTF-8 opens
   as Latin-1 and says so in the editor's status bar.
 - **Unsaved edits are kept.** When a pane is torn down while its built-in editor holds changes you
-  did not save and did not agree to discard (a reconnect, a workspace lock, an application exit),
-  Heimdall keeps the text on this computer for 7 days, encrypted for your Windows account and
-  readable only by it. Open **Recovered edits...** in the sidebar menu, or **Open the recovered
+  did not save and did not agree to discard (a reconnect, a workspace lock, an application exit,
+  a Windows sign-out or shutdown), Heimdall keeps the text on this computer for 7 days, encrypted
+  for your Windows account and readable only by it. Open **Recovered edits...** in the sidebar menu, or **Open the recovered
   edits** in the command palette (**Ctrl+K**); the entry is available only while something is kept and
   the workspace is unlocked. The dialog lists each edit with its file, server, folder, when it was
   kept and why, and previews the selected text read-only (you can still copy from the preview).

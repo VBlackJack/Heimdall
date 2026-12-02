@@ -1883,8 +1883,26 @@ public partial class App : System.Windows.Application
     private void OnSessionEnding(object sender, SessionEndingCancelEventArgs args)
     {
         IsShuttingDown = true;
+        PreserveUnsavedInlineEdits();
         Core.Logging.FileLogger.Info("Session ending: state is persisted by the exit tail");
         Core.Logging.FileLogger.Flush();
+    }
+
+    /// <summary>
+    /// Keeps the unsaved inline edits of the open file panes before the session ends: a sign-out can
+    /// end the process before the pane teardown that would have kept them. Bounded by the recovery's
+    /// own budget; never throws.
+    /// </summary>
+    private void PreserveUnsavedInlineEdits()
+    {
+        try
+        {
+            Services?.GetService<InlineEditRecovery>()?.PreserveAllNow();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn($"Unsaved inline edits could not be preserved at session end: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>

@@ -353,9 +353,9 @@ machine d'un côté, la machine distante de l'autre.
   UTF-8 s'ouvre en Latin-1 et le dit dans la barre d'état de l'éditeur.
 - **Les modifications non enregistrées sont conservées.** Quand un volet est détruit alors que son
   éditeur intégré contient des changements que vous n'avez ni enregistrés ni acceptés de perdre
-  (une reconnexion, un verrouillage de l'espace de travail, une fermeture de l'application),
-  Heimdall garde le texte sur cet ordinateur pendant 7 jours, chiffré pour votre compte Windows et
-  lisible par lui seul. Ouvrez **Modifications récupérées...** dans le menu de la barre latérale,
+  (une reconnexion, un verrouillage de l'espace de travail, une fermeture de l'application,
+  une fermeture de session ou un arrêt de Windows), Heimdall garde le texte sur cet ordinateur
+  pendant 7 jours, chiffré pour votre compte Windows et lisible par lui seul. Ouvrez **Modifications récupérées...** dans le menu de la barre latérale,
   ou **Ouvrir les modifications récupérées** dans la palette de commandes (**Ctrl+K**) ; l'entrée
   n'est disponible que lorsque quelque chose est conservé et que l'espace de travail est déverrouillé. La
   fenêtre liste chaque modification avec son fichier, son serveur, son dossier, la date de
