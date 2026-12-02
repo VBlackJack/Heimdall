@@ -27,6 +27,9 @@ public static class SftpCloseGuardLocaleKeys
 {
     public const string Title = "SftpCloseGuardTitle";
 
+    /// <summary>The title of the question about edits that were never saved.</summary>
+    public const string EditorDirtyTitle = "SftpCloseGuardEditorDirtyTitle";
+
     public const string TransferMessage = "SftpCloseGuardTransferMessage";
 
     public const string TransferBlocked = "SftpCloseGuardTransferBlocked";
@@ -186,7 +189,11 @@ public sealed class EmbeddedSftpCloseGuard : ICloseGuard
                 ? SftpCloseGuardLocaleKeys.EditorDirtyMessage
                 : SftpCloseGuardLocaleKeys.ExternalEditMessage;
 
-        return await _confirmAsync(SftpCloseGuardLocaleKeys.Title, messageKey).ConfigureAwait(true);
+        string titleKey = string.Equals(messageKey, SftpCloseGuardLocaleKeys.EditorDirtyMessage, StringComparison.Ordinal)
+            ? SftpCloseGuardLocaleKeys.EditorDirtyTitle
+            : SftpCloseGuardLocaleKeys.Title;
+
+        return await _confirmAsync(titleKey, messageKey).ConfigureAwait(true);
     }
 
     /// <summary>Pane label for a message, so the user knows which pane is being asked about.</summary>

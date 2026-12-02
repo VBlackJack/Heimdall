@@ -1220,7 +1220,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         string connected = _localizer.Format("StatusConnected", displayName);
         string? warning = _main.ServerList.ConnectionService.TakeConnectWarning(sessionId);
-        return string.IsNullOrEmpty(warning) ? connected : connected + " " + warning;
+        if (!string.IsNullOrEmpty(warning))
+        {
+            connected = connected + " " + warning;
+        }
+
+        // The notice that an edit was kept for this reconnect, which the status would overwrite.
+        string? keptNotice = (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix();
+        return string.IsNullOrEmpty(keptNotice) ? connected : connected + " " + keptNotice;
     }
 
     private void CompleteReadySession(

@@ -963,6 +963,7 @@
   "SftpCutSourceNotDeleted": "Transfer completed, but the source could not be deleted.",
   "SftpTransferInProgress": "A file transfer is already in progress.",
   "SftpCloseGuardTitle": "Transfer In Progress",
+  "SftpCloseGuardEditorDirtyTitle": "Unsaved Changes",
   "SftpCloseGuardTransferMessage": "A file transfer is running on \"{0}\". Closing now cancels it. Close anyway?",
   "SftpCloseGuardTransferBlocked": "The transfer on \"{0}\" is still running.",
   "SftpCloseGuardEditorSaveBlocked": "The save on \"{0}\" is still running.",
