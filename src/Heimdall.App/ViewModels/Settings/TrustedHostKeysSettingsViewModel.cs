@@ -192,7 +192,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (row is null) return;
 
         _clipboard.SetText(row.Fingerprint);
-        StatusMessage = _localizer.Format("ToastCopyFingerprint", row.HostPort);
+        StatusMessage = _localizer.Format("ToastCopyFingerprint", row.HostPortDisplay);
     }
 
     [RelayCommand]
@@ -218,7 +218,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
         var confirmed = await _dialogService.ShowConfirmAsync(
             _localizer["DialogTrustedHostKeyRemoveTitle"],
-            _localizer.Format("DialogTrustedHostKeyRemoveMessage", row.HostPort, row.Fingerprint),
+            _localizer.Format("DialogTrustedHostKeyRemoveMessage", row.HostPortDisplay, row.Fingerprint),
             "warning").ConfigureAwait(true);
 
         if (!confirmed)
@@ -229,7 +229,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (_trustService.RemoveAlgorithm(host, port, row.Algorithm))
         {
             RefreshHostRows(row.HostPort);
-            StatusMessage = _localizer.Format("ToastRemoveConfirmed", row.HostPort);
+            StatusMessage = _localizer.Format("ToastRemoveConfirmed", row.HostPortDisplay);
         }
     }
 

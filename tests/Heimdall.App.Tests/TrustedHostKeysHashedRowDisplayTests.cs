@@ -14,8 +14,12 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Reflection;
+using System.Xml.Linq;
 using Heimdall.App.Services;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
+using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.ViewModels.Settings;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Ssh;
@@ -67,7 +71,64 @@ public sealed class TrustedHostKeysHashedRowDisplayTests
         Assert.Equal("plain22.example.com:22", rows["plain22.example.com"].HostPortDisplay);
     }
 
-    private static async Task<(TrustedHostKeysSettingsViewModel ViewModel, HostKeyStore Store, LocalizationManager Localizer)> CreateAsync()
+    [Fact]
+    public async Task TheDetailsDialog_ShowsTheHashedPortText_NotThePlaceholder22()
+    {
+        var (viewModel, store, localizer) = await CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        store.TrustEntry(HashedToken, 22, new HostKeyEntry("SHA256:HHHH", now, now, "ssh-ed25519", HostKeySource.ImportedKnownHosts));
+        viewModel.Refresh();
+
+        var details = new TrustedHostKeyDetailsDialogViewModel(Assert.Single(viewModel.Rows), localizer);
+
+        Assert.Contains(localizer["LabelKnownHostPortHashed"], details.HostPort, StringComparison.Ordinal);
+        Assert.DoesNotContain(":22", details.HostPort, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheRemoveQuestionAndToast_ForAHashedRow_ShowTheHashedPortText_NotThePlaceholder22()
+    {
+        var recorder = DispatchProxy.Create<IDialogService, ConfirmingDialog>();
+        var (viewModel, store, localizer) = await CreateAsync(recorder);
+        var now = DateTimeOffset.UtcNow;
+        store.TrustEntry(HashedToken, 22, new HostKeyEntry("SHA256:HHHH", now, now, "ssh-ed25519", HostKeySource.ImportedKnownHosts));
+        viewModel.Refresh();
+        var row = Assert.Single(viewModel.Rows);
+
+        viewModel.CopyFingerprintCommand.Execute(row);
+        var copyToast = viewModel.StatusMessage;
+        await viewModel.RemoveCommand.ExecuteAsync(row);
+
+        var hashedText = localizer["LabelKnownHostPortHashed"];
+        var question = ((ConfirmingDialog)(object)recorder).LastMessage ?? string.Empty;
+        foreach (var text in new[] { copyToast, question, viewModel.StatusMessage })
+        {
+            Assert.Contains(hashedText, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(":22", text, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(viewModel.Rows);
+    }
+
+    [Fact]
+    public void TheRowAccessibleName_BindsTheDisplayHostPort_NotTheStoreKey()
+    {
+        var markup = XDocument.Load(Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "MainWindow.xaml"));
+        var multiBinding = Assert.Single(
+            markup.Descendants(),
+            static e => e.Name.LocalName == "MultiBinding"
+                && e.Elements().Any(static b => (string?)b.Attribute("Path") == "[A11yTrustedHostKeyRow]"));
+
+        var paths = multiBinding.Elements().Select(static b => (string?)b.Attribute("Path")).ToList();
+        Assert.Contains("HostPortDisplay", paths);
+        Assert.DoesNotContain("HostPort", paths);
+    }
+
+    private static Task<(TrustedHostKeysSettingsViewModel ViewModel, HostKeyStore Store, LocalizationManager Localizer)> CreateAsync()
+        => CreateAsync(DispatchProxy.Create<IDialogService, UnusedDialog>());
+
+    private static async Task<(TrustedHostKeysSettingsViewModel ViewModel, HostKeyStore Store, LocalizationManager Localizer)> CreateAsync(
+        IDialogService dialog)
     {
         var store = new HostKeyStore();
         var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
@@ -76,7 +137,7 @@ public sealed class TrustedHostKeysHashedRowDisplayTests
             () => new KnownHostsImportReport(0, 0, []),
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
-            DispatchProxy.Create<IDialogService, UnusedDialog>(),
+            dialog,
             new StubClipboardService(),
             new FakeUiDispatcher());
         return (viewModel, store, localizer);
@@ -86,6 +147,23 @@ public sealed class TrustedHostKeysHashedRowDisplayTests
     {
         public void SetText(string text)
         {
+        }
+    }
+
+    /// <summary>A dialog service that records the text of the confirmation question and accepts it.</summary>
+    public class ConfirmingDialog : DispatchProxy
+    {
+        public string? LastMessage { get; private set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IDialogService.ShowConfirmAsync))
+            {
+                LastMessage = (string?)args![1];
+                return Task.FromResult(true);
+            }
+
+            throw new NotSupportedException(targetMethod?.Name);
         }
     }
 

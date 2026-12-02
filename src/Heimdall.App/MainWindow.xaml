@@ -4805,7 +4805,7 @@
                                                             <Setter.Value>
                                                                 <MultiBinding Converter="{StaticResource AccessibleRowNameConverter}">
                                                                     <Binding Source="{x:Static loc:LocalizationSource.Instance}" Path="[A11yTrustedHostKeyRow]"/>
-                                                                    <Binding Path="HostPort"/>
+                                                                    <Binding Path="HostPortDisplay"/>
                                                                     <Binding Path="Algorithm"/>
                                                                     <Binding Path="SourceDisplay"/>
                                                                 </MultiBinding>
