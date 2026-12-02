@@ -87,6 +87,39 @@ public class DefaultCredentialUnauthenticatedReadingTests
         Assert.Equal(DefaultCredentialScanner.UnexpectedReplyDetailKey + "|HTTP", result.ErrorDetail);
     }
 
+    [Fact]
+    public async Task AnHttpPortWhoseUnauthenticatedRequestCouldNotBeMade_IsNotTested_NeverADefaultCredential()
+    {
+        // The credentialed request is answered 200; the next connection (the probe) is reset.
+        using var server = new LoopbackServer(HttpScript("HTTP/1.1 401 Unauthorized"), resetConnection: n => n == 2);
+
+        CredTestResultDto result = await NewScanner().TestCredentialAsync(
+            CredentialScanTestScanner.Loopback, server.Port, "HTTP", "admin", "admin", CancellationToken.None);
+
+        Assert.NotEqual(CredTestStatus.Default, result.Status);
+        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.False(result.ConnectionFailed);
+        Assert.Equal(DefaultCredentialScanner.UnexpectedReplyDetailKey + "|HTTP", result.ErrorDetail);
+    }
+
+    [Fact]
+    public async Task AFailedUnauthenticatedRequest_IsNotKept_SoTheNextPairAsksTheSamePortAgain()
+    {
+        using var server = new LoopbackServer(HttpScript("HTTP/1.1 401 Unauthorized"), resetConnection: n => n == 2);
+        DefaultCredentialScanner scanner = NewScanner();
+
+        CredTestResultDto first = await scanner.TestCredentialAsync(
+            CredentialScanTestScanner.Loopback, server.Port, "HTTP", "admin", "admin", CancellationToken.None);
+        CredTestResultDto second = await scanner.TestCredentialAsync(
+            CredentialScanTestScanner.Loopback, server.Port, "HTTP", "admin", "password", CancellationToken.None);
+
+        Assert.Equal(CredTestStatus.Error, first.Status);
+        Assert.Equal(CredTestStatus.Default, second.Status);
+
+        // Two credentialed requests and two probes: the failed probe was not kept.
+        Assert.Equal(4, server.Connections);
+    }
+
     // ── VNC ─────────────────────────────────────────────────────────
 
     [Theory]
@@ -158,8 +191,11 @@ public class DefaultCredentialUnauthenticatedReadingTests
         private readonly Task _run;
         private int _connections;
 
-        public LoopbackServer(Func<NetworkStream, CancellationToken, Task> script)
+        private readonly Func<int, bool>? _resetConnection;
+
+        public LoopbackServer(Func<NetworkStream, CancellationToken, Task> script, Func<int, bool>? resetConnection = null)
         {
+            _resetConnection = resetConnection;
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _run = RunAsync(script);
@@ -192,7 +228,15 @@ public class DefaultCredentialUnauthenticatedReadingTests
                 while (!_cts.IsCancellationRequested)
                 {
                     TcpClient client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
-                    Interlocked.Increment(ref _connections);
+                    int number = Interlocked.Increment(ref _connections);
+                    if (_resetConnection?.Invoke(number) == true)
+                    {
+                        // A zero linger makes the close an RST: the client's read fails.
+                        client.LingerState = new LingerOption(true, 0);
+                        client.Dispose();
+                        continue;
+                    }
+
                     _ = Task.Run(async () =>
                     {
                         using (client)

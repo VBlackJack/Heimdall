@@ -217,6 +217,7 @@ public static class DefaultCredentialEngine
     private const int VncMinorStart = 8;
     private const int VncFirstSecurityTypeListMinor = 7;
     private const int VncFirstVersion38Minor = 8;
+    private const byte VncSecurityTypeInvalid = 0;
     private const byte VncSecurityTypeNone = 1;
     private const byte VncSecurityTypeVncAuth = 2;
 
@@ -973,7 +974,7 @@ public static class DefaultCredentialEngine
             }
 
             var type = BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint)));
-            if (type == 0)
+            if (type == VncSecurityTypeInvalid)
             {
                 return notTested;
             }
