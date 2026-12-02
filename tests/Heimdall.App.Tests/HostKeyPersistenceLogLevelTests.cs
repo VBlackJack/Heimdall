@@ -80,6 +80,10 @@ public sealed class HostKeyPersistenceLogLevelTests : IDisposable
     [InlineData("new")]
     [InlineData("replace")]
     [InlineData("remove")]
+    [InlineData("additional-upsert")]
+    [InlineData("additional-remove")]
+    [InlineData("gateway-clear")]
+    [InlineData("policy")]
     public async Task ARealTrustChange_IsLoggedAtInfo(string kind)
     {
         HostKeyEntry stored = Entry("SHA256:a", DateTimeOffset.UtcNow.AddDays(-3));
@@ -94,6 +98,18 @@ public sealed class HostKeyPersistenceLogLevelTests : IDisposable
                 break;
             case "replace":
                 coalescer.Upsert(Key, Entry("SHA256:other", DateTimeOffset.UtcNow));
+                break;
+            case "additional-upsert":
+                coalescer.UpsertAdditional(Key + "|ssh-rsa", Entry("SHA256:c", DateTimeOffset.UtcNow));
+                break;
+            case "additional-remove":
+                coalescer.RemoveAdditional(Key + "|ssh-rsa");
+                break;
+            case "gateway-clear":
+                coalescer.ClearGatewayFingerprints(Key);
+                break;
+            case "policy":
+                coalescer.UpdatePolicies([("*.example.test", "SHA256:ca")], []);
                 break;
             default:
                 coalescer.Remove(Key);

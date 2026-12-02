@@ -65,13 +65,19 @@ public sealed class RemoteFileEditorDrainFaultHResultLogTests : IDisposable
             RemotePath = RemotePath,
             LocalPath = Path.Combine(_logDirectory, "secret-file.conf"),
         };
-        session.TrackUploadIfReplaceable(Task.Run(async () =>
-        {
-            await Task.Delay(500);
-            throw new IOException(SecretText);
-        }));
+        TaskCompletionSource upload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.TrackUploadIfReplaceable(upload.Task);
 
-        RemoteFileEditor.DrainSession(session);
+        // Fault the upload only once the draining thread is blocked waiting for it.
+        Thread drain = new(() => RemoteFileEditor.DrainSession(session));
+        drain.Start();
+        for (int i = 0; i < 1000 && (drain.ThreadState & ThreadState.WaitSleepJoin) == 0; i++)
+        {
+            Thread.Sleep(10);
+        }
+
+        upload.SetException(new IOException(SecretText));
+        Assert.True(drain.Join(TimeSpan.FromSeconds(10)));
 
         FileLogger.Flush();
         string log = File.ReadAllText(Directory.EnumerateFiles(_logDirectory, "heimdall_*.log").Single());

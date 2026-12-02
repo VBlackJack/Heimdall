@@ -1151,7 +1151,7 @@ public sealed class RemoteFileEditor : IDisposable
                 if (!pendingUpload.Wait(UploadDrainTimeout))
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"RemoteFileEditor upload drain timed out for {session.RemotePath}.");
+                        $"RemoteFileEditor upload drain timed out.");
                 }
             }
             catch (AggregateException ex) when (ex.InnerExceptions.All(static inner =>
