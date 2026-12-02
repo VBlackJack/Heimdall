@@ -15,7 +15,6 @@
  */
 
 using System.IO;
-using System.Reflection;
 using Heimdall.App.Services;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Security;
@@ -80,10 +79,8 @@ public sealed class SecNumCloudAcc01NotTestedReasonTextTests
         await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), language);
         var engine = new SecNumCloudAuditEngine(localizer.GetString, localizer);
 
-        MethodInfo method = typeof(SecNumCloudAuditEngine).GetMethod(
-            "NotTestedEvidence", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var result = CredCheckResult.NotTested(reason, null, stopsPort: false);
-        var evidence = (AuditEvidence)method.Invoke(engine, ["192.0.2.10", 22, result])!;
+        AuditEvidence evidence = engine.NotTestedEvidence("192.0.2.10", 22, result);
 
         return evidence.Detail;
     }
