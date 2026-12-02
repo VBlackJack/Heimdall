@@ -31,7 +31,7 @@ namespace Heimdall.App.Tests;
 /// its column was tried and pushed the buttons out of the window, because a grid is arranged at
 /// no less than its desired width. The status now sits in its own element, docked to the right.
 /// </remarks>
-public sealed class SshSessionHeaderStatusMinWidthTests
+public sealed class SshSessionHeaderStatusDockTests
 {
     private static readonly XNamespace Presentation =
         "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -55,6 +55,21 @@ public sealed class SshSessionHeaderStatusMinWidthTests
         Assert.True(controls >= 0);
         Assert.True(controls < Array.IndexOf(dock, statusHost));
         Assert.True(Array.IndexOf(dock, statusHost) < Array.IndexOf(dock, textGrid));
+    }
+
+    // Kills: the status column made Auto or fixed, which cannot shrink to leave the buttons in view.
+    [Fact]
+    public void TheStatusSitsInAStarColumnOfItsOwnGrid()
+    {
+        XElement status = ViewSource.NamedElement(Markup(), "StatusTextBlock");
+        XElement[] columns = status.Parent!
+            .Elements(Presentation + "Grid.ColumnDefinitions")
+            .Elements(Presentation + "ColumnDefinition")
+            .ToArray();
+        int column = int.Parse((string?)status.Attribute("Grid.Column") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+
+        string width = (string?)columns[column].Attribute("Width") ?? "*";
+        Assert.True(width.EndsWith('*'), $"The status sits in a column of width '{width}', which cannot shrink");
     }
 
     // Kills: a hard MinWidth on any header column, which can push the buttons out of the window.

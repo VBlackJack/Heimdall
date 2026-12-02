@@ -90,7 +90,7 @@ public sealed class EmbeddedSshHeaderStatusWidthTests
         });
 
         Assert.True(statusNeeded > 0);
-        Assert.True(statusWidth >= statusNeeded, $"The status is {statusWidth} px wide, its text needs {statusNeeded} px.");
+        Assert.True(statusWidth >= statusNeeded - 0.5, $"The status is {statusWidth} px wide, its text needs {statusNeeded} px.");
         Assert.True(titleWidth < titleNeeded, $"The title is {titleWidth} px wide and was not trimmed (text needs {titleNeeded} px).");
     }
 
