@@ -925,6 +925,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
             reconnectChain.CurrentSessionId = sessionId;
             EmbeddedSessionManager.QueueReconnectAttempt(tab, reconnectChain.Attempt);
+
+            // The tab of the attempt before leaves only now that this one is in the strip, so the
+            // strip never shows a gap between two attempts of the chain.
+            ReleaseRetainedTab(reconnectChain);
         }
 
         EmbeddedSshView connectingView = _embeddedSessionManager.CreateConnectingSshHostControl(
@@ -951,6 +955,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 {
                     // The attempt already finished and released its token.
                 }
+
+                // A tab the chain kept between two attempts has no attempt to cancel: the chain
+                // itself is what Cancel ends.
+                CancelReconnectChain(reconnectChain);
             };
         }
     }
@@ -1001,6 +1009,19 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (failedPlaceholder is not null)
         {
             RemoveCompanionPlaceholder(tab, failedPlaceholder);
+        }
+
+        // An automatic reconnect keeps the tab of a failed attempt in the strip: the next attempt
+        // (or the failed tab of the last one) replaces it, so the tab never vanishes for the
+        // length of the delay between two attempts.
+        if (reconnectChain is not null
+            && !cancellationRequested
+            && !reconnectChain.IsCompleted
+            && !reconnectChain.CancellationSource.IsCancellationRequested)
+        {
+            RetainFailedAttemptTab(reconnectChain, tab);
+            reconnectChain.FailureCleanupTask = Task.CompletedTask;
+            return;
         }
 
         // Silent: this is the placeholder tab of a session that never materialized. There is no
@@ -1346,18 +1367,41 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string statusText,
         SessionDiagnostic diagnostic)
     {
+        // Read here, as OnSessionStarting does: the chain flows with the calling async context,
+        // which the hop to the dispatcher below does not carry.
+        ReconnectChainState? reconnectChain = _currentReconnectChain.Value;
         if (!_uiDispatcher.CheckAccess())
         {
-            InvokeOnUi(() => OnSessionFailed(
+            InvokeOnUi(() => OnSessionFailedCore(
                 sessionId,
                 originalServerId,
                 displayName,
                 connectionType,
                 statusText,
-                diagnostic));
+                diagnostic,
+                reconnectChain));
             return;
         }
 
+        OnSessionFailedCore(
+            sessionId,
+            originalServerId,
+            displayName,
+            connectionType,
+            statusText,
+            diagnostic,
+            reconnectChain);
+    }
+
+    private void OnSessionFailedCore(
+        string sessionId,
+        string originalServerId,
+        string displayName,
+        string connectionType,
+        string statusText,
+        SessionDiagnostic diagnostic,
+        ReconnectChainState? reconnectChain)
+    {
         var tab = _main.Connection.AddSession(sessionId, displayName, connectionType);
         tab.OriginalServerId = originalServerId;
         // Free-form on purpose: a failed pane shows why it failed, and the display converter
@@ -1367,6 +1411,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         tab.FailureDetails = diagnostic;
         tab.TunnelRoute = _main.Tunnels.ResolveRoute(sessionId, originalServerId);
         _main.StatusText = statusText;
+
+        // The failed tab takes the place of the one the chain kept: one tab, never two and never
+        // a moment with none.
+        if (reconnectChain is not null)
+        {
+            ReleaseRetainedTab(reconnectChain);
+        }
     }
 
     /// <summary>
@@ -1854,8 +1905,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Reconnect failed for {serverId}", ex);
-            _main.StatusText = _localizer.Format("StatusReconnectFailed", ex.Message);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn($"Reconnect failed for {serverId}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            _main.StatusText = _localizer[ReconnectFailureKey(ex)];
             if (reconnectChain is not null)
             {
                 reconnectChain.FailureObserved = true;
@@ -2062,8 +2114,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Ad-hoc reconnect failed for {snapshot.Id}", ex);
-            _main.StatusText = _localizer.Format("StatusReconnectFailed", ex.Message);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn($"Ad-hoc reconnect failed for {snapshot.Id}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            _main.StatusText = _localizer[ReconnectFailureKey(ex)];
         }
     }
 
@@ -3069,6 +3122,81 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         {
             reconnectChain.CancellationSource.Dispose();
         }
+
+        // Whatever ended the chain, the tab it kept for the last failed attempt goes with it
+        // unless a failed tab already took its place.
+        ReleaseRetainedTab(reconnectChain);
+    }
+
+    /// <summary>
+    /// Keeps the tab of a failed attempt in the strip until the next attempt's tab (or the failed
+    /// tab of the last attempt) replaces it. Closing the kept tab, or pressing Cancel on it, ends
+    /// the chain: the user walked away from the reconnect.
+    /// </summary>
+    private void RetainFailedAttemptTab(ReconnectChainState reconnectChain, SessionTabViewModel tab)
+    {
+        ReleaseRetainedTab(reconnectChain);
+        reconnectChain.RetainedTab = tab;
+        CancellationToken tabCloseToken = _main.Split.GetSessionToken(tab);
+        reconnectChain.RetainedTabCloseRegistration = tabCloseToken.CanBeCanceled
+            ? tabCloseToken.Register(
+                static state => CancelReconnectChainSource((CancellationTokenSource)state!),
+                reconnectChain.CancellationSource)
+            : default;
+    }
+
+    /// <summary>
+    /// Closes the tab the chain kept, silently: it is a placeholder of an attempt that never
+    /// materialized. The close registration goes first, or this close would cancel the chain.
+    /// </summary>
+    private void ReleaseRetainedTab(ReconnectChainState reconnectChain)
+    {
+        if (!_uiDispatcher.CheckAccess())
+        {
+            InvokeOnUi(() => ReleaseRetainedTab(reconnectChain));
+            return;
+        }
+
+        SessionTabViewModel? retained = reconnectChain.RetainedTab;
+        if (retained is null)
+        {
+            return;
+        }
+
+        reconnectChain.RetainedTab = null;
+        reconnectChain.RetainedTabCloseRegistration.Dispose();
+        reconnectChain.RetainedTabCloseRegistration = default;
+        if (!_main.Connection.ActiveSessions.Contains(retained))
+        {
+            return;
+        }
+
+        _main.Connection.CloseSessionAsync(
+                retained,
+                DisconnectReason.FailedSession,
+                confirm: false,
+                CloseIntent.Silent)
+            .SafeFireAndForget();
+    }
+
+    private static void CancelReconnectChain(ReconnectChainState? reconnectChain)
+    {
+        if (reconnectChain is not null)
+        {
+            CancelReconnectChainSource(reconnectChain.CancellationSource);
+        }
+    }
+
+    private static void CancelReconnectChainSource(CancellationTokenSource source)
+    {
+        try
+        {
+            source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The chain already ended and released its token.
+        }
     }
 
     // ── IDisposable ──────────────────────────────────────────────────
@@ -3304,6 +3432,19 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         };
     }
 
+    /// <summary>Locale key of the fixed sentence for a reconnect that failed with this exception.</summary>
+    internal static string ReconnectFailureKey(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return ex switch
+        {
+            TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "StatusReconnectFailedTimeout",
+            Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
+                => "StatusReconnectFailedConnection",
+            _ => "StatusReconnectFailed",
+        };
+    }
+
     private sealed class ConnectingSessionCancellation(
         CancellationTokenSource source,
         CancellationTokenRegistration tabCloseRegistration) : IDisposable
@@ -3345,6 +3486,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         internal bool IsCompleted { get; set; }
 
         internal Task FailureCleanupTask { get; set; } = Task.CompletedTask;
+
+        /// <summary>The tab of the last failed attempt, kept in the strip until it is replaced.</summary>
+        internal SessionTabViewModel? RetainedTab { get; set; }
+
+        internal CancellationTokenRegistration RetainedTabCloseRegistration { get; set; }
 
         internal CancellationTokenSource CancellationSource { get; } = new CancellationTokenSource();
     }
