@@ -881,8 +881,8 @@ The same FTP rules read the direct exchange and the transcript a gateway returns
 A row never claims more than was tested:
 
 - A server that asks for a password or an authentication the scanner cannot answer (PostgreSQL password
-  request, any VNC security type but "None") is `Error` with the detail "password not sent", never
-  `Changed`: the scanner does not send the password.
+  request, any VNC security type but "None") is `Not tested` with the detail "password not sent", never
+  `Error` or `Changed`: the scanner does not send the password.
 - An HTTP port is asked once without credentials after a request with credentials was answered with a
   success. The success is a `Default` row only when that request is refused (`401`, `403` or `407`). If
   the port answers a success there too, the row says that the port answers without authentication and

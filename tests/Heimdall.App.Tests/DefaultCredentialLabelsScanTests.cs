@@ -63,7 +63,7 @@ public class DefaultCredentialLabelsScanTests
 
         CredTestResultDto result = await Test(NewScanner(), server.Port, "PostgreSQL");
 
-        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.Equal(CredTestStatus.NotSupported, result.Status);
         Assert.False(result.ConnectionFailed);
         Assert.Equal(DefaultCredentialScanner.PasswordNotSentDetailKey + "|PostgreSQL", result.ErrorDetail);
     }
@@ -82,7 +82,7 @@ public class DefaultCredentialLabelsScanTests
 
         CredTestResultDto result = await Test(NewScanner(), server.Port, "VNC");
 
-        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.Equal(CredTestStatus.NotSupported, result.Status);
         Assert.True(result.ConnectionFailed);
         Assert.Equal(DefaultCredentialScanner.PasswordNotSentDetailKey + "|VNC", result.ErrorDetail);
     }
@@ -101,7 +101,7 @@ public class DefaultCredentialLabelsScanTests
         await vm.ScanCommand.ExecuteAsync(null);
 
         CredTestResultDto row = Assert.Single(vm.ScanResults);
-        Assert.Equal(CredTestStatus.Error, row.Status);
+        Assert.Equal(CredTestStatus.NotSupported, row.Status);
         Assert.Equal(DefaultCredentialScanner.PasswordNotSentDetailKey + "|VNC", row.ErrorDetail);
         Assert.Equal(1, server.Connections);
     }

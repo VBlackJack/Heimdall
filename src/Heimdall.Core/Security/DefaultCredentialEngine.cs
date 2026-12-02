@@ -461,7 +461,8 @@ public static class DefaultCredentialEngine
         CredCheckOutcome.Accepted => CredTestStatus.Default,
         CredCheckOutcome.Rejected => CredTestStatus.Changed,
         _ when verdict.Reason is CredCheckNotTestedReason.GatewayToolMissing
-            or CredCheckNotTestedReason.NoAuthenticationRequired => CredTestStatus.NotSupported,
+            or CredCheckNotTestedReason.NoAuthenticationRequired
+            or CredCheckNotTestedReason.PasswordNotSent => CredTestStatus.NotSupported,
         _ => CredTestStatus.Error,
     };
 

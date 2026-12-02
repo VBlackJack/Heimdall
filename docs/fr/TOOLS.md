@@ -947,8 +947,8 @@ Les mêmes règles FTP lisent l'échange direct et la transcription que renvoie 
 Une ligne n'affirme jamais plus que ce qui a été testé :
 
 - Un serveur qui demande un mot de passe ou une authentification que le scanner ne sait pas faire
-  (demande de mot de passe PostgreSQL, tout type de sécurité VNC sauf "None") donne `Erreur` avec le
-  détail "mot de passe non envoyé", jamais `Modifié` : le scanner n'envoie pas le mot de passe.
+  (demande de mot de passe PostgreSQL, tout type de sécurité VNC sauf "None") donne `Non testé` avec le
+  détail "mot de passe non envoyé", jamais `Erreur` ni `Modifié` : le scanner n'envoie pas le mot de passe.
 - Un port HTTP est interrogé une fois sans identifiants après qu'une requête avec identifiants a reçu un
   succès. Ce succès n'est une ligne `Par défaut` que si cette requête est refusée (`401`, `403` ou `407`).
   S'il répond aussi par un succès, la ligne dit que le port répond sans authentification et que les
