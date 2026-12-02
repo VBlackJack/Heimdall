@@ -41,7 +41,7 @@ internal sealed class RecoveredEditsLaunchOffer
     private readonly RecoveredEditStore _store;
     private readonly Guid _processId;
     private readonly RecoveredEditsService _service;
-    private readonly LocalizationManager _localizer;
+    private readonly ICountLocalizer _localizer;
     private readonly Func<bool> _isWorkspaceLocked;
     private readonly Func<bool> _isStartupDialogOpen;
     private readonly Action<Action> _postWhenIdle;
@@ -65,7 +65,7 @@ internal sealed class RecoveredEditsLaunchOffer
         RecoveredEditStore store,
         Guid processId,
         RecoveredEditsService service,
-        LocalizationManager localizer,
+        ICountLocalizer localizer,
         Func<bool> isWorkspaceLocked,
         Func<bool> isStartupDialogOpen,
         Action<Action> postWhenIdle,
@@ -223,12 +223,20 @@ internal sealed class RecoveredEditsLaunchOffer
             _pending = null;
         }
 
-        string intro = _localizer.FormatCount(
-            ids.Length,
-            RecoveredEditLocaleKeys.LaunchIntroOne,
-            RecoveredEditLocaleKeys.LaunchIntro,
-            ids.Length);
-        FileLogger.Info($"Recovered edits launch offer: offering {ids.Length}");
-        _ = _service.OpenAsync(intro, ids);
+        // Runs from a dispatcher callback: nothing may escape it, and nothing is marked on failure.
+        try
+        {
+            string intro = _localizer.FormatCount(
+                ids.Length,
+                RecoveredEditLocaleKeys.LaunchIntroOne,
+                RecoveredEditLocaleKeys.LaunchIntro,
+                ids.Length);
+            FileLogger.Info($"Recovered edits launch offer: offering {ids.Length}");
+            _ = _service.OpenAsync(intro, ids);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            FileLogger.Warn($"Recovered edits launch offer could not open: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 }

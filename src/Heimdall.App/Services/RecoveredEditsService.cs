@@ -115,7 +115,7 @@ internal sealed class RecoveredEditsService
         }
 
         _open = viewModel;
-        PostMarkOffered(offerIds);
+        PostMarkOffered(offerIds, viewModel);
         try
         {
             await _dialogs.ShowRecoveredEditsDialogAsync(viewModel).ConfigureAwait(true);
@@ -155,7 +155,7 @@ internal sealed class RecoveredEditsService
 
     // Posted rather than run inline: a modal dialog pumps the queue, so the mark runs once the
     // window is shown, and the writes themselves stay off the UI thread.
-    private void PostMarkOffered(IReadOnlyCollection<string> offerIds)
+    private void PostMarkOffered(IReadOnlyCollection<string> offerIds, RecoveredEditsDialogViewModel viewModel)
     {
         if (offerIds.Count == 0)
         {
@@ -165,6 +165,12 @@ internal sealed class RecoveredEditsService
         string[] ids = [.. offerIds];
         _ = _dispatcher.InvokeAsync(() =>
         {
+            // A dialog that failed to show, or is already gone, was never offered.
+            if (!ReferenceEquals(_open, viewModel))
+            {
+                return;
+            }
+
             _ = Task.Run(() =>
             {
                 foreach (string id in ids)

@@ -883,6 +883,12 @@ public partial class App : System.Windows.Application
         catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] recipe tools cleanup ({ex.GetType().Name})"); }
     }
 
+    // A shutdown counts as a dialog being up: the offer is skipped and nothing is marked.
+    private bool IsAnotherStartupDialogOpen()
+    {
+        return IsShuttingDown || System.Windows.Interop.ComponentDispatcher.IsThreadModal || _mainViewModel?.IsOnboardingActive == true;
+    }
+
     // Built here rather than inline so the unlock subscription is a statement a test can read.
     private RecoveredEditsLaunchOffer CreateRecoveredEditsLaunchOffer(IServiceProvider sp)
     {
@@ -893,8 +899,7 @@ public partial class App : System.Windows.Application
             sp.GetRequiredService<RecoveredEditsService>(),
             sp.GetRequiredService<LocalizationManager>(),
             () => workspaceLock.IsWorkspaceLocked,
-            () => System.Windows.Interop.ComponentDispatcher.IsThreadModal
-                || _mainViewModel?.IsOnboardingActive == true,
+            IsAnotherStartupDialogOpen,
             work => Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, work));
         workspaceLock.LockStateChanged += offer.OnWorkspaceLockStateChanged;
         return offer;

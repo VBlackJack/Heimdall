@@ -51,16 +51,21 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
     private readonly List<Action> _idle = [];
     private readonly List<Action> _marks = [];
     private bool _locked;
+    private readonly TaskCompletionSource _dialogOpen = new();
     private bool _modalOpen;
 
     public RecoveredEditsLaunchOfferTests()
     {
         Directory.CreateDirectory(_root);
         _store = new RecoveredEditStore(_root);
+
+        // A dialog stays up until the test lets it go: the mark is only made for a dialog that is open.
+        _dialogs.RecoveredEditsBehavior = _ => _dialogOpen.Task;
     }
 
     public void Dispose()
     {
+        _dialogOpen.TrySetResult();
         try
         {
             Directory.Delete(_root, recursive: true);
@@ -181,7 +186,7 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
         _dialogs.RecoveredEditsBehavior = _ =>
         {
             offeredWhenTheDialogShowed = IsOffered(id);
-            return Task.CompletedTask;
+            return _dialogOpen.Task;
         };
         RecoveredEditsLaunchOffer offer = NewOffer();
 
@@ -218,7 +223,7 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
         _dialogs.RecoveredEditsBehavior = _ =>
         {
             Assert.True(_store.Delete(id));
-            return Task.CompletedTask;
+            return _dialogOpen.Task;
         };
         RecoveredEditsLaunchOffer offer = NewOffer();
 
@@ -231,6 +236,56 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
         Assert.False(File.Exists(Path.Combine(
             ApplicationDataPathResolver.GetRecoveredEditsDirectory(_root),
             id + RecoveredEditStore.EntryExtension)));
+    }
+
+    [Fact]
+    public async Task ADialogThatFailsToShow_MarksNothing()
+    {
+        string id = Write(RecoveredEditReason.ApplicationExit, Guid.NewGuid());
+        _dialogs.RecoveredEditsBehavior = _ => Task.FromException(new InvalidOperationException("no window"));
+        RecoveredEditsLaunchOffer offer = NewOffer();
+
+        await offer.StartAsync();
+        RunIdle();
+        await RunMarksAsync();
+        await Task.Delay(100);
+
+        Assert.False(IsOffered(id));
+    }
+
+    [Fact]
+    public async Task AFailureWordingTheIntro_EscapesNothing_AndMarksNothing()
+    {
+        string id = Write(RecoveredEditReason.ApplicationExit, Guid.NewGuid());
+        RecoveredEditsLaunchOffer offer = new(
+            _store,
+            ThisProcess,
+            NewService(),
+            new ThrowingLocalizer(),
+            () => _locked,
+            () => _modalOpen,
+            _idle.Add);
+        await offer.StartAsync();
+
+        RunIdle();
+        await RunMarksAsync();
+
+        Assert.Empty(_dialogs.OpenedRecoveredEdits);
+        Assert.Empty(_marks);
+        Assert.False(IsOffered(id));
+    }
+
+    [Fact]
+    public void TheStartupProbe_CountsAShutdownAsADialogBeingUp()
+    {
+        string logic = SourceStatements.Logic("src", "Heimdall.App", "App.xaml.cs");
+        string probe = SourceStatements.Method(logic, "private bool IsAnotherStartupDialogOpen()");
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                probe,
+                "return IsShuttingDown || System.Windows.Interop.ComponentDispatcher.IsThreadModal || _mainViewModel?.IsOnboardingActive == true;"),
+            "the startup probe does not count a shutdown");
     }
 
     [Fact]
@@ -434,6 +489,12 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
 
             await Task.Delay(10);
         }
+    }
+
+    private sealed class ThrowingLocalizer : ICountLocalizer
+    {
+        public string FormatCount(long count, string oneKey, string otherKey, params object[] args)
+            => throw new InvalidOperationException("no wording");
     }
 
     private RecoveredEditsService NewService()
