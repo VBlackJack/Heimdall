@@ -506,6 +506,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         IsWorkspaceLocked = _workspaceLock.IsWorkspaceLocked;
         _workspaceLock.SetSessionDisconnector(DisconnectAllSessionsForLock);
         _workspaceLock.LockStateChanged += OnWorkspaceLockStateChanged;
+        _workspaceLock.CanLockChanged += OnWorkspaceCanLockChanged;
 
         _appStatus.StatusChanged += OnApplicationStatusChanged;
         _localizer.LocaleChanged += OnLocaleChanged;
@@ -715,6 +716,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     private void LockWorkspace() => _workspaceLock.Lock();
 
     private bool CanLockWorkspace() => _workspaceLock.CanLock;
+
+    private void OnWorkspaceCanLockChanged() =>
+        _uiDispatcher.Invoke(() => LockWorkspaceCommand.NotifyCanExecuteChanged());
 
     private void OnWorkspaceLockStateChanged()
     {

@@ -60,6 +60,13 @@ public sealed class WorkspaceLockService : IDisposable
     public event Action? LockStateChanged;
 
     /// <summary>
+    /// Raised when <see cref="CanLock"/> flips because the vault was enabled or disabled (the
+    /// lock state itself did not change, so <see cref="LockStateChanged"/> stays quiet). It can
+    /// be raised from any thread: a subscriber that touches the UI marshals itself.
+    /// </summary>
+    public event Action? CanLockChanged;
+
+    /// <summary>
     /// Raised when a lock was asked for and refused because a disable of the master password could
     /// not finish: the key is held in memory and a lock overlay over a live key would mislead.
     /// </summary>
@@ -87,6 +94,7 @@ public sealed class WorkspaceLockService : IDisposable
     /// <param name="disconnectOnLock">Whether to disconnect live sessions on lock.</param>
     public void Configure(bool vaultEnabled, int autoLockIdleMinutes, bool disconnectOnLock)
     {
+        bool couldLock = CanLock;
         _vaultEnabled = vaultEnabled;
         _autoLockIdleMinutes = autoLockIdleMinutes;
         _disconnectOnLock = disconnectOnLock;
@@ -104,6 +112,13 @@ public sealed class WorkspaceLockService : IDisposable
         {
             FileLogger.Info("Workspace lock cleared: the vault is no longer enabled.");
             LockStateChanged?.Invoke();
+        }
+
+        // Enabling the vault in Settings makes the lock command available, disabling it takes it
+        // away: the command's availability is read from CanLock, so it has to be told.
+        if (CanLock != couldLock)
+        {
+            CanLockChanged?.Invoke();
         }
     }
 
