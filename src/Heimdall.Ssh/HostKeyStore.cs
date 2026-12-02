@@ -31,7 +31,6 @@ public sealed class HostKeyStore
 {
     private const string UnknownAlgorithm = "unknown";
     private const int DefaultSshPort = 22;
-    private const int MaxPort = 65535;
 
     private readonly ConcurrentDictionary<string, HostKeyEntry> _trustedKeys = new();
     private readonly ConcurrentDictionary<string, HostKeyEntry> _sessionTrustedKeys = new();
@@ -667,14 +666,15 @@ public sealed class HostKeyStore
     }
 
     /// <summary>
-    /// Port-free revocation check for a host whose port is unknown (a hashed known_hosts token cannot
-    /// reveal it): true when <paramref name="fingerprint"/> is revoked by a rule that matches
-    /// <paramref name="host"/> on any port. Used by the known_hosts import only; a connection always
-    /// knows its port and keeps using <see cref="IsRevoked"/>.
+    /// Port-free revocation check for a hashed known_hosts token, which hides both its host and its
+    /// port: true when a revoked rule holding <paramref name="fingerprint"/> names a literal host
+    /// whose hash is <paramref name="hashedHost"/> (the rule's port is ignored), or names a wildcard
+    /// host that could match it (refused conservatively). Used by the known_hosts import only; a
+    /// connection always knows its host and port and keeps using <see cref="IsRevoked"/>.
     /// </summary>
-    public bool IsRevokedForAnyPort(string host, string fingerprint)
+    public bool IsRevokedForAnyPort(string hashedHost, string fingerprint)
     {
-        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fingerprint))
+        if (string.IsNullOrWhiteSpace(hashedHost) || string.IsNullOrWhiteSpace(fingerprint))
         {
             return false;
         }
@@ -686,14 +686,18 @@ public sealed class HostKeyStore
                 continue;
             }
 
-            if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, DefaultSshPort))
+            foreach (string rawToken in rule.HostPatterns.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
-                return true;
-            }
+                string token = rawToken.Trim();
 
-            foreach (int port in PortsNamedBy(rule.HostPatterns))
-            {
-                if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, port))
+                // A negated token only narrows what a rule matches; it can never make a rule match,
+                // so it is not a reason to refuse.
+                if (token.Length == 0 || token.StartsWith('!') || KnownHostsHash.IsHashedToken(token))
+                {
+                    continue;
+                }
+
+                if (TokenCouldMatchHashedHost(token, hashedHost))
                 {
                     return true;
                 }
@@ -703,34 +707,33 @@ public sealed class HostKeyStore
         return false;
     }
 
-    /// <summary>
-    /// The ports a rule's bracketed <c>[host]:port</c> tokens can match: the literal ports, or every
-    /// port when a token's port part is a wildcard.
-    /// </summary>
-    private static IEnumerable<int> PortsNamedBy(string hostPatterns)
+    private static bool TokenCouldMatchHashedHost(string token, string hashedHost)
     {
-        foreach (string rawToken in hostPatterns.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        string hostPart = token;
+        int port = DefaultSshPort;
+        if (token.StartsWith('['))
         {
-            string token = rawToken.Trim().TrimStart('!');
             int close = token.LastIndexOf("]:", StringComparison.Ordinal);
-            if (!token.StartsWith('[') || close < 0)
+            if (close < 0)
             {
-                continue;
+                return false;
             }
 
-            string portPart = token[(close + 2)..];
-            if (int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out int literal))
+            hostPart = token[1..close];
+            if (!int.TryParse(token[(close + 2)..], NumberStyles.None, CultureInfo.InvariantCulture, out port))
             {
-                yield return literal;
-            }
-            else if (portPart.AsSpan().IndexOfAny('*', '?') >= 0)
-            {
-                for (int port = 1; port <= MaxPort; port++)
-                {
-                    yield return port;
-                }
+                // A wildcard port part: only the host part can be told apart, tried on the default port.
+                port = DefaultSshPort;
             }
         }
+
+        if (hostPart.AsSpan().IndexOfAny('*', '?') >= 0)
+        {
+            return true;
+        }
+
+        return KnownHostsHash.MatchesHost(hashedHost, hostPart, port)
+            || KnownHostsHash.MatchesHost(hashedHost, hostPart, DefaultSshPort);
     }
 
     private static string MakeAlgorithmKey(string hostPortKey, string canonicalAlgorithm) =>

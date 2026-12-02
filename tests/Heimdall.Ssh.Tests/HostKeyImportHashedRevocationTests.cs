@@ -34,6 +34,8 @@ public sealed class HostKeyImportHashedRevocationTests
     [InlineData("*")]
     [InlineData("[*]:*")]
     [InlineData("[*]:22?2")]
+    [InlineData("*.example")]
+    [InlineData("[server.example]:2222")]
     public void AHashedRow_IsRefusedWhenARevokedRuleOfTheSameKeyCouldMatchAnyPort(string rulePatterns)
     {
         var (store, service) = Create();
@@ -58,6 +60,42 @@ public sealed class HostKeyImportHashedRevocationTests
 
         Assert.Equal(HostKeyImportStatus.Imported, result.Status);
         Assert.Single(store.GetAllEntries());
+    }
+
+    [Fact]
+    public void AHashedRow_IsImportedWhenTheRevokedRuleNamesAnotherHost()
+    {
+        var (store, service) = Create();
+        store.AddRevokedKey("[other.example]:2222", Fp(2));
+        var token = HashedTokenOf("[server.example]:2222");
+
+        var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
+
+        Assert.Equal(HostKeyImportStatus.Imported, result.Status);
+    }
+
+    [Fact]
+    public void AHashedDefaultPortRow_IsRefusedByAPlainRevokedRuleOfTheSameHost()
+    {
+        var (store, service) = Create();
+        store.AddRevokedKey("server.example", Fp(2));
+        var token = HashedTokenOf("server.example");
+
+        var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
+
+        Assert.Equal(HostKeyImportStatus.Refused, result.Status);
+    }
+
+    [Fact]
+    public void AHashedRow_IsNotRefusedBecauseOfANegatedToken()
+    {
+        var (store, service) = Create();
+        store.AddRevokedKey("![server.example]:2222", Fp(2));
+        var token = HashedTokenOf("[server.example]:2222");
+
+        var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
+
+        Assert.Equal(HostKeyImportStatus.Imported, result.Status);
     }
 
     [Fact]
