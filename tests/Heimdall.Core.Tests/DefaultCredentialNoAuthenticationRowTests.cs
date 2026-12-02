@@ -26,6 +26,8 @@ public class DefaultCredentialNoAuthenticationRowTests
 {
     private const string NotTestedLabelKey = "ToolDefCredStatusNotSupported";
 
+    // The port stop (ConnectionFailed) of this row is covered by the App test
+    // AnHttpServerThatAnswers200ToEverything_IsNotTested_AndStopsThePort.
     private static CredTestResultDto OpenPageRow()
     {
         CredCheckResult verdict = CredCheckResult.NotTested(

@@ -864,9 +864,9 @@ and refuses the credential is `Changed`.
 
 A reply that is not the service's, an error that is not about the login, and a
 connection the server refused are never a refused credential: the row is `Error`
-(not tested) and says so.
+(not tested) and says so, except where the table notes `Not tested`.
 
-| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`) |
+| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`, or `Not tested` where noted) |
 |---|---|---|---|
 | FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |

@@ -118,9 +118,10 @@ public sealed class CredTestResultDto
     public bool HostKeyRefused { get; init; }
 
     /// <summary>
-    /// True when the check ended with status <see cref="CredTestStatus.Error"/> because the service
-    /// could not be reached before any credential was sent (connection refused, unreachable, DNS,
-    /// connect timeout, TLS handshake, no greeting): the credentials were not tested, and the
+    /// True when the check ended with status <see cref="CredTestStatus.Error"/>, or Not tested for a
+    /// page that needs no authentication, because the service could not be reached before any
+    /// credential was sent (connection refused, unreachable, DNS, connect timeout, TLS handshake,
+    /// no greeting) or answers without one: the credentials were not tested, and the
     /// remaining credentials of the port would fail the same way, so none is tried.
     /// </summary>
     public bool ConnectionFailed { get; init; }

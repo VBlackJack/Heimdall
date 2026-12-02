@@ -929,9 +929,10 @@ un service qui répond et refuse l'identifiant est `Modifié`.
 
 Une réponse qui n'est pas celle du service, une erreur qui ne concerne pas la
 connexion et une connexion que le serveur a refusée ne sont jamais un
-identifiant refusé : la ligne est `Erreur` (non testé) et le dit.
+identifiant refusé : la ligne est `Erreur` (non testé) et le dit, sauf là où le
+tableau indique `Non testé`.
 
-| Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`) |
+| Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`, ou `Non testé` là où c'est indiqué) |
 |---|---|---|---|
 | FTP | `230` après `USER` (aucun `PASS` n'est envoyé), ou `230` ou `202` après `PASS` | `530` | un accueil qui n'est pas `220` (arrête le port), tout autre code, un texte qui n'est pas une réponse FTP, une réponse de plus de 4 Kio |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
