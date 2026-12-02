@@ -6633,6 +6633,8 @@
   "ToastRemoveConfirmed": "Clave de host de confianza quitada para {0}.",
   "ToastCopyFingerprint": "Huella completa copiada para {0}.",
   "ToastImportFailed": "Fall\u00f3 la importaci\u00f3n de known_hosts: {0}",
+  "TrustedHostKeysImportPickerTitle": "Importar un archivo known_hosts",
+  "TrustedHostKeysImportPickerFilter": "Archivos known_hosts|known_hosts;*.txt|Todos los archivos (*.*)|*.*",
   "ToastExportFailed": "Fall\u00f3 la exportaci\u00f3n de known_hosts: {0}",
   "EmptyStateNoTrustedHostKeys": "No hay claves de host de confianza",
   "EmptyStateNoTrustedHostKeysHint": "Conecta primero a un servidor o importa entradas desde known_hosts.",

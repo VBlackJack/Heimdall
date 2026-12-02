@@ -6633,6 +6633,8 @@
   "ToastRemoveConfirmed": "Cl\u00e9 d'h\u00f4te approuv\u00e9e supprim\u00e9e pour {0}.",
   "ToastCopyFingerprint": "Empreinte compl\u00e8te copi\u00e9e pour {0}.",
   "ToastImportFailed": "\u00c9chec de l'import known_hosts : {0}",
+  "TrustedHostKeysImportPickerTitle": "Importer un fichier known_hosts",
+  "TrustedHostKeysImportPickerFilter": "Fichiers known_hosts|known_hosts;*.txt|Tous les fichiers (*.*)|*.*",
   "ToastExportFailed": "\u00c9chec de l'export known_hosts : {0}",
   "EmptyStateNoTrustedHostKeys": "Aucune cl\u00e9 d'h\u00f4te approuv\u00e9e",
   "EmptyStateNoTrustedHostKeysHint": "Connectez-vous d'abord \u00e0 un serveur ou importez des entr\u00e9es depuis known_hosts.",
