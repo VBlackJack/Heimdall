@@ -662,6 +662,35 @@ public partial class ConnectionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Tells every pane host that the workspace lock is about to tear it down, so the reason of an
+    /// unsaved edit kept on the way out stays "locked" even when the disposal runs after the unlock.
+    /// A host that fails is logged without stopping the lock.
+    /// </summary>
+    internal void NoteLockTeardown()
+    {
+        foreach (SessionTabViewModel session in AllOpenSessions)
+        {
+            foreach (SessionPaneModel pane in Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent))
+            {
+                if (pane.HostControl is not IInlineEditTeardownTarget target)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    target.NoteLockTeardown();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Core.Logging.FileLogger.Warn(
+                        $"NoteLockTeardown failed for pane '{pane.PaneId}': {ex.GetType().Name}");
+                }
+            }
+        }
+    }
+
     private static IReadOnlyList<object?> LeafHosts(SessionTabViewModel session)
         => [.. Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent)
                  .Select(pane => pane.HostControl)];

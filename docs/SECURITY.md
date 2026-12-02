@@ -1903,6 +1903,23 @@ an end-of-options marker is a property of that server's utilities, not something
 and not a universal guarantee. A utility that rejects these forms makes the command fail, and the
 caller refuses: there is no fallback to a primitive that could replace the destination.
 
+### Unsaved remote edits kept on this computer
+
+When a file pane is torn down while its built-in editor holds changes you did not save and did not agree to discard (a reconnect, a workspace lock, a Windows sign-out or shutdown), Heimdall keeps the text so it is not lost with the session. A sign-out or shutdown keeps the text of every open editor before the application ends.
+
+- **The store is encrypted for your Windows account.** The text, the file name and the path are protected with DPAPI in the current-user scope, with a purpose entropy specific to this feature. The folder and each file carry a single access entry, for the current user, and nothing else: no Administrators, no SYSTEM. Entries are deleted after 7 days.
+- **The fallback copy is not encrypted.** When the store cannot be written, a copy is written in the editor's temporary folder instead, readable only by the current user by the same single access entry, in the file's own encoding. It is plain text. The sweep at the next start removes it once it is at least 24 hours old.
+
+Residuals, stated plainly:
+
+- A crash or a kill of the process loses the text: nothing is written until a teardown or a sign-out runs.
+- A crash dump of the process may contain the text, and strings held in memory cannot be zeroed.
+- An access list never stops an administrator. Offline, only DPAPI protects the stored text, and the fallback copy is not protected by it at all.
+- When the data folder is not on NTFS, or is a portable folder whose volume does not keep access lists, the store fails and only the unencrypted fallback copy is used.
+- Storage Sense or a cleanup tool may delete the temporary copy before the 24 hours are over.
+- Closing the application from the Windows Restart Manager or an installer goes through the same sign-out path: the text is kept the same way, with the same limits.
+- A sign-out keeps what each editor holds at that moment, with a short time budget: an editor that is reached after the budget is spent is not kept.
+
 ### Masked copy of terminal output
 
 **Copy output, secrets masked** (Ctrl+Shift+M) copies the text of a terminal session after pattern-based masking, so it can be pasted into a ticket or a chat. It runs entirely on the machine: no network, no outside service, nothing written to disk. It fails closed: if a rule times out, nothing is copied, and the text reaches the clipboard only when you press **Copy** in the preview. The rules are patterns and miss what they do not describe (user names, paths, a password typed where no prompt precedes it); session logs are not masked.

@@ -46,6 +46,23 @@ internal interface IInlineEditTeardownTarget
 
     /// <summary>The exit did not go ahead: whatever consent the host recorded no longer stands.</summary>
     void RevokeExitConsent();
+
+    /// <summary>
+    /// The workspace lock is tearing this host down. Called once, on the UI thread, before the
+    /// silent close that follows; a host that keeps nothing has nothing to do, so the default is empty.
+    /// </summary>
+    void NoteLockTeardown()
+    {
+    }
+
+    /// <summary>
+    /// Keeps whatever unsaved work the host holds, now, while the host stays open: the application is
+    /// about to end the Windows session and a later teardown may never run. A host that keeps nothing
+    /// has nothing to do, so the default is empty. Called on the UI thread.
+    /// </summary>
+    void KeepUnsavedEdit()
+    {
+    }
 }
 
 /// <summary>
@@ -69,6 +86,14 @@ internal sealed class InlineEditConsent
     private CloseRequest? _noted;
     private ConsentToken? _token;
     private bool _exitConfirmed;
+    private bool _lockNoted;
+
+    /// <summary>
+    /// Whether the workspace lock noted its teardown on this host. Separate from the noted request:
+    /// the silent close that follows notes its own request over it, and the lock must outlive that.
+    /// Never cleared, because a lock teardown disposes the host.
+    /// </summary>
+    public bool LockNoted => _lockNoted;
 
     /// <summary>The reason of the request noted for the teardown, or null when none was noted.</summary>
     public DisconnectReason? NotedReason => _noted?.Reason;
@@ -109,6 +134,12 @@ internal sealed class InlineEditConsent
     {
         ArgumentNullException.ThrowIfNull(request);
         _noted = request;
+    }
+
+    /// <summary>Notes that the workspace lock is tearing the host down.</summary>
+    public void NoteLockTeardown()
+    {
+        _lockNoted = true;
     }
 
     /// <summary>Confirms a recorded consent for the exit, when it was recorded under that request.</summary>

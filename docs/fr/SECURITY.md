@@ -2122,6 +2122,23 @@ qui soit démontré ici, ni une garantie universelle. Un utilitaire qui rejette 
 la commande, et l'appelant refuse : il n'existe pas de repli vers une primitive susceptible de
 remplacer la destination.
 
+### Modifications distantes non enregistrées conservées sur cet ordinateur
+
+Quand un volet de fichiers est détruit alors que son éditeur intégré contient des changements que vous n'avez ni enregistrés ni acceptés de perdre (une reconnexion, un verrouillage de l'espace de travail, une fermeture de session ou un arrêt de Windows), Heimdall garde le texte pour qu'il ne parte pas avec la session. Une fermeture de session ou un arrêt de Windows conserve le texte de chaque éditeur ouvert avant la fin de l'application.
+
+- **Le magasin est chiffré pour votre compte Windows.** Le texte, le nom du fichier et le chemin sont protégés par DPAPI dans la portée de l'utilisateur courant, avec une entropie d'usage propre à cette fonction. Le dossier et chaque fichier portent une seule entrée d'accès, celle de l'utilisateur courant, et rien d'autre : ni administrateurs, ni SYSTEM. Les entrées sont supprimées après 7 jours.
+- **La copie de repli n'est pas chiffrée.** Quand le magasin ne peut pas être écrit, une copie est écrite à la place dans le dossier temporaire de l'éditeur, lisible par le seul utilisateur courant par la même entrée d'accès unique, dans l'encodage du fichier. C'est du texte en clair. Le nettoyage au démarrage suivant la supprime dès qu'elle a au moins 24 heures.
+
+Limites résiduelles, dites franchement :
+
+- Un plantage ou l'arrêt forcé du processus perd le texte : rien n'est écrit tant qu'une destruction de volet ou une fermeture de session n'a pas eu lieu.
+- Un vidage mémoire du processus peut contenir le texte, et les chaînes en mémoire ne peuvent pas être mises à zéro.
+- Une liste d'accès n'arrête jamais un administrateur. Hors ligne, seul DPAPI protège le texte stocké, et la copie de repli n'est pas protégée par lui du tout.
+- Quand le dossier de données n'est pas sur NTFS, ou est un dossier portable dont le volume ne garde pas de listes d'accès, le magasin échoue et seule la copie de repli non chiffrée est utilisée.
+- Storage Sense ou un outil de nettoyage peut supprimer la copie temporaire avant la fin des 24 heures.
+- Une fermeture de l'application par le gestionnaire de redémarrage de Windows ou par un installeur passe par le même chemin de fermeture de session : le texte est conservé de la même façon, avec les mêmes limites.
+- Une fermeture de session conserve ce que chaque éditeur contient à cet instant, dans un court budget de temps : un éditeur atteint après l'épuisement du budget n'est pas conservé.
+
 ### Copie masquée de la sortie d'un terminal
 
 **Copier la sortie, secrets masqués** (Ctrl+Shift+M) copie le texte d'une session de terminal après un masquage par motifs, pour pouvoir le coller dans un ticket ou une discussion. Tout s'exécute sur la machine : pas de réseau, pas de service extérieur, rien d'écrit sur le disque. La fonction échoue de façon fermée : si une règle dépasse son délai, rien n'est copié, et le texte n'arrive dans le presse-papiers que lorsque vous appuyez sur **Copier** dans l'aperçu. Les règles sont des motifs et ratent ce qu'elles ne décrivent pas (noms d'utilisateur, chemins, un mot de passe tapé sans invite devant) ; les journaux de session ne sont pas masqués.

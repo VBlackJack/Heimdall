@@ -125,6 +125,10 @@ internal readonly record struct InlineEditKeepResult(InlineEditKeepOutcome Outco
 /// <param name="NotedReason">The reason noted for the teardown, or null when none was noted.</param>
 /// <param name="EditorFolder">The editor's working folder, where the fallback copy goes, or null.</param>
 /// <param name="ReplaceEntryId">The caller's own earlier entry for this edit, replaced rather than duplicated.</param>
+/// <remarks>
+/// <see cref="LockNoted"/> is an init property rather than a positional parameter, so the shape of
+/// the constructor stays what it was.
+/// </remarks>
 internal sealed record InlineEditKeepRequest(
     string Text,
     string ProfileId,
@@ -135,7 +139,11 @@ internal sealed record InlineEditKeepRequest(
     RemoteTextDocument Document,
     DisconnectReason? NotedReason,
     string? EditorFolder,
-    string? ReplaceEntryId);
+    string? ReplaceEntryId)
+{
+    /// <summary>Whether the workspace lock noted that it is tearing the pane down.</summary>
+    public bool LockNoted { get; init; }
+}
 
 /// <summary>
 /// Keeps the text of an inline remote edit that the teardown of its pane would otherwise lose, and
@@ -158,17 +166,31 @@ internal sealed class InlineEditRecovery
     private const string FallbackGenericExtension = ".txt";
     private const int FallbackShortIdLength = 8;
 
+    /// <summary>
+    /// How long <see cref="PreserveAllNow"/> keeps starting new entries. One entry can overrun it
+    /// alone (two DPAPI calls, an owner-only create, a flush of up to 32 MiB and the store's own
+    /// gate), so this bounds the number of entries started, not the time of the sweep.
+    /// </summary>
+    private static readonly TimeSpan ExitPreserveBudget = TimeSpan.FromSeconds(2);
+
     private readonly RecoveredEditStore _store;
     private readonly IUiDispatcher _dispatcher;
     private readonly LocalizationManager _localizer;
     private readonly Func<bool> _isShuttingDown;
     private readonly Func<bool> _isWorkspaceLocked;
     private readonly Guid _processId;
+    private readonly TimeProvider _time;
+    private readonly object _registryGate = new();
+    private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
     private int _pendingKept;
     private int _pendingKeptInFolder;
     private int _pendingLost;
     private bool _noticeScheduled;
+    private bool _exitSweepActive;
+    private int _sweepKept;
+    private int _sweepInFolder;
+    private int _sweepLost;
 
     /// <summary>Creates the service.</summary>
     /// <param name="store">The store that keeps the encrypted entries.</param>
@@ -177,13 +199,15 @@ internal sealed class InlineEditRecovery
     /// <param name="isShuttingDown">Whether the application is shutting down.</param>
     /// <param name="isWorkspaceLocked">Whether the workspace is locked.</param>
     /// <param name="processId">The identifier of this process for the entries; generated when omitted.</param>
+    /// <param name="timeProvider">The clock the exit budget is measured on; the system clock when omitted.</param>
     public InlineEditRecovery(
         RecoveredEditStore store,
         IUiDispatcher dispatcher,
         LocalizationManager localizer,
         Func<bool> isShuttingDown,
         Func<bool> isWorkspaceLocked,
-        Guid? processId = null)
+        Guid? processId = null,
+        TimeProvider? timeProvider = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
@@ -191,6 +215,7 @@ internal sealed class InlineEditRecovery
         _isShuttingDown = isShuttingDown ?? throw new ArgumentNullException(nameof(isShuttingDown));
         _isWorkspaceLocked = isWorkspaceLocked ?? throw new ArgumentNullException(nameof(isWorkspaceLocked));
         _processId = processId ?? Guid.NewGuid();
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -220,8 +245,23 @@ internal sealed class InlineEditRecovery
     /// <param name="noted">The reason noted for the teardown, or null when none was.</param>
     /// <param name="shuttingDown">Whether the application is shutting down.</param>
     /// <param name="workspaceLocked">Whether the workspace is locked.</param>
-    internal static RecoveredEditReason MapReason(DisconnectReason? noted, bool shuttingDown, bool workspaceLocked)
+    /// <param name="lockNoted">Whether the workspace lock noted its teardown on the pane.</param>
+    /// <param name="shutdownFirst">
+    /// Whether the keep is the one the session end asks for: shutting down then outranks a noted
+    /// reconnect, which can only be a stale note at that point.
+    /// </param>
+    internal static RecoveredEditReason MapReason(
+        DisconnectReason? noted,
+        bool shuttingDown,
+        bool workspaceLocked,
+        bool lockNoted = false,
+        bool shutdownFirst = false)
     {
+        if (shutdownFirst && shuttingDown)
+        {
+            return RecoveredEditReason.ApplicationExit;
+        }
+
         if (noted == DisconnectReason.ReconnectInitiated)
         {
             return RecoveredEditReason.Reconnect;
@@ -232,7 +272,121 @@ internal sealed class InlineEditRecovery
             return RecoveredEditReason.ApplicationExit;
         }
 
-        return workspaceLocked ? RecoveredEditReason.WorkspaceLocked : RecoveredEditReason.Closed;
+        return lockNoted || workspaceLocked ? RecoveredEditReason.WorkspaceLocked : RecoveredEditReason.Closed;
+    }
+
+    /// <summary>
+    /// Registers a live file pane so <see cref="PreserveAllNow"/> can reach it. Held weakly: a pane
+    /// that is collected without being disposed drops out on its own.
+    /// </summary>
+    /// <param name="target">The pane.</param>
+    internal void Register(IInlineEditTeardownTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        lock (_registryGate)
+        {
+            PruneLocked(removing: null);
+            _live.Add(new WeakReference<IInlineEditTeardownTarget>(target));
+        }
+    }
+
+    /// <summary>Removes a pane from the registry, when it is disposed.</summary>
+    /// <param name="target">The pane.</param>
+    internal void Unregister(IInlineEditTeardownTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        lock (_registryGate)
+        {
+            PruneLocked(removing: target);
+        }
+    }
+
+    /// <summary>The number of panes the registry still holds alive.</summary>
+    internal int RegisteredCount
+    {
+        get
+        {
+            lock (_registryGate)
+            {
+                PruneLocked(removing: null);
+                return _live.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Keeps the unsaved edit of every live file pane, now, because the Windows session is ending
+    /// and the teardown that would have kept it may never run. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// <para>Each pane decides for itself, through the same rules as its own teardown: nothing for a
+    /// clean editor, for an edit the user consented to discard, or for a revision already kept. A
+    /// later teardown of the same pane therefore adds nothing, and a newer revision replaces the
+    /// entry this sweep wrote. A newer revision after a fallback copy may write a second fallback
+    /// file: accepted, the startup sweep of editor folders removes both.</para>
+    /// <para>The reason is decided here, not noted: shutting down outranks a stale noted reconnect.
+    /// After the budget no new entry is started; the one in progress is not interrupted. Runs on the
+    /// UI thread, as every pane does. Logs counts only.</para>
+    /// </remarks>
+    internal void PreserveAllNow()
+    {
+        List<IInlineEditTeardownTarget> targets = [];
+        lock (_registryGate)
+        {
+            PruneLocked(removing: null);
+            foreach (WeakReference<IInlineEditTeardownTarget> weak in _live)
+            {
+                if (weak.TryGetTarget(out IInlineEditTeardownTarget? target))
+                {
+                    targets.Add(target);
+                }
+            }
+        }
+
+        int skipped = 0;
+        int failed = 0;
+        long started = _time.GetTimestamp();
+        _sweepKept = 0;
+        _sweepInFolder = 0;
+        _sweepLost = 0;
+        _exitSweepActive = true;
+        try
+        {
+            foreach (IInlineEditTeardownTarget target in targets)
+            {
+                if (_time.GetElapsedTime(started) >= ExitPreserveBudget)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                try
+                {
+                    target.KeepUnsavedEdit();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failed++;
+                    LogFailure("Unsaved inline edit could not be preserved at session end", ex);
+                }
+            }
+        }
+        finally
+        {
+            _exitSweepActive = false;
+        }
+
+        FileLogger.Info(
+            $"Unsaved inline edits preserved at session end: {_sweepKept} kept, {_sweepInFolder} in editor folder, "
+            + $"{_sweepLost} lost, {skipped} skipped for the time budget, {failed} failed");
+    }
+
+    private void PruneLocked(IInlineEditTeardownTarget? removing)
+    {
+        _live.RemoveAll(weak => !weak.TryGetTarget(out IInlineEditTeardownTarget? target)
+            || (removing is not null && ReferenceEquals(target, removing)));
     }
 
     /// <summary>
@@ -270,7 +424,12 @@ internal sealed class InlineEditRecovery
             request.Text,
             DateTimeOffset.UtcNow,
             _processId,
-            MapReason(request.NotedReason, _isShuttingDown(), _isWorkspaceLocked()),
+            MapReason(
+                request.NotedReason,
+                _isShuttingDown(),
+                _isWorkspaceLocked(),
+                request.LockNoted,
+                _exitSweepActive),
             request.ProfileId,
             request.PaneTitle,
             request.Host,
@@ -401,6 +560,22 @@ internal sealed class InlineEditRecovery
 
             schedule = !_noticeScheduled;
             _noticeScheduled = true;
+        }
+
+        if (_exitSweepActive)
+        {
+            switch (outcome)
+            {
+                case InlineEditKeepOutcome.Kept:
+                    _sweepKept++;
+                    break;
+                case InlineEditKeepOutcome.KeptInEditorFolder:
+                    _sweepInFolder++;
+                    break;
+                default:
+                    _sweepLost++;
+                    break;
+            }
         }
 
         FileLogger.Info($"Unsaved inline edit outcome: {outcome}");

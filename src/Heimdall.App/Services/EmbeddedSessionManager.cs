@@ -1252,6 +1252,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
 
         // What keeps the text of an unsaved edit when this pane is torn down without consent.
         view.EditRecovery = EditRecovery;
+        EditRecovery?.Register(view);
         view.InitializeSession(
             browser, tab, displayName, string.Empty,
             _localizer, _dialogService, _hostKeyStore, sshParams, initialRemotePath);
