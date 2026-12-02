@@ -299,14 +299,18 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         }
 
         int changeCount = (batch?.Count ?? 0) + (additional?.Count ?? 0) + (gatewayClears?.Count ?? 0) + (policies is null ? 0 : 1);
+        bool trustChanged = false;
         try
         {
             await _configManager.MergeSettingAsync(settings =>
             {
+                // The merge may run more than once: the verdict is the one of the last run.
+                trustChanged = false;
                 if (batch is not null)
                 {
                     foreach (KeyValuePair<string, PendingChange> item in batch)
                     {
+                        trustChanged |= ChangesTrust(settings, item.Key, item.Value);
                         Apply(settings, item.Key, item.Value);
                     }
                 }
@@ -315,6 +319,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
                 {
                     foreach (KeyValuePair<string, PendingAdditionalChange> item in additional)
                     {
+                        trustChanged |= ChangesTrust(settings, item.Key, item.Value);
                         if (item.Value.Remove || item.Value.Entry is null)
                         {
                             settings.TrustedHostKeysAdditional.Remove(item.Key);
@@ -328,6 +333,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
 
                 if (gatewayClears is not null)
                 {
+                    trustChanged = true;
                     foreach (string hostPortKey in gatewayClears)
                     {
                         ClearGatewayFingerprintsFor(settings, hostPortKey);
@@ -336,12 +342,23 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
 
                 if (policies is not null)
                 {
+                    trustChanged = true;
                     settings.TrustedCertAuthorities = policies.CertAuthorities;
                     settings.RevokedHostKeys = policies.RevokedKeys;
                     settings.KnownHostsPoliciesManagedByHeimdall = true;
                 }
             }).ConfigureAwait(false);
-            FileLogger.Info($"Persisted {changeCount} trusted host key change(s) in one write.");
+
+            // A connect to a known host refreshes only the last-seen time of its entry: that write
+            // happens on every connect and is not a trust change worth an Info line.
+            if (trustChanged)
+            {
+                FileLogger.Info($"Persisted {changeCount} trusted host key change(s) in one write.");
+            }
+            else
+            {
+                FileLogger.Debug($"Refreshed the last-seen time of {changeCount} trusted host key(s) in one write.");
+            }
         }
         catch (Exception ex)
         {
@@ -367,6 +384,41 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
                 gateway.HostKeyFingerprint = null;
             }
         }
+    }
+
+    /// <summary>
+    /// True when applying <paramref name="change"/> alters what is trusted: a new pin, a replaced
+    /// key or a removal. An entry equal to the stored one except for its last-seen time is not.
+    /// </summary>
+    private static bool ChangesTrust(AppSettings settings, string key, PendingChange change)
+    {
+        if (change.Remove)
+        {
+            return true;
+        }
+
+        if (change.Entry is not null)
+        {
+            return !(settings.TrustedHostKeysV2.TryGetValue(key, out HostKeyEntry? stored)
+                && stored is not null
+                && (stored with { LastSeen = change.Entry.LastSeen }) == change.Entry
+                && settings.TrustedHostKeys.TryGetValue(key, out string? fingerprint)
+                && string.Equals(fingerprint, change.Entry.Fingerprint, StringComparison.Ordinal));
+        }
+
+        return change.Fingerprint is not null && !settings.TrustedHostKeys.ContainsKey(key);
+    }
+
+    private static bool ChangesTrust(AppSettings settings, string compositeKey, PendingAdditionalChange change)
+    {
+        if (change.Remove || change.Entry is null)
+        {
+            return true;
+        }
+
+        return !(settings.TrustedHostKeysAdditional.TryGetValue(compositeKey, out HostKeyEntry? stored)
+            && stored is not null
+            && (stored with { LastSeen = change.Entry.LastSeen }) == change.Entry);
     }
 
     private static void Apply(AppSettings settings, string key, PendingChange change)

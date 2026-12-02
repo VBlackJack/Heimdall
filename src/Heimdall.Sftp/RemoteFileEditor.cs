@@ -1151,7 +1151,7 @@ public sealed class RemoteFileEditor : IDisposable
                 if (!pendingUpload.Wait(UploadDrainTimeout))
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"RemoteFileEditor upload drain timed out for {session.RemotePath}.");
+                        $"RemoteFileEditor upload drain timed out.");
                 }
             }
             catch (AggregateException ex) when (ex.InnerExceptions.All(static inner =>
@@ -1163,8 +1163,11 @@ public sealed class RemoteFileEditor : IDisposable
             }
             catch (Exception ex)
             {
+                // Type and HResult only: a remote refusal can name an account, and the remote path
+                // can carry one.
+                Exception fault = ex.GetBaseException();
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"RemoteFileEditor upload drain observed a fault for {session.RemotePath} ({ex.GetBaseException().GetType().Name}).");
+                    $"RemoteFileEditor upload drain observed a fault ({fault.GetType().Name}, HResult 0x{fault.HResult:X8}).");
             }
         }
 
