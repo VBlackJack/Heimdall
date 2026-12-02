@@ -668,7 +668,7 @@ public sealed class HostKeyStore
     /// <summary>
     /// Port-free revocation check for a hashed known_hosts token, which hides both its host and its
     /// port: true when a revoked rule holding <paramref name="fingerprint"/> names a literal host
-    /// whose hash is <paramref name="hashedHost"/> (the rule's port is ignored), or names a wildcard
+    /// whose hash is <paramref name="hashedHost"/> (hashed with the rule's port and with the default port 22), or names a wildcard
     /// host or port that could match it (refused conservatively). Used by the known_hosts import only; a
     /// connection always knows its host and port and keeps using <see cref="IsRevoked"/>.
     /// </summary>
@@ -734,7 +734,7 @@ public sealed class HostKeyStore
         }
 
         return KnownHostsHash.MatchesHost(hashedHost, hostPart, port)
-            || KnownHostsHash.MatchesHost(hashedHost, hostPart, DefaultSshPort);
+            || (port != DefaultSshPort && KnownHostsHash.MatchesHost(hashedHost, hostPart, DefaultSshPort));
     }
 
     private static string MakeAlgorithmKey(string hostPortKey, string canonicalAlgorithm) =>

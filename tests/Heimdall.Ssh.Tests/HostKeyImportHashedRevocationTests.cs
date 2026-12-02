@@ -37,6 +37,9 @@ public sealed class HostKeyImportHashedRevocationTests
     [InlineData("*.example")]
     [InlineData("[server.example]:2222")]
     [InlineData("[server.example]:*")]
+    [InlineData("[SERVER.example]:2222")]
+    [InlineData("other.example,[server.example]:2222")]
+    [InlineData("*.example,!server.example")]
     [InlineData("[server.example]:22?2")]
     public void AHashedRow_IsRefusedWhenARevokedRuleOfTheSameKeyCouldMatchAnyPort(string rulePatterns)
     {
@@ -98,6 +101,30 @@ public sealed class HostKeyImportHashedRevocationTests
         var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
 
         Assert.Equal(HostKeyImportStatus.Imported, result.Status);
+    }
+
+    [Fact]
+    public void AHashedDefaultPortRow_IsRefusedByARuleOfTheSameHostOnAnotherPort()
+    {
+        var (store, service) = Create();
+        store.AddRevokedKey("[server.example]:2222", Fp(2));
+        var token = HashedTokenOf("server.example");
+
+        var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
+
+        Assert.Equal(HostKeyImportStatus.Refused, result.Status);
+    }
+
+    [Fact]
+    public void AHashedIpv6Row_IsRefusedByARuleOfTheSameAddress()
+    {
+        var (store, service) = Create();
+        store.AddRevokedKey("[::1]:2222", Fp(2));
+        var token = HashedTokenOf("[::1]:2222");
+
+        var result = service.TryImportNew(token, 22, Fp(2), Ed25519, Seen);
+
+        Assert.Equal(HostKeyImportStatus.Refused, result.Status);
     }
 
     [Fact]
