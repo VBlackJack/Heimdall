@@ -201,20 +201,43 @@
                             Margin="8,0,0,0"/>
                 </StackPanel>
 
+                <!-- Separator and connection status, docked to the right of the text area, next to the
+                     buttons and declared before the text grid so they are measured first. The status
+                     takes its own text width whenever room exists (no minimum that could push the
+                     buttons out of the window) and trims with an ellipsis only when less than its
+                     text remains; the title and the endpoint, filling the rest, trim before it. -->
+                <Grid DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text=" - " Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="{StaticResource FontSizeCaption}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusTextBlock"
+                               Grid.Column="1"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="{StaticResource SessionHeaderStatusMaxWidth}"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               AutomationProperties.LiveSetting="Polite"
+                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
+                </Grid>
+
                 <!-- A grid, not a horizontal StackPanel: a StackPanel measures its children with
                      unbounded width, so their ellipsis never engages and the panel is cut off
                      mid-letter by the docked buttons. Star columns hand each text its share of
                      whatever width the buttons leave; aligned left, the grid shrinks back to the
                      texts' own widths when they all fit, so no gap opens between them. The status
-                     column keeps a readable minimum, so at a narrow window the title and the endpoint
-                     trim first and the connection state stays legible. -->
+                     is not in this grid: it is docked to the right, next to the buttons, so at a
+                     narrow window the title and the endpoint are the ones that trim. -->
                 <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="3*"/>
                         <ColumnDefinition Width="2*"/>
                         <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="3*" MinWidth="{StaticResource SessionHeaderStatusMinWidth}"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="SessionTitleText"
                                Grid.Column="0"
@@ -245,19 +268,6 @@
                                TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                MaxWidth="{StaticResource SessionHeaderEndpointMaxWidth}"/>
-                    <TextBlock Grid.Column="3"
-                               Text=" - " Foreground="{DynamicResource TextSecondaryBrush}"
-                               FontSize="{StaticResource FontSizeCaption}" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="StatusTextBlock"
-                               Grid.Column="4"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis"
-                               MaxWidth="{StaticResource SessionHeaderStatusMaxWidth}"
-                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                               AutomationProperties.LiveSetting="Polite"
-                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
                 </Grid>
             </DockPanel>
         </Border>

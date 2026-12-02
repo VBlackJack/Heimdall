@@ -22,38 +22,53 @@ using Heimdall.App.Tests.Views.EmbeddedRdp;
 namespace Heimdall.App.Tests;
 
 /// <summary>
-/// The SSH session header keeps its connection status readable when the window is narrow.
+/// The SSH session header docks its connection status next to the buttons, outside the grid
+/// whose columns share the leftover width.
 /// </summary>
 /// <remarks>
 /// The status shared the leftover width with the title and endpoint by star share only, so at an
-/// 800 px window it fell to a few pixels and "Connected" could not be read. Its column now has a
-/// minimum width taken from a shared token.
+/// 800 px window it fell to a few pixels and "Connected" could not be read. A minimum width on
+/// its column was tried and pushed the buttons out of the window, because a grid is arranged at
+/// no less than its desired width. The status now sits in its own element, docked to the right.
 /// </remarks>
 public sealed class SshSessionHeaderStatusMinWidthTests
 {
     private static readonly XNamespace Presentation =
         "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
 
-    // Kills: the status column back to a bare star share (no MinWidth).
-    [Fact]
-    public void TheStatusColumnHasAMinimumWidthFromTheSharedToken()
-    {
-        string root = ViewSource.RepoRoot();
-        XElement status = ViewSource.NamedElement(Markup(root), "StatusTextBlock");
-        XElement[] columns = status.Parent!
-            .Elements(Presentation + "Grid.ColumnDefinitions")
-            .Elements(Presentation + "ColumnDefinition")
-            .ToArray();
-        int index = int.Parse((string?)status.Attribute("Grid.Column") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+    private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
-        Assert.Equal(
-            "{StaticResource SessionHeaderStatusMinWidth}",
-            (string?)columns[index].Attribute("MinWidth"));
-        Assert.Contains(
-            "x:Key=\"SessionHeaderStatusMinWidth\"",
-            File.ReadAllText(Path.Combine(root, "src", "Heimdall.App", "Themes", "CommonControls.xaml")));
+    // Kills: the status moved back into the title's star-share grid.
+    [Fact]
+    public void TheStatusIsDockedRight_AfterTheButtons_AndBeforeTheTextGrid()
+    {
+        XDocument markup = Markup();
+        XElement status = ViewSource.NamedElement(markup, "StatusTextBlock");
+        XElement title = ViewSource.NamedElement(markup, "SessionTitleText");
+        XElement statusHost = status.Parent!;
+        XElement textGrid = title.Parent!;
+        XElement[] dock = textGrid.Parent!.Elements().ToArray();
+
+        Assert.NotSame(textGrid, statusHost);
+        Assert.Equal("Right", (string?)statusHost.Attribute("DockPanel.Dock"));
+        int controls = Array.FindIndex(dock, e => (string?)e.Attribute(Xaml + "Name") == "HeaderControls");
+        Assert.True(controls >= 0);
+        Assert.True(controls < Array.IndexOf(dock, statusHost));
+        Assert.True(Array.IndexOf(dock, statusHost) < Array.IndexOf(dock, textGrid));
     }
 
-    private static XDocument Markup(string root) =>
-        XDocument.Load(Path.Combine(root, "src", "Heimdall.App", "Views", "EmbeddedSshView.xaml"));
+    // Kills: a hard MinWidth on any header column, which can push the buttons out of the window.
+    [Fact]
+    public void NoHeaderColumnCarriesAMinWidth()
+    {
+        XElement title = ViewSource.NamedElement(Markup(), "SessionTitleText");
+        XElement dockPanel = title.Parent!.Parent!;
+
+        Assert.DoesNotContain(
+            dockPanel.Descendants(Presentation + "ColumnDefinition"),
+            c => c.Attribute("MinWidth") is not null);
+    }
+
+    private static XDocument Markup() =>
+        XDocument.Load(Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "EmbeddedSshView.xaml"));
 }

@@ -22,57 +22,101 @@ using Heimdall.App.Views;
 namespace Heimdall.App.UiTests.Views;
 
 /// <summary>
-/// The SSH session header on the constructed view: the connection status stays readable when
-/// the buttons leave the texts only a little width.
+/// The SSH session header on the constructed view: the buttons stay in the window and the
+/// connection status stays readable when the buttons leave the texts only a little width.
 /// </summary>
 [Collection(DesktopUiCollection.Name)]
 public sealed class EmbeddedSshHeaderStatusWidthTests
 {
     private const double PaneHeight = 400;
     private const double HeaderPadding = 16;
+    private const double WidthLeftAtTheLiveCase = 40;
     private const double WidthLeftForTheTexts = 120;
     private const string Status = "Connected";
+    private const string LongTitle = "production-database-server-01.example.internal";
 
-    // At an 800 px window the buttons leave the texts very little width; the status took a star
-    // share of it and fell to about 9 px. It must keep the width its own text needs.
-    // Kills: the status column back to a bare star share (no MinWidth).
+    // At the live 800 px window the buttons leave the texts about 40 px. A minimum width on the
+    // status made the header wider than the window and pushed Disconnect out of view.
+    // Kills: a MinWidth on the status (or its column) that the leftover cannot honour.
     [StaFact]
-    public void TheStatusKeepsItsTextWidth_WhenTheButtonsLeaveLittleRoom()
+    public void TheDisconnectButtonStaysInsideTheView_WhenTheTextsGetAlmostNoRoom()
     {
-        double actual = 0;
-        double needed = 0;
+        double right = 0;
+        double width = 0;
 
         WpfTestHost.Invoke(() =>
         {
             using EmbeddedSshView view = new();
-            ((FrameworkElement)view.FindName("TerminalWebView")).Visibility = Visibility.Collapsed;
-            TextBlock status = Assert.IsType<TextBlock>(view.FindName("StatusTextBlock"));
-            TextBlock title = Assert.IsType<TextBlock>(view.FindName("SessionTitleText"));
-            TextBlock endpoint = Assert.IsType<TextBlock>(view.FindName("EndpointTextBlock"));
-            FrameworkElement controls = Assert.IsAssignableFrom<FrameworkElement>(view.FindName("HeaderControls"));
-
-            title.Text = "production-database-server-01.example.internal";
-            endpoint.Text = "production-database-server-01.example.internal:22";
-            status.Text = Status;
+            Prepare(view);
+            FrameworkElement controls = Find<FrameworkElement>(view, "HeaderControls");
+            FrameworkElement disconnect = Find<FrameworkElement>(view, "DisconnectButton");
+            disconnect.Visibility = Visibility.Visible;
 
             Layout(view, 2000);
-            double width = controls.DesiredSize.Width + HeaderPadding + WidthLeftForTheTexts;
+            width = controls.DesiredSize.Width + HeaderPadding + WidthLeftAtTheLiveCase;
             Layout(view, width);
 
-            actual = status.ActualWidth;
-            TextBlock probe = new()
-            {
-                Text = Status,
-                FontSize = status.FontSize,
-                FontFamily = status.FontFamily,
-                FontWeight = status.FontWeight,
-            };
-            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            needed = probe.DesiredSize.Width;
+            right = disconnect.TranslatePoint(new Point(0, 0), view).X + disconnect.ActualWidth;
         });
 
-        Assert.True(needed > 0);
-        Assert.True(actual >= needed, $"The status is {actual} px wide, its text needs {needed} px.");
+        Assert.True(right <= width + 0.5, $"Disconnect ends at {right} px in a view {width} px wide.");
+    }
+
+    // With some room left for the texts, the status is read in full and the title is the one cut.
+    // Kills: the status back in the title's star-share grid.
+    [StaFact]
+    public void TheStatusKeepsItsTextWidth_AndTheTitleTrimsFirst()
+    {
+        double statusWidth = 0;
+        double statusNeeded = 0;
+        double titleWidth = 0;
+        double titleNeeded = 0;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedSshView view = new();
+            Prepare(view);
+            TextBlock status = Find<TextBlock>(view, "StatusTextBlock");
+            TextBlock title = Find<TextBlock>(view, "SessionTitleText");
+            FrameworkElement controls = Find<FrameworkElement>(view, "HeaderControls");
+
+            Layout(view, 2000);
+            Layout(view, controls.DesiredSize.Width + HeaderPadding + WidthLeftForTheTexts);
+
+            statusWidth = status.ActualWidth;
+            statusNeeded = NaturalWidth(status);
+            titleWidth = title.ActualWidth;
+            titleNeeded = NaturalWidth(title);
+        });
+
+        Assert.True(statusNeeded > 0);
+        Assert.True(statusWidth >= statusNeeded, $"The status is {statusWidth} px wide, its text needs {statusNeeded} px.");
+        Assert.True(titleWidth < titleNeeded, $"The title is {titleWidth} px wide and was not trimmed (text needs {titleNeeded} px).");
+    }
+
+    private static void Prepare(EmbeddedSshView view)
+    {
+        Find<FrameworkElement>(view, "TerminalWebView").Visibility = Visibility.Collapsed;
+        Find<TextBlock>(view, "SessionTitleText").Text = LongTitle;
+        Find<TextBlock>(view, "EndpointTextBlock").Text = LongTitle + ":22";
+        Find<TextBlock>(view, "StatusTextBlock").Text = Status;
+    }
+
+    private static T Find<T>(EmbeddedSshView view, string name)
+        where T : class
+        => Assert.IsAssignableFrom<T>(view.FindName(name));
+
+    private static double NaturalWidth(TextBlock source)
+    {
+        TextBlock probe = new()
+        {
+            Text = source.Text,
+            FontSize = source.FontSize,
+            FontFamily = source.FontFamily,
+            FontWeight = source.FontWeight,
+        };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width;
     }
 
     private static void Layout(EmbeddedSshView view, double width)

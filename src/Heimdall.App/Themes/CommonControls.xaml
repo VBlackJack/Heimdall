@@ -157,7 +157,6 @@
     <sys:Double x:Key="SessionHeaderTitleMaxWidth">300</sys:Double>
     <sys:Double x:Key="SessionHeaderEndpointMaxWidth">250</sys:Double>
     <sys:Double x:Key="SessionHeaderStatusMaxWidth">480</sys:Double>
-    <sys:Double x:Key="SessionHeaderStatusMinWidth">96</sys:Double>
     <sys:Double x:Key="SessionPhaseSegmentWidth">14</sys:Double>
     <sys:Double x:Key="SessionPhaseSegmentHeight">6</sys:Double>
 
