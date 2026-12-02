@@ -114,6 +114,7 @@ public sealed class SshAgentRefusalFallthroughTests
             () => run.Authenticate(_ => true));
 
         Assert.Same(run.Ledger.LastRefusal, thrown);
+        Assert.IsAssignableFrom<InvalidOperationException>(thrown);
         Assert.False(run.Observation.AnyDeclined);
         SshConnectionParams parameters = new() { Host = Host, Username = "user" };
         SshFailureInfo now = FailureClassifier.Classify(thrown, parameters);
@@ -218,6 +219,33 @@ public sealed class SshAgentRefusalFallthroughTests
 
         Assert.False(connectionParams.AgentSigning.AnyDeclined);
         Assert.Empty(source.HostKeyAlgorithms);
+    }
+
+    /// <summary>
+    /// With a password set, the password method is built and runs before the agent method, so
+    /// it is there to fall back to after a refusal.
+    /// </summary>
+    [Fact]
+    public void TheFactory_WithAPassword_PutsAPasswordMethodAheadOfTheAgentMethod()
+    {
+        SshConnectionParams connectionParams = new()
+        {
+            Host = Host,
+            Port = Port,
+            Username = "user",
+            Password = "secret",
+        };
+
+        ConnectionInfo info = SshConnectionFactory.Create(
+            connectionParams,
+            new SshAgentRegistry([new FakeAgent(new FakeKey("ssh-ed25519", "k", refuses: true))]));
+
+        List<AuthenticationMethod> methods = [.. info.AuthenticationMethods];
+        int agent = methods.FindIndex(m => m is SshAgentAuthenticationMethod);
+        int password = methods.FindIndex(m => m.Name == "password");
+        Assert.True(agent >= 0);
+        Assert.True(password >= 0);
+        Assert.True(password < agent);
     }
 
     /// <summary>
