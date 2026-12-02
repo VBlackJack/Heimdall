@@ -53,6 +53,12 @@ internal static class RecoveredEditLocaleKeys
     /// <summary>The introduction for several retention days. Operand: the retention days.</summary>
     public const string Intro = "RecoveredEditsIntro";
 
+    /// <summary>The introduction of the launch offer for one edit from an earlier session. Operand: the count.</summary>
+    public const string LaunchIntroOne = "RecoveredEditsLaunchIntroOne";
+
+    /// <summary>The introduction of the launch offer for several edits from earlier sessions. Operand: the count.</summary>
+    public const string LaunchIntro = "RecoveredEditsLaunchIntro";
+
     /// <summary>Reason label: the session was torn down to reconnect.</summary>
     public const string ReasonReconnect = "RecoveredEditsReasonReconnect";
 
@@ -254,6 +260,9 @@ internal sealed class InlineEditRecovery
         _processId = processId ?? Guid.NewGuid();
         _time = timeProvider ?? TimeProvider.System;
     }
+
+    /// <summary>The identifier of this process the kept entries carry, so the launch offer can leave out its own.</summary>
+    public Guid ProcessId => _processId;
 
     /// <summary>
     /// Where the notice goes: the main status line. Set by the session coordinator; called on the

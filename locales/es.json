@@ -1003,6 +1003,8 @@
   "RecoveredEditsPaletteCommand": "Abrir las modificaciones recuperadas",
   "RecoveredEditsIntroOne": "Las modificaciones sin guardar al terminar su sesi\u00f3n se conservan aqu\u00ed, cifradas para su cuenta de Windows, durante {0} d\u00eda. Guarde una en un archivo o desc\u00e1rtela.",
   "RecoveredEditsIntro": "Las modificaciones sin guardar al terminar su sesi\u00f3n se conservan aqu\u00ed, cifradas para su cuenta de Windows, durante {0} d\u00edas. Guarde una en un archivo o desc\u00e1rtela.",
+  "RecoveredEditsLaunchIntroOne": "{0} modificaci\u00f3n sin guardar de una sesi\u00f3n anterior se conserv\u00f3 en este equipo, cifrada para su cuenta de Windows. Gu\u00e1rdela en un archivo o desc\u00e1rtela. Permanece en Modificaciones recuperadas hasta que lo haga, o hasta que caduque.",
+  "RecoveredEditsLaunchIntro": "{0} modificaciones sin guardar de sesiones anteriores se conservaron en este equipo, cifradas para su cuenta de Windows. Gu\u00e1rdelas en archivos o desc\u00e1rtelas. Permanecen en Modificaciones recuperadas hasta que lo haga, o hasta que caduquen.",
   "RecoveredEditsListName": "Modificaciones conservadas",
   "RecoveredEditsColumnFile": "Archivo",
   "RecoveredEditsColumnServer": "Servidor",

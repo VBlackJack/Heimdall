@@ -366,7 +366,14 @@ machine d'un côté, la machine distante de l'autre.
   **Supprimer** demande d'abord confirmation, puis la supprime. **Fermer** conserve tout. La
   fenêtre se ferme toute seule quand l'espace de travail se verrouille. Une modification conservée
   qui ne peut pas être lue est comptée mais pas listée. Fermer un volet ou quitter après avoir
-  répondu à la question sur les modifications non enregistrées ne conserve rien.
+  répondu à la question sur les modifications non enregistrées ne conserve rien. Les
+  modifications conservées par une session précédente parce que l'application se fermait ou que
+  l'espace de travail était verrouillé sont proposées une seule fois, au démarrage suivant : la
+  fenêtre s'ouvre toute seule, sur tout ce qui est conservé, puis ces modifications ne sont plus
+  que dans le menu jusqu'à ce que vous les enregistriez ou les supprimiez. La proposition ne
+  s'ouvre jamais sur un écran de verrouillage ni sur une autre fenêtre : quand l'espace de travail
+  est verrouillé, elle attend le déverrouillage, et quand une autre fenêtre est ouverte, ce
+  démarrage la saute et le suivant la propose de nouveau.
 
 > La suppression dans l'explorateur de fichiers local est **définitive**. Elle n'utilise pas la
 > Corbeille, et un dossier part avec tout ce qu'il contient. La confirmation le dit ; lisez-la

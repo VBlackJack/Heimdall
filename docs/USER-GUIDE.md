@@ -333,7 +333,12 @@ remote machine on the other.
   fails, the edit stays kept. **Discard** asks first and then deletes it. **Close** keeps
   everything. The dialog closes by itself when the workspace locks. A kept edit that cannot be
   read is counted but not listed. Closing a pane or quitting after you answered the
-  unsaved-changes question keeps nothing.
+  unsaved-changes question keeps nothing. The edits kept by an earlier session because the
+  application exited or the workspace was locked are offered once, at the next start: the
+  dialog opens by itself, over everything that is kept, and after that those edits are only in the
+  menu until you save or discard them. The offer never opens over a lock screen or another
+  dialog: when the workspace is locked it waits for the unlock, and when another dialog is open
+  that start skips it, so the next start offers it again.
 
 > Deleting in the local file browser is **permanent**. It does not use the Recycle Bin, and a
 > folder goes with everything inside it. The confirmation says so; read it before clicking yes.

@@ -375,6 +375,9 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 }
             };
 
+            // Offered before the update work below, which never completes; posted, not awaited.
+            _ = StartRecoveredEditsLaunchOfferAsync();
+
             await FinishStartupUpdatesAsync(viewModel);
         };
 
@@ -449,6 +452,29 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
         // The tools tree is built with its words, so it is rebuilt in the new language.
         vm.Sidebar.RefreshLocalization();
+    }
+
+    /// <summary>
+    /// Starts the offer of the unsaved edits an earlier session kept. It lists them off the UI
+    /// thread and opens its dialog when the dispatcher is idle, so the Loaded handler does not wait
+    /// for it. Never throws.
+    /// </summary>
+    private static async Task StartRecoveredEditsLaunchOfferAsync()
+    {
+        try
+        {
+            RecoveredEditsLaunchOffer? offer =
+                ((App)Application.Current).Services?.GetService<RecoveredEditsLaunchOffer>();
+            if (offer is not null)
+            {
+                await offer.StartAsync();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"Recovered edits launch offer could not start: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
