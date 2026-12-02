@@ -131,7 +131,7 @@ public class DefaultCredentialUnauthenticatedReadingTests
         CredTestResultDto result = await NewScanner().TestCredentialAsync(
             CredentialScanTestScanner.Loopback, server.Port, "VNC", "root", "root", CancellationToken.None);
 
-        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.Equal(CredTestStatus.NotSupported, result.Status);
         Assert.True(result.ConnectionFailed);
         Assert.Equal(DefaultCredentialScanner.PasswordNotSentDetailKey + "|VNC", result.ErrorDetail);
     }
@@ -151,7 +151,7 @@ public class DefaultCredentialUnauthenticatedReadingTests
         await vm.ScanCommand.ExecuteAsync(null);
 
         CredTestResultDto row = Assert.Single(vm.ScanResults);
-        Assert.Equal(CredTestStatus.Error, row.Status);
+        Assert.Equal(CredTestStatus.NotSupported, row.Status);
         Assert.Equal(DefaultCredentialScanner.PasswordNotSentDetailKey + "|VNC", row.ErrorDetail);
         Assert.Equal(1, server.Connections);
     }

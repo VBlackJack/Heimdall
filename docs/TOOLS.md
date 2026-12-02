@@ -871,18 +871,18 @@ connection the server refused are never a refused credential: the row is `Error`
 | FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |
 | HTTP | a 2xx or 3xx answer to a request with credentials, only when the same port refuses (`401`, `403`, `407`) a request without any | `401`, `403`, `407` | a 2xx answer to a request without credentials (no authentication is needed: the port is stopped, and the row reads `Not tested`, not `Error`), any other answer to a request without credentials (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line), a request that could not be made, any other status, text that is not an HTTP status line |
-| PostgreSQL | AuthenticationOk | an error of SQLSTATE class 28 | a request for a password (cleartext, MD5, SASL), which the check never sends (the port is not stopped, the user differs per pair), any other error or message, nothing, bytes that are not PostgreSQL |
-| VNC | the "None" security type is offered | nothing | any security type but "None" (VNC authentication, TLS, VeNCrypt, ARD, ...), which asks for an authentication the check cannot answer and never sends a password to (the port is stopped), not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
+| PostgreSQL | AuthenticationOk | an error of SQLSTATE class 28 | a request for a password (cleartext, MD5, SASL), which the check never sends (the port is not stopped, the user differs per pair; the row reads `Not tested`, not `Error`), any other error or message, nothing, bytes that are not PostgreSQL |
+| VNC | the "None" security type is offered | nothing | any security type but "None" (VNC authentication, TLS, VeNCrypt, ARD, ...), which asks for an authentication the check cannot answer and never sends a password to (the port is stopped, and the row reads `Not tested`, not `Error`), not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
 | Telnet | a shell or device prompt | any other text | only option negotiation, or no visible text |
-| SSH | the login succeeds | permission denied, too many authentication failures | the server offers no password login (keyboard-interactive or public key only): the port is not stopped |
+| SSH | the login succeeds | permission denied, too many authentication failures | the server offers no password login (keyboard-interactive or public key only): the port is not stopped, and the row reads `Not tested`, not `Error` |
 
 The same FTP rules read the direct exchange and the transcript a gateway returns.
 
 A row never claims more than was tested:
 
 - A server that asks for a password or an authentication the scanner cannot answer (PostgreSQL password
-  request, any VNC security type but "None") is `Error` with the detail "password not sent", never
-  `Changed`: the scanner does not send the password.
+  request, any VNC security type but "None") is `Not tested` with the detail "password not sent", never
+  `Error` or `Changed`: the scanner does not send the password.
 - An HTTP port is asked once without credentials after a request with credentials was answered with a
   success. The success is a `Default` row only when that request is refused (`401`, `403` or `407`). If
   the port answers a success there too, the row says that the port answers without authentication and
