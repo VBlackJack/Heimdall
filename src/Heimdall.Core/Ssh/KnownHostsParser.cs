@@ -405,6 +405,7 @@ public static class KnownHostsParser
                     entries.Add(new KnownHostsRawEntry
                     {
                         Host = token,
+                        // Placeholder key part: a hashed line cannot reveal its port, so 22 is not the port.
                         Port = 22,
                         IsHashedHost = true,
                         KeyType = keyType,

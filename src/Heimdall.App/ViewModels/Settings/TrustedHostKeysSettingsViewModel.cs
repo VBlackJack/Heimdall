@@ -192,7 +192,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (row is null) return;
 
         _clipboard.SetText(row.Fingerprint);
-        StatusMessage = _localizer.Format("ToastCopyFingerprint", row.HostPort);
+        StatusMessage = _localizer.Format("ToastCopyFingerprint", row.HostPortDisplay);
     }
 
     [RelayCommand]
@@ -218,7 +218,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
         var confirmed = await _dialogService.ShowConfirmAsync(
             _localizer["DialogTrustedHostKeyRemoveTitle"],
-            _localizer.Format("DialogTrustedHostKeyRemoveMessage", row.HostPort, row.Fingerprint),
+            _localizer.Format("DialogTrustedHostKeyRemoveMessage", row.HostPortDisplay, row.Fingerprint),
             "warning").ConfigureAwait(true);
 
         if (!confirmed)
@@ -229,7 +229,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (_trustService.RemoveAlgorithm(host, port, row.Algorithm))
         {
             RefreshHostRows(row.HostPort);
-            StatusMessage = _localizer.Format("ToastRemoveConfirmed", row.HostPort);
+            StatusMessage = _localizer.Format("ToastRemoveConfirmed", row.HostPortDisplay);
         }
     }
 
@@ -384,10 +384,16 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     private TrustedHostKeyRowViewModel CreateRow(string hostPort, HostKeyEntry entry)
     {
         HostKeyFormats.TryParseKey(hostPort, out var host, out var port);
+
+        // A hashed token carries no port of its own: the 22 in its key is a placeholder, not the port.
+        var portDisplay = KnownHostsHash.IsHashedToken(host)
+            ? _localizer["LabelKnownHostPortHashed"]
+            : port.ToString(CultureInfo.InvariantCulture);
         return new TrustedHostKeyRowViewModel(
             hostPort,
             host,
             port,
+            portDisplay,
             entry,
             LocalizeSource(entry.Source),
             FormatDate(entry.FirstSeen),
@@ -726,6 +732,7 @@ public sealed partial class TrustedHostKeyRowViewModel : ObservableObject
         string hostPort,
         string host,
         int port,
+        string portDisplay,
         HostKeyEntry entry,
         string sourceDisplay,
         string firstSeenDisplay,
@@ -735,6 +742,8 @@ public sealed partial class TrustedHostKeyRowViewModel : ObservableObject
         HostPort = hostPort;
         Host = host;
         Port = port;
+        PortDisplay = portDisplay;
+        HostPortDisplay = KnownHostsHash.IsHashedToken(host) ? $"{host} ({portDisplay})" : hostPort;
         Entry = entry;
         Fingerprint = entry.Fingerprint;
         FingerprintDisplay = TruncateFingerprint(entry.Fingerprint);
@@ -756,6 +765,12 @@ public sealed partial class TrustedHostKeyRowViewModel : ObservableObject
     public string Host { get; }
 
     public int Port { get; }
+
+    /// <summary>The port as shown to the user: the port number, or a note when the host is a hashed token.</summary>
+    public string PortDisplay { get; }
+
+    /// <summary>The host and port as shown to the user; <see cref="HostPort"/> stays the store key.</summary>
+    public string HostPortDisplay { get; }
 
     public HostKeyEntry Entry { get; }
 
