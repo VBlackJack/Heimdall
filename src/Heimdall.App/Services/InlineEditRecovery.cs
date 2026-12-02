@@ -236,8 +236,10 @@ internal sealed class InlineEditRecovery
     private bool _warningShowing;
     private readonly Dictionary<string, PaneCounts> _paneNotices = new(StringComparer.Ordinal);
     private bool _noticeScheduled;
-    private bool _pendingReconnect;
+    private string? _pendingReconnectProfile;
+    private bool _pendingReconnectMixed;
     private string? _reconnectNoticeSuffix;
+    private string? _reconnectNoticeSuffixProfile;
     private DateTimeOffset _reconnectNoticeSuffixStamp;
     private bool _exitSweepActive;
     private int _sweepKept;
@@ -475,8 +477,13 @@ internal sealed class InlineEditRecovery
             result = new InlineEditKeepResult(InlineEditKeepOutcome.Lost, earlierId);
         }
 
-        bool reconnect = ReasonOf(request) == RecoveredEditReason.Reconnect;
-        Report(result.Outcome, request.PaneId, reconnect);
+
+        // A pane-scoped keep gets its notice in its own view: only a keep with no pane can ask the
+        // connected status of the new session to carry it.
+        string? reconnectProfile = request.PaneId is null && ReasonOf(request) == RecoveredEditReason.Reconnect
+            ? request.ProfileId
+            : null;
+        Report(result.Outcome, request.PaneId, reconnectProfile);
         return result;
     }
 
@@ -528,16 +535,21 @@ internal sealed class InlineEditRecovery
     /// <summary>
     /// The notice of the last turn whose kept edits included one kept for a reconnect, taken once by
     /// the connected status of the session that follows, so the status does not overwrite it. Returns
-    /// null, and forgets it, when none is held or when it is older than
-    /// <see cref="ReconnectNoticeSuffixLifetime"/>.
+    /// null, and forgets it, when none is held, when it is older than
+    /// <see cref="ReconnectNoticeSuffixLifetime"/>, or when it was kept for another profile.
     /// </summary>
-    internal string? TakeReconnectNoticeSuffix()
+    /// <param name="profileId">The profile of the session whose connected status asks.</param>
+    internal string? TakeReconnectNoticeSuffix(string profileId)
     {
         lock (_noticeGate)
         {
             string? text = _reconnectNoticeSuffix;
+            string? keptFor = _reconnectNoticeSuffixProfile;
             _reconnectNoticeSuffix = null;
-            if (text is null || _time.GetUtcNow() - _reconnectNoticeSuffixStamp > ReconnectNoticeSuffixLifetime)
+            _reconnectNoticeSuffixProfile = null;
+            if (text is null
+                || !string.Equals(keptFor, profileId, StringComparison.Ordinal)
+                || _time.GetUtcNow() - _reconnectNoticeSuffixStamp > ReconnectNoticeSuffixLifetime)
             {
                 return null;
             }
@@ -630,7 +642,7 @@ internal sealed class InlineEditRecovery
             or NotSupportedException
             or ArgumentException;
 
-    private void Report(InlineEditKeepOutcome outcome, string? paneId, bool reconnect)
+    private void Report(InlineEditKeepOutcome outcome, string? paneId, string? reconnectProfile)
     {
         bool schedule;
         bool deferred = IsLockedAndNotShuttingDown();
@@ -650,7 +662,17 @@ internal sealed class InlineEditRecovery
             }
 
             RecordPaneNoticeLocked(paneId, outcome);
-            _pendingReconnect |= reconnect;
+            if (reconnectProfile is not null)
+            {
+                if (_pendingReconnectProfile is null)
+                {
+                    _pendingReconnectProfile = reconnectProfile;
+                }
+                else if (!string.Equals(_pendingReconnectProfile, reconnectProfile, StringComparison.Ordinal))
+                {
+                    _pendingReconnectMixed = true;
+                }
+            }
 
             // While the workspace is locked the counts wait: FlushQueuedNotices posts them on unlock.
             schedule = !_noticeScheduled && !deferred;
@@ -714,7 +736,8 @@ internal sealed class InlineEditRecovery
             _pendingKept = 0;
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
-            _pendingReconnect = false;
+            _pendingReconnectProfile = null;
+            _pendingReconnectMixed = false;
         }
     }
 
@@ -755,7 +778,7 @@ internal sealed class InlineEditRecovery
         int kept;
         int keptInFolder;
         int lost;
-        bool reconnect;
+        string? reconnectProfile;
         bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
         {
@@ -769,11 +792,12 @@ internal sealed class InlineEditRecovery
             kept = _pendingKept;
             keptInFolder = _pendingKeptInFolder;
             lost = _pendingLost;
-            reconnect = _pendingReconnect;
+            reconnectProfile = _pendingReconnectMixed ? null : _pendingReconnectProfile;
             _pendingKept = 0;
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
-            _pendingReconnect = false;
+            _pendingReconnectProfile = null;
+            _pendingReconnectMixed = false;
             _noticeScheduled = false;
         }
 
@@ -789,13 +813,14 @@ internal sealed class InlineEditRecovery
             string? text = ComposeNotice(kept, keptInFolder, lost);
             if (text is not null)
             {
-                if (reconnect)
+                if (reconnectProfile is not null)
                 {
                     // The reconnect's own connected status comes after this notice and would
                     // overwrite it: it takes the text once, as a suffix.
                     lock (_noticeGate)
                     {
                         _reconnectNoticeSuffix = text;
+                        _reconnectNoticeSuffixProfile = reconnectProfile;
                         _reconnectNoticeSuffixStamp = _time.GetUtcNow();
                     }
                 }

@@ -1102,7 +1102,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
             else
             {
-                _main.StatusText = ComposeConnectedStatus(sessionId, displayName);
+                _main.StatusText = ComposeConnectedStatus(sessionId, originalServerId, displayName);
             }
 
             return;
@@ -1216,13 +1216,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// The connected status with the warning the connection ended on (certificate, port forward,
     /// agent confirmation not applied), which a plain status would overwrite.
     /// </summary>
-    private string ComposeConnectedStatus(string sessionId, string displayName)
+    private string ComposeConnectedStatus(string sessionId, string profileId, string displayName)
     {
         string connected = _localizer.Format("StatusConnected", displayName);
         string? warning = _main.ServerList.ConnectionService.TakeConnectWarning(sessionId);
 
         // The notice that an edit was kept for this reconnect, which the status would overwrite.
-        string? keptNotice = (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix();
+        string? keptNotice = (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix(profileId);
         return ComposeConnectedText(connected, warning, keptNotice);
     }
 
@@ -1247,7 +1247,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         _main.StatusText = string.Equals(connectionType, "RDP", StringComparison.OrdinalIgnoreCase)
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
-            : ComposeConnectedStatus(sessionId, displayName);
+            : ComposeConnectedStatus(sessionId, originalServerId, displayName);
 
         // Read once, before the chain is completed by the caller: a session that an automatic
         // reconnect produced opens its companion and runs its steps without asking anything.

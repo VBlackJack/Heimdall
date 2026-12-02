@@ -34,6 +34,9 @@ namespace Heimdall.App.Tests;
 [Collection(DialogVerifierFileLoggerCollection.Name)]
 public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
 {
+    private const string ProfileA = "profile-a";
+    private const string ProfileB = "profile-b";
+
     private readonly string _root = Path.Combine(
         Path.GetTempPath(),
         "heimdall-reconnect-suffix-" + Guid.NewGuid().ToString("N"));
@@ -73,8 +76,8 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _dispatcher.RunQueued();
 
         string notice = Assert.Single(_shown);
-        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix());
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
+        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix(ProfileA));
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -87,7 +90,7 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _dispatcher.RunQueued();
 
         _ = Assert.Single(_shown);
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -101,7 +104,7 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _dispatcher.RunQueued();
 
         string notice = Assert.Single(_shown);
-        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix());
+        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -111,12 +114,12 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         RemoteTextDocument document = await ReadDocumentAsync();
         _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated));
         _dispatcher.RunQueued();
-        _ = recovery.TakeReconnectNoticeSuffix();
+        _ = recovery.TakeReconnectNoticeSuffix(ProfileA);
 
         _ = recovery.Keep(Request(document, DisconnectReason.TabClose));
         _dispatcher.RunQueued();
 
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -129,8 +132,8 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
 
         _clock.Advance(InlineEditRecovery.ReconnectNoticeSuffixLifetime + TimeSpan.FromSeconds(1));
 
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -143,7 +146,60 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
 
         _clock.Advance(InlineEditRecovery.ReconnectNoticeSuffixLifetime - TimeSpan.FromSeconds(1));
 
-        Assert.NotNull(recovery.TakeReconnectNoticeSuffix());
+        Assert.NotNull(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task TheSuffix_IsGivenOnlyToTheProfileItWasKeptFor_AndIsClearedEitherWay()
+    {
+        InlineEditRecovery recovery = NewRecovery();
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileA));
+        _dispatcher.RunQueued();
+
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileB));
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task ATurnWithReconnectKeepsForTwoProfiles_HoldsNoSuffix()
+    {
+        InlineEditRecovery recovery = NewRecovery();
+        RemoteTextDocument document = await ReadDocumentAsync();
+
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileA));
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileB));
+        _dispatcher.RunQueued();
+
+        _ = Assert.Single(_shown);
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileB));
+    }
+
+    [Fact]
+    public async Task APaneScopedReconnectKeep_HoldsNoSuffix()
+    {
+        InlineEditRecovery recovery = NewRecovery();
+        RemoteTextDocument document = await ReadDocumentAsync();
+
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileA, paneId: "pane-1"));
+        _dispatcher.RunQueued();
+
+        _ = Assert.Single(_shown);
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task TheSuffix_IsStillThereExactlyAtItsLifetime()
+    {
+        InlineEditRecovery recovery = NewRecovery();
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated));
+        _dispatcher.RunQueued();
+
+        _clock.Advance(InlineEditRecovery.ReconnectNoticeSuffixLifetime);
+
+        Assert.NotNull(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]
@@ -157,14 +213,14 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _dispatcher.RunQueued();
 
         Assert.Empty(_shown);
-        Assert.Null(recovery.TakeReconnectNoticeSuffix());
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
 
         _locked = false;
         recovery.FlushQueuedNotices();
         _dispatcher.RunQueued();
 
         string notice = Assert.Single(_shown);
-        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix());
+        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     private InlineEditRecovery NewRecovery()
@@ -179,10 +235,14 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
             SetStatusText = _shown.Add,
         };
 
-    private static InlineEditKeepRequest Request(RemoteTextDocument document, DisconnectReason reason)
+    private static InlineEditKeepRequest Request(
+        RemoteTextDocument document,
+        DisconnectReason reason,
+        string profileId = ProfileA,
+        string? paneId = null)
         => new(
             "typed text",
-            "profile-1",
+            profileId,
             "Pane title",
             "host.example",
             "/remote/settings.conf",
@@ -190,7 +250,10 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
             document,
             reason,
             null,
-            null);
+            null)
+        {
+            PaneId = paneId,
+        };
 
     private async Task<RemoteTextDocument> ReadDocumentAsync()
     {

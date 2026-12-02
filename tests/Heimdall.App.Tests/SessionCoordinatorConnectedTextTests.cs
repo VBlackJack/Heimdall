@@ -56,7 +56,7 @@ public sealed class SessionCoordinatorConnectedTextTests
 
         SourceStatements.AssertStatementChain(
             method,
-            "string?keptNotice=(_embeddedSessionManagerasEmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix();"
+            "string?keptNotice=(_embeddedSessionManagerasEmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix(profileId);"
             + "returnComposeConnectedText(connected,warning,keptNotice);");
     }
 }
