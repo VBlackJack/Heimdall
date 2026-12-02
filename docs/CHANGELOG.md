@@ -15,6 +15,7 @@ All notable changes to Heimdall are documented in this file.
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
 - The Trusted host keys list and its details dialog no longer show a hashed known_hosts entry as ":22" (the hashed name hides its real port, and the 22 was only a placeholder): they now say the port is in the hashed name; nothing stored and no host key matching changes.
+- Fixed the connection status in the SSH session header collapsing to a few pixels at an 800 px window width (so "Connected" was invisible): the status column now keeps a readable minimum width and the title and endpoint trim first.
 - The question asked when you close an SFTP pane that has a file open in an external editor now has its own title, "File Open In An External Editor", instead of "Transfer In Progress" although no transfer was running.
 - Fixed the Lock workspace command staying unavailable after the master password was enabled in Settings until the next start: it is now available as soon as the vault is enabled, and goes away again (without leaving the workspace locked) when the vault is disabled.
 - After a Reconnect, the notice that an unsaved edit was kept is no longer overwritten by the "Connected to" status of the new session: the status now carries it as a suffix, once, for two minutes at most (nothing is shown while the workspace is locked), and the close question about unsaved editor changes now has its own title, "Unsaved Changes", instead of "Transfer In Progress".

@@ -205,14 +205,16 @@
                      unbounded width, so their ellipsis never engages and the panel is cut off
                      mid-letter by the docked buttons. Star columns hand each text its share of
                      whatever width the buttons leave; aligned left, the grid shrinks back to the
-                     texts' own widths when they all fit, so no gap opens between them. -->
+                     texts' own widths when they all fit, so no gap opens between them. The status
+                     column keeps a readable minimum, so at a narrow window the title and the endpoint
+                     trim first and the connection state stays legible. -->
                 <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="3*"/>
                         <ColumnDefinition Width="2*"/>
                         <ColumnDefinition Width="2*"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="3*"/>
+                        <ColumnDefinition Width="3*" MinWidth="{StaticResource SessionHeaderStatusMinWidth}"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="SessionTitleText"
                                Grid.Column="0"
