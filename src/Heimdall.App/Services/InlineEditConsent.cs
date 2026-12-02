@@ -91,7 +91,8 @@ internal sealed class InlineEditConsent
     /// <summary>
     /// Whether the workspace lock noted its teardown on this host. Separate from the noted request:
     /// the silent close that follows notes its own request over it, and the lock must outlive that.
-    /// Never cleared, because a lock teardown disposes the host.
+    /// Never cleared, because a lock teardown disposes the host. A pane that survives a failed lock
+    /// teardown therefore labels a later close as locked: the label only, never the keep decision.
     /// </summary>
     public bool LockNoted => _lockNoted;
 

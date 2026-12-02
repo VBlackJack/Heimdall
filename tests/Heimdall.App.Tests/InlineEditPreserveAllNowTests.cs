@@ -275,6 +275,9 @@ public sealed class InlineEditPreserveAllNowTests : IDisposable
             SourceStatements.Logic("src", "Heimdall.App", "App.xaml.cs"),
             "private void OnSessionEnding("));
 
+        // Ordering is read with IndexOf rather than AssertStatementChain: the chain slices from an
+        // anchor to the block it opens, and these statements are siblings with no block between them.
+        // Each anchor is still carried through the statement predicate below.
         string mark = Flatten("IsShuttingDown = true;");
         string preserve = Flatten("PreserveUnsavedInlineEdits();");
         string flush = Flatten("Core.Logging.FileLogger.Flush();");

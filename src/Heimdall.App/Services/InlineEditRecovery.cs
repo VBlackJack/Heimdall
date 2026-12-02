@@ -358,6 +358,8 @@ internal sealed class InlineEditRecovery
             {
                 if (_time.GetElapsedTime(started) >= ExitPreserveBudget)
                 {
+                    // A pane skipped here that is disposed later may be labelled with a stale
+                    // noted reconnect: the label only, its own teardown still keeps the edit.
                     skipped++;
                     continue;
                 }

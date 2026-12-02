@@ -106,6 +106,24 @@ public sealed class EmbeddedSftpPreserveAllNowTests
     }
 
     [Fact]
+    public async Task ALockNotedPane_IsKeptWithTheLockedReason_EvenAfterTheSilentCloseNotesItsOwnRequest()
+    {
+        await WpfTestHost.Dispatcher.InvokeAsync(async () =>
+        {
+            using Fixture fixture = await Fixture.CreateAsync();
+            (EmbeddedSftpView owner, EmbeddedEditorView editor) = await fixture.OpenEditorAsync();
+            editor.Editor.Text = TypedText;
+            ((IInlineEditTeardownTarget)owner).NoteLockTeardown();
+            ((IInlineEditTeardownTarget)owner).NoteTeardown(CloseRequest.Silent(DisconnectReason.UserAction));
+
+            owner.Dispose();
+
+            RecoveredEditEntry entry = Assert.Single(fixture.Store.List(DateTimeOffset.UtcNow));
+            Assert.Equal(RecoveredEditReason.WorkspaceLocked, entry.Reason);
+        }).Task.Unwrap();
+    }
+
+    [Fact]
     public async Task ALaterDisposal_AddsNoSecondEntry_AndTheViewLeavesTheRegistry()
     {
         await WpfTestHost.Dispatcher.InvokeAsync(async () =>
@@ -144,16 +162,9 @@ public sealed class EmbeddedSftpPreserveAllNowTests
             Path.GetTempPath(),
             "heimdall-inline-recovery-ui-" + Guid.NewGuid().ToString("N"));
 
-        private Fixture(bool storeFails, LocalizationManager localizer)
+        private Fixture(LocalizationManager localizer)
         {
             Directory.CreateDirectory(_root);
-            if (storeFails)
-            {
-                // A file where the store's folder should be: every write fails closed.
-                string folder = Heimdall.Core.Configuration.ApplicationDataPathResolver.GetRecoveredEditsDirectory(_root);
-                File.WriteAllText(folder, "not a directory");
-            }
-
             Store = new RecoveredEditStore(_root);
             Localizer = localizer;
             Recovery = new InlineEditRecovery(
@@ -166,18 +177,17 @@ public sealed class EmbeddedSftpPreserveAllNowTests
                 SetStatusText = Notices.Add,
             };
             Dialog = DispatchProxy.Create<IDialogService, YesDialogProxy>();
-            Dialogs = (YesDialogProxy)(object)Dialog;
         }
 
         /// <summary>
         /// Built asynchronously: the locale catalogue is read with an await that continues on the
         /// dispatcher, so blocking the dispatcher on it would never finish.
         /// </summary>
-        public static async Task<Fixture> CreateAsync(bool storeFails = false)
+        public static async Task<Fixture> CreateAsync()
         {
             LocalizationManager localizer = new();
             await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
-            return new Fixture(storeFails, localizer);
+            return new Fixture(localizer);
         }
 
         public bool ShuttingDown { get; set; }
@@ -190,11 +200,9 @@ public sealed class EmbeddedSftpPreserveAllNowTests
 
         public IDialogService Dialog { get; }
 
-        public YesDialogProxy Dialogs { get; }
-
         public List<string> Notices { get; } = [];
 
-        public UploadBlockingBrowser Browser { get; } = new();
+        public DownloadOnlyBrowser Browser { get; } = new();
 
         public async Task<(EmbeddedSftpView Owner, EmbeddedEditorView Editor)> OpenEditorAsync()
         {
@@ -282,17 +290,14 @@ public sealed class EmbeddedSftpPreserveAllNowTests
         public bool CheckAccess() => true;
     }
 
-    /// <summary>Answers yes to every confirmation and counts them; ignores everything else.</summary>
+    /// <summary>Answers yes to every confirmation; ignores everything else.</summary>
     private class YesDialogProxy : DispatchProxy
     {
-        public int ConfirmCount { get; private set; }
-
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             _ = args;
             if (targetMethod?.Name == nameof(IDialogService.ShowConfirmAsync))
             {
-                ConfirmCount++;
                 return Task.FromResult(true);
             }
 
@@ -320,13 +325,10 @@ public sealed class EmbeddedSftpPreserveAllNowTests
     }
 
     /// <summary>
-    /// A browser that downloads a small UTF-8 file with a byte order mark and holds every upload
-    /// until released, so a save can be in flight while the pane is torn down.
+    /// A browser that downloads a small UTF-8 file and accepts every upload.
     /// </summary>
-    private sealed class UploadBlockingBrowser : IRemoteBrowser
+    private sealed class DownloadOnlyBrowser : IRemoteBrowser
     {
-        private readonly TaskCompletionSource _releaseUpload = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
         public event Action<string>? DirectoryChanged
         {
             add { }
@@ -355,10 +357,6 @@ public sealed class EmbeddedSftpPreserveAllNowTests
 
         public bool IsConnected => true;
 
-        public TaskCompletionSource UploadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public void ReleaseUpload() => _releaseUpload.TrySetResult();
-
         public Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
             => Task.FromResult<RemoteFileStamp?>(new RemoteFileStamp(Size: 7, MtimeUnixSeconds: 1_700_000_000));
 
@@ -372,11 +370,8 @@ public sealed class EmbeddedSftpPreserveAllNowTests
         public async Task DownloadFileAsync(string remotePath, string localPath, CancellationToken ct = default)
             => await File.WriteAllTextAsync(localPath, DownloadedContent, Encoding.UTF8, ct);
 
-        public async Task UploadFileAsync(string localPath, string remotePath, CancellationToken ct = default)
-        {
-            UploadStarted.TrySetResult();
-            await _releaseUpload.Task.WaitAsync(ct);
-        }
+        public Task UploadFileAsync(string localPath, string remotePath, CancellationToken ct = default)
+            => Task.CompletedTask;
 
         public Task CreateDirectoryAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
 
