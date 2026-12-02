@@ -197,7 +197,6 @@ internal sealed class InlineEditRecovery
 {
     private const string FallbackPrefix = "unsaved-";
     private const string FallbackGenericExtension = ".txt";
-    private const int FallbackShortIdLength = 8;
 
     /// <summary>
     /// How long <see cref="PreserveAllNow"/> keeps starting new entries. One entry can overrun it
@@ -559,6 +558,26 @@ internal sealed class InlineEditRecovery
         }
     }
 
+    /// <summary>
+    /// Drops the held reconnect suffix when it was kept for <paramref name="profileId"/>: a pane
+    /// reconnect that failed never takes its notice, so the suffix must not wait for the next
+    /// connected status of that profile. A suffix kept for another profile stays.
+    /// </summary>
+    /// <param name="profileId">The profile whose reconnect failed.</param>
+    internal void ForgetReconnectSuffix(string profileId)
+    {
+        ArgumentNullException.ThrowIfNull(profileId);
+
+        lock (_noticeGate)
+        {
+            if (string.Equals(_reconnectNoticeSuffixProfile, profileId, StringComparison.Ordinal))
+            {
+                _reconnectNoticeSuffix = null;
+                _reconnectNoticeSuffixProfile = null;
+            }
+        }
+    }
+
     private static bool TryKeepInEditorFolder(InlineEditKeepRequest request)
     {
         string? folder = request.EditorFolder;
@@ -583,10 +602,10 @@ internal sealed class InlineEditRecovery
             return false;
         }
 
-        string shortId = Guid.NewGuid().ToString("N")[..FallbackShortIdLength];
+        // The name never carries the remote file name: it would put that name on the local disk.
         string[] names =
         [
-            $"{FallbackPrefix}{shortId}-{Path.GetFileName(request.FileName)}",
+            $"{FallbackPrefix}{Guid.NewGuid().ToString("N")}{FallbackGenericExtension}",
             $"{FallbackPrefix}{Guid.NewGuid().ToString("N")}{FallbackGenericExtension}"
         ];
 
