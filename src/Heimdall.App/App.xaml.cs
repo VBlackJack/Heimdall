@@ -367,6 +367,9 @@ public partial class App : System.Windows.Application
                 // Unsaved remote edits kept for the user are deleted once their retention is
                 // over. The store logs the count itself and never throws.
                 _ = _serviceProvider.GetRequiredService<RecoveredEditStore>().Purge(DateTimeOffset.UtcNow);
+
+                // The purge counted what is left: the entry that opens the kept edits reads it.
+                _ = Dispatcher.BeginInvoke(() => _mainViewModel?.RefreshRecoveredEditsAvailability());
             });
 
             // Respect Windows "Show animations" accessibility setting (WCAG 2.1 § 2.3.3).
@@ -662,6 +665,12 @@ public partial class App : System.Windows.Application
 
             var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             _mainViewModel = mainWindow.DataContext as MainViewModel;
+            if (_mainViewModel is not null)
+            {
+                _mainViewModel.RecoveredEdits = _serviceProvider.GetRequiredService<RecoveredEditsService>();
+                _mainViewModel.RefreshRecoveredEditsAvailability();
+            }
+
             MainWindow = mainWindow;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             mainWindow.Show();
@@ -1125,6 +1134,18 @@ public partial class App : System.Windows.Application
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<LocalizationManager>(),
             () => IsShuttingDown,
+            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
+
+        // The dialog of the kept edits: it owns the store, the Save as picker and the lock state,
+        // and reaches the main view model as a property because that constructor is pinned.
+        services.AddSingleton<IRecoveredEditFileDialogs>(
+            sp => new Win32RecoveredEditFileDialogs(sp.GetRequiredService<LocalizationManager>()));
+        services.AddSingleton(sp => new RecoveredEditsService(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<IRecoveredEditFileDialogs>(),
+            sp.GetRequiredService<IDialogService>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            sp.GetRequiredService<IUiDispatcher>(),
             () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
 
         // Built by hand so the container can hand the manager its recovery as a property: the

@@ -195,6 +195,14 @@ public interface IDialogService
     }
 
     /// <summary>
+    /// Shows the dialog of the unsaved remote edits kept on this computer and returns when it
+    /// closes. Default no-op so headless test doubles need not implement it; the WPF
+    /// implementation overrides it.
+    /// </summary>
+    /// <param name="viewModel">The dialog view model that lists, previews, saves and discards.</param>
+    Task ShowRecoveredEditsDialogAsync(RecoveredEditsDialogViewModel viewModel) => Task.CompletedTask;
+
+    /// <summary>
     /// Shows the scheduled task add/edit dialog.
     /// </summary>
     /// <param name="editVm">Pre-populated ViewModel for edit mode, or null for add mode.</param>

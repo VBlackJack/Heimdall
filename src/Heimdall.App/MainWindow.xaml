@@ -589,6 +589,7 @@
                                             <TextBlock Text="&#xE712;" FontFamily="{StaticResource FontFamilyIcons}" FontSize="{StaticResource FontSizeBody}"/>
                                             <Button.ContextMenu>
                                                 <ContextMenu x:Name="SidebarOverflowMenu"
+                                                             Opened="OnSidebarOverflowMenuOpened"
                                                              DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                     <MenuItem Header="{loc:Translate A11yImportMenu}"
                                                               AutomationProperties.Name="{loc:Translate A11yImportMenu}">
@@ -619,6 +620,9 @@
                                                     <MenuItem Header="{loc:Translate CastExportLastMenu}"
                                                               Command="{Binding ExportLastCastRecordingCommand}"
                                                               AutomationProperties.Name="{loc:Translate CastExportLastMenu}"/>
+                                                    <MenuItem Header="{loc:Translate RecoveredEditsMenu}"
+                                                              Command="{Binding OpenRecoveredEditsCommand}"
+                                                              AutomationProperties.Name="{loc:Translate RecoveredEditsMenu}"/>
                                                     <Separator/>
                                                     <MenuItem Header="{loc:Translate TooltipExpandAll}"
                                                               Click="OnExpandAllClick"

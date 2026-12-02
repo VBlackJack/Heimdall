@@ -369,6 +369,21 @@ public sealed class WpfDialogService(
     }
 
     /// <inheritdoc/>
+    public Task ShowRecoveredEditsDialogAsync(RecoveredEditsDialogViewModel viewModel)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+
+        RecoveredEditsDialog dialog = new()
+        {
+            DataContext = viewModel,
+            Owner = GetOwnerWindow()
+        };
+
+        dialog.ShowDialog();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
     public Task<ScheduledTaskDialogResult?> ShowScheduledTaskDialogAsync(ScheduledTaskDialogViewModel? editVm = null)
     {
         var vm = editVm ?? new ScheduledTaskDialogViewModel();

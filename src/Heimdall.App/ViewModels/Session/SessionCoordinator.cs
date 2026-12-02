@@ -257,6 +257,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (concreteSessionManager.EditRecovery is { } editRecovery)
             {
                 editRecovery.SetStatusText = text => _main.StatusText = text;
+                editRecovery.KeptCountChanged = _main.RefreshRecoveredEditsAvailability;
             }
         }
 
