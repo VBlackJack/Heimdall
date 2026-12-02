@@ -36,10 +36,10 @@ public sealed class WorkspaceLockAvailabilityTests
     [Fact]
     public void EnablingTheVault_MakesTheLockCommandExecutable_AndRaisesCanExecuteChanged()
     {
+        string root = NewRoot();
         try
         {
             CredentialProtectorStateScope.Reset(HmacIntegrity.GenerateRawKey());
-            string root = NewRoot();
             using var lifecycle = new VaultLifecycleService(new ConfigManager(root));
             using var service = new WorkspaceLockService(lifecycle);
             service.Configure(vaultEnabled: false, autoLockIdleMinutes: 0, disconnectOnLock: false);
@@ -57,16 +57,17 @@ public sealed class WorkspaceLockAvailabilityTests
         finally
         {
             CredentialProtectorStateScope.Reset();
+            DeleteRoot(root);
         }
     }
 
     [Fact]
     public void DisablingTheVault_MakesTheLockCommandUnavailable_AndRaisesCanExecuteChanged()
     {
+        string root = NewRoot();
         try
         {
             CredentialProtectorStateScope.Reset(HmacIntegrity.GenerateRawKey());
-            string root = NewRoot();
             using var lifecycle = new VaultLifecycleService(new ConfigManager(root));
             using var service = new WorkspaceLockService(lifecycle);
             service.Configure(vaultEnabled: true, autoLockIdleMinutes: 0, disconnectOnLock: false);
@@ -85,16 +86,17 @@ public sealed class WorkspaceLockAvailabilityTests
         finally
         {
             CredentialProtectorStateScope.Reset();
+            DeleteRoot(root);
         }
     }
 
     [Fact]
     public async Task EnableAndDisableThroughTheVaultService_ReachSettingsChangedWithTheVaultFlag_AndFlipTheCommand()
     {
+        string root = NewRoot();
         try
         {
             CredentialProtectorStateScope.Reset(HmacIntegrity.GenerateRawKey());
-            string root = NewRoot();
             var configManager = new ConfigManager(root);
             await configManager.InitializeAsync();
             using var lifecycle = new VaultLifecycleService(configManager);
@@ -120,6 +122,34 @@ public sealed class WorkspaceLockAvailabilityTests
         finally
         {
             CredentialProtectorStateScope.Reset();
+            DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public void ConfigureWithTheSameVaultState_DoesNotRaiseCanExecuteChanged()
+    {
+        string root = NewRoot();
+        try
+        {
+            CredentialProtectorStateScope.Reset(HmacIntegrity.GenerateRawKey());
+            using var lifecycle = new VaultLifecycleService(new ConfigManager(root));
+            using var service = new WorkspaceLockService(lifecycle);
+            service.Configure(vaultEnabled: true, autoLockIdleMinutes: 0, disconnectOnLock: false);
+            using SessionCoordinatorPreMountTests.TestHarness harness =
+                SessionCoordinatorPreMountTests.TestHarness.Create(workspaceLock: service);
+            var raised = 0;
+            harness.Main.LockWorkspaceCommand.CanExecuteChanged += (_, _) => raised++;
+
+            service.Configure(vaultEnabled: true, autoLockIdleMinutes: 0, disconnectOnLock: false);
+            service.Configure(vaultEnabled: true, autoLockIdleMinutes: 5, disconnectOnLock: true);
+
+            Assert.Equal(0, raised);
+        }
+        finally
+        {
+            CredentialProtectorStateScope.Reset();
+            DeleteRoot(root);
         }
     }
 
@@ -128,5 +158,17 @@ public sealed class WorkspaceLockAvailabilityTests
         string root = Path.Combine(Path.GetTempPath(), "Heimdall.LockAvail." + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         return root;
+    }
+
+    private static void DeleteRoot(string root)
+    {
+        try
+        {
+            Directory.Delete(root, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup.
+        }
     }
 }

@@ -717,8 +717,16 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
     private bool CanLockWorkspace() => _workspaceLock.CanLock;
 
-    private void OnWorkspaceCanLockChanged() =>
-        _uiDispatcher.Invoke(() => LockWorkspaceCommand.NotifyCanExecuteChanged());
+    private void OnWorkspaceCanLockChanged()
+    {
+        if (_uiDispatcher.CheckAccess())
+        {
+            LockWorkspaceCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        _uiDispatcher.InvokeAsync(() => LockWorkspaceCommand.NotifyCanExecuteChanged()).SafeFireAndForget();
+    }
 
     private void OnWorkspaceLockStateChanged()
     {
@@ -1178,6 +1186,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         if (_disposed) return;
         _disposed = true;
 
+        _workspaceLock.LockStateChanged -= OnWorkspaceLockStateChanged;
+        _workspaceLock.CanLockChanged -= OnWorkspaceCanLockChanged;
         _appStatus.StatusChanged -= OnApplicationStatusChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
         _lastCastStore.Changed -= OnLastCastRecordingChanged;
