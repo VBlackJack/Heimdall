@@ -692,13 +692,24 @@ public sealed class SplitService : ISplitService
     // overlay, which has no Reconnect or Close button, a second reconnect skipped it as already
     // in progress, and a merge refused its tab. These failures left exactly that. The failure is
     // recorded so the pane shows its disconnected overlay and can be tried again.
-    private static void MarkPaneReconnectFailed(SessionPaneModel pane, string messageKey, string? detail)
+    private void MarkPaneReconnectFailed(SessionPaneModel pane, string messageKey, string? detail)
     {
+        ForgetReconnectSuffix(pane.OriginalServerId);
         pane.Status = SessionStatusTokens.Error;
         pane.FailureDetails = new SessionDiagnostic(
             SessionFailureStage.GenericFailure,
             messageKey,
             Detail: detail);
+    }
+
+    // A pane that fails to reconnect never takes its kept-edit notice, so the suffix held for its
+    // profile must not wait for the next connected status of that profile.
+    private void ForgetReconnectSuffix(string? profileId)
+    {
+        if (!string.IsNullOrEmpty(profileId))
+        {
+            (_sessionManager as EmbeddedSessionManager)?.EditRecovery?.ForgetReconnectSuffix(profileId);
+        }
     }
 
     public Task ReconnectPaneAsync(SessionTabViewModel session, string paneId)
@@ -814,6 +825,9 @@ public sealed class SplitService : ISplitService
 
             if (!result.Success || result.Session is null)
             {
+                // The pane never takes its kept-edit notice on any failure below.
+                ForgetReconnectSuffix(serverId);
+
                 // Protocol handlers own transport rollback before returning failure.
                 // Remove only the pane state key to avoid releasing a shared tunnel twice.
                 TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane failure");
@@ -856,6 +870,7 @@ public sealed class SplitService : ISplitService
                 || !activeSessions.Contains(session)
                 || SplitTreeHelper.FindPane(session.RootContent, paneId) is null)
             {
+                ForgetReconnectSuffix(serverId);
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
                 Core.Logging.FileLogger.Info(
@@ -905,6 +920,7 @@ public sealed class SplitService : ISplitService
         }
         catch (OperationCanceledException)
         {
+            ForgetReconnectSuffix(serverId);
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane cancellation");
             ReleaseOldConnectionStateOnce("ReconnectPane cancellation");
             Core.Logging.FileLogger.Info(
