@@ -511,6 +511,16 @@ public static class DefaultCredentialEngine
         => TryParseHttpStatus(response ?? string.Empty, out var statusCode)
             && statusCode is >= HttpFirstSuccessStatus and < HttpFirstRedirectStatus;
 
+    /// <summary>
+    /// Whether what a web server answered to a request that carried no credential is a refusal
+    /// (401, 403 or 407). Only that answer proves the port asks for a credential: a redirect, a
+    /// 404, a 5xx, nothing at all or text that is not an HTTP status line says nothing about it.
+    /// </summary>
+    /// <param name="response">The first bytes the server sent, or its status line.</param>
+    public static bool IsHttpUnauthenticatedRefusal(string? response)
+        => TryParseHttpStatus(response ?? string.Empty, out var statusCode)
+            && statusCode is HttpUnauthorizedStatus or HttpForbiddenStatus or HttpProxyAuthRequiredStatus;
+
     private static bool TryParseHttpStatus(string responseLine, out int statusCode)
     {
         statusCode = 0;
@@ -937,7 +947,8 @@ public static class DefaultCredentialEngine
     /// about a password. "None" offered is accepted. A server that requires VNC authentication
     /// (type 2) asks for a password the check never sends: it is not tested
     /// (<see cref="CredCheckNotTestedReason.PasswordNotSent"/>) and stops the port, since every
-    /// pair would end the same. A list with neither is a refusal.
+    /// pair would end the same. So does any other type (TLS, VeNCrypt, ARD, ...), which asks for an
+    /// authentication the check does not speak.
     /// </summary>
     /// <param name="reply">The bytes read from the server.</param>
     /// <param name="length">How many of them are valid.</param>
@@ -955,10 +966,21 @@ public static class DefaultCredentialEngine
         if (serverMinor < VncFirstSecurityTypeListMinor)
         {
             // 3.3 sends one type: "None" (1) or VNC authentication (2); 0 is a refused connection.
-            if (length < sizeof(uint)
-                || BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) is not (VncSecurityTypeNone or VncSecurityTypeVncAuth))
+            // Any other type is an authentication the check cannot answer and never sends a password to.
+            if (length < sizeof(uint))
             {
                 return notTested;
+            }
+
+            var type = BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint)));
+            if (type == 0)
+            {
+                return notTested;
+            }
+
+            if (type is not (VncSecurityTypeNone or VncSecurityTypeVncAuth))
+            {
+                return VncPasswordNotSent();
             }
         }
         else if (reply[0] == 0 || length < 1 + reply[0])
@@ -972,34 +994,13 @@ public static class DefaultCredentialEngine
             return CredCheckResult.Accepted;
         }
 
-        return IsVncAuthenticationOffered(reply, length, serverMinor)
-            ? CredCheckResult.NotTested(CredCheckNotTestedReason.PasswordNotSent, null, stopsPort: true)
-            : CredCheckResult.Rejected;
+        // A list that offers neither "None" nor VNC authentication (TLS, VeNCrypt, ARD, ...) asks for
+        // an authentication the check cannot answer: the password is never sent, whatever it is.
+        return VncPasswordNotSent();
     }
 
-    /// <summary>
-    /// Checks whether the security handshake offers VNC authentication (type 2), which asks for a
-    /// password. Read like <see cref="IsVncNoAuthOffered"/>.
-    /// </summary>
-    private static bool IsVncAuthenticationOffered(byte[] reply, int length, int serverMinor)
-    {
-        if (serverMinor < VncFirstSecurityTypeListMinor)
-        {
-            return length >= sizeof(uint)
-                && BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(0, sizeof(uint))) == VncSecurityTypeVncAuth;
-        }
-
-        var count = reply[0];
-        for (var index = 1; index <= count && index < length; index++)
-        {
-            if (reply[index] == VncSecurityTypeVncAuth)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static CredCheckResult VncPasswordNotSent()
+        => CredCheckResult.NotTested(CredCheckNotTestedReason.PasswordNotSent, null, stopsPort: true);
 
     /// <summary>
     /// Builds the SNMPv2c GET (sysDescr) the auto-detect probe sends to UDP 161. The community is

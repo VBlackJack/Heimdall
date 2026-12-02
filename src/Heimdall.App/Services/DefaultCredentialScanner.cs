@@ -70,10 +70,23 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private readonly Func<string, string> _localize;
 
     /// <summary>
-    /// Whether an HTTP port answers a request that carries no credential with a success, by host
-    /// and port. Kept for the scanner's life only, never shared between scans.
+    /// What an HTTP port answers a request that carries no credential, by host and port. Kept for
+    /// the scanner's life only, never shared between scans.
     /// </summary>
-    private readonly ConcurrentDictionary<(string Host, int Port), bool> _answersWithoutAuthentication = new();
+    private readonly ConcurrentDictionary<(string Host, int Port), UnauthenticatedHttpAnswer> _answersWithoutAuthentication = new();
+
+    /// <summary>What an HTTP port answered a request that carried no credential.</summary>
+    private enum UnauthenticatedHttpAnswer
+    {
+        /// <summary>A refusal (401, 403, 407): the port asks for a credential.</summary>
+        Refused,
+
+        /// <summary>A success (2xx): the port needs no credential.</summary>
+        Succeeded,
+
+        /// <summary>Any other answer: it says nothing about the credential.</summary>
+        Other,
+    }
 
     /// <summary>
     /// The hosts and ports that answered an SNMP datagram earlier in this scan (host name in lower case). An agent that
@@ -714,10 +727,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>
-    /// Asks the port once, with no credential, what a success to a credential is worth. A 2xx
-    /// there means no credential is needed: every pair of the port would read the same, so the row
-    /// is not tested and the port stops. The answer is kept for the scanner's life. A probe that
-    /// cannot be made leaves the verdict as it was and is not kept.
+    /// Asks the port once, with no credential, what a success to a credential is worth. Only a
+    /// refusal there (401, 403, 407) proves the port asks for a credential, so only then does the
+    /// success stand. A 2xx means no credential is needed: every pair of the port would read the
+    /// same, so the row is not tested and the port stops. Any other answer, or a probe that
+    /// cannot be made, leaves the row not tested without stopping the port (the credential was
+    /// sent). An answer received is kept for the scanner's life; a failed probe is not.
     /// </summary>
     private async Task<CredCheckResult> ConfirmAuthenticationRequiredAsync(
         string host,
@@ -733,22 +748,34 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 var reply = await probe(ct).ConfigureAwait(false);
                 if (reply is null)
                 {
-                    return accepted;
+                    return UnexpectedUnauthenticatedReply();
                 }
 
-                answersWithout = DefaultCredentialEngine.IsHttpUnauthenticatedSuccess(reply);
+                answersWithout = DefaultCredentialEngine.IsHttpUnauthenticatedSuccess(reply)
+                    ? UnauthenticatedHttpAnswer.Succeeded
+                    : DefaultCredentialEngine.IsHttpUnauthenticatedRefusal(reply)
+                        ? UnauthenticatedHttpAnswer.Refused
+                        : UnauthenticatedHttpAnswer.Other;
                 _answersWithoutAuthentication[(host, port)] = answersWithout;
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
-                return accepted;
+                return UnexpectedUnauthenticatedReply();
             }
         }
 
-        return answersWithout
-            ? CredCheckResult.NotTested(CredCheckNotTestedReason.NoAuthenticationRequired, null, stopsPort: true)
-            : accepted;
+        return answersWithout switch
+        {
+            UnauthenticatedHttpAnswer.Refused => accepted,
+            UnauthenticatedHttpAnswer.Succeeded =>
+                CredCheckResult.NotTested(CredCheckNotTestedReason.NoAuthenticationRequired, null, stopsPort: true),
+            _ => UnexpectedUnauthenticatedReply(),
+        };
     }
+
+    /// <summary>The credential was sent and the port's answer without one proves nothing: not tested, port not stopped.</summary>
+    private static CredCheckResult UnexpectedUnauthenticatedReply()
+        => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
 
     /// <summary>
     /// Sends one HTTP request over a direct connection and returns the first bytes of the
