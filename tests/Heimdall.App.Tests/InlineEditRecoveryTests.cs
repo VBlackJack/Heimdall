@@ -391,7 +391,7 @@ public sealed class InlineEditRecoveryTests : IDisposable
             Assert.DoesNotContain("{1}", text, StringComparison.Ordinal);
         }
 
-        Assert.DoesNotContain("{0}", localizer[RecoveredEditLocaleKeys.KeptStatusOne], StringComparison.Ordinal);
+        Assert.Contains("{0}", localizer[RecoveredEditLocaleKeys.KeptStatusOne], StringComparison.Ordinal);
         Assert.DoesNotContain("{0}", localizer[RecoveredEditLocaleKeys.LostStatus], StringComparison.Ordinal);
     }
 
