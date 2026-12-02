@@ -3280,9 +3280,25 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SessionCoordinator] Terminal drag-drop upload failed: {ex.Message}");
-            InvokeOnUi(() => _main.StatusText = _localizer.Format("TerminalDropUploadFailed", ex.Message));
+            // Never the exception text: it can carry a remote path or a server message.
+            FileLogger.Warn($"[SessionCoordinator] Terminal drag-drop upload failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string failureKey = DropUploadFailureKey(ex);
+            InvokeOnUi(() => _main.StatusText = _localizer[failureKey]);
         }
+    }
+
+    /// <summary>Locale key of the fixed sentence for a drag-drop upload that failed with this exception.</summary>
+    internal static string DropUploadFailureKey(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return ex switch
+        {
+            TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "TerminalDropUploadFailedTimeout",
+            UnauthorizedAccessException or Renci.SshNet.Common.SftpPermissionDeniedException => "TerminalDropUploadFailedPermission",
+            Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
+                => "TerminalDropUploadFailedConnection",
+            _ => "TerminalDropUploadFailedOther",
+        };
     }
 
     private sealed class ConnectingSessionCancellation(
