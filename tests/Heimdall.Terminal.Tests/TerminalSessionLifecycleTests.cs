@@ -375,11 +375,25 @@ public sealed class TerminalSessionLifecycleTests
 
         Task serverTask = TerminalTestHelpers.SendBytesOneAtATimeAsync(listener, serverBytes);
 
+        // Names which wait ran out so a timeout does not read as an anonymous TimeoutException.
+        static async Task WaitNamedAsync(Task task, string waitName)
+        {
+            try
+            {
+                await task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            catch (TimeoutException ex)
+            {
+                throw new TimeoutException(
+                    $"The Telnet byte-by-byte test timed out after 10 s waiting for '{waitName}'.", ex);
+            }
+        }
+
         try
         {
             await session.StartAsync(string.Empty, string.Empty);
-            await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
-            await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await WaitNamedAsync(serverTask, "serverTask");
+            await WaitNamedAsync(exited.Task, "exited");
 
             byte[] actual;
             lock (observedLock)
