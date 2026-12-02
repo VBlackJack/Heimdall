@@ -275,7 +275,8 @@ public static class UdpProbeEngine
     /// Tests one SNMP community against an agent and says what the answer proves. A parsed SNMP
     /// reply accepts the community. Any other datagram is a rejection: something answered, and it
     /// is not an agent that takes the community. The ICMP unreachable of the host (a reset on
-    /// receive) is a connect failure that stops the port. Silence is not tested, since an agent
+    /// receive) is a connect failure that stops the port, and so is a socket error while connecting or sending (the
+    /// community never left the machine). Silence is not tested, since an agent
     /// drops a wrong community without a word.
     /// </summary>
     /// <param name="address">The agent's address; its family picks the socket's.</param>
@@ -291,9 +292,17 @@ public static class UdpProbeEngine
         try
         {
             using var udp = new UdpClient(address.AddressFamily);
-            udp.Connect(address, port);
             var packet = BuildSnmpGetRequest(community);
-            await udp.SendAsync(packet, ct).ConfigureAwait(false);
+            try
+            {
+                udp.Connect(address, port);
+                await udp.SendAsync(packet, ct).ConfigureAwait(false);
+            }
+            catch (SocketException ex)
+            {
+                // Nothing left the machine: the community was never tried, and the next one would fail the same way.
+                return CredCheckResult.NotTested(CredCheckNotTestedReason.ConnectFailed, ex.SocketErrorCode.ToString(), stopsPort: true);
+            }
 
             using var timeout = new CancellationTokenSource(timeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
