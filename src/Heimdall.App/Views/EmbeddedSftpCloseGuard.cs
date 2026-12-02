@@ -41,6 +41,9 @@ public static class SftpCloseGuardLocaleKeys
     /// <summary>Asked when a file of this pane is open in an external editor.</summary>
     public const string ExternalEditMessage = "SftpCloseGuardExternalEditMessage";
 
+    /// <summary>The title of the question about a file open in an external editor.</summary>
+    public const string ExternalEditTitle = "SftpCloseGuardExternalEditTitle";
+
     /// <summary>Title of the offer the editor overlay makes when a save will not end.</summary>
     public const string EditorSaveEscapeTitle = "SftpCloseGuardEditorSaveEscapeTitle";
 
@@ -189,9 +192,12 @@ public sealed class EmbeddedSftpCloseGuard : ICloseGuard
                 ? SftpCloseGuardLocaleKeys.EditorDirtyMessage
                 : SftpCloseGuardLocaleKeys.ExternalEditMessage;
 
-        string titleKey = string.Equals(messageKey, SftpCloseGuardLocaleKeys.EditorDirtyMessage, StringComparison.Ordinal)
-            ? SftpCloseGuardLocaleKeys.EditorDirtyTitle
-            : SftpCloseGuardLocaleKeys.Title;
+        string titleKey = messageKey switch
+        {
+            SftpCloseGuardLocaleKeys.EditorDirtyMessage => SftpCloseGuardLocaleKeys.EditorDirtyTitle,
+            SftpCloseGuardLocaleKeys.ExternalEditMessage => SftpCloseGuardLocaleKeys.ExternalEditTitle,
+            _ => SftpCloseGuardLocaleKeys.Title,
+        };
 
         return await _confirmAsync(titleKey, messageKey).ConfigureAwait(true);
     }
