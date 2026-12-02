@@ -115,7 +115,7 @@ public class DefaultCredentialLabelsScanTests
 
         CredTestResultDto result = await Test(NewScanner(), server.Port, "HTTP");
 
-        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.Equal(CredTestStatus.NotSupported, result.Status);
         Assert.True(result.ConnectionFailed);
         Assert.Equal(
             DefaultCredentialScanner.NoAuthenticationRequiredDetailKey + "|HTTP|" + server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -131,7 +131,7 @@ public class DefaultCredentialLabelsScanTests
         await vm.ScanCommand.ExecuteAsync(null);
 
         CredTestResultDto row = Assert.Single(vm.ScanResults);
-        Assert.Equal(CredTestStatus.Error, row.Status);
+        Assert.Equal(CredTestStatus.NotSupported, row.Status);
         Assert.NotEqual(CredTestStatus.Default, row.Status);
         Assert.StartsWith(DefaultCredentialScanner.NoAuthenticationRequiredDetailKey, row.ErrorDetail, StringComparison.Ordinal);
     }

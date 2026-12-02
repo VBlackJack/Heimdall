@@ -452,13 +452,15 @@ public static class DefaultCredentialEngine
 
     /// <summary>
     /// The row status of a check's verdict. A check that could not run because the gateway has no
-    /// nc is not supported on this route; any other check that reached no verdict is an error row.
+    /// nc is not supported on this route, and a page that answers without authentication has no login
+    /// to test: both are shown as not tested. Any other check that reached no verdict is an error row.
     /// </summary>
     public static CredTestStatus ToTestStatus(CredCheckResult verdict) => verdict.Outcome switch
     {
         CredCheckOutcome.Accepted => CredTestStatus.Default,
         CredCheckOutcome.Rejected => CredTestStatus.Changed,
-        _ when verdict.Reason == CredCheckNotTestedReason.GatewayToolMissing => CredTestStatus.NotSupported,
+        _ when verdict.Reason is CredCheckNotTestedReason.GatewayToolMissing
+            or CredCheckNotTestedReason.NoAuthenticationRequired => CredTestStatus.NotSupported,
         _ => CredTestStatus.Error,
     };
 
