@@ -1959,6 +1959,9 @@ public sealed class SecNumCloudAuditEngine
         CredCheckNotTestedReason.TimedOut => "AuditAcc01NotTestedReasonTimedOut",
         CredCheckNotTestedReason.ConnectionLost => "AuditAcc01NotTestedReasonConnectionLost",
         CredCheckNotTestedReason.UnexpectedReply => "AuditAcc01NotTestedReasonUnexpectedReply",
+        CredCheckNotTestedReason.NoAuthenticationRequired => "AuditAcc01NotTestedReasonNoAuthenticationRequired",
+        CredCheckNotTestedReason.PasswordNotSent => "AuditAcc01NotTestedReasonPasswordNotSent",
+        CredCheckNotTestedReason.AuthMethodNotOffered => "AuditAcc01NotTestedReasonAuthMethodNotOffered",
         _ => "AuditAcc01NotTestedReasonUnexpected",
     };
 
