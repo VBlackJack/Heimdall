@@ -877,7 +877,10 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     /// </summary>
     private HostKeyImportResult? DecideImport(string host, int port, string fingerprint, string algorithm)
     {
-        return _store.IsRevoked(host, port, fingerprint)
+        // A hashed token cannot reveal its port, so the import asks whether the key is revoked on any port.
+        bool revoked = _store.IsRevoked(host, port, fingerprint)
+            || (KnownHostsHash.IsHashedToken(host) && _store.IsRevokedForAnyPort(host, fingerprint));
+        return revoked
             ? new HostKeyImportResult(HostKeyImportStatus.Refused)
             : DecideImportAgainstStore(host, port, fingerprint, algorithm);
     }

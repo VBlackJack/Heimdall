@@ -316,7 +316,8 @@ is hard-rejected with `SshFailureCode.HostCertificateInvalid` and no TOFU
 fallback or auto-reconnect. `@revoked` entries are enforced fail-closed across
 the presented certificate, its signing CA, its subject key fingerprint, hashed
 `known_hosts` tokens, and Plink host-key decisions (`SshFailureCode.HostKeyRevoked`,
-suppressing prompts and auto-reconnect).
+suppressing prompts and auto-reconnect). A hashed `known_hosts` row hides its port,
+so the import refuses it when a `@revoked` rule holding the same key names that host on the same port (or its bare port-22 form), or names a wildcard host or port.
 
 Companion SFTP panes reuse the sibling SSH session's verified host-key trust
 (including CA-trusted `HostKeyBlob` pinning) via `PreResolvedHostKeyVerifier`

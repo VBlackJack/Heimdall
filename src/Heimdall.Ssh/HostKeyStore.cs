@@ -15,6 +15,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Heimdall.Core.Ssh;
@@ -29,6 +30,8 @@ namespace Heimdall.Ssh;
 public sealed class HostKeyStore
 {
     private const string UnknownAlgorithm = "unknown";
+    private const int DefaultSshPort = 22;
+
     private readonly ConcurrentDictionary<string, HostKeyEntry> _trustedKeys = new();
     private readonly ConcurrentDictionary<string, HostKeyEntry> _sessionTrustedKeys = new();
     private readonly ConcurrentDictionary<string, HostKeyEntry> _additionalAlgorithmKeys = new(StringComparer.Ordinal);
@@ -660,6 +663,78 @@ public sealed class HostKeyStore
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Port-free revocation check for a hashed known_hosts token, which hides both its host and its
+    /// port: true when a revoked rule holding <paramref name="fingerprint"/> names a literal host
+    /// whose hash is <paramref name="hashedHost"/> (hashed with the rule's port and with the default port 22), or names a wildcard
+    /// host or port that could match it (refused conservatively). Used by the known_hosts import only; a
+    /// connection always knows its host and port and keeps using <see cref="IsRevoked"/>.
+    /// </summary>
+    public bool IsRevokedForAnyPort(string hashedHost, string fingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(hashedHost) || string.IsNullOrWhiteSpace(fingerprint))
+        {
+            return false;
+        }
+
+        foreach (var (_, rule) in _revokedKeys)
+        {
+            if (!ConstantTimeEquals(rule.Fingerprint, fingerprint))
+            {
+                continue;
+            }
+
+            foreach (string rawToken in rule.HostPatterns.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string token = rawToken.Trim();
+
+                // A negated token only narrows what a rule matches; it can never make a rule match,
+                // so it is not a reason to refuse.
+                if (token.Length == 0 || token.StartsWith('!') || KnownHostsHash.IsHashedToken(token))
+                {
+                    continue;
+                }
+
+                if (TokenCouldMatchHashedHost(token, hashedHost))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TokenCouldMatchHashedHost(string token, string hashedHost)
+    {
+        string hostPart = token;
+        int port = DefaultSshPort;
+        if (token.StartsWith('['))
+        {
+            int close = token.LastIndexOf("]:", StringComparison.Ordinal);
+            if (close < 0)
+            {
+                return false;
+            }
+
+            hostPart = token[1..close];
+            if (!int.TryParse(token[(close + 2)..], NumberStyles.None, CultureInfo.InvariantCulture, out port))
+            {
+                // A wildcard port part: a hashed token cannot be tried against every port, so the rule
+                // could match this row on some port and the row is refused conservatively.
+                return true;
+            }
+        }
+
+        if (hostPart.AsSpan().IndexOfAny('*', '?') >= 0)
+        {
+            return true;
+        }
+
+        return KnownHostsHash.MatchesHost(hashedHost, hostPart, port)
+            || (port != DefaultSshPort && KnownHostsHash.MatchesHost(hashedHost, hostPart, DefaultSshPort));
     }
 
     private static string MakeAlgorithmKey(string hostPortKey, string canonicalAlgorithm) =>
