@@ -363,23 +363,68 @@ internal static class TerminalTestHelpers
         return port;
     }
 
-    internal static async Task SendBytesOneAtATimeAsync(
+    /// <summary>How long the server side waits for the peer to go quiet before it closes.</summary>
+    private const int ServerDrainQuietMicroseconds = 50_000;
+
+    /// <summary>Largest read when the server side discards what the peer sent back.</summary>
+    private const int ServerDrainBufferBytes = 256;
+
+    /// <summary>
+    /// Accepts one connection and sends <paramref name="bytes"/> one per segment, then closes
+    /// gracefully. It runs on its own thread with blocking calls, so neither the accept nor the
+    /// pacing between bytes depends on a free thread-pool worker (a loaded runner delayed those
+    /// continuations past the callers' wait). Before closing it discards whatever the peer
+    /// sent back: closing a Windows socket that still holds unread data sends a reset, which
+    /// destroys bytes the peer has received but not yet read.
+    /// </summary>
+    internal static Task SendBytesOneAtATimeAsync(
         TcpListener listener,
         byte[] bytes,
         TimeSpan? delayBetweenBytes = null)
     {
-        using TcpClient client = await listener.AcceptTcpClientAsync();
-        client.NoDelay = true;
-        await using NetworkStream stream = client.GetStream();
         TimeSpan delay = delayBetweenBytes ?? TimeSpan.FromMilliseconds(25);
+        return Task.Factory.StartNew(
+            () => SendBytesOneAtATime(listener, bytes, delay),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+    }
+
+    private static void SendBytesOneAtATime(TcpListener listener, byte[] bytes, TimeSpan delay)
+    {
+        using TcpClient client = listener.AcceptTcpClient();
+        client.NoDelay = true;
+        Socket socket = client.Client;
         byte[] singleByte = new byte[1];
 
         foreach (byte value in bytes)
         {
             singleByte[0] = value;
-            await stream.WriteAsync(singleByte);
-            await stream.FlushAsync();
-            await Task.Delay(delay);
+            socket.Send(singleByte);
+            Thread.Sleep(delay);
+        }
+
+        CloseGracefully(socket);
+    }
+
+    private static void CloseGracefully(Socket socket)
+    {
+        try
+        {
+            socket.Shutdown(SocketShutdown.Send);
+            byte[] discard = new byte[ServerDrainBufferBytes];
+            while (socket.Poll(ServerDrainQuietMicroseconds, SelectMode.SelectRead)
+                && socket.Receive(discard) > 0)
+            {
+            }
+        }
+        catch (SocketException)
+        {
+            // The peer already reset the connection: nothing is left to drain.
+        }
+        catch (ObjectDisposedException)
+        {
+            // The caller tore the socket down first.
         }
     }
 
