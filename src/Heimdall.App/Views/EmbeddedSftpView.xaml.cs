@@ -278,7 +278,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// quick connect gets a new identifier and the main status line has said it already.
     /// </summary>
     /// <remarks>
-    /// Shown after the first directory is loaded, because that load writes the status line.
+    /// Shown after the first directory is loaded, because that load writes the status line, and not
+    /// over an error that load left there. A view re-hosted under the same pane identifier (a merge,
+    /// a swap, a detach) may show a pending notice: intended, it is the same pane.
     /// </remarks>
     private void ShowKeptEditNoticeOfThisPane(string paneId)
     {
@@ -305,7 +307,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         await Dispatcher.InvokeAsync(() =>
         {
-            if (_disposed)
+            if (_disposed || _viewModel.IsErrorStatus)
             {
                 return;
             }

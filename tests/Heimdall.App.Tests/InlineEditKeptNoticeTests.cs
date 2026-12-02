@@ -201,6 +201,56 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
         Assert.Empty(h.Warnings);
     }
 
+    [Fact]
+    public async Task ALostEditKeptWhileLocked_GivesExactlyOneWarning_OnUnlock()
+    {
+        Harness h = NewHarness(await EnglishAsync());
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = h.Recovery.Keep(Request(document, replaceEntryId: NotAnEntryId));
+        h.Dispatcher.RunQueued();
+        _locked = true;
+        h.Dispatcher.RunQueued();
+        _ = h.Recovery.Keep(Request(document, replaceEntryId: NotAnEntryId));
+
+        _locked = false;
+        h.Recovery.FlushQueuedNotices();
+        RunAll(h.Dispatcher);
+
+        _ = Assert.Single(h.Warnings);
+    }
+
+    [Fact]
+    public async Task WhileOneWarningIsOpen_AnotherTeardownGivesOneMoreAtMost_WhenItCloses()
+    {
+        int depth = 0;
+        int deepest = 0;
+        bool first = true;
+        Harness? holder = null;
+        RemoteTextDocument document = await ReadDocumentAsync();
+        Harness h = NewHarness(
+            await EnglishAsync(),
+            whileWarningOpen: () =>
+            {
+                depth++;
+                deepest = Math.Max(deepest, depth);
+                if (first)
+                {
+                    first = false;
+                    _ = holder!.Recovery.Keep(Request(document, replaceEntryId: NotAnEntryId));
+                    RunAll(holder.Dispatcher);
+                }
+
+                depth--;
+            });
+        holder = h;
+
+        _ = h.Recovery.Keep(Request(document, replaceEntryId: NotAnEntryId));
+        RunAll(h.Dispatcher);
+
+        Assert.Equal(1, deepest);
+        Assert.Equal(2, h.Warnings.Count);
+    }
+
     // Shutting down ---------------------------------------------------------------------------
 
     [Fact]
@@ -346,6 +396,20 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task TheNoticeOfAPane_IsKeptWhileTheWorkspaceIsLocked()
+    {
+        Harness h = NewHarness(await EnglishAsync());
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = h.Recovery.Keep(Request(document, paneId: PaneOne));
+        _locked = true;
+
+        Assert.Null(h.Recovery.TakePaneNotice(PaneOne));
+
+        _locked = false;
+        Assert.NotNull(h.Recovery.TakePaneNotice(PaneOne));
+    }
+
+    [Fact]
     public async Task TheNoticeOfAPane_IsNotTakenWhileShuttingDown()
     {
         Harness h = NewHarness(await EnglishAsync());
@@ -375,6 +439,19 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
 
         SourceStatements.AssertStatementChain(show, "try", Flatten("await _initialNavigation.ConfigureAwait(false);"));
         SourceStatements.AssertStatementChain(show, Flatten("await Dispatcher.InvokeAsync(() =>"));
+    }
+
+    [Fact]
+    public void TheFileView_DoesNotShowTheNoticeOverAnErrorTheFirstLoadLeft()
+    {
+        string show = Flatten(SourceStatements.Method(
+            ViewLogic(),
+            "private async Task ShowKeptEditNoticeAfterNavigationAsync("));
+
+        SourceStatements.AssertStatementChain(
+            show,
+            Flatten("await Dispatcher.InvokeAsync(() =>"),
+            Flatten("if (_disposed || _viewModel.IsErrorStatus)"));
     }
 
     [Fact]
@@ -419,6 +496,15 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
 
     // Helpers ---------------------------------------------------------------------------------
 
+    /// <summary>Runs the queue until it is empty, at most a few rounds so a loop fails instead of hanging.</summary>
+    private static void RunAll(RecordingDispatcher dispatcher)
+    {
+        for (int round = 0; round < 10 && dispatcher.Queued > 0; round++)
+        {
+            dispatcher.RunQueued();
+        }
+    }
+
     private static string ViewLogic()
         => SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs");
 
@@ -427,7 +513,8 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
     private Harness NewHarness(
         LocalizationManager localizer,
         FakeClock? clock = null,
-        bool withWarningHook = true)
+        bool withWarningHook = true,
+        Action? whileWarningOpen = null)
     {
         RecordingDispatcher dispatcher = new();
         List<string> shown = [];
@@ -441,7 +528,13 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
             timeProvider: clock)
         {
             SetStatusText = shown.Add,
-            ShowWarning = withWarningHook ? (title, message) => warnings.Add((title, message)) : null,
+            ShowWarning = withWarningHook
+                ? (title, message) =>
+                {
+                    warnings.Add((title, message));
+                    whileWarningOpen?.Invoke();
+                }
+            : null,
         };
         return new Harness(recovery, dispatcher, shown, warnings);
     }

@@ -220,6 +220,8 @@ internal sealed class InlineEditRecovery
     private int _pendingKeptInFolder;
     private int _pendingLost;
     private InlineEditWarning _queuedWarning;
+    private bool _warningDrainPosted;
+    private bool _warningShowing;
     private readonly Dictionary<string, PaneCounts> _paneNotices = new(StringComparer.Ordinal);
     private bool _noticeScheduled;
     private bool _exitSweepActive;
@@ -683,7 +685,6 @@ internal sealed class InlineEditRecovery
         }
 
         bool schedule;
-        InlineEditWarning warning;
         lock (_noticeGate)
         {
             schedule = !_noticeScheduled && (_pendingKept > 0 || _pendingKeptInFolder > 0 || _pendingLost > 0);
@@ -691,20 +692,17 @@ internal sealed class InlineEditRecovery
             {
                 _noticeScheduled = true;
             }
-
-            warning = _queuedWarning;
-            _queuedWarning = InlineEditWarning.None;
         }
 
+        // The notice raises the warning its counts call for, next to the one held back, and posts
+        // the highest of them once; posting the held one here as well would show two.
         if (schedule)
         {
             PostNotice();
+            return;
         }
 
-        if (warning != InlineEditWarning.None)
-        {
-            PostWarning(warning);
-        }
+        PostQueuedWarning();
     }
 
     private void ShowNotice()
@@ -753,8 +751,16 @@ internal sealed class InlineEditRecovery
                 : keptInFolder > 0 ? InlineEditWarning.KeptInEditorFolder : InlineEditWarning.None;
             if (warning != InlineEditWarning.None && ShowWarning is not null)
             {
-                PostWarning(warning);
+                lock (_noticeGate)
+                {
+                    if (warning > _queuedWarning)
+                    {
+                        _queuedWarning = warning;
+                    }
+                }
             }
+
+            PostQueuedWarning();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -778,51 +784,91 @@ internal sealed class InlineEditRecovery
         return problem is null ? count : count is null ? problem : problem + " " + count;
     }
 
-    private void PostWarning(InlineEditWarning warning)
+    /// <summary>Posts one drain of the held warning, when there is one and none is already posted.</summary>
+    private void PostQueuedWarning()
     {
-        try
+        lock (_noticeGate)
         {
-            _ = _dispatcher.InvokeAsync(() => ShowWarningNow(warning));
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
-        {
-            LogFailure("Unsaved inline edit warning could not be posted", ex);
-        }
-    }
-
-    private void ShowWarningNow(InlineEditWarning warning)
-    {
-        try
-        {
-            if (_isShuttingDown())
+            if (_queuedWarning == InlineEditWarning.None || _warningDrainPosted)
             {
                 return;
             }
 
-            if (_isWorkspaceLocked())
+            _warningDrainPosted = true;
+        }
+
+        try
+        {
+            _ = _dispatcher.InvokeAsync(ShowQueuedWarning);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            lock (_noticeGate)
+            {
+                _warningDrainPosted = false;
+            }
+
+            LogFailure("Unsaved inline edit warning could not be posted", ex);
+        }
+    }
+
+    /// <summary>
+    /// Shows the highest held warning, on the UI thread. One at a time: while one is open (the hook
+    /// can pump messages) a later one stays held and is shown when that one closes. Held back while
+    /// the workspace is locked, dropped when the application is shutting down.
+    /// </summary>
+    private void ShowQueuedWarning()
+    {
+        InlineEditWarning warning;
+        lock (_noticeGate)
+        {
+            _warningDrainPosted = false;
+        }
+
+        try
+        {
+            if (_isShuttingDown())
             {
                 lock (_noticeGate)
                 {
-                    if (warning > _queuedWarning)
-                    {
-                        _queuedWarning = warning;
-                    }
+                    _queuedWarning = InlineEditWarning.None;
                 }
 
                 return;
             }
 
-            Action<string, string>? hook = ShowWarning;
-            if (hook is null)
+            if (_isWorkspaceLocked() || _warningShowing)
             {
                 return;
             }
 
-            hook(
-                _localizer[RecoveredEditLocaleKeys.WarningTitle],
-                _localizer[warning == InlineEditWarning.Lost
-                    ? RecoveredEditLocaleKeys.LostStatus
-                    : RecoveredEditLocaleKeys.KeptInEditorFolderStatus]);
+            Action<string, string>? hook = ShowWarning;
+            lock (_noticeGate)
+            {
+                warning = _queuedWarning;
+                if (hook is null || warning == InlineEditWarning.None)
+                {
+                    return;
+                }
+
+                _queuedWarning = InlineEditWarning.None;
+            }
+
+            _warningShowing = true;
+            try
+            {
+                hook(
+                    _localizer[RecoveredEditLocaleKeys.WarningTitle],
+                    _localizer[warning == InlineEditWarning.Lost
+                        ? RecoveredEditLocaleKeys.LostStatus
+                        : RecoveredEditLocaleKeys.KeptInEditorFolderStatus]);
+            }
+            finally
+            {
+                _warningShowing = false;
+            }
+
+            PostQueuedWarning();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -874,13 +920,19 @@ internal sealed class InlineEditRecovery
 
     /// <summary>
     /// Takes, once, the notice kept for a pane that comes back under the same identifier. Null for
-    /// a pane that has none, for a new identifier, for a notice older than its lifetime, and while
-    /// the application is shutting down. The main status line has said the same already.
+    /// a pane that has none, for a new identifier, for a notice older than its lifetime, while the
+    /// application is shutting down, and (the notice is kept) while the workspace is locked. The main status line has said the same already.
     /// </summary>
     /// <param name="paneId">The identifier of the pane that came back.</param>
     internal InlineEditPaneNotice? TakePaneNotice(string paneId)
     {
         ArgumentNullException.ThrowIfNull(paneId);
+
+        // While locked nothing is said and the notice stays, until its lifetime ends.
+        if (IsLockedAndNotShuttingDown())
+        {
+            return null;
+        }
 
         PaneCounts counts;
         lock (_noticeGate)
