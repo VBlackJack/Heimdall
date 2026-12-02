@@ -15,6 +15,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Heimdall.Core.Ssh;
@@ -29,6 +30,9 @@ namespace Heimdall.Ssh;
 public sealed class HostKeyStore
 {
     private const string UnknownAlgorithm = "unknown";
+    private const int DefaultSshPort = 22;
+    private const int MaxPort = 65535;
+
     private readonly ConcurrentDictionary<string, HostKeyEntry> _trustedKeys = new();
     private readonly ConcurrentDictionary<string, HostKeyEntry> _sessionTrustedKeys = new();
     private readonly ConcurrentDictionary<string, HostKeyEntry> _additionalAlgorithmKeys = new(StringComparer.Ordinal);
@@ -660,6 +664,73 @@ public sealed class HostKeyStore
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Port-free revocation check for a host whose port is unknown (a hashed known_hosts token cannot
+    /// reveal it): true when <paramref name="fingerprint"/> is revoked by a rule that matches
+    /// <paramref name="host"/> on any port. Used by the known_hosts import only; a connection always
+    /// knows its port and keeps using <see cref="IsRevoked"/>.
+    /// </summary>
+    public bool IsRevokedForAnyPort(string host, string fingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fingerprint))
+        {
+            return false;
+        }
+
+        foreach (var (_, rule) in _revokedKeys)
+        {
+            if (!ConstantTimeEquals(rule.Fingerprint, fingerprint))
+            {
+                continue;
+            }
+
+            if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, DefaultSshPort))
+            {
+                return true;
+            }
+
+            foreach (int port in PortsNamedBy(rule.HostPatterns))
+            {
+                if (OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, port))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The ports a rule's bracketed <c>[host]:port</c> tokens can match: the literal ports, or every
+    /// port when a token's port part is a wildcard.
+    /// </summary>
+    private static IEnumerable<int> PortsNamedBy(string hostPatterns)
+    {
+        foreach (string rawToken in hostPatterns.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string token = rawToken.Trim().TrimStart('!');
+            int close = token.LastIndexOf("]:", StringComparison.Ordinal);
+            if (!token.StartsWith('[') || close < 0)
+            {
+                continue;
+            }
+
+            string portPart = token[(close + 2)..];
+            if (int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out int literal))
+            {
+                yield return literal;
+            }
+            else if (portPart.AsSpan().IndexOfAny('*', '?') >= 0)
+            {
+                for (int port = 1; port <= MaxPort; port++)
+                {
+                    yield return port;
+                }
+            }
+        }
     }
 
     private static string MakeAlgorithmKey(string hostPortKey, string canonicalAlgorithm) =>

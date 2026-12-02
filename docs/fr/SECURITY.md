@@ -350,7 +350,8 @@ avec `SshFailureCode.HostCertificateInvalid`, sans repli TOFU ni reconnexion
 automatique. Les entrées `@revoked` sont appliquées en mode fail-closed sur le
 certificat présenté, son AC signataire, l'empreinte de la clé du sujet, les jetons
 `known_hosts` hachés et les décisions Plink (`SshFailureCode.HostKeyRevoked`,
-sans invite ni reconnexion automatique).
+sans invite ni reconnexion automatique). Une ligne `known_hosts` hachée cache son port :
+l'import la refuse quand une règle `@revoked` portant la même clé pourrait viser son hôte sur n'importe quel port.
 
 Les volets SFTP compagnons réutilisent la confiance de clé d'hôte vérifiée par
 la session SSH voisine (y compris l'épinglage `HostKeyBlob` des certificats CA)
