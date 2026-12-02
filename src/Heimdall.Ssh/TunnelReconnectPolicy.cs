@@ -61,6 +61,7 @@ public static class TunnelReconnectPolicy
                 or SshAuthenticationException
                 or SshAgentKeyNotLoadedException
                 or SshAgentSigningDeclinedException
+                or SshAgentRefusedException
                 or UnauthorizedAccessException
                 or ArgumentException)
             {

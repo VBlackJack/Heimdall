@@ -1483,7 +1483,8 @@ Une clé refusée n'est plus jamais proposée, ni confirmée, dans cette connexi
 lui-même (`SSH_AGENT_FAILURE`, `SshAgentRefusedException`) passe à la suite de la
 même façon mais n'est jamais compté comme un refus : il ne retient aucune nouvelle
 tentative, et s'il ne reste rien à essayer, il est signalé comme l'échec d'agent
-qu'il était auparavant. Après une clé refusée, si le serveur rejette ensuite les
+qu'il était auparavant. La reconnexion automatique d'un tunnel ne réessaie pas après un
+tel refus : le tunnel s'arrête et vous le reconnectez à la main. Après une clé refusée, si le serveur rejette ensuite les
 autres méthodes, le nouvel essai par plink peut redemander cette clé à l'agent
 (une clé protégée par une confirmation la redemande). Pour un refus de signature,
 quand plus rien d'autre ne peut ouvrir la session, l'échec est classé
