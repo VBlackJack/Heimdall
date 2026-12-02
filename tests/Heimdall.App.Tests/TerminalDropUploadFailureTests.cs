@@ -51,6 +51,17 @@ public class TerminalDropUploadFailureTests
     }
 
     [Fact]
+    public void ALocalFileProblem_IsNotReadAsALostConnection()
+    {
+        Assert.Equal("TerminalDropUploadFailedOther", SessionCoordinator.DropUploadFailureKey(new System.IO.FileNotFoundException("missing")));
+        Assert.Equal("TerminalDropUploadFailedOther", SessionCoordinator.DropUploadFailureKey(new System.IO.DirectoryNotFoundException("missing")));
+        Assert.Equal("TerminalDropUploadFailedOther", SessionCoordinator.DropUploadFailureKey(new System.IO.PathTooLongException("missing")));
+        Assert.Equal(
+            "TerminalDropUploadFailedOther",
+            SessionCoordinator.DropUploadFailureKey(new System.IO.IOException("in use", unchecked((int)0x80070020))));
+    }
+
+    [Fact]
     public void AnyOtherFailure_ChoosesTheGenericSentence()
     {
         Assert.Equal("TerminalDropUploadFailedOther", SessionCoordinator.DropUploadFailureKey(new InvalidOperationException("/etc/shadow")));

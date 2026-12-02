@@ -3295,6 +3295,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         {
             TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "TerminalDropUploadFailedTimeout",
             UnauthorizedAccessException or Renci.SshNet.Common.SftpPermissionDeniedException => "TerminalDropUploadFailedPermission",
+            // A local file problem (missing, path too long, in use by another process) is not a lost connection.
+            System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException or System.IO.PathTooLongException
+                or System.IO.IOException { HResult: unchecked((int)0x80070020) } => "TerminalDropUploadFailedOther",
             Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
                 => "TerminalDropUploadFailedConnection",
             _ => "TerminalDropUploadFailedOther",
