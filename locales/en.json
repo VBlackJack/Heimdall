@@ -6633,6 +6633,8 @@
   "ToastRemoveConfirmed": "Removed trusted host key for {0}.",
   "ToastCopyFingerprint": "Copied full fingerprint for {0}.",
   "ToastImportFailed": "known_hosts import failed: {0}",
+  "TrustedHostKeysImportPickerTitle": "Import a known_hosts file",
+  "TrustedHostKeysImportPickerFilter": "Known hosts files|known_hosts;*.txt|All files (*.*)|*.*",
   "ToastExportFailed": "known_hosts export failed: {0}",
   "EmptyStateNoTrustedHostKeys": "No trusted host keys",
   "EmptyStateNoTrustedHostKeysHint": "Connect to a server first or import entries from known_hosts.",

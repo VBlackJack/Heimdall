@@ -44,7 +44,8 @@ public enum TrustedHostKeySortColumn
 public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly IHostKeyTrustService _trustService;
-    private readonly Func<KnownHostsImportReport> _importKnownHosts;
+    private readonly Func<string?, KnownHostsImportReport> _importKnownHosts;
+    private readonly IKnownHostsImportFileDialogs _importFiles;
     private readonly Func<KnownHostsExportReport> _exportKnownHosts;
     private readonly LocalizationManager _localizer;
     private readonly IDialogService _dialogService;
@@ -90,15 +91,17 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         LocalizationManager localizer,
         IDialogService dialogService,
         IClipboardService clipboard,
-        IUiDispatcher dispatcher)
+        IUiDispatcher dispatcher,
+        IKnownHostsImportFileDialogs? importFiles = null)
         : this(
             trustService,
-            () => knownHostsImporter.ImportFile(),
+            path => knownHostsImporter.ImportFile(path),
             () => knownHostsExporter.ExportFile(),
             localizer,
             dialogService,
             clipboard,
-            dispatcher)
+            dispatcher,
+            importFiles ?? new Win32KnownHostsImportFileDialogs(localizer))
     {
     }
 
@@ -110,9 +113,31 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         IDialogService dialogService,
         IClipboardService clipboard,
         IUiDispatcher dispatcher)
+        : this(
+            trustService,
+            _ => importKnownHosts(),
+            exportKnownHosts,
+            localizer,
+            dialogService,
+            clipboard,
+            dispatcher,
+            new DefaultKnownHostsImportFileDialogs())
+    {
+    }
+
+    internal TrustedHostKeysSettingsViewModel(
+        IHostKeyTrustService trustService,
+        Func<string?, KnownHostsImportReport> importKnownHosts,
+        Func<KnownHostsExportReport> exportKnownHosts,
+        LocalizationManager localizer,
+        IDialogService dialogService,
+        IClipboardService clipboard,
+        IUiDispatcher dispatcher,
+        IKnownHostsImportFileDialogs importFiles)
     {
         _trustService = trustService;
         _importKnownHosts = importKnownHosts;
+        _importFiles = importFiles;
         _exportKnownHosts = exportKnownHosts;
         _localizer = localizer;
         _dialogService = dialogService;
@@ -240,10 +265,17 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     [RelayCommand]
     private async Task ImportKnownHostsAsync(CancellationToken cancellationToken)
     {
+        // Ask which file first; a cancelled picker imports nothing (a null path would read the default file).
+        var chosenPath = _importFiles.PickImportFile(DefaultKnownHostsPath);
+        if (chosenPath is null)
+        {
+            return;
+        }
+
         KnownHostsImportReport report;
         try
         {
-            report = await Task.Run(_importKnownHosts, cancellationToken).ConfigureAwait(true);
+            report = await Task.Run(() => _importKnownHosts(chosenPath), cancellationToken).ConfigureAwait(true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

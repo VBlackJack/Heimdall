@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- Settings > Import known_hosts now asks which file to import through an Open dialog that starts on your OpenSSH known_hosts file when it exists (Cancel imports nothing), instead of always reading that one file; the chosen file goes through the same import, and no host key matching or storage changes.
 - The Trusted host keys list and its details dialog no longer show a hashed known_hosts entry as ":22" (the hashed name hides its real port, and the 22 was only a placeholder): they now say the port is in the hashed name; nothing stored and no host key matching changes.
 - Fixed the connection status in the SSH session header collapsing to a few pixels at an 800 px window width (so "Connected" was invisible): the status is now docked next to the buttons and keeps its full text width, and the title and endpoint trim first.
 - Fixed a failed drag-and-drop upload to a terminal showing the raw exception text in the status bar (it can carry a remote path or a server message): the status is now a fixed localized sentence chosen by the kind of failure (timeout, permission denied, connection lost, other), and the log keeps only the exception type and its HResult.

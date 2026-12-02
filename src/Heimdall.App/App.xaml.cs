@@ -1290,6 +1290,8 @@ public partial class App : System.Windows.Application
         services.AddTransient<ServerListViewModel>();
         services.AddTransient<ConnectionViewModel>();
         services.AddTransient<SettingsViewModel>();
+        services.AddSingleton<IKnownHostsImportFileDialogs>(
+            sp => new Win32KnownHostsImportFileDialogs(sp.GetRequiredService<LocalizationManager>()));
         services.AddTransient<TrustedHostKeysSettingsViewModel>();
         services.AddTransient<TrustedRdpCertificatesSettingsViewModel>();
         services.AddTransient<TrustedWebCertificatesSettingsViewModel>();
