@@ -119,10 +119,12 @@ public sealed class CredTestResultDto
 
     /// <summary>
     /// True when the check ended with status <see cref="CredTestStatus.Error"/>, or Not tested for a
-    /// page that needs no authentication, because the service could not be reached before any
-    /// credential was sent (connection refused, unreachable, DNS, connect timeout, TLS handshake,
-    /// no greeting) or answers without one: the credentials were not tested, and the
-    /// remaining credentials of the port would fail the same way, so none is tried.
+    /// page that needs no authentication or a VNC server that asks for a password the check does not
+    /// send, because the service could not be reached before any credential was sent (connection
+    /// refused, unreachable, DNS, connect timeout, TLS handshake, no greeting) or answers without
+    /// one: the credentials were not tested, and the remaining credentials of the port would fail
+    /// the same way, so none is tried. A PostgreSQL password request and an SSH server without
+    /// password login are Not tested too, but leave this false: the other pairs are still tried.
     /// </summary>
     public bool ConnectionFailed { get; init; }
 }
@@ -453,8 +455,10 @@ public static class DefaultCredentialEngine
 
     /// <summary>
     /// The row status of a check's verdict. A check that could not run because the gateway has no
-    /// nc is not supported on this route, and a page that answers without authentication has no login
-    /// to test: both are shown as not tested. Any other check that reached no verdict is an error row.
+    /// nc is not supported on this route, a page that answers without authentication has no login
+    /// to test, a server that asks for a password the check does not send (PostgreSQL, VNC) never
+    /// saw the credential, and an SSH server that offers no password login never saw it either:
+    /// all are shown as not tested. Any other check that reached no verdict is an error row.
     /// </summary>
     public static CredTestStatus ToTestStatus(CredCheckResult verdict) => verdict.Outcome switch
     {
@@ -462,7 +466,8 @@ public static class DefaultCredentialEngine
         CredCheckOutcome.Rejected => CredTestStatus.Changed,
         _ when verdict.Reason is CredCheckNotTestedReason.GatewayToolMissing
             or CredCheckNotTestedReason.NoAuthenticationRequired
-            or CredCheckNotTestedReason.PasswordNotSent => CredTestStatus.NotSupported,
+            or CredCheckNotTestedReason.PasswordNotSent
+            or CredCheckNotTestedReason.AuthMethodNotOffered => CredTestStatus.NotSupported,
         _ => CredTestStatus.Error,
     };
 
