@@ -277,7 +277,8 @@ public sealed class RecoveredEditsDialogViewModelTests : IDisposable
         Assert.False(File.Exists(target));
         Assert.Equal("price 5 €", _store.TryReadText(id));
         Assert.Single(vm.Items);
-        Assert.Equal(_localizer["RecoveredEditsSaveFailed"], vm.StatusMessage);
+        Assert.Equal(_localizer["RecoveredEditsSaveEncodingFailed"], vm.StatusMessage);
+        Assert.NotEqual(_localizer["RecoveredEditsSaveFailed"], vm.StatusMessage);
     }
 
     [Fact]
@@ -332,7 +333,40 @@ public sealed class RecoveredEditsDialogViewModelTests : IDisposable
         Assert.Equal(0, _files.PickCalls);
         Assert.False(File.Exists(target));
         Assert.True(File.Exists(Path.Combine(EditsDirectory, id + ".hrec")));
-        Assert.Equal(_localizer["RecoveredEditsSaveFailed"], vm.StatusMessage);
+
+        // Nothing was chosen yet, so the message must not speak of a file.
+        Assert.Equal(_localizer["RecoveredEditsPreviewUnreadable"], vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task SaveAs_WhenThePickerFails_KeepsTheEntry_AndDoesNotThrow()
+    {
+        string id = Write(Request(FirstText));
+        RecoveredEditsDialogViewModel vm = NewViewModel();
+        _files.Failure = new InvalidOperationException("picker failed");
+
+        await vm.SaveAsCommand.ExecuteAsync(null);
+
+        Assert.Equal(FirstText, _store.TryReadText(id));
+        Assert.Single(vm.Items);
+    }
+
+    [Fact]
+    public async Task ALockWhileTheDiscardIsBeingConfirmed_CancelsTheQuestion()
+    {
+        string id = Write(Request(FirstText));
+        RecoveredEditsDialogViewModel vm = NewViewModel();
+        TaskCompletionSource<bool> gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _dialogs.ConfirmGate = gate;
+
+        Task discard = vm.DiscardCommand.ExecuteAsync(null);
+        Assert.False(_dialogs.LastToken.IsCancellationRequested);
+        vm.NotifyWorkspaceLocked();
+
+        Assert.True(_dialogs.LastToken.IsCancellationRequested, "the question stays on screen over the lock overlay");
+        gate.SetResult(true);
+        await discard;
+        Assert.Equal(FirstText, _store.TryReadText(id));
     }
 
     [Fact]

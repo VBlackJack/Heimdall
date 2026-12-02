@@ -1017,6 +1017,7 @@
   "RecoveredEditsDiscardTitle": "Discard this edit?",
   "RecoveredEditsDiscardMessage": "The kept text of \"{0}\" will be deleted from this computer. This cannot be undone.",
   "RecoveredEditsSaveFailed": "The edit could not be saved to that file. It is still kept.",
+  "RecoveredEditsSaveEncodingFailed": "The text has characters that this file's encoding cannot hold, so it was not saved. Copy it from the preview instead. The edit is still kept.",
   "RecoveredEditsSavePickerTitle": "Save the recovered edit",
   "RecoveredEditsSavePickerFilter": "All files (*.*)|*.*",
   "RecoveredEditsPreviewName": "Preview of the kept edit",

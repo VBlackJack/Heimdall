@@ -1017,6 +1017,7 @@
   "RecoveredEditsDiscardTitle": "Supprimer cette modification ?",
   "RecoveredEditsDiscardMessage": "Le texte conserv\u00e9 de \"{0}\" sera supprim\u00e9 de cet ordinateur. Cette action est irr\u00e9versible.",
   "RecoveredEditsSaveFailed": "La modification n'a pas pu \u00eatre enregistr\u00e9e dans ce fichier. Elle est toujours conserv\u00e9e.",
+  "RecoveredEditsSaveEncodingFailed": "Le texte contient des caract\u00e8res que l'encodage de ce fichier ne peut pas contenir : il n'a pas \u00e9t\u00e9 enregistr\u00e9. Copiez-le depuis l'aper\u00e7u. La modification est toujours conserv\u00e9e.",
   "RecoveredEditsSavePickerTitle": "Enregistrer la modification r\u00e9cup\u00e9r\u00e9e",
   "RecoveredEditsSavePickerFilter": "Tous les fichiers (*.*)|*.*",
   "RecoveredEditsPreviewName": "Aper\u00e7u de la modification conserv\u00e9e",

@@ -89,6 +89,26 @@ public interface IDialogService
         => ShowConfirmAsync(title, message, severity, confirmLabel, declineLabel);
 
     /// <summary>
+    /// The labeled confirmation that closes, answering false, when <paramref name="cancellationToken"/>
+    /// is cancelled: a question whose reason has gone must not stay on screen. A default
+    /// implementation ignores the token and forwards to the overload without it, so existing
+    /// implementations need no change.
+    /// </summary>
+    /// <param name="confirmLabel">Label for the answer that performs the act.</param>
+    /// <param name="declineLabel">Label for the answer that does nothing, and takes Enter.</param>
+    /// <param name="topmost">Whether the dialog renders above a topmost popup.</param>
+    /// <param name="cancellationToken">Cancelled when the question no longer applies.</param>
+    Task<bool> ShowConfirmAsync(
+        string title,
+        string message,
+        string severity,
+        string confirmLabel,
+        string declineLabel,
+        bool topmost,
+        CancellationToken cancellationToken)
+        => ShowConfirmAsync(title, message, severity, confirmLabel, declineLabel, topmost);
+
+    /// <summary>
     /// The labeled confirmation in a large dialog, for a long message such as a preview that has to be
     /// read before it is accepted. A default implementation shows the ordinary labeled confirmation, so
     /// existing implementations need no change.

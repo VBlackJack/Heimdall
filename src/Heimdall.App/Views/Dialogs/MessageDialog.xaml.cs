@@ -223,7 +223,8 @@ public partial class MessageDialog : Window
         string secondaryLabel = "No",
         bool topmost = false,
         bool primaryIsDefault = true,
-        bool large = false)
+        bool large = false,
+        CancellationToken cancellationToken = default)
     {
         var dialog = new MessageDialog { Owner = owner };
         dialog.Topmost = topmost;
@@ -238,8 +239,13 @@ public partial class MessageDialog : Window
 
         ApplySeverityStyle(dialog, severity);
 
+        // A cancelled token answers "no" and closes the question, so a question whose reason has
+        // gone (the workspace was locked) does not stay on screen.
+        using CancellationTokenRegistration registration = cancellationToken.Register(
+            () => _ = dialog.Dispatcher.BeginInvoke(new Action(dialog.Close)));
+
         dialog.ShowDialog();
-        return dialog.Result;
+        return dialog.Result && !cancellationToken.IsCancellationRequested;
     }
 
     /// <summary>

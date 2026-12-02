@@ -357,7 +357,7 @@ machine d'un côté, la machine distante de l'autre.
   Heimdall garde le texte sur cet ordinateur pendant 7 jours, chiffré pour votre compte Windows et
   lisible par lui seul. Ouvrez **Modifications récupérées...** dans le menu de la barre latérale,
   ou **Ouvrir les modifications récupérées** dans la palette de commandes (**Ctrl+K**) ; l'entrée
-  n'existe que lorsque quelque chose est conservé et que l'espace de travail est déverrouillé. La
+  n'est disponible que lorsque quelque chose est conservé et que l'espace de travail est déverrouillé. La
   fenêtre liste chaque modification avec son fichier, son serveur, son dossier, la date de
   conservation et le motif, et affiche le texte sélectionné en lecture seule (vous pouvez toujours
   le copier depuis l'aperçu). **Enregistrer sous...** l'écrit dans un fichier de votre choix, dans

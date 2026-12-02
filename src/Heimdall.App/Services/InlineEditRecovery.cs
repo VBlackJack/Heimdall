@@ -74,6 +74,9 @@ internal static class RecoveredEditLocaleKeys
     /// <summary>Saving to a file failed; the edit is still kept. Carries no exception text.</summary>
     public const string SaveFailed = "RecoveredEditsSaveFailed";
 
+    /// <summary>The text has characters the file's encoding cannot hold; the edit is still kept.</summary>
+    public const string SaveEncodingFailed = "RecoveredEditsSaveEncodingFailed";
+
     /// <summary>The title of the Save as picker.</summary>
     public const string SavePickerTitle = "RecoveredEditsSavePickerTitle";
 

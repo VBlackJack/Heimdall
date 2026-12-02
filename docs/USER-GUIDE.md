@@ -325,7 +325,7 @@ remote machine on the other.
   did not save and did not agree to discard (a reconnect, a workspace lock, an application exit),
   Heimdall keeps the text on this computer for 7 days, encrypted for your Windows account and
   readable only by it. Open **Recovered edits...** in the sidebar menu, or **Open the recovered
-  edits** in the command palette (**Ctrl+K**); the entry is there only while something is kept and
+  edits** in the command palette (**Ctrl+K**); the entry is available only while something is kept and
   the workspace is unlocked. The dialog lists each edit with its file, server, folder, when it was
   kept and why, and previews the selected text read-only (you can still copy from the preview).
   **Save as...** writes it to a file you choose, in the encoding and with the byte order mark the

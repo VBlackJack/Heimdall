@@ -99,6 +99,22 @@ internal static class RecoveredEditsTestSupport
         public Task<bool> ShowConfirmAsync(string title, string message, string severity = "info")
             => ShowConfirmAsync(title, message, severity, string.Empty, string.Empty, topmost: false);
 
+        /// <summary>The token the last confirmation was given; it is cancelled when the question no longer applies.</summary>
+        public CancellationToken LastToken { get; private set; }
+
+        public Task<bool> ShowConfirmAsync(
+            string title,
+            string message,
+            string severity,
+            string confirmLabel,
+            string declineLabel,
+            bool topmost,
+            CancellationToken cancellationToken)
+        {
+            LastToken = cancellationToken;
+            return ShowConfirmAsync(title, message, severity, confirmLabel, declineLabel, topmost);
+        }
+
         public Task<bool> ShowConfirmAsync(
             string title,
             string message,
@@ -200,6 +216,9 @@ internal static class RecoveredEditsTestSupport
         /// <summary>When set, the picker waits for it instead of answering at once.</summary>
         public TaskCompletionSource<string?>? Gate { get; set; }
 
+        /// <summary>When set, the picker fails with it.</summary>
+        public Exception? Failure { get; set; }
+
         public int PickCalls { get; private set; }
 
         public string? LastSuggestedName { get; private set; }
@@ -208,6 +227,11 @@ internal static class RecoveredEditsTestSupport
         {
             PickCalls++;
             LastSuggestedName = suggestedFileName;
+            if (Failure is not null)
+            {
+                return Task.FromException<string?>(Failure);
+            }
+
             return Gate?.Task ?? Task.FromResult(Target);
         }
     }

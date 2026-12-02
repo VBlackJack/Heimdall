@@ -17,6 +17,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Services;
@@ -109,6 +110,8 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly LocalizationManager _localizer;
     private readonly Func<DateTimeOffset> _now;
+
+    private readonly CancellationTokenSource _lifetime = new();
 
     private string? _previewedText;
     private bool _closedOrLocked;
@@ -213,6 +216,9 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
     private void Release()
     {
         _closedOrLocked = true;
+
+        // A question that is open (the discard confirmation) closes with the dialog.
+        _lifetime.Cancel();
         _previewedText = null;
         PreviewText = string.Empty;
         PreviewNotice = string.Empty;
@@ -320,11 +326,21 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
         string? text = _previewedText;
         if (text is null)
         {
-            StatusMessage = _localizer[RecoveredEditLocaleKeys.SaveFailed];
+            StatusMessage = _localizer[RecoveredEditLocaleKeys.PreviewUnreadable];
             return;
         }
 
-        string? target = await _files.PickSaveTargetAsync(SuggestedFileNameOf(item)).ConfigureAwait(true);
+        string? target;
+        try
+        {
+            target = await _files.PickSaveTargetAsync(SuggestedFileNameOf(item)).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            FileLogger.Warn($"Recovered edit save target could not be picked: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return;
+        }
+
         if (_closedOrLocked || target is null)
         {
             return;
@@ -344,7 +360,9 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
             FileLogger.Warn($"Recovered edit could not be saved: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_closedOrLocked)
             {
-                StatusMessage = _localizer[RecoveredEditLocaleKeys.SaveFailed];
+                StatusMessage = _localizer[ex is EncoderFallbackException
+                    ? RecoveredEditLocaleKeys.SaveEncodingFailed
+                    : RecoveredEditLocaleKeys.SaveFailed];
             }
 
             return;
@@ -374,7 +392,8 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
             ConfirmSeverity,
             DiscardLabel,
             _localizer["BtnCancel"],
-            topmost: true).ConfigureAwait(true);
+            topmost: true,
+            _lifetime.Token).ConfigureAwait(true);
         if (_closedOrLocked || !confirmed)
         {
             return;

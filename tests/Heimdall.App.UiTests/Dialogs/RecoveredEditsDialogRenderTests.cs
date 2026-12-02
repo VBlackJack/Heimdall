@@ -80,7 +80,10 @@ public sealed class RecoveredEditsDialogRenderTests
             }
             finally
             {
-                dialog?.Close();
+                if (dialog is { IsLoaded: true })
+                {
+                    dialog.Close();
+                }
             }
         });
     }
@@ -112,7 +115,10 @@ public sealed class RecoveredEditsDialogRenderTests
             }
             finally
             {
-                dialog?.Close();
+                if (dialog is { IsLoaded: true })
+                {
+                    dialog.Close();
+                }
             }
         });
     }
@@ -141,7 +147,10 @@ public sealed class RecoveredEditsDialogRenderTests
             }
             finally
             {
-                dialog?.Close();
+                if (dialog is { IsLoaded: true })
+                {
+                    dialog.Close();
+                }
             }
         });
     }
