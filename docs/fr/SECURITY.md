@@ -1479,8 +1479,14 @@ le mot de passe avant les clés de l'agent. Refuser une clé passe à la clé d'
 suivante, et à toute méthode du profil que le serveur accepte encore et qui n'a
 pas encore été essayée ; sinon la connexion échoue comme une signature refusée.
 Une clé refusée n'est plus jamais proposée, ni confirmée, dans cette connexion
-(une nouvelle connexion demande à nouveau). Quand plus rien d'autre ne peut ouvrir
-la session, l'échec est classé
+(une nouvelle connexion demande à nouveau). Un agent qui refuse de signer de
+lui-même (`SSH_AGENT_FAILURE`, `SshAgentRefusedException`) passe à la suite de la
+même façon mais n'est jamais compté comme un refus : il ne retient aucune nouvelle
+tentative, et s'il ne reste rien à essayer, il est signalé comme l'échec d'agent
+qu'il était auparavant. Après une clé refusée, si le serveur rejette ensuite les
+autres méthodes, le nouvel essai par plink peut redemander cette clé à l'agent
+(une clé protégée par une confirmation la redemande). Pour un refus de signature,
+quand plus rien d'autre ne peut ouvrir la session, l'échec est classé
 `SshFailureCode.AgentSigningDeclined` (`SshAgentSigningDeclinedException`), tout
 comme chaque refus d'authentification qui suit un refus de signature. Après un
 refus, aucune nouvelle tentative ne peut signer la clé refusée sans la

@@ -39,6 +39,7 @@ public sealed class PageantClient : IPageantClient
 {
     private const byte SSH2_AGENTC_REQUEST_IDENTITIES = 11;
     private const byte SSH2_AGENT_IDENTITIES_ANSWER = 12;
+    private const byte SSH_AGENT_FAILURE = 5;
     private const byte SSH2_AGENTC_SIGN_REQUEST = 13;
     private const byte SSH2_AGENT_SIGN_RESPONSE = 14;
     private const int WM_COPYDATA = 0x004A;
@@ -444,6 +445,11 @@ public sealed class PageantClient : IPageantClient
 
         int offset = 4; // skip length prefix
         byte messageType = response[offset++];
+
+        if (messageType == SSH_AGENT_FAILURE)
+        {
+            throw new SshAgentRefusedException();
+        }
 
         if (messageType != SSH2_AGENT_SIGN_RESPONSE)
         {

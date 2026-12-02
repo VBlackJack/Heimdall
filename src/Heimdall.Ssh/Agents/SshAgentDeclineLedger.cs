@@ -33,6 +33,7 @@ internal sealed class SshAgentDeclineLedger
     private readonly SshAgentSigningObservation? _observation;
     private int _consumedThrough = -1;
     private SshAgentSigningDeclinedException? _lastDecline;
+    private SshAgentRefusedException? _lastRefusal;
 
     /// <summary>Creates a ledger that also reports each decline to a parameter set's observation.</summary>
     /// <param name="observation">The observation that must outlive this connection attempt.</param>
@@ -62,6 +63,38 @@ internal sealed class SshAgentDeclineLedger
             {
                 return _lastDecline;
             }
+        }
+    }
+
+    /// <summary>The most recent refusal by the agent itself, or null when none was recorded.</summary>
+    public SshAgentRefusedException? LastRefusal
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lastRefusal;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records a refusal by the agent itself: the attempts it spends are the same as a decline's,
+    /// but it is not the user's decision, so the parameter set's observation is left alone.
+    /// </summary>
+    public void RecordRefusal(
+        int attemptIndex,
+        string fingerprint,
+        SshAgentRefusedException refused)
+    {
+        ArgumentNullException.ThrowIfNull(fingerprint);
+        ArgumentNullException.ThrowIfNull(refused);
+
+        lock (_gate)
+        {
+            _consumedThrough = Math.Max(_consumedThrough, attemptIndex);
+            _declinedFingerprints.Add(fingerprint);
+            _lastRefusal = refused;
         }
     }
 

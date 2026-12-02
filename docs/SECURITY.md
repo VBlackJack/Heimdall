@@ -1315,9 +1315,15 @@ the password before the agent keys. Declining a key moves on to the next agent
 key, and to any method of the profile that the server still accepts and that has
 not run yet; otherwise the connection fails as a declined signature. A key you
 declined is never offered, or asked about, again in that connection (a new
-connection asks again). When nothing else can sign in, the failure is classified as `SshFailureCode.AgentSigningDeclined`
-(`SshAgentSigningDeclinedException`), and so is any authentication refusal that
-follows a decline. After a decline no retry may sign the declined key without the
+connection asks again). An agent that refuses to sign on its own
+(`SSH_AGENT_FAILURE`, `SshAgentRefusedException`) moves on the same way but is
+never counted as a decline: it blocks no retry, and with nothing left to try it
+is reported as the agent failure it was before. After a refused key, if the
+server then rejects the other methods, the retry through plink may ask the agent
+for that key again (a key protected by a confirmation prompts again). For a
+decline, when nothing else can sign in, the failure is classified as
+`SshFailureCode.AgentSigningDeclined` (`SshAgentSigningDeclinedException`), and
+so is any authentication refusal that follows a decline. After a decline no retry may sign the declined key without the
 prompt: the retry through plink, the plink fallback of a single SSH gateway and
 the SFTP password retry are all withheld, and the decline is remembered for the
 whole life of the connection settings that saw it (a later attempt does not clear

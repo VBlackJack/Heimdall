@@ -77,9 +77,24 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
         }
 
         _onBeforeSign?.Invoke(_key);
-        var signature = _key.IsSecurityKey
-            ? _key.Sign(data, _signFlags, ISshAgentKey.SecurityKeySignTimeoutMilliseconds)
-            : _key.Sign(data, _signFlags);
+        byte[] signature;
+        try
+        {
+            signature = _key.IsSecurityKey
+                ? _key.Sign(data, _signFlags, ISshAgentKey.SecurityKeySignTimeoutMilliseconds)
+                : _key.Sign(data, _signFlags);
+        }
+        catch (SshAgentRefusedException refused) when (_declineLedger is not null)
+        {
+            // The agent's own refusal spends the attempt like a decline, so the method that
+            // moves on can tell it made progress; it is never reported as a decline.
+            _declineLedger.RecordRefusal(
+                _attemptIndex,
+                SshAgentKeyFingerprints.Compute(_key.PublicKeyBlob),
+                refused);
+            throw;
+        }
+
         _onSigned?.Invoke(_key);
         return signature;
     }
