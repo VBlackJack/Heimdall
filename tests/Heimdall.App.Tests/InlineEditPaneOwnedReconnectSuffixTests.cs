@@ -139,7 +139,7 @@ public sealed class InlineEditPaneOwnedReconnectSuffixTests : IDisposable
             recovery.TakeReconnectNoticeSuffix(ProfileA));
 
         string notice = Assert.Single(_shown);
-        Assert.Equal("Connected to: srv01 " + notice, text);
+        Assert.Equal("Connected to: srv01. " + notice, text);
     }
 
     private InlineEditRecovery NewRecovery()
