@@ -1946,7 +1946,7 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>The evidence line of a service whose credentials were not tested, with a fixed reason.</summary>
-    private AuditEvidence NotTestedEvidence(string host, int port, CredCheckResult result) => new()
+    internal AuditEvidence NotTestedEvidence(string host, int port, CredCheckResult result) => new()
     {
         Host = host,
         Detail = string.Format(_l("AuditEvidenceAcc01NotTested"), port, _l(NotTestedReasonKey(result.Reason))),
@@ -1959,6 +1959,9 @@ public sealed class SecNumCloudAuditEngine
         CredCheckNotTestedReason.TimedOut => "AuditAcc01NotTestedReasonTimedOut",
         CredCheckNotTestedReason.ConnectionLost => "AuditAcc01NotTestedReasonConnectionLost",
         CredCheckNotTestedReason.UnexpectedReply => "AuditAcc01NotTestedReasonUnexpectedReply",
+        CredCheckNotTestedReason.NoAuthenticationRequired => "AuditAcc01NotTestedReasonNoAuthenticationRequired",
+        CredCheckNotTestedReason.PasswordNotSent => "AuditAcc01NotTestedReasonPasswordNotSent",
+        CredCheckNotTestedReason.AuthMethodNotOffered => "AuditAcc01NotTestedReasonAuthMethodNotOffered",
         _ => "AuditAcc01NotTestedReasonUnexpected",
     };
 
