@@ -177,7 +177,7 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
     }
 
     [Fact]
-    public async Task APaneScopedReconnectKeep_HoldsNoSuffix()
+    public async Task APaneOwnedReconnectKeep_HoldsTheSuffix()
     {
         InlineEditRecovery recovery = NewRecovery();
         RemoteTextDocument document = await ReadDocumentAsync();
@@ -185,8 +185,8 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileA, paneId: "pane-1"));
         _dispatcher.RunQueued();
 
-        _ = Assert.Single(_shown);
-        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
+        string notice = Assert.Single(_shown);
+        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 
     [Fact]

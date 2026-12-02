@@ -478,9 +478,10 @@ internal sealed class InlineEditRecovery
         }
 
 
-        // A pane-scoped keep gets its notice in its own view: only a keep with no pane can ask the
-        // connected status of the new session to carry it.
-        string? reconnectProfile = request.PaneId is null && ReasonOf(request) == RecoveredEditReason.Reconnect
+        // A reconnect keep asks the connected status of the new session to carry its notice, whatever
+        // its pane: every hosted view has an owner pane. A pane that comes back and tells its own view
+        // takes the suffix back (see TakePaneNotice), so the notice is not said twice.
+        string? reconnectProfile = ReasonOf(request) == RecoveredEditReason.Reconnect
             ? request.ProfileId
             : null;
         Report(result.Outcome, request.PaneId, reconnectProfile);
@@ -661,7 +662,7 @@ internal sealed class InlineEditRecovery
                     break;
             }
 
-            RecordPaneNoticeLocked(paneId, outcome);
+            RecordPaneNoticeLocked(paneId, outcome, reconnectProfile);
             if (reconnectProfile is not null)
             {
                 if (_pendingReconnectProfile is null)
@@ -960,9 +961,9 @@ internal sealed class InlineEditRecovery
         }
     }
 
-    private readonly record struct PaneCounts(int Kept, int KeptInFolder, int Lost, long Stamp);
+    private readonly record struct PaneCounts(int Kept, int KeptInFolder, int Lost, long Stamp, string? ReconnectProfile);
 
-    private void RecordPaneNoticeLocked(string? paneId, InlineEditKeepOutcome outcome)
+    private void RecordPaneNoticeLocked(string? paneId, InlineEditKeepOutcome outcome, string? reconnectProfile)
     {
         if (string.IsNullOrEmpty(paneId))
         {
@@ -977,7 +978,11 @@ internal sealed class InlineEditRecovery
             InlineEditKeepOutcome.KeptInEditorFolder => counts with { KeptInFolder = counts.KeptInFolder + 1 },
             _ => counts with { Lost = counts.Lost + 1 },
         };
-        _paneNotices[paneId] = counts with { Stamp = _time.GetTimestamp() };
+        _paneNotices[paneId] = counts with
+        {
+            Stamp = _time.GetTimestamp(),
+            ReconnectProfile = reconnectProfile ?? counts.ReconnectProfile,
+        };
     }
 
     private void PrunePaneNoticesLocked()
@@ -1036,7 +1041,25 @@ internal sealed class InlineEditRecovery
         try
         {
             string? text = ComposeNotice(counts.Kept, counts.KeptInFolder, counts.Lost);
-            return text is null ? null : new InlineEditPaneNotice(text, counts.Lost > 0 || counts.KeptInFolder > 0);
+            if (text is null)
+            {
+                return null;
+            }
+
+            // The pane says it in its own view: the connected status must not say it again.
+            if (counts.ReconnectProfile is not null)
+            {
+                lock (_noticeGate)
+                {
+                    if (string.Equals(_reconnectNoticeSuffixProfile, counts.ReconnectProfile, StringComparison.Ordinal))
+                    {
+                        _reconnectNoticeSuffix = null;
+                        _reconnectNoticeSuffixProfile = null;
+                    }
+                }
+            }
+
+            return new InlineEditPaneNotice(text, counts.Lost > 0 || counts.KeptInFolder > 0);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
