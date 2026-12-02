@@ -864,13 +864,13 @@ and refuses the credential is `Changed`.
 
 A reply that is not the service's, an error that is not about the login, and a
 connection the server refused are never a refused credential: the row is `Error`
-(not tested) and says so.
+(not tested) and says so, except where the table notes `Not tested`.
 
-| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`) |
+| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`, or `Not tested` where noted) |
 |---|---|---|---|
 | FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |
-| HTTP | a 2xx or 3xx answer to a request with credentials, only when the same port refuses (`401`, `403`, `407`) a request without any | `401`, `403`, `407` | a 2xx answer to a request without credentials (no authentication is needed: the port is stopped), any other answer to a request without credentials (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line), a request that could not be made, any other status, text that is not an HTTP status line |
+| HTTP | a 2xx or 3xx answer to a request with credentials, only when the same port refuses (`401`, `403`, `407`) a request without any | `401`, `403`, `407` | a 2xx answer to a request without credentials (no authentication is needed: the port is stopped, and the row reads `Not tested`, not `Error`), any other answer to a request without credentials (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line), a request that could not be made, any other status, text that is not an HTTP status line |
 | PostgreSQL | AuthenticationOk | an error of SQLSTATE class 28 | a request for a password (cleartext, MD5, SASL), which the check never sends (the port is not stopped, the user differs per pair), any other error or message, nothing, bytes that are not PostgreSQL |
 | VNC | the "None" security type is offered | nothing | any security type but "None" (VNC authentication, TLS, VeNCrypt, ARD, ...), which asks for an authentication the check cannot answer and never sends a password to (the port is stopped), not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
 | Telnet | a shell or device prompt | any other text | only option negotiation, or no visible text |

@@ -929,13 +929,14 @@ un service qui répond et refuse l'identifiant est `Modifié`.
 
 Une réponse qui n'est pas celle du service, une erreur qui ne concerne pas la
 connexion et une connexion que le serveur a refusée ne sont jamais un
-identifiant refusé : la ligne est `Erreur` (non testé) et le dit.
+identifiant refusé : la ligne est `Erreur` (non testé) et le dit, sauf là où le
+tableau indique `Non testé`.
 
-| Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`) |
+| Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`, ou `Non testé` là où c'est indiqué) |
 |---|---|---|---|
 | FTP | `230` après `USER` (aucun `PASS` n'est envoyé), ou `230` ou `202` après `PASS` | `530` | un accueil qui n'est pas `220` (arrête le port), tout autre code, un texte qui n'est pas une réponse FTP, une réponse de plus de 4 Kio |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
-| HTTP | une réponse 2xx ou 3xx à une requête avec identifiants, seulement quand le même port refuse (`401`, `403`, `407`) une requête sans | `401`, `403`, `407` | une réponse 2xx à une requête sans identifiants (aucune authentification n'est requise : le port est arrêté), toute autre réponse à une requête sans identifiants (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP), une requête qui n'a pas pu être faite, tout autre statut |
+| HTTP | une réponse 2xx ou 3xx à une requête avec identifiants, seulement quand le même port refuse (`401`, `403`, `407`) une requête sans | `401`, `403`, `407` | une réponse 2xx à une requête sans identifiants (aucune authentification n'est requise : le port est arrêté, et la ligne indique `Non testé`, pas `Erreur`), toute autre réponse à une requête sans identifiants (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP), une requête qui n'a pas pu être faite, tout autre statut |
 | PostgreSQL | AuthenticationOk | une erreur de classe SQLSTATE 28 | une demande de mot de passe (clair, MD5, SASL), que la vérification n'envoie jamais (le port n'est pas arrêté, l'utilisateur change à chaque paire), toute autre erreur ou tout autre message, rien, des octets qui ne sont pas du PostgreSQL |
 | VNC | le type de sécurité "None" est proposé | rien | tout type de sécurité sauf "None" (authentification VNC, TLS, VeNCrypt, ARD, ...), qui demande une authentification que la vérification ne sait pas faire et à laquelle elle n'envoie jamais de mot de passe (le port est arrêté), pas de bannière `RFB`, aucun type de sécurité proposé, type 0 en RFB 3.3 |
 | Telnet | une invite de shell ou d'équipement | tout autre texte | seulement la négociation d'options, ou aucun texte visible |
