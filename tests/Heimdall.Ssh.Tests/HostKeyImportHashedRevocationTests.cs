@@ -36,6 +36,8 @@ public sealed class HostKeyImportHashedRevocationTests
     [InlineData("[*]:22?2")]
     [InlineData("*.example")]
     [InlineData("[server.example]:2222")]
+    [InlineData("[server.example]:*")]
+    [InlineData("[server.example]:22?2")]
     public void AHashedRow_IsRefusedWhenARevokedRuleOfTheSameKeyCouldMatchAnyPort(string rulePatterns)
     {
         var (store, service) = Create();

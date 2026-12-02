@@ -669,7 +669,7 @@ public sealed class HostKeyStore
     /// Port-free revocation check for a hashed known_hosts token, which hides both its host and its
     /// port: true when a revoked rule holding <paramref name="fingerprint"/> names a literal host
     /// whose hash is <paramref name="hashedHost"/> (the rule's port is ignored), or names a wildcard
-    /// host that could match it (refused conservatively). Used by the known_hosts import only; a
+    /// host or port that could match it (refused conservatively). Used by the known_hosts import only; a
     /// connection always knows its host and port and keeps using <see cref="IsRevoked"/>.
     /// </summary>
     public bool IsRevokedForAnyPort(string hashedHost, string fingerprint)
@@ -722,8 +722,9 @@ public sealed class HostKeyStore
             hostPart = token[1..close];
             if (!int.TryParse(token[(close + 2)..], NumberStyles.None, CultureInfo.InvariantCulture, out port))
             {
-                // A wildcard port part: only the host part can be told apart, tried on the default port.
-                port = DefaultSshPort;
+                // A wildcard port part: a hashed token cannot be tried against every port, so the rule
+                // could match this row on some port and the row is refused conservatively.
+                return true;
             }
         }
 
