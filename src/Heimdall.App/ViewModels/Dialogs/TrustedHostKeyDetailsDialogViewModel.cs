@@ -28,7 +28,7 @@ public sealed class TrustedHostKeyDetailsDialogViewModel
 
         DialogTitle = localizer["DialogTrustedHostKeyDetailsTitle"];
         CloseLabel = localizer["BtnClose"];
-        HostPort = row.HostPort;
+        HostPort = row.HostPortDisplay;
         Algorithm = row.Algorithm;
         Source = row.SourceDisplay;
         FirstSeen = row.FirstSeenDisplay;

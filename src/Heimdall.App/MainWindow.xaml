@@ -4818,7 +4818,7 @@
                                                     <KeyBinding Key="Delete" Command="{Binding Settings.TrustedHostKeys.RemoveSelectedCommand}"/>
                                                 </DataGrid.InputBindings>
                                                 <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyHostPort}" Binding="{Binding HostPort}" SortMemberPath="HostPort" Width="170"/>
+                                                    <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyHostPort}" Binding="{Binding HostPortDisplay}" SortMemberPath="HostPort" Width="170"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyAlgorithm}" Binding="{Binding Algorithm}" SortMemberPath="Algorithm" Width="140"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeySource}" Binding="{Binding SourceDisplay}" SortMemberPath="Source" Width="150"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyFirstSeen}" Binding="{Binding FirstSeenDisplay}" SortMemberPath="FirstSeen" Width="130"/>

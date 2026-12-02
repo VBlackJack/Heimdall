@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- The Trusted host keys list and its details dialog no longer show a hashed known_hosts entry as ":22" (the hashed name hides its real port, and the 22 was only a placeholder): they now say the port is in the hashed name; nothing stored and no host key matching changes.
 - The question asked when you close an SFTP pane that has a file open in an external editor now has its own title, "File Open In An External Editor", instead of "Transfer In Progress" although no transfer was running.
 - After a Reconnect, the notice that an unsaved edit was kept is no longer overwritten by the "Connected to" status of the new session: the status now carries it as a suffix, once, for two minutes at most (nothing is shown while the workspace is locked), and the close question about unsaved editor changes now has its own title, "Unsaved Changes", instead of "Transfer In Progress".
 - The unsaved inline edits that an earlier session kept when the application exited or the workspace was locked are now offered once at the next start: the Recovered edits dialog opens by itself after the main window has loaded (never over a lock screen, the onboarding overlay or another dialog; a lock waits for the unlock, another dialog skips that start), and each offered edit is marked only once the dialog is up, so it is offered once and then stays in the menu until you save or discard it.
