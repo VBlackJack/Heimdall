@@ -78,7 +78,23 @@ internal sealed class RecoveredEditsService
     public bool CanOpen() => !_isWorkspaceLocked() && _open is null && _store.CountCached > 0;
 
     /// <summary>Opens the dialog and returns when it closes. Never throws.</summary>
-    public async Task OpenAsync()
+    public Task OpenAsync() => OpenCoreAsync(intro: null, offerIds: []);
+
+    /// <summary>
+    /// Opens the dialog for the launch offer, with its own introduction, and returns when it
+    /// closes. The entries named by <paramref name="offerIds"/> are marked offered once the dialog
+    /// is up, never before: a dialog that could not open marks nothing, so the next launch offers
+    /// them again. Never throws.
+    /// </summary>
+    /// <param name="intro">The introduction of the launch offer.</param>
+    /// <param name="offerIds">The identifiers of the entries this offer is for.</param>
+    public Task OpenAsync(string? intro, IReadOnlyCollection<string> offerIds)
+    {
+        ArgumentNullException.ThrowIfNull(offerIds);
+        return OpenCoreAsync(intro, offerIds);
+    }
+
+    private async Task OpenCoreAsync(string? intro, IReadOnlyCollection<string> offerIds)
     {
         // Re-checked here: the palette runs a command after it closes, and the lock may have
         // come in between.
@@ -90,7 +106,7 @@ internal sealed class RecoveredEditsService
         RecoveredEditsDialogViewModel viewModel;
         try
         {
-            viewModel = new RecoveredEditsDialogViewModel(_store, _files, _dialogs, _localizer);
+            viewModel = new RecoveredEditsDialogViewModel(_store, _files, _dialogs, _localizer, introText: intro);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -99,6 +115,7 @@ internal sealed class RecoveredEditsService
         }
 
         _open = viewModel;
+        PostMarkOffered(offerIds);
         try
         {
             await _dialogs.ShowRecoveredEditsDialogAsync(viewModel).ConfigureAwait(true);
@@ -135,4 +152,26 @@ internal sealed class RecoveredEditsService
     }
 
     private void CloseOpenDialog() => _open?.NotifyWorkspaceLocked();
+
+    // Posted rather than run inline: a modal dialog pumps the queue, so the mark runs once the
+    // window is shown, and the writes themselves stay off the UI thread.
+    private void PostMarkOffered(IReadOnlyCollection<string> offerIds)
+    {
+        if (offerIds.Count == 0)
+        {
+            return;
+        }
+
+        string[] ids = [.. offerIds];
+        _ = _dispatcher.InvokeAsync(() =>
+        {
+            _ = Task.Run(() =>
+            {
+                foreach (string id in ids)
+                {
+                    _ = _store.MarkOffered(id);
+                }
+            });
+        });
+    }
 }

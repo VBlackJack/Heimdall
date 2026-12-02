@@ -1003,6 +1003,8 @@
   "RecoveredEditsPaletteCommand": "Open the recovered edits",
   "RecoveredEditsIntroOne": "Edits that were not saved when their session ended are kept here, encrypted for your Windows account, for {0} day. Save one to a file, or discard it.",
   "RecoveredEditsIntro": "Edits that were not saved when their session ended are kept here, encrypted for your Windows account, for {0} days. Save one to a file, or discard it.",
+  "RecoveredEditsLaunchIntroOne": "{0} unsaved edit from an earlier session was kept on this computer, encrypted for your Windows account. Save it to a file, or discard it. It stays in Recovered edits until you do, or until it expires.",
+  "RecoveredEditsLaunchIntro": "{0} unsaved edits from earlier sessions were kept on this computer, encrypted for your Windows account. Save them to files, or discard them. They stay in Recovered edits until you do, or until they expire.",
   "RecoveredEditsListName": "Kept edits",
   "RecoveredEditsColumnFile": "File",
   "RecoveredEditsColumnServer": "Server",

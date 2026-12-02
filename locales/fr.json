@@ -1003,6 +1003,8 @@
   "RecoveredEditsPaletteCommand": "Ouvrir les modifications r\u00e9cup\u00e9r\u00e9es",
   "RecoveredEditsIntroOne": "Les modifications non enregistr\u00e9es \u00e0 la fin de leur session sont conserv\u00e9es ici, chiffr\u00e9es pour votre compte Windows, pendant {0} jour. Enregistrez-en une dans un fichier, ou supprimez-la.",
   "RecoveredEditsIntro": "Les modifications non enregistr\u00e9es \u00e0 la fin de leur session sont conserv\u00e9es ici, chiffr\u00e9es pour votre compte Windows, pendant {0} jours. Enregistrez-en une dans un fichier, ou supprimez-la.",
+  "RecoveredEditsLaunchIntroOne": "{0} modification non enregistr\u00e9e d'une session pr\u00e9c\u00e9dente a \u00e9t\u00e9 conserv\u00e9e sur cet ordinateur, chiffr\u00e9e pour votre compte Windows. Enregistrez-la dans un fichier, ou supprimez-la. Elle reste dans Modifications r\u00e9cup\u00e9r\u00e9es tant que vous ne l'avez pas fait, ou jusqu'\u00e0 son expiration.",
+  "RecoveredEditsLaunchIntro": "{0} modifications non enregistr\u00e9es de sessions pr\u00e9c\u00e9dentes ont \u00e9t\u00e9 conserv\u00e9es sur cet ordinateur, chiffr\u00e9es pour votre compte Windows. Enregistrez-les dans des fichiers, ou supprimez-les. Elles restent dans Modifications r\u00e9cup\u00e9r\u00e9es tant que vous ne l'avez pas fait, ou jusqu'\u00e0 leur expiration.",
   "RecoveredEditsListName": "Modifications conserv\u00e9es",
   "RecoveredEditsColumnFile": "Fichier",
   "RecoveredEditsColumnServer": "Serveur",

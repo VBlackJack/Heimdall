@@ -883,6 +883,23 @@ public partial class App : System.Windows.Application
         catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] recipe tools cleanup ({ex.GetType().Name})"); }
     }
 
+    // Built here rather than inline so the unlock subscription is a statement a test can read.
+    private RecoveredEditsLaunchOffer CreateRecoveredEditsLaunchOffer(IServiceProvider sp)
+    {
+        WorkspaceLockService workspaceLock = sp.GetRequiredService<WorkspaceLockService>();
+        RecoveredEditsLaunchOffer offer = new(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<InlineEditRecovery>().ProcessId,
+            sp.GetRequiredService<RecoveredEditsService>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            () => workspaceLock.IsWorkspaceLocked,
+            () => System.Windows.Interop.ComponentDispatcher.IsThreadModal
+                || _mainViewModel?.IsOnboardingActive == true,
+            work => Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, work));
+        workspaceLock.LockStateChanged += offer.OnWorkspaceLockStateChanged;
+        return offer;
+    }
+
     private void ConfigureServices(IServiceCollection services, string dataRoot)
     {
         // Core services
@@ -1147,6 +1164,11 @@ public partial class App : System.Windows.Application
             sp.GetRequiredService<LocalizationManager>(),
             sp.GetRequiredService<IUiDispatcher>(),
             () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
+
+        // The offer of the edits an earlier session kept: started from the main window once it has
+        // loaded, never from here, and resumed after an unlock when a lock came in first. Another
+        // modal dialog or the onboarding overlay on screen at that moment skips this launch.
+        services.AddSingleton(CreateRecoveredEditsLaunchOffer);
 
         // Built by hand so the container can hand the manager its recovery as a property: the
         // constructor is pinned, and a manager built anywhere else (a test) has none.

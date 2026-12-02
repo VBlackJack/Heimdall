@@ -122,12 +122,14 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
     /// <param name="dialogs">Asks the discard confirmation.</param>
     /// <param name="localizer">Words the dialog.</param>
     /// <param name="now">The clock the store's retention is judged by; the system clock when omitted.</param>
+    /// <param name="introText">The introduction to show in place of the usual one (the launch offer's); the usual one when omitted.</param>
     public RecoveredEditsDialogViewModel(
         RecoveredEditStore store,
         IRecoveredEditFileDialogs files,
         IDialogService dialogs,
         LocalizationManager localizer,
-        Func<DateTimeOffset>? now = null)
+        Func<DateTimeOffset>? now = null,
+        string? introText = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _files = files ?? throw new ArgumentNullException(nameof(files));
@@ -135,7 +137,7 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
         _now = now ?? (() => DateTimeOffset.UtcNow);
 
-        IntroText = _localizer.FormatCount(
+        IntroText = introText ?? _localizer.FormatCount(
             AppConstants.RecoveredEditsRetentionDays,
             RecoveredEditLocaleKeys.IntroOne,
             RecoveredEditLocaleKeys.Intro,
