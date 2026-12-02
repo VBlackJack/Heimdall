@@ -170,7 +170,7 @@ public sealed class EmbeddedSftpInlineEditorRecoveryTests
             EmbeddedEditorViewModel viewModel = Assert.IsType<EmbeddedEditorViewModel>(editor.DataContext);
 
             Task<bool> save = viewModel.SaveAsync(editor.CurrentText);
-            await fixture.Browser.UploadStarted.Task;
+            await fixture.Browser.UploadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             owner.Dispose();
 
             Assert.False(await save);
@@ -207,20 +207,28 @@ public sealed class EmbeddedSftpInlineEditorRecoveryTests
             string editorFolder = GetActiveInlineEditorTempPath(owner);
             string downloaded = Path.Combine(editorFolder, "settings.conf");
 
-            owner.Dispose();
+            try
+            {
+                owner.Dispose();
 
-            // The folder survives the teardown because the copy is in it, and the copy is a file of
-            // its own: the downloaded working copy is not overwritten with the typed text.
-            Assert.True(Directory.Exists(editorFolder));
-            string kept = Assert.Single(Directory.GetFiles(editorFolder), path => path != downloaded);
-            Assert.StartsWith("unsaved-", Path.GetFileName(kept), StringComparison.Ordinal);
+                // The folder survives the teardown because the copy is in it, and the copy is a file of
+                // its own: the downloaded working copy is not overwritten with the typed text.
+                Assert.True(Directory.Exists(editorFolder));
+                string kept = Assert.Single(Directory.GetFiles(editorFolder), path => path != downloaded);
+                Assert.StartsWith("unsaved-", Path.GetFileName(kept), StringComparison.Ordinal);
 
-            // The file was downloaded as UTF-8 with a byte order mark, so the copy is too.
-            byte[] expected = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(TypedText)];
-            Assert.Equal(expected, await File.ReadAllBytesAsync(kept));
-            Assert.Equal(
-                fixture.Localizer[RecoveredEditLocaleKeys.KeptInEditorFolderStatus],
-                Assert.Single(fixture.Notices));
+                // The file was downloaded as UTF-8 with a byte order mark, so the copy is too.
+                byte[] expected = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(TypedText)];
+                Assert.Equal(expected, await File.ReadAllBytesAsync(kept));
+                Assert.Equal(
+                    fixture.Localizer[RecoveredEditLocaleKeys.KeptInEditorFolderStatus],
+                    Assert.Single(fixture.Notices));
+            }
+            finally
+            {
+                // The teardown left this folder on purpose: it holds the kept copy.
+                Directory.Delete(editorFolder, recursive: true);
+            }
         }).Task.Unwrap();
     }
 
@@ -280,7 +288,7 @@ public sealed class EmbeddedSftpInlineEditorRecoveryTests
             EmbeddedEditorViewModel viewModel = Assert.IsType<EmbeddedEditorViewModel>(editor.DataContext);
 
             Task<bool> save = viewModel.SaveAsync(editor.CurrentText);
-            await fixture.Browser.UploadStarted.Task;
+            await fixture.Browser.UploadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             fixture.Browser.ReleaseUpload();
 
             Assert.True(await save);

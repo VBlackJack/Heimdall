@@ -1092,6 +1092,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     }
 
     /// <summary>Deletes the store entry this view kept for its own edit, when it kept one.</summary>
+    /// <remarks>
+    /// Not reachable from production in this lot: the only production <c>Keep</c> runs in
+    /// <see cref="Dispose"/>, after which the view can neither save nor be dismissed. It becomes
+    /// live once a keep can happen on a view that stays open (PreserveAllNow at session end).
+    /// </remarks>
     private void ForgetKeptEditEntry()
     {
         string? entryId = _keptEditEntryId;

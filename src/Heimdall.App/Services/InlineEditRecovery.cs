@@ -354,20 +354,31 @@ internal sealed class InlineEditRecovery
 
         try
         {
-            _ = _dispatcher.InvokeAsync(ShowNotice);
+            // A dispatcher that is shutting down aborts what it was given: the task ends cancelled
+            // or faulted and ShowNotice never runs. Without a reset the flag would stay set and
+            // every later notice would be queued behind one that is never shown.
+            _ = _dispatcher.InvokeAsync(ShowNotice).ContinueWith(
+                _ => ResetPending(),
+                CancellationToken.None,
+                TaskContinuationOptions.NotOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {
             // No dispatcher left (the application is shutting down): the log has the outcome.
-            lock (_noticeGate)
-            {
-                _noticeScheduled = false;
-                _pendingKept = 0;
-                _pendingKeptInFolder = 0;
-                _pendingLost = 0;
-            }
-
+            ResetPending();
             LogFailure("Unsaved inline edit notice could not be posted", ex);
+        }
+    }
+
+    private void ResetPending()
+    {
+        lock (_noticeGate)
+        {
+            _noticeScheduled = false;
+            _pendingKept = 0;
+            _pendingKeptInFolder = 0;
+            _pendingLost = 0;
         }
     }
 

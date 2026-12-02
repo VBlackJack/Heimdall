@@ -322,6 +322,22 @@ public sealed class InlineEditRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task ANoticeTheDispatcherAborted_DoesNotSuppressTheNoticesThatFollow()
+    {
+        RecoveredEditStore store = new(_root);
+        InlineEditRecovery recovery = NewRecovery(store, out RecordingDispatcher dispatcher, out List<string> shown);
+        RemoteTextDocument document = await ReadDocumentAsync([.. "x"u8]);
+
+        _ = recovery.Keep(Request(document));
+        dispatcher.AbortQueued();
+        _ = recovery.Keep(Request(document));
+
+        Assert.Equal(1, dispatcher.Queued);
+        dispatcher.RunQueued();
+        _ = Assert.Single(shown);
+    }
+
+    [Fact]
     public async Task ALostEdit_IsSaidOnTheStatusLine_AheadOfTheKeptOnes()
     {
         RecoveredEditStore failing = StoreThatFails();
@@ -518,6 +534,7 @@ public sealed class InlineEditRecoveryTests : IDisposable
     private sealed class RecordingDispatcher : IUiDispatcher
     {
         private readonly List<Action> _queue = [];
+        private readonly List<TaskCompletionSource> _completions = [];
 
         public int Queued => _queue.Count;
 
@@ -525,6 +542,12 @@ public sealed class InlineEditRecoveryTests : IDisposable
         {
             List<Action> pending = [.. _queue];
             _queue.Clear();
+            foreach (TaskCompletionSource completion in _completions)
+            {
+                completion.TrySetResult();
+            }
+
+            _completions.Clear();
             foreach (Action action in pending)
             {
                 action();
@@ -538,7 +561,21 @@ public sealed class InlineEditRecoveryTests : IDisposable
         public Task InvokeAsync(Action action)
         {
             _queue.Add(action);
-            return Task.CompletedTask;
+            TaskCompletionSource completion = new();
+            _completions.Add(completion);
+            return completion.Task;
+        }
+
+        /// <summary>Drops what is queued and ends each posted task cancelled, as a dispatcher shutting down does.</summary>
+        public void AbortQueued()
+        {
+            _queue.Clear();
+            foreach (TaskCompletionSource completion in _completions)
+            {
+                completion.TrySetCanceled();
+            }
+
+            _completions.Clear();
         }
 
         public Task InvokeAsync(Func<Task> action) => throw new NotSupportedException();
