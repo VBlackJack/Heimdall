@@ -289,13 +289,13 @@ public sealed class EmbeddedSftpCloseGuardTests
                 .Select(field => (string)field.GetRawConstantValue()!)
         ];
 
-        // Seven from SftpCloseGuardLocaleKeys (the title of the unsaved-edit question among them) plus six for the save-escape offer, plus
+        // Eight from SftpCloseGuardLocaleKeys (the titles of the unsaved-edit and external-editor questions among them) plus six for the save-escape offer, plus
         // five from CloseGuardLocaleKeys. Changed inside the change that changed them: a
         // count discovered by a red CI is a count nobody chose. The fourth of those is the
         // message a tool gets when closing it could not save what it held, which used
         // to be reported as the tool being busy. The batch title and message, with its
         // singular, were removed: nothing ever displayed them.
-        Assert.Equal(18, keys.Length);
+        Assert.Equal(19, keys.Length);
         foreach (string key in keys)
         {
             Assert.NotEqual(key, english[key]);

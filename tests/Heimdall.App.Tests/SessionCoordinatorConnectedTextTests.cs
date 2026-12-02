@@ -33,8 +33,8 @@ public sealed class SessionCoordinatorConnectedTextTests
     [InlineData(null, null, Connected)]
     [InlineData("", "", Connected)]
     [InlineData(Warning, null, Connected + " " + Warning)]
-    [InlineData(null, Notice, Connected + " " + Notice)]
-    [InlineData("", Notice, Connected + " " + Notice)]
+    [InlineData(null, Notice, Connected + ". " + Notice)]
+    [InlineData("", Notice, Connected + ". " + Notice)]
     [InlineData(Warning, Notice, Connected + " " + Warning + " " + Notice)]
     public void TheConnectedText_IsConnectedThenWarningThenNotice_EachOnlyWhenPresent(
         string? warning,

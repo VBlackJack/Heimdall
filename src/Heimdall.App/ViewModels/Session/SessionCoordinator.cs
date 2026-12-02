@@ -1226,11 +1226,20 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         return ComposeConnectedText(connected, warning, keptNotice);
     }
 
-    /// <summary>The connected status, then the connect warning, then the kept-edit notice, each when present.</summary>
+    /// <summary>
+    /// The connected status, then the connect warning, then the kept-edit notice, each when present.
+    /// The warning follows after a space; the notice follows after ". " unless the text before it
+    /// already ends with a period, so it reads as its own sentence without a doubled period.
+    /// </summary>
     internal static string ComposeConnectedText(string connected, string? warning, string? suffix)
     {
         string text = string.IsNullOrEmpty(warning) ? connected : connected + " " + warning;
-        return string.IsNullOrEmpty(suffix) ? text : text + " " + suffix;
+        if (string.IsNullOrEmpty(suffix))
+        {
+            return text;
+        }
+
+        return text.EndsWith('.') ? text + " " + suffix : text + ". " + suffix;
     }
 
     private void CompleteReadySession(
