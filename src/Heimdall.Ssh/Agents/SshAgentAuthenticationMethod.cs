@@ -136,6 +136,15 @@ internal sealed class SshAgentAuthenticationMethod : PrivateKeyAuthenticationMet
                         ? $"SSH agent signing declined for {host}:{port} key {declined.Fingerprint}; trying the next method"
                         : $"SSH agent signing declined for {host}:{port} key {declined.Fingerprint}");
             }
+            catch (SshAgentRefusedException) when (ledger.ConsumedThrough > consumedBefore)
+            {
+                // The agent said no by itself: it moves on exactly like a decline, but is
+                // never a decline, so nothing downstream blocks a retry because of it.
+                Core.Logging.FileLogger.Debug(
+                    attemptsLeft() || recorder.HasUntriedMethod
+                        ? $"SSH agent refused to sign for {host}:{port}; trying the next method"
+                        : $"SSH agent refused to sign for {host}:{port}");
+            }
         }
     }
 
@@ -151,6 +160,14 @@ internal sealed class SshAgentAuthenticationMethod : PrivateKeyAuthenticationMet
             Core.Logging.FileLogger.Debug(
                 $"SSH agent keys all declined for {host}:{port}; no other method is left");
             ExceptionDispatchInfo.Capture(declined).Throw();
+        }
+
+        SshAgentRefusedException? refused = ledger.LastRefusal;
+        if (refused is not null && !recorder.HasUntriedMethod)
+        {
+            Core.Logging.FileLogger.Debug(
+                $"SSH agent refused every key for {host}:{port}; no other method is left");
+            ExceptionDispatchInfo.Capture(refused).Throw();
         }
 
         return AuthenticationResult.Failure;

@@ -126,6 +126,11 @@ internal static class OpenSshAgentProtocol
 
         var reader = new AgentMessageReader(response);
         var type = reader.ReadByte();
+        if (type == SshAgentFailure)
+        {
+            throw new SshAgentRefusedException();
+        }
+
         if (type != SshAgentSignResponse)
         {
             throw new InvalidOperationException(
