@@ -637,6 +637,46 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
     private bool CanExportLastCastRecording() => LastCastExport.CanRun();
 
+    /// <summary>
+    /// The kept unsaved remote edits: whether the dialog can open, and the dialog itself. Set by the
+    /// application once the container has built it; null in a view model built anywhere else, where
+    /// the command is never available.
+    /// </summary>
+    internal RecoveredEditsService? RecoveredEdits { get; set; }
+
+    [RelayCommand(CanExecute = nameof(CanOpenRecoveredEdits))]
+    private async Task OpenRecoveredEditsAsync()
+    {
+        RecoveredEditsService? service = RecoveredEdits;
+        if (service is null)
+        {
+            return;
+        }
+
+        await service.OpenAsync();
+
+        // The user may have saved or discarded the last one while the dialog was open.
+        OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+    }
+
+    // Decided from memory and the lock state: the disk is never touched to show or hide the entry.
+    private bool CanOpenRecoveredEdits() => RecoveredEdits?.CanOpen() == true;
+
+    /// <summary>
+    /// Reads the availability of the recovered edits command again. Safe from any thread: the
+    /// notification is posted to the UI thread when the caller is not on it.
+    /// </summary>
+    internal void RefreshRecoveredEditsAvailability()
+    {
+        if (_uiDispatcher.CheckAccess())
+        {
+            OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        _ = _uiDispatcher.InvokeAsync(OpenRecoveredEditsCommand.NotifyCanExecuteChanged);
+    }
+
     // The store raises Changed on whichever thread stopped a recording; the hint and the command
     // state belong to the UI thread.
     private void OnLastCastRecordingChanged(object? sender, EventArgs e)
@@ -682,6 +722,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         {
             IsWorkspaceLocked = _workspaceLock.IsWorkspaceLocked;
             LockWorkspaceCommand.NotifyCanExecuteChanged();
+
+            // A dialog of kept edits that is open closes, and the entry that opens it goes (or
+            // comes back) with the lock.
+            RecoveredEdits?.OnWorkspaceLockStateChanged();
+            OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
 
             if (IsWorkspaceLocked)
             {

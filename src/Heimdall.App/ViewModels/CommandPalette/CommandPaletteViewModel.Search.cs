@@ -216,6 +216,16 @@ public sealed partial class CommandPaletteViewModel
             }
         }
 
+        if (_splitPaletteSession is null && _main.RecoveredEdits?.CanOpen() == true)
+        {
+            var recoveredEditsItem = BuildRecoveredEditsCommandItem();
+            var score = FuzzyScoreString(recoveredEditsItem.DisplayName, query);
+            if (score > 0)
+            {
+                scored.Add((recoveredEditsItem, score));
+            }
+        }
+
         foreach (var server in _main.ServerList.InventoryInTreeOrder)
         {
             var score = FuzzyScore(server, query);
@@ -426,6 +436,9 @@ public sealed partial class CommandPaletteViewModel
     /// <summary>Id of the "Export the last recording" palette command.</summary>
     internal const string LastCastExportCommandId = CommandIdPrefix + "last-cast-export";
 
+    /// <summary>Id of the "Open the recovered edits" palette command.</summary>
+    internal const string RecoveredEditsCommandId = CommandIdPrefix + "recovered-edits";
+
     /// <summary>Badge shown on an app command row.</summary>
     private const string CommandConnectionType = "CMD";
 
@@ -445,6 +458,14 @@ public sealed partial class CommandPaletteViewModel
         Group = _localizer["PaletteCommandsHeader"]
     };
 
+    private ServerItemViewModel BuildRecoveredEditsCommandItem() => new()
+    {
+        Id = RecoveredEditsCommandId,
+        DisplayName = _localizer[RecoveredEditLocaleKeys.PaletteCommand],
+        ConnectionType = CommandConnectionType,
+        Group = _localizer["PaletteCommandsHeader"]
+    };
+
     /// <summary>Runs the app command a palette row stands for; the palette is already closed.</summary>
     private void RunPaletteCommand(ServerItemViewModel item)
     {
@@ -455,6 +476,10 @@ public sealed partial class CommandPaletteViewModel
         else if (string.Equals(item.Id, LastCastExportCommandId, StringComparison.Ordinal))
         {
             _ = _main.LastCastExport.StartAsync();
+        }
+        else if (string.Equals(item.Id, RecoveredEditsCommandId, StringComparison.Ordinal))
+        {
+            _ = _main.OpenRecoveredEditsCommand.ExecuteAsync(null);
         }
     }
 

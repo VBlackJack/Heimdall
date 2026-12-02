@@ -321,6 +321,19 @@ remote machine on the other.
   to see the latest actions attempted as root and whether they worked.
 - In the built-in editor, **Ctrl+S** saves and **Ctrl+W** closes. A file that is not UTF-8 opens
   as Latin-1 and says so in the editor's status bar.
+- **Unsaved edits are kept.** When a pane is torn down while its built-in editor holds changes you
+  did not save and did not agree to discard (a reconnect, a workspace lock, an application exit),
+  Heimdall keeps the text on this computer for 7 days, encrypted for your Windows account and
+  readable only by it. Open **Recovered edits...** in the sidebar menu, or **Open the recovered
+  edits** in the command palette (**Ctrl+K**); the entry is available only while something is kept and
+  the workspace is unlocked. The dialog lists each edit with its file, server, folder, when it was
+  kept and why, and previews the selected text read-only (you can still copy from the preview).
+  **Save as...** writes it to a file you choose, in the encoding and with the byte order mark the
+  file was opened with, and deletes the kept copy only once the file is written; if the write
+  fails, the edit stays kept. **Discard** asks first and then deletes it. **Close** keeps
+  everything. The dialog closes by itself when the workspace locks. A kept edit that cannot be
+  read is counted but not listed. Closing a pane or quitting after you answered the
+  unsaved-changes question keeps nothing.
 
 > Deleting in the local file browser is **permanent**. It does not use the Recycle Bin, and a
 > folder goes with everything inside it. The confirmation says so; read it before clicking yes.

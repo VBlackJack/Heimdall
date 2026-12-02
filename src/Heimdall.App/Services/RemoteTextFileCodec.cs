@@ -72,6 +72,12 @@ internal static class RemoteTextFileCodec
         Utf16BigEndian
     ];
 
+    /// <summary>
+    /// Latin-1 that throws on a character it has no place for, where the shared instance writes a
+    /// question mark. Only the recovered-edit writer uses it.
+    /// </summary>
+    private static readonly Encoding StrictLatin1 = CreateStrictLatin1();
+
     internal static async Task<RemoteTextDocument> ReadAsync(
         string filePath,
         CancellationToken cancellationToken = default)
@@ -196,6 +202,39 @@ internal static class RemoteTextFileCodec
             UTF8Encoding utf8WithMark = new(encoderShouldEmitUTF8Identifier: true);
             return Combine(utf8WithMark.GetPreamble(), utf8WithMark.GetBytes(text));
         }
+    }
+
+    /// <summary>
+    /// The document a recovered edit is written back with: the strict instance of the stored
+    /// encoding kind and the stored byte order mark. A character the encoding has no place for
+    /// throws <see cref="EncoderFallbackException"/> when written, never becomes a question mark.
+    /// </summary>
+    /// <param name="kind">The stored encoding kind.</param>
+    /// <param name="preamble">The stored byte order mark, possibly empty.</param>
+    internal static RemoteTextDocument DocumentFor(RecoveredEditEncodingKind kind, ReadOnlyMemory<byte> preamble)
+    {
+        Encoding encoding = kind switch
+        {
+            RecoveredEditEncodingKind.Utf8Bom => Utf8Bom,
+            RecoveredEditEncodingKind.Utf16LittleEndian => Utf16LittleEndian,
+            RecoveredEditEncodingKind.Utf16BigEndian => Utf16BigEndian,
+            RecoveredEditEncodingKind.Utf32LittleEndian => Utf32LittleEndian,
+            RecoveredEditEncodingKind.Utf32BigEndian => Utf32BigEndian,
+            RecoveredEditEncodingKind.Latin1 => StrictLatin1,
+            _ => Utf8NoBom
+        };
+
+        return new RemoteTextDocument(string.Empty, encoding, preamble)
+        {
+            DecodedWithFallback = kind == RecoveredEditEncodingKind.Latin1
+        };
+    }
+
+    private static Encoding CreateStrictLatin1()
+    {
+        Encoding strict = (Encoding)Encoding.Latin1.Clone();
+        strict.EncoderFallback = EncoderFallback.ExceptionFallback;
+        return strict;
     }
 
     private static byte[] Combine(ReadOnlySpan<byte> preamble, byte[] content)

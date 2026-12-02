@@ -351,6 +351,22 @@ machine d'un côté, la machine distante de l'autre.
   ou appuyez sur Entrée, pour voir les dernières actions tentées en root et si elles ont réussi.
 - Dans l'éditeur intégré, **Ctrl+S** enregistre et **Ctrl+W** ferme. Un fichier qui n'est pas en
   UTF-8 s'ouvre en Latin-1 et le dit dans la barre d'état de l'éditeur.
+- **Les modifications non enregistrées sont conservées.** Quand un volet est détruit alors que son
+  éditeur intégré contient des changements que vous n'avez ni enregistrés ni acceptés de perdre
+  (une reconnexion, un verrouillage de l'espace de travail, une fermeture de l'application),
+  Heimdall garde le texte sur cet ordinateur pendant 7 jours, chiffré pour votre compte Windows et
+  lisible par lui seul. Ouvrez **Modifications récupérées...** dans le menu de la barre latérale,
+  ou **Ouvrir les modifications récupérées** dans la palette de commandes (**Ctrl+K**) ; l'entrée
+  n'est disponible que lorsque quelque chose est conservé et que l'espace de travail est déverrouillé. La
+  fenêtre liste chaque modification avec son fichier, son serveur, son dossier, la date de
+  conservation et le motif, et affiche le texte sélectionné en lecture seule (vous pouvez toujours
+  le copier depuis l'aperçu). **Enregistrer sous...** l'écrit dans un fichier de votre choix, dans
+  l'encodage et avec la marque d'ordre des octets du fichier d'origine, et ne supprime la copie
+  conservée qu'une fois le fichier écrit ; si l'écriture échoue, la modification reste conservée.
+  **Supprimer** demande d'abord confirmation, puis la supprime. **Fermer** conserve tout. La
+  fenêtre se ferme toute seule quand l'espace de travail se verrouille. Une modification conservée
+  qui ne peut pas être lue est comptée mais pas listée. Fermer un volet ou quitter après avoir
+  répondu à la question sur les modifications non enregistrées ne conserve rien.
 
 > La suppression dans l'explorateur de fichiers local est **définitive**. Elle n'utilise pas la
 > Corbeille, et un dossier part avec tout ce qu'il contient. La confirmation le dit ; lisez-la

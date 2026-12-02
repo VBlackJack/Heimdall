@@ -611,6 +611,16 @@ public partial class MainWindow
         SetAllFoldersExpanded(false);
     }
 
+    // The entry that opens the kept edits reads its availability when the menu opens, so an edit
+    // kept since the last time cannot leave the entry greyed out.
+    private void OnSidebarOverflowMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+        {
+            vm.RefreshRecoveredEditsAvailability();
+        }
+    }
+
     private void SetAllFoldersExpanded(bool expanded)
     {
         if (DataContext is not MainViewModel vm) return;

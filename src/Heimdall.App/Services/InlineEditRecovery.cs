@@ -25,7 +25,7 @@ namespace Heimdall.App.Services;
 /// <summary>Locale keys the recovery of unsaved inline edits surfaces.</summary>
 /// <remarks>
 /// Constants rather than literals so a key added later without a translation is a red test.
-/// Nothing here promises a way to reopen a kept edit: this lot only keeps the text.
+/// The notice itself still promises no way to reopen a kept edit; the dialog behind the menu entry does that.
 /// </remarks>
 internal static class RecoveredEditLocaleKeys
 {
@@ -40,6 +40,57 @@ internal static class RecoveredEditLocaleKeys
 
     /// <summary>Nothing could keep the text.</summary>
     public const string LostStatus = "RecoveredEditLostStatus";
+
+    /// <summary>The command palette entry that opens the dialog.</summary>
+    public const string PaletteCommand = "RecoveredEditsPaletteCommand";
+
+    /// <summary>The introduction for one retention day. Operand: the retention days.</summary>
+    public const string IntroOne = "RecoveredEditsIntroOne";
+
+    /// <summary>The introduction for several retention days. Operand: the retention days.</summary>
+    public const string Intro = "RecoveredEditsIntro";
+
+    /// <summary>Reason label: the session was torn down to reconnect.</summary>
+    public const string ReasonReconnect = "RecoveredEditsReasonReconnect";
+
+    /// <summary>Reason label: the workspace was locked.</summary>
+    public const string ReasonLocked = "RecoveredEditsReasonLocked";
+
+    /// <summary>Reason label: the application was exiting.</summary>
+    public const string ReasonExit = "RecoveredEditsReasonExit";
+
+    /// <summary>Reason label: the session was closed.</summary>
+    public const string ReasonClosed = "RecoveredEditsReasonClosed";
+
+    /// <summary>The Discard button.</summary>
+    public const string ButtonDiscard = "RecoveredEditsBtnDiscard";
+
+    /// <summary>The title of the discard confirmation.</summary>
+    public const string DiscardTitle = "RecoveredEditsDiscardTitle";
+
+    /// <summary>The discard confirmation. Operand: the file name.</summary>
+    public const string DiscardMessage = "RecoveredEditsDiscardMessage";
+
+    /// <summary>Saving to a file failed; the edit is still kept. Carries no exception text.</summary>
+    public const string SaveFailed = "RecoveredEditsSaveFailed";
+
+    /// <summary>The text has characters the file's encoding cannot hold; the edit is still kept.</summary>
+    public const string SaveEncodingFailed = "RecoveredEditsSaveEncodingFailed";
+
+    /// <summary>The title of the Save as picker.</summary>
+    public const string SavePickerTitle = "RecoveredEditsSavePickerTitle";
+
+    /// <summary>The file type filter of the Save as picker.</summary>
+    public const string SavePickerFilter = "RecoveredEditsSavePickerFilter";
+
+    /// <summary>Shown in place of a preview that could not be decrypted.</summary>
+    public const string PreviewUnreadable = "RecoveredEditsPreviewUnreadable";
+
+    /// <summary>One kept edit could not be read. Operand: the count.</summary>
+    public const string UnreadableOne = "RecoveredEditsUnreadableOne";
+
+    /// <summary>Several kept edits could not be read. Operand: the count.</summary>
+    public const string Unreadable = "RecoveredEditsUnreadable";
 }
 
 /// <summary>Where an unsaved edit ended up.</summary>
@@ -147,6 +198,12 @@ internal sealed class InlineEditRecovery
     /// UI thread. Left null, the notice is dropped and only the log says what happened.
     /// </summary>
     public Action<string>? SetStatusText { get; set; }
+
+    /// <summary>
+    /// Called on the UI thread each time a notice is flushed, so the command that opens the kept
+    /// edits can read its availability again. Set by the application; null in tests that do not care.
+    /// </summary>
+    public Action? KeptCountChanged { get; set; }
 
     /// <summary>Whether the application is shutting down, which decides how a consent is honoured.</summary>
     public bool IsShuttingDown => _isShuttingDown();
@@ -411,6 +468,8 @@ internal sealed class InlineEditRecovery
             {
                 SetStatusText?.Invoke(text);
             }
+
+            KeptCountChanged?.Invoke();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -102,6 +102,36 @@ public sealed class WpfDialogService(
     }
 
     /// <inheritdoc/>
+    public Task<bool> ShowConfirmAsync(
+        string title,
+        string message,
+        string severity,
+        string confirmLabel,
+        string declineLabel,
+        bool topmost,
+        CancellationToken cancellationToken)
+    {
+        // Declines while shutting down, like the labeled confirmation it extends.
+        if (IsApplicationShuttingDown() || cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromResult(false);
+        }
+
+        bool result = Views.Dialogs.MessageDialog.ShowConfirm(
+            GetOwnerWindow(),
+            title,
+            message,
+            severity,
+            confirmLabel,
+            declineLabel,
+            topmost,
+            primaryIsDefault: false,
+            cancellationToken: cancellationToken);
+
+        return Task.FromResult(result);
+    }
+
+    /// <inheritdoc/>
     public Task<bool> ShowLargeConfirmAsync(
         string title,
         string message,
@@ -359,6 +389,21 @@ public sealed class WpfDialogService(
         ArgumentNullException.ThrowIfNull(viewModel);
 
         var dialog = new GatewayOverviewDialog
+        {
+            DataContext = viewModel,
+            Owner = GetOwnerWindow()
+        };
+
+        dialog.ShowDialog();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public Task ShowRecoveredEditsDialogAsync(RecoveredEditsDialogViewModel viewModel)
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+
+        RecoveredEditsDialog dialog = new()
         {
             DataContext = viewModel,
             Owner = GetOwnerWindow()
