@@ -366,16 +366,23 @@ internal static class TerminalTestHelpers
     /// <summary>How long the server side waits for the peer to go quiet before it closes.</summary>
     private const int ServerDrainQuietMicroseconds = 50_000;
 
+    /// <summary>Overall bound on the drain, so a peer that never goes quiet cannot hold the close.</summary>
+    private static readonly TimeSpan ServerDrainDeadline = TimeSpan.FromSeconds(2);
+
     /// <summary>Largest read when the server side discards what the peer sent back.</summary>
     private const int ServerDrainBufferBytes = 256;
 
     /// <summary>
     /// Accepts one connection and sends <paramref name="bytes"/> one per segment, then closes
     /// gracefully. It runs on its own thread with blocking calls, so neither the accept nor the
-    /// pacing between bytes depends on a free thread-pool worker (a loaded runner delayed those
-    /// continuations past the callers' wait). Before closing it discards whatever the peer
-    /// sent back: closing a Windows socket that still holds unread data sends a reset, which
-    /// destroys bytes the peer has received but not yet read.
+    /// pacing between bytes depends on a free thread-pool worker. A thread-pool stall on a loaded
+    /// runner is the only explanation offered for the one CI timeout, and it is unproven; the
+    /// session's own Task.Run loops still use the pool. Before closing it discards whatever the
+    /// peer sent back: closing a Windows socket that still holds unread data sends a reset, which
+    /// destroys bytes the peer has received but not yet read. That protects the tests that do
+    /// trigger replies (DO or WILL answered by WILL NAWS and a size report); it is not the cause
+    /// of the NAWS-subnegotiation flake, where the session sends nothing back and a reset would
+    /// still raise the exit event.
     /// </summary>
     internal static Task SendBytesOneAtATimeAsync(
         TcpListener listener,
@@ -413,7 +420,9 @@ internal static class TerminalTestHelpers
         {
             socket.Shutdown(SocketShutdown.Send);
             byte[] discard = new byte[ServerDrainBufferBytes];
-            while (socket.Poll(ServerDrainQuietMicroseconds, SelectMode.SelectRead)
+            Stopwatch elapsed = Stopwatch.StartNew();
+            while (elapsed.Elapsed < ServerDrainDeadline
+                && socket.Poll(ServerDrainQuietMicroseconds, SelectMode.SelectRead)
                 && socket.Receive(discard) > 0)
             {
             }
