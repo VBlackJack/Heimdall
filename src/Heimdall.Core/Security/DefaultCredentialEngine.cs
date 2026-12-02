@@ -19,6 +19,7 @@ using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Models;
 
 namespace Heimdall.Core.Security;
 
@@ -54,6 +55,37 @@ public enum TunnelQueryOutcome
 
     /// <summary>The client did not run (missing, not executable, timed out): nothing was tested.</summary>
     NotRun
+}
+
+/// <summary>What a command run through the gateway as an exchange with a service came to.</summary>
+public enum TunnelExchangeKind
+{
+    /// <summary>The command ran and exited 0, or printed something whatever its exit status.</summary>
+    Completed,
+
+    /// <summary>The command, or a tool it needs, is missing or not executable on the gateway (exit 126 or 127).</summary>
+    ToolMissing,
+
+    /// <summary>The command failed and printed nothing: the connection to the service was not made.</summary>
+    ConnectFailed,
+
+    /// <summary>The gateway did not finish the command in time.</summary>
+    TimedOut,
+
+    /// <summary>The output does not start with the exit status line: nothing can be read from it.</summary>
+    Malformed
+}
+
+/// <summary>
+/// What a gateway exchange printed, read by <see cref="DefaultCredentialEngine.ParseTunnelExchange"/>.
+/// </summary>
+/// <param name="Kind">What the exchange came to.</param>
+/// <param name="Status">The exit status of the command, or 0 when none was read.</param>
+/// <param name="Output">What the command wrote, after the exit status line.</param>
+public readonly record struct TunnelExchange(TunnelExchangeKind Kind, int Status, string Output)
+{
+    /// <summary>An exchange the gateway did not finish in time.</summary>
+    public static TunnelExchange TimedOut { get; } = new(TunnelExchangeKind.TimedOut, 0, string.Empty);
 }
 
 /// <summary>
@@ -104,6 +136,17 @@ public static class DefaultCredentialEngine
     public const int MaxConcurrentServices = 3;
     public const int PortProbeTimeoutMs = 2000;
 
+    /// <summary>How long the gateway's nc waits for the connection and for the final read.</summary>
+    public const int GatewayNcWaitSeconds = 5;
+
+    /// <summary>What the gateway command is given beyond nc's own wait before it is called late.</summary>
+    public const int GatewayCommandGraceSeconds = 3;
+
+    /// <summary>The time a gateway exchange is given: nc's wait plus the grace.</summary>
+    public const int GatewayExchangeTimeoutMs = (GatewayNcWaitSeconds + GatewayCommandGraceSeconds) * MillisecondsPerSecond;
+
+    private const int MillisecondsPerSecond = 1000;
+
     /// <summary>
     /// The services whose login cannot be tested over a direct connection: MySQL and MSSQL are
     /// tested only through a gateway's own client. A greeting alone says nothing about a credential.
@@ -116,6 +159,9 @@ public static class DefaultCredentialEngine
     /// </summary>
     private static readonly string[] GatewayCheckUnsupportedServices = ["VNC"];
 
+    private static readonly string[] GatewayNcServices = ["HTTP", "FTP", "Telnet", "Redis"];
+
+    private const string HttpService = "HTTP";
     private const string HttpVersionPrefix = "HTTP/";
     private const int HttpStatusDigits = 3;
     private const int HttpFirstSuccessStatus = 200;
@@ -197,6 +243,8 @@ public static class DefaultCredentialEngine
     private const int ShellCommandNotExecutableStatus = 126;
     private const int ShellCommandNotFoundStatus = 127;
 
+    private const string TunnelExchangeCausePrefix = "nc exit ";
+
     private static readonly char[] TelnetPromptCharacters = ['$', '#', '>'];
     private static readonly string[] TelnetRefusalMarkers = ["incorrect", "failed", "denied"];
 
@@ -211,6 +259,88 @@ public static class DefaultCredentialEngine
     {
         ArgumentNullException.ThrowIfNull(command);
         return "out=$(" + command + " 2>&1); rc=$?; printf 'RC=%s\\n%s\\n' \"$rc\" \"$out\"";
+    }
+
+    /// <summary>
+    /// The shell script that runs <paramref name="command"/> on the gateway as an exchange with a
+    /// service and prints its exit status on the first line (<c>RC=n</c>), then what it wrote on
+    /// standard output. Standard error is not merged: a message of the tool can carry the command
+    /// line, and with it the credential. Read back with <see cref="ParseTunnelExchange"/>.
+    /// </summary>
+    /// <param name="command">The command line, with every argument already shell-escaped.</param>
+    public static string BuildTunnelExchangeScript(string command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return "rc=0; out=$( " + command + " ) || rc=$?; printf 'RC=%s\\n%s\\n' \"$rc\" \"$out\"";
+    }
+
+    /// <summary>
+    /// Reads the output of <see cref="BuildTunnelExchangeScript"/>. An output that does not start
+    /// with the exit status line is malformed; exit 126 or 127 is a missing tool; any other
+    /// failure that printed nothing is a connection that was not made; the rest is a completed
+    /// exchange, whose output is read by the check of the service.
+    /// </summary>
+    /// <param name="scriptOutput">What the gateway printed.</param>
+    public static TunnelExchange ParseTunnelExchange(string? scriptOutput)
+    {
+        var text = (scriptOutput ?? string.Empty).TrimStart();
+        if (!text.StartsWith(TunnelExitStatusPrefix, StringComparison.Ordinal))
+        {
+            return new TunnelExchange(TunnelExchangeKind.Malformed, 0, string.Empty);
+        }
+
+        var lineEnd = text.IndexOf('\n', StringComparison.Ordinal);
+        var statusText = (lineEnd < 0 ? text : text[..lineEnd]).Trim();
+        if (!int.TryParse(
+                statusText[TunnelExitStatusPrefix.Length..],
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var status))
+        {
+            return new TunnelExchange(TunnelExchangeKind.Malformed, 0, string.Empty);
+        }
+
+        var output = lineEnd < 0 ? string.Empty : text[(lineEnd + 1)..];
+        if (status is ShellCommandNotExecutableStatus or ShellCommandNotFoundStatus)
+        {
+            return new TunnelExchange(TunnelExchangeKind.ToolMissing, status, string.Empty);
+        }
+
+        return status != 0 && string.IsNullOrWhiteSpace(output)
+            ? new TunnelExchange(TunnelExchangeKind.ConnectFailed, status, string.Empty)
+            : new TunnelExchange(TunnelExchangeKind.Completed, status, output);
+    }
+
+    /// <summary>
+    /// The verdict of a check that ran its exchange on the gateway. A completed exchange is read
+    /// by <paramref name="classifyOutput"/>; a missing tool, a connection that was not made, a
+    /// late command and an unreadable output are not tested, none of them a rejection.
+    /// </summary>
+    /// <param name="exchange">What the exchange came to.</param>
+    /// <param name="classifyOutput">The check of the service, applied to what the command wrote.</param>
+    /// <param name="connectFailureStopsPort">
+    /// Whether a connection that was not made stops the port: only when no credential was sent on this route.
+    /// </param>
+    public static CredCheckResult ClassifyTunnelExchange(
+        TunnelExchange exchange,
+        Func<string, CredCheckResult> classifyOutput,
+        bool connectFailureStopsPort)
+    {
+        ArgumentNullException.ThrowIfNull(classifyOutput);
+
+        return exchange.Kind switch
+        {
+            TunnelExchangeKind.Completed => classifyOutput(exchange.Output),
+            TunnelExchangeKind.ToolMissing => CredCheckResult.NotTested(
+                CredCheckNotTestedReason.GatewayToolMissing, null, stopsPort: false),
+            TunnelExchangeKind.ConnectFailed => CredCheckResult.NotTested(
+                CredCheckNotTestedReason.ConnectFailed,
+                TunnelExchangeCausePrefix + exchange.Status.ToString(CultureInfo.InvariantCulture),
+                connectFailureStopsPort),
+            TunnelExchangeKind.TimedOut => CredCheckResult.NotTested(
+                CredCheckNotTestedReason.TimedOut, null, stopsPort: false),
+            _ => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false),
+        };
     }
 
     /// <summary>
@@ -280,6 +410,52 @@ public static class DefaultCredentialEngine
         ArgumentNullException.ThrowIfNull(service);
         return GatewayCheckUnsupportedServices.Contains(service, StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// Whether a check of the service on this port through a gateway has no login behind it: the
+    /// services of <see cref="IsGatewayCheckUnsupported(string)"/>, and HTTP on a TLS port, which
+    /// the gateway's nc cannot speak.
+    /// </summary>
+    public static bool IsGatewayCheckUnsupported(string service, int port)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return IsGatewayCheckUnsupported(service) || IsGatewayHttpTls(service, port);
+    }
+
+    /// <summary>
+    /// Whether the check is HTTP on a TLS port: through a gateway it would need TLS from nc, which
+    /// cannot, so it is not run there.
+    /// </summary>
+    public static bool IsGatewayHttpTls(string service, int port)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return service == HttpService && IsHttpTlsPort(port);
+    }
+
+    /// <summary>
+    /// Whether the check of the service through a gateway is an exchange run by the gateway's nc
+    /// (HTTP, FTP, Telnet, Redis), read from its exit status and output.
+    /// </summary>
+    public static bool IsGatewayNcService(string service)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        return GatewayNcServices.Contains(service, StringComparer.Ordinal);
+    }
+
+    /// <summary>Whether an HTTP service on this port is spoken over TLS.</summary>
+    public static bool IsHttpTlsPort(int port) => port is DefaultPorts.HttpsStd or DefaultPorts.HttpsAlt;
+
+    /// <summary>
+    /// The row status of a check's verdict. A check that could not run because the gateway has no
+    /// nc is not supported on this route; any other check that reached no verdict is an error row.
+    /// </summary>
+    public static CredTestStatus ToTestStatus(CredCheckResult verdict) => verdict.Outcome switch
+    {
+        CredCheckOutcome.Accepted => CredTestStatus.Default,
+        CredCheckOutcome.Rejected => CredTestStatus.Changed,
+        _ when verdict.Reason == CredCheckNotTestedReason.GatewayToolMissing => CredTestStatus.NotSupported,
+        _ => CredTestStatus.Error,
+    };
 
     /// <summary>Whether a direct (no gateway) check of the service has no login behind it.</summary>
     public static bool IsDirectCheckUnsupported(string service)
@@ -1095,9 +1271,7 @@ public static class DefaultCredentialEngine
         foreach (var result in results)
         {
             var statusLabel = StatusToLabel(result.Status, localize);
-            var detail = result.Status == CredTestStatus.Error
-                ? result.ErrorDetail ?? string.Empty
-                : StatusToDetail(result.Status, result.Service, localize);
+            var detail = ResultDetail(result, localize);
             builder.AppendLine(string.Format(
                 "{0,-12}{1,-8}{2,-16}{3,-16}{4,-12}{5}",
                 result.Service,
@@ -1132,9 +1306,7 @@ public static class DefaultCredentialEngine
 
         foreach (var result in results)
         {
-            var detail = result.Status == CredTestStatus.Error
-                ? result.ErrorDetail ?? string.Empty
-                : StatusToDetail(result.Status, result.Service, localize);
+            var detail = ResultDetail(result, localize);
 
             builder.AppendLine(string.Join(",",
                 EscapeCsv(result.Service),
@@ -1189,6 +1361,20 @@ public static class DefaultCredentialEngine
                 service),
             _ => string.Empty
         };
+    }
+
+    /// <summary>
+    /// The detail text of a result: its own detail when it has one for a row that was not tested
+    /// (an error, or a check that could not run and says why), the generic text of its status otherwise.
+    /// </summary>
+    public static string ResultDetail(CredTestResultDto result, Func<string, string>? localize = null)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Status == CredTestStatus.Error
+            || (result.Status == CredTestStatus.NotSupported && result.ErrorDetail is not null)
+                ? result.ErrorDetail ?? string.Empty
+                : StatusToDetail(result.Status, result.Service, localize);
     }
 
     private static string EscapeCsv(string value)

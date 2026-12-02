@@ -850,6 +850,15 @@ and refuses the credential is `Changed`.
   still checked against the real target), and SNMP is asked by the gateway's
   own `snmpget` (net-snmp). A gateway without `snmpget` leaves the SNMP row
   as `Not tested`.
+- The HTTP, FTP, Telnet and Redis checks through a gateway run `nc` (netcat) on
+  the gateway and read its exit status first. A gateway without `nc` leaves the
+  row `Not tested` (the check could not run). A connection `nc` could not make,
+  and a command the gateway does not finish in time, are `Error` rows that say
+  the credentials were not tested. HTTPS (ports 443 and 8443) is not tested
+  through a gateway, because `nc` cannot speak TLS: the row is `Not tested` and
+  says so.
+  A failure of the gateway connection itself is an `Error` row or a scan error
+  that names the kind of failure, never the message of the exception.
 
 ### What each protocol counts as accepted, refused or not tested
 

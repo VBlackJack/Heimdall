@@ -356,9 +356,7 @@ public partial class DefaultCredentialView : UserControl, IToolView
                 CredTestStatus.NotSupported => (Brush)FindResource("WarningTextBrush"),
                 _ => Brushes.Transparent
             },
-            Detail = dto.Status == CredTestStatus.Error
-                ? dto.ErrorDetail ?? string.Empty
-                : DefaultCredentialEngine.StatusToDetail(dto.Status, dto.Service, L)
+            Detail = DefaultCredentialEngine.ResultDetail(dto, L)
         }).ToList();
 
         ResultsGrid.ItemsSource = projected;
