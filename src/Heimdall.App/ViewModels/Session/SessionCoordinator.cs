@@ -251,6 +251,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (_embeddedSessionManager is EmbeddedSessionManager concreteSessionManager)
         {
             concreteSessionManager.SizeHints = _sizeHints;
+
+            // The notice that an unsaved edit was kept goes to the main status line. The service
+            // itself comes from the container, which filled it into the manager.
+            if (concreteSessionManager.EditRecovery is { } editRecovery)
+            {
+                editRecovery.SetStatusText = text => _main.StatusText = text;
+            }
         }
 
         // Wire the PTY-size relay: the SSH handler asks, just before it creates the PTY, what

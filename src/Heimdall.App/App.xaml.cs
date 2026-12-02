@@ -366,7 +366,7 @@ public partial class App : System.Windows.Application
 
                 // Unsaved remote edits kept for the user are deleted once their retention is
                 // over. The store logs the count itself and never throws.
-                _ = new RecoveredEditStore(dataRoot).Purge(DateTimeOffset.UtcNow);
+                _ = _serviceProvider.GetRequiredService<RecoveredEditStore>().Purge(DateTimeOffset.UtcNow);
             });
 
             // Respect Windows "Show animations" accessibility setting (WCAG 2.1 § 2.3.3).
@@ -1116,7 +1116,25 @@ public partial class App : System.Windows.Application
                 AppConstants.DefaultSessionOperationLogMaxBytes,
                 AppConstants.SessionLogFlushIntervalMs);
         });
-        services.AddSingleton<IEmbeddedSessionManager, EmbeddedSessionManager>();
+        // The one store of unsaved remote edits kept for the user, over the resolved data root (a
+        // --data-dir override included): the startup sweep and the teardown recovery share it, so
+        // its in-memory count and lock mean something.
+        services.AddSingleton(_ => new RecoveredEditStore(dataRoot));
+        services.AddSingleton(sp => new InlineEditRecovery(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<IUiDispatcher>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            () => IsShuttingDown,
+            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
+
+        // Built by hand so the container can hand the manager its recovery as a property: the
+        // constructor is pinned, and a manager built anywhere else (a test) has none.
+        services.AddSingleton<IEmbeddedSessionManager>(sp =>
+        {
+            EmbeddedSessionManager manager = ActivatorUtilities.CreateInstance<EmbeddedSessionManager>(sp);
+            manager.EditRecovery = sp.GetRequiredService<InlineEditRecovery>();
+            return manager;
+        });
         services.AddSingleton<EmbeddedSessionManager>(sp =>
             (EmbeddedSessionManager)sp.GetRequiredService<IEmbeddedSessionManager>());
         // Registered before the split service that consumes it. One instance for the whole app:

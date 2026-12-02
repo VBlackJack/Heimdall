@@ -56,7 +56,7 @@ namespace Heimdall.App.Views;
 /// state into it and forwards the three members.
 /// </para>
 /// </remarks>
-public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, ISessionPaneOwner
+public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, ISessionPaneOwner, IInlineEditTeardownTarget
 {
     private const long MaxInlineEditFileBytes = 16L * 1024 * 1024;
 
@@ -194,6 +194,33 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     /// <summary>Per-profile session-logging override. Null means inherit the live global setting.</summary>
     public bool? SessionLoggingOverride { get; set; }
+
+    /// <summary>
+    /// Keeps the text of an unsaved inline edit that a teardown nobody consented to would drop.
+    /// Set by <c>EmbeddedSessionManager</c>; left null, a teardown behaves exactly as it did before
+    /// the recovery existed.
+    /// </summary>
+    internal InlineEditRecovery? EditRecovery { get; set; }
+
+    /// <summary>
+    /// The consent the user gave to discard the inline editor's text, and the teardown noted for
+    /// this pane. See <see cref="InlineEditConsent"/> for what honours it.
+    /// </summary>
+    private readonly InlineEditConsent _editConsent = new();
+
+    /// <summary>What a recovery needs to know about the file the inline editor has open.</summary>
+    private sealed record InlineEditRecoverySource(
+        string RemotePath,
+        string FileName,
+        Func<RemoteTextDocument> Document);
+
+    private InlineEditRecoverySource? _editRecoverySource;
+
+    /// <summary>The identifier of the store entry this view kept for its own edit, if it kept one.</summary>
+    private string? _keptEditEntryId;
+
+    /// <summary>The content revision the entry in <see cref="_keptEditEntryId"/> holds.</summary>
+    private long _keptEditRevision = -1;
 
     /// <summary>
     /// Raised when the user clicks the Split button in the header strip.
@@ -360,6 +387,10 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         AllowDrop = !_disposed;
         _activeInlineEditor = null;
         _activeInlineEditorTempPath = null;
+
+        // Cleared with the editor, and before anything below can run: a recovery that read it
+        // after this point would find no file to describe and keep nothing.
+        _editRecoverySource = null;
         RefreshCloseGuardEditorDirty();
 
         if (!_disposed)
@@ -563,6 +594,10 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             _activeEditTempDirs.Remove(activeInlineEditorTempPath);
         }
 
+        // Before the editor is dismissed, which clears the text and the file this reads: moved
+        // after DismissInlineEditor it would find nothing to keep.
+        KeepUnsavedInlineEdit();
+
         _disposed = true;
         DismissInlineEditor();
         _viewModel.FilesReplacing -= OnFilesReplacing;
@@ -643,7 +678,25 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// </summary>
     public Task<bool> ResolveCloseAsync(CloseRequest request, CancellationToken cancellationToken)
     {
+        // Noted here, where the request is in hand: the guard's confirmation delegate takes only
+        // two keys, and what the user agrees to is a question put on behalf of this request.
+        _editConsent.BeginResolve(request);
         return _closeGuard.ResolveCloseAsync(request, cancellationToken);
+    }
+
+    void IInlineEditTeardownTarget.NoteTeardown(CloseRequest request)
+    {
+        _editConsent.NoteTeardown(request);
+    }
+
+    void IInlineEditTeardownTarget.ConfirmExitConsent(Guid requestId)
+    {
+        _editConsent.ConfirmExit(requestId);
+    }
+
+    void IInlineEditTeardownTarget.RevokeExitConsent()
+    {
+        _editConsent.Revoke();
     }
 
     /// <summary>
@@ -684,19 +737,35 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// dialog service, so no question could be put to anyone, and nothing has been started that a
     /// refusal would protect.
     /// </remarks>
-    private Task<bool> ConfirmCloseAsync(string titleKey, string messageKey)
+    private async Task<bool> ConfirmCloseAsync(string titleKey, string messageKey)
     {
         LocalizationManager? localizer = _localizer;
         IDialogService? dialogService = _dialogService;
         if (localizer is null || dialogService is null)
         {
-            return Task.FromResult(true);
+            return true;
         }
 
-        return dialogService.ShowConfirmAsync(
+        // The state the user is shown, read before the question goes up: typing while it is open
+        // makes the consent stale rather than extending it to text nobody was asked about.
+        long guardEpoch = _closeGuardEpoch;
+        long contentRevision = CurrentInlineEditorRevision();
+
+        bool confirmed = await dialogService.ShowConfirmAsync(
             localizer[titleKey],
             localizer.Format(messageKey, DescribeClosePane()),
-            CloseGuardConfirmSeverity);
+            CloseGuardConfirmSeverity).ConfigureAwait(true);
+
+        _editConsent.Answered(messageKey, confirmed, guardEpoch, contentRevision);
+        return confirmed;
+    }
+
+    /// <summary>The content revision of the inline editor's text, or zero when none is open.</summary>
+    private long CurrentInlineEditorRevision()
+    {
+        return _activeInlineEditor?.DataContext is EmbeddedEditorViewModel editorViewModel
+            ? editorViewModel.ContentRevision
+            : 0;
     }
 
     /// <summary>
@@ -856,6 +925,114 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         return _ownerPane?.Title ?? string.Empty;
     }
 
+    /// <summary>
+    /// Tells the recovery what file the inline editor holds, so a teardown can keep its text. Set
+    /// right after the editor is mounted; cleared when it is dismissed.
+    /// </summary>
+    /// <param name="remotePath">The remote path of the file.</param>
+    /// <param name="fileName">The file name.</param>
+    /// <param name="document">
+    /// How the file was read. A function, because a reload after a conflict replaces the document.
+    /// </param>
+    internal void SetInlineEditRecoverySource(
+        string remotePath,
+        string fileName,
+        Func<RemoteTextDocument> document)
+    {
+        ArgumentNullException.ThrowIfNull(remotePath);
+        ArgumentNullException.ThrowIfNull(fileName);
+        ArgumentNullException.ThrowIfNull(document);
+
+        _editRecoverySource = new InlineEditRecoverySource(remotePath, fileName, document);
+    }
+
+    /// <summary>
+    /// Keeps the text the inline editor holds unless the user consented to discard it, or it was
+    /// kept already. Runs inside the teardown and never throws.
+    /// </summary>
+    /// <remarks>
+    /// <para>The text read is what the editor holds now, not what the file was opened with. A kept
+    /// revision is kept once: a second call for the same revision does nothing, and a newer one
+    /// replaces this view's own entry rather than adding another.</para>
+    /// <para>On the UI thread only, because the editor's text can be read nowhere else; off it the
+    /// edit is not kept and the log says so. With no recovery attached nothing happens, which is
+    /// what a teardown did before the recovery existed.</para>
+    /// </remarks>
+    internal void KeepUnsavedInlineEdit()
+    {
+        InlineEditRecovery? recovery = EditRecovery;
+        if (recovery is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Core.Logging.FileLogger.Warn("An unsaved inline edit was not kept: the teardown is off the UI thread");
+                return;
+            }
+
+            InlineEditRecoverySource? source = _editRecoverySource;
+            if (source is null
+                || _activeInlineEditor is not { } editor
+                || editor.DataContext is not EmbeddedEditorViewModel editorViewModel
+                || !editorViewModel.IsModified)
+            {
+                return;
+            }
+
+            long revision = editorViewModel.ContentRevision;
+            if (_keptEditRevision == revision)
+            {
+                return;
+            }
+
+            if (_editConsent.IsConsented(_closeGuardEpoch, revision, recovery.IsShuttingDown))
+            {
+                return;
+            }
+
+            string? editorFolder = _activeInlineEditorTempPath;
+            InlineEditKeepResult result = recovery.Keep(new InlineEditKeepRequest(
+                editor.CurrentText,
+                _ownerPane?.ProfileLookupServerId ?? string.Empty,
+                DescribeClosePane(),
+                _sshParams?.LogicalHost ?? _sshParams?.Host ?? string.Empty,
+                source.RemotePath,
+                source.FileName,
+                source.Document(),
+                _editConsent.NotedReason,
+                editorFolder,
+                _keptEditEntryId));
+
+            switch (result.Outcome)
+            {
+                case InlineEditKeepOutcome.Kept:
+                    _keptEditEntryId = result.EntryId;
+                    _keptEditRevision = revision;
+                    break;
+
+                case InlineEditKeepOutcome.KeptInEditorFolder:
+                    // The copy lives in the working folder, which the teardown is about to delete:
+                    // leaving it out of the set is what keeps it, as for a save still in flight.
+                    if (editorFolder is not null)
+                    {
+                        _activeEditTempDirs.Remove(editorFolder);
+                    }
+
+                    _keptEditRevision = revision;
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The type only: a message can quote a path, a host or part of the text.
+            Core.Logging.FileLogger.Warn($"An unsaved inline edit could not be kept: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+    }
+
     private bool HasUnsavedInlineEditorChanges()
     {
         return _activeInlineEditor?.DataContext is EmbeddedEditorViewModel editorViewModel
@@ -904,6 +1081,33 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         _closeGuardEditorDirty = hasUnsavedChanges;
         _closeGuardEpoch++;
+
+        // The text is no longer unsaved: it was saved, or the user closed the editor having been
+        // asked. A copy this view kept of an earlier state of it is then out of date. Never during
+        // the teardown itself, which is what created the copy.
+        if (!hasUnsavedChanges && !_disposed)
+        {
+            ForgetKeptEditEntry();
+        }
+    }
+
+    /// <summary>Deletes the store entry this view kept for its own edit, when it kept one.</summary>
+    /// <remarks>
+    /// Not reachable from production in this lot: the only production <c>Keep</c> runs in
+    /// <see cref="Dispose"/>, after which the view can neither save nor be dismissed. It becomes
+    /// live once a keep can happen on a view that stays open (PreserveAllNow at session end).
+    /// </remarks>
+    private void ForgetKeptEditEntry()
+    {
+        string? entryId = _keptEditEntryId;
+        if (entryId is null)
+        {
+            return;
+        }
+
+        _keptEditEntryId = null;
+        _keptEditRevision = -1;
+        _ = EditRecovery?.Delete(entryId);
     }
 
     private void OnInlineEditorPropertyChanged(
@@ -1858,6 +2062,10 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                     CleanupEditTempDir(tempPath);
                     return;
                 }
+
+                // What a teardown needs to keep the text typed from here on. The function reads
+                // the variable, which a reload after a conflict replaces.
+                SetInlineEditRecoverySource(remotePath, file.Name, () => document);
 
                 CancellationToken inlineEditorCancellation =
                     _inlineEditorCancellation?.Token ?? new CancellationToken(canceled: true);
