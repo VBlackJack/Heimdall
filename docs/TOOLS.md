@@ -870,9 +870,9 @@ connection the server refused are never a refused credential: the row is `Error`
 |---|---|---|---|
 | FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |
-| HTTP | a 2xx or 3xx answer to a request with credentials, when the same port does not answer a success (2xx) to a request without any | `401`, `403`, `407` | a 2xx answer to a request without credentials (no authentication is needed: the port is stopped), any other status, text that is not an HTTP status line |
+| HTTP | a 2xx or 3xx answer to a request with credentials, only when the same port refuses (`401`, `403`, `407`) a request without any | `401`, `403`, `407` | a 2xx answer to a request without credentials (no authentication is needed: the port is stopped), any other answer to a request without credentials (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line), a request that could not be made, any other status, text that is not an HTTP status line |
 | PostgreSQL | AuthenticationOk | an error of SQLSTATE class 28 | a request for a password (cleartext, MD5, SASL), which the check never sends (the port is not stopped, the user differs per pair), any other error or message, nothing, bytes that are not PostgreSQL |
-| VNC | the "None" security type is offered | security types offered that are neither "None" nor VNC authentication | VNC authentication (type 2), which asks for a password the check never sends (the port is stopped), not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
+| VNC | the "None" security type is offered | nothing | any security type but "None" (VNC authentication, TLS, VeNCrypt, ARD, ...), which asks for an authentication the check cannot answer and never sends a password to (the port is stopped), not an `RFB` banner, no security type offered, type 0 on RFB 3.3 |
 | Telnet | a shell or device prompt | any other text | only option negotiation, or no visible text |
 | SSH | the login succeeds | permission denied, too many authentication failures | the server offers no password login (keyboard-interactive or public key only): the port is not stopped |
 
@@ -880,13 +880,17 @@ The same FTP rules read the direct exchange and the transcript a gateway returns
 
 A row never claims more than was tested:
 
-- A server that asks for a password (PostgreSQL password request, VNC authentication) is `Error` with the
-  detail "password not sent", never `Changed`: the scanner does not send the password.
+- A server that asks for a password or an authentication the scanner cannot answer (PostgreSQL password
+  request, any VNC security type but "None") is `Error` with the detail "password not sent", never
+  `Changed`: the scanner does not send the password.
 - An HTTP port is asked once without credentials after a request with credentials was answered with a
-  success. If it answers a success there too, the row says that the port answers without authentication
-  and that the credentials were not tested, and the remaining pairs of the port are skipped. The answer is
-  kept per host and port for the duration of the scan. That request is sent only after a credential was
-  accepted, so a port that refuses every credential stays `Changed`.
+  success. The success is a `Default` row only when that request is refused (`401`, `403` or `407`). If
+  the port answers a success there too, the row says that the port answers without authentication and
+  that the credentials were not tested, and the remaining pairs of the port are skipped. Any other answer
+  (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line) is `Error` ("unexpected reply"):
+  the port is not stopped, since a credential was sent. The answer is kept per host and port for the
+  duration of the scan; a request that could not be made is not kept, and the next pair asks again. That request is sent only after a credential was accepted, so a port that
+  refuses every credential stays `Changed`.
 - With auto-detect on, SNMP is probed over UDP, not TCP: one request with a random community. A host that
   answers that nothing listens (an ICMP unreachable) skips the port; a reply or silence leaves it to be
   tested. Through a gateway SNMP is never probed and is always tested, by the gateway's own `snmpget`.

@@ -126,7 +126,7 @@ public class DefaultCredentialScannerConnectFailureTests
     }
 
     [Fact]
-    public async Task APostgresThatAsksForAPassword_StaysAChangedCredential()
+    public async Task APostgresThatAsksForAPassword_IsNotTested()
     {
         using var server = new ScriptedTcpServer(async (stream, ct) =>
         {

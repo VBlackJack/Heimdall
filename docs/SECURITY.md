@@ -1318,7 +1318,8 @@ declined is never offered, or asked about, again in that connection (a new
 connection asks again). An agent that refuses to sign on its own
 (`SSH_AGENT_FAILURE`, `SshAgentRefusedException`) moves on the same way but is
 never counted as a decline: it blocks no retry, and with nothing left to try it
-is reported as the agent failure it was before. After a refused key, if the
+is reported as the agent failure it was before. A tunnel's auto-reconnect does not
+retry on such a refusal: the tunnel stops and you reconnect it manually. After a refused key, if the
 server then rejects the other methods, the retry through plink may ask the agent
 for that key again (a key protected by a confirmation prompts again). For a
 decline, when nothing else can sign in, the failure is classified as

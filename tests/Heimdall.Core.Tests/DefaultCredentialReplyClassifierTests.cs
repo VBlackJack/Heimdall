@@ -33,9 +33,10 @@ public class DefaultCredentialReplyClassifierTests
     private const byte Se = 240;
 
     /// <summary>
-    /// The six rows that ask for a password the check does not send (PostgreSQL R3, R5, R10 and
-    /// VNC authentication on 3.8, 3.7 and 3.3): their reason is PasswordNotSent, every other
-    /// not-tested row keeps UnexpectedReply. Keyed by the minor version and the bytes.
+    /// The seven rows that ask for a password the check does not send (PostgreSQL R3, R5, R10 and
+    /// VNC authentication on 3.8, 3.7 and 3.3, and a 3.3 type that is neither None nor VNC
+    /// authentication): their reason is PasswordNotSent, every other not-tested row keeps
+    /// UnexpectedReply. Keyed by the minor version and the bytes.
     /// </summary>
     private static readonly HashSet<string> PasswordRequestRows =
     [
@@ -45,6 +46,7 @@ public class DefaultCredentialReplyClassifierTests
         RowKey(8, Bytes(2, 2, 16)),
         RowKey(7, Bytes(1, 2)),
         RowKey(3, Bytes(0, 0, 0, 2)),
+        RowKey(3, Bytes(0, 0, 0, 5)),
     ];
 
     private static string RowKey(int minor, byte[] reply) => minor + ":" + Convert.ToHexString(reply);
