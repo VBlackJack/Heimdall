@@ -65,12 +65,35 @@ public class DefaultCredentialViewModelScanFailureTests
         string gateway = DefaultCredentialViewModel.ScanFailureMessage(
             new InvalidOperationException(Secret), throughGateway: true, key => key + "|{0}");
         string late = DefaultCredentialViewModel.ScanFailureMessage(
-            new SshOperationTimeoutException(Secret), throughGateway: true, key => key + "|{0}");
+            new SshOperationTimeoutException(Secret), throughGateway: false, key => key + "|{0}");
 
         Assert.Equal(DefaultCredentialViewModel.ScanFailedKey + "|" + nameof(InvalidOperationException), failed);
         Assert.Equal(DefaultCredentialViewModel.ScanGatewayFailedKey + "|" + nameof(InvalidOperationException), gateway);
         Assert.Equal(DefaultCredentialViewModel.ScanTimedOutKey + "|{0}", late);
     }
+
+    [Theory]
+    [MemberData(nameof(TimeoutExceptions))]
+    public async Task ATimeoutThroughAGateway_ReadsAsAGatewayFailure_WithTheTypeName(Exception failure)
+    {
+        var gateway = new SshGatewayDto { Host = "gateway.example", Port = 22 };
+        var vm = CreateViewModel(failure, gateway);
+
+        await vm.ScanCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowError);
+        Assert.Equal(DefaultCredentialViewModel.ScanGatewayFailedKey, vm.ErrorMessage);
+        Assert.DoesNotContain("s3cret", vm.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(
+            DefaultCredentialViewModel.ScanGatewayFailedKey + "|" + failure.GetType().Name,
+            DefaultCredentialViewModel.ScanFailureMessage(failure, throughGateway: true, key => key + "|{0}"));
+    }
+
+    public static TheoryData<Exception> TimeoutExceptions() => new()
+    {
+        new SshOperationTimeoutException(Secret),
+        new TimeoutException(Secret),
+    };
 
     public static TheoryData<Exception, string> FailingExceptions() => new()
     {

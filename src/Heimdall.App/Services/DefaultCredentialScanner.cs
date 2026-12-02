@@ -357,7 +357,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 culture,
                 _localize(TimedOutDetailKey),
                 service,
-                DefaultCredentialEngine.ConnectTimeoutMs / MillisecondsPerSecond),
+                check.Cause ?? (DefaultCredentialEngine.ConnectTimeoutMs / MillisecondsPerSecond).ToString(culture)),
             CredCheckNotTestedReason.ConnectFailed => string.Format(
                 culture, _localize(ConnectFailedDetailKey), service, check.Cause ?? string.Empty),
             CredCheckNotTestedReason.ConnectionLost => string.Format(
@@ -1149,12 +1149,15 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     }
 
     /// <summary>
-    /// The command that runs the nc pipeline <paramref name="ncPipeline"/> on the gateway, then
-    /// <paramref name="reader"/> on what it printed, and exits with the status of nc: a pipe after
-    /// nc would otherwise hide that nc is missing or could not connect.
+    /// The command that runs the nc pipeline <paramref name="ncPipeline"/> on the gateway and pipes
+    /// what it printed to <paramref name="reader"/>, and exits with the status of nc: a pipe after
+    /// nc would otherwise hide that nc is missing or could not connect. The status of nc travels
+    /// on a spare descriptor (4) while the reader writes to the saved standard output (3), so
+    /// the bytes are never held in a shell variable (which drops NUL bytes) and the reader can
+    /// stop reading early. POSIX shell only.
     /// </summary>
     private static string BuildGatewayNcCommand(string ncPipeline, string reader)
-        => $"r=$({ncPipeline}); nrc=$?; {reader}; exit $nrc";
+        => "exec 3>&1; nrc=$( { { " + ncPipeline + "; echo $? >&4; } | " + reader + " >&3; } 4>&1 ); exit ${nrc:-1}";
 
     private static string BuildGatewayNcPipeline(string feed, string host, int port)
         => $"{feed} | nc -w {DefaultCredentialEngine.GatewayNcWaitSeconds} {InputValidator.EscapeShellArg(host)} {port} 2>/dev/null";
@@ -1166,7 +1169,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         var authorization = credentials is null ? string.Empty : $"Authorization: Basic {credentials}\\r\\n";
         var request =
             $"echo -e \"GET / HTTP/1.0\\r\\nHost: {InputValidator.EscapeForDoubleQuotedString(host)}\\r\\n{authorization}\\r\\n\"";
-        return BuildGatewayNcCommand(BuildGatewayNcPipeline(request, host, port), "printf '%s\\n' \"$r\" | head -1");
+        return BuildGatewayNcCommand(BuildGatewayNcPipeline(request, host, port), "head -1");
     }
 
     /// <summary>The gateway command of the FTP check: the whole login, read back as a transcript.</summary>
@@ -1191,7 +1194,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         ArgumentNullException.ThrowIfNull(pass);
         var login =
             $"echo -e \"{InputValidator.EscapeForDoubleQuotedString(user)}\\n{InputValidator.EscapeForDoubleQuotedString(pass)}\\n\"";
-        return BuildGatewayNcCommand(BuildGatewayNcPipeline(login, host, port), "printf '%s' \"$r\" | od -An -tx1 -v");
+        return BuildGatewayNcCommand(BuildGatewayNcPipeline(login, host, port), "od -An -tx1 -v");
     }
 
     /// <summary>The gateway command of the Redis check: a PING, which carries no credential.</summary>

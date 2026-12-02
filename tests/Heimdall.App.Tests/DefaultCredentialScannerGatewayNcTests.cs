@@ -34,8 +34,8 @@ public class DefaultCredentialScannerGatewayNcTests
         string command = DefaultCredentialScanner.BuildGatewayHttpCommand("10.0.0.5", 80, "dTpw");
 
         Assert.Equal(
-            "r=$(echo -e \"GET / HTTP/1.0\\r\\nHost: 10.0.0.5\\r\\nAuthorization: Basic dTpw\\r\\n\\r\\n\""
-                + " | nc -w 5 '10.0.0.5' 80 2>/dev/null); nrc=$?; printf '%s\\n' \"$r\" | head -1; exit $nrc",
+            "exec 3>&1; nrc=$( { { echo -e \"GET / HTTP/1.0\\r\\nHost: 10.0.0.5\\r\\nAuthorization: Basic dTpw\\r\\n\\r\\n\""
+                + " | nc -w 5 '10.0.0.5' 80 2>/dev/null; echo $? >&4; } | head -1 >&3; } 4>&1 ); exit ${nrc:-1}",
             command);
     }
 
@@ -45,8 +45,8 @@ public class DefaultCredentialScannerGatewayNcTests
         string command = DefaultCredentialScanner.BuildGatewayHttpCommand("10.0.0.5", 80, null);
 
         Assert.Equal(
-            "r=$(echo -e \"GET / HTTP/1.0\\r\\nHost: 10.0.0.5\\r\\n\\r\\n\""
-                + " | nc -w 5 '10.0.0.5' 80 2>/dev/null); nrc=$?; printf '%s\\n' \"$r\" | head -1; exit $nrc",
+            "exec 3>&1; nrc=$( { { echo -e \"GET / HTTP/1.0\\r\\nHost: 10.0.0.5\\r\\n\\r\\n\""
+                + " | nc -w 5 '10.0.0.5' 80 2>/dev/null; echo $? >&4; } | head -1 >&3; } 4>&1 ); exit ${nrc:-1}",
             command);
     }
 
@@ -56,8 +56,8 @@ public class DefaultCredentialScannerGatewayNcTests
         string command = DefaultCredentialScanner.BuildGatewayTelnetCommand("10.0.0.5", 23, "root", "pw");
 
         Assert.Equal(
-            "r=$(echo -e \"root\\npw\\n\" | nc -w 5 '10.0.0.5' 23 2>/dev/null); nrc=$?;"
-                + " printf '%s' \"$r\" | od -An -tx1 -v; exit $nrc",
+            "exec 3>&1; nrc=$( { { echo -e \"root\\npw\\n\" | nc -w 5 '10.0.0.5' 23 2>/dev/null; echo $? >&4; }"
+                + " | od -An -tx1 -v >&3; } 4>&1 ); exit ${nrc:-1}",
             command);
     }
 
@@ -85,8 +85,8 @@ public class DefaultCredentialScannerGatewayNcTests
         string telnet = DefaultCredentialScanner.BuildGatewayTelnetCommand("h'; id; '", 23, "a\"b", "c$d");
 
         Assert.Equal(
-            "r=$(echo -e \"a\\\"b\\nc\\$d\\n\" | nc -w 5 'h'\\''; id; '\\''' 23 2>/dev/null); nrc=$?;"
-                + " printf '%s' \"$r\" | od -An -tx1 -v; exit $nrc",
+            "exec 3>&1; nrc=$( { { echo -e \"a\\\"b\\nc\\$d\\n\" | nc -w 5 'h'\\''; id; '\\''' 23 2>/dev/null; echo $? >&4; }"
+                + " | od -An -tx1 -v >&3; } 4>&1 ); exit ${nrc:-1}",
             telnet);
     }
 
@@ -137,6 +137,21 @@ public class DefaultCredentialScannerGatewayNcTests
         Assert.Equal(
             DefaultCredentialScanner.GatewayToolMissingDetailKey + "|HTTP",
             scanner.NotTestedDetail("HTTP", verdict));
+    }
+
+    [Fact]
+    public void ALateGatewayCommand_SaysHowLongItWasGiven_NotTheDirectConnectTimeout()
+    {
+        var scanner = new DefaultCredentialScanner(
+            gateway: null, hostKeyTrust: null, localize: key => key + "|{0}|{1}");
+        CredCheckResult late = DefaultCredentialEngine.ClassifyTunnelExchange(
+            TunnelExchange.TimedOut,
+            static _ => CredCheckResult.Accepted,
+            connectFailureStopsPort: false);
+        CredCheckResult direct = CredCheckResult.NotTested(CredCheckNotTestedReason.TimedOut, null, stopsPort: true);
+
+        Assert.Equal(DefaultCredentialScanner.TimedOutDetailKey + "|HTTP|8", scanner.NotTestedDetail("HTTP", late));
+        Assert.Equal(DefaultCredentialScanner.TimedOutDetailKey + "|FTP|5", scanner.NotTestedDetail("FTP", direct));
     }
 
     [Fact]

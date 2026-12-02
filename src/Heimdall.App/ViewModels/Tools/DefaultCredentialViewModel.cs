@@ -396,15 +396,16 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         ArgumentNullException.ThrowIfNull(ex);
         ArgumentNullException.ThrowIfNull(localize);
 
-        if (ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException)
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        if (throughGateway)
         {
-            return localize(ScanTimedOutKey);
+            // Through a gateway, any failure (a connect timeout included) is the gateway's.
+            return string.Format(culture, localize(ScanGatewayFailedKey), ex.GetType().Name);
         }
 
-        return string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            localize(throughGateway ? ScanGatewayFailedKey : ScanFailedKey),
-            ex.GetType().Name);
+        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+            ? localize(ScanTimedOutKey)
+            : string.Format(culture, localize(ScanFailedKey), ex.GetType().Name);
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;

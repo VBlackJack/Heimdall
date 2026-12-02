@@ -314,7 +314,9 @@ public static class DefaultCredentialEngine
     /// <summary>
     /// The verdict of a check that ran its exchange on the gateway. A completed exchange is read
     /// by <paramref name="classifyOutput"/>; a missing tool, a connection that was not made, a
-    /// late command and an unreadable output are not tested, none of them a rejection.
+    /// late command and an unreadable output are not tested, none of them a rejection. A missing
+    /// tool stops the port (every other pair would run the same missing command); a late command
+    /// carries the seconds it was given as its cause.
     /// </summary>
     /// <param name="exchange">What the exchange came to.</param>
     /// <param name="classifyOutput">The check of the service, applied to what the command wrote.</param>
@@ -332,13 +334,15 @@ public static class DefaultCredentialEngine
         {
             TunnelExchangeKind.Completed => classifyOutput(exchange.Output),
             TunnelExchangeKind.ToolMissing => CredCheckResult.NotTested(
-                CredCheckNotTestedReason.GatewayToolMissing, null, stopsPort: false),
+                CredCheckNotTestedReason.GatewayToolMissing, null, stopsPort: true),
             TunnelExchangeKind.ConnectFailed => CredCheckResult.NotTested(
                 CredCheckNotTestedReason.ConnectFailed,
                 TunnelExchangeCausePrefix + exchange.Status.ToString(CultureInfo.InvariantCulture),
                 connectFailureStopsPort),
             TunnelExchangeKind.TimedOut => CredCheckResult.NotTested(
-                CredCheckNotTestedReason.TimedOut, null, stopsPort: false),
+                CredCheckNotTestedReason.TimedOut,
+                (GatewayExchangeTimeoutMs / MillisecondsPerSecond).ToString(CultureInfo.InvariantCulture),
+                stopsPort: false),
             _ => CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false),
         };
     }

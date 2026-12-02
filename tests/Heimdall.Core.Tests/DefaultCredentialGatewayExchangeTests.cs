@@ -38,6 +38,8 @@ public class DefaultCredentialGatewayExchangeTests
     [InlineData("RC=0\nHTTP/1.0 401 Unauthorized\n", TunnelExchangeKind.Completed, 0, "HTTP/1.0 401 Unauthorized\n")]
     [InlineData("RC=0\n\n", TunnelExchangeKind.Completed, 0, "\n")]
     [InlineData("RC=1\nHTTP/1.0 200 OK\n", TunnelExchangeKind.Completed, 1, "HTTP/1.0 200 OK\n")]
+    [InlineData("RC=141\nHTTP/1.0 401 Unauthorized\n", TunnelExchangeKind.Completed, 141, "HTTP/1.0 401 Unauthorized\n")]
+    [InlineData("RC=141\n\n", TunnelExchangeKind.ConnectFailed, 141, "")]
     [InlineData("RC=1\n\n", TunnelExchangeKind.ConnectFailed, 1, "")]
     [InlineData("RC=2\n", TunnelExchangeKind.ConnectFailed, 2, "")]
     [InlineData("RC=127\n\n", TunnelExchangeKind.ToolMissing, 127, "")]
@@ -112,8 +114,21 @@ public class DefaultCredentialGatewayExchangeTests
         Assert.Equal(connectFailureStopsPort, verdict.StopsPort);
     }
 
+    [Theory]
+    [InlineData("RC=0\n ff fd 00 ff fd 23\n")]
+    [InlineData("RC=0\n ff fd 18 ff fd 20 ff fd 23 ff fd 27\n")]
+    public void ATelnetNegotiationDump_WithItsNulBytesKept_IsNotALoginPrompt(string scriptOutput)
+    {
+        CredCheckResult verdict = DefaultCredentialEngine.ClassifyTunnelExchange(
+            DefaultCredentialEngine.ParseTunnelExchange(scriptOutput),
+            static output => DefaultCredentialEngine.ClassifyTelnetHexDump(output),
+            connectFailureStopsPort: false);
+
+        Assert.Equal(CredCheckOutcome.NotTested, verdict.Outcome);
+    }
+
     [Fact]
-    public void AMissingNc_IsNotTested_NeverStopsThePort_AndIsNotSupportedOnThisRoute()
+    public void AMissingNc_IsNotTested_StopsThePort_AndIsNotSupportedOnThisRoute()
     {
         CredCheckResult verdict = DefaultCredentialEngine.ClassifyTunnelExchange(
             DefaultCredentialEngine.ParseTunnelExchange("RC=127\n\n"),
@@ -122,7 +137,7 @@ public class DefaultCredentialGatewayExchangeTests
 
         Assert.Equal(CredCheckOutcome.NotTested, verdict.Outcome);
         Assert.Equal(CredCheckNotTestedReason.GatewayToolMissing, verdict.Reason);
-        Assert.False(verdict.StopsPort);
+        Assert.True(verdict.StopsPort);
         Assert.Equal(CredTestStatus.NotSupported, DefaultCredentialEngine.ToTestStatus(verdict));
     }
 
@@ -138,6 +153,7 @@ public class DefaultCredentialGatewayExchangeTests
 
         Assert.Equal(CredCheckOutcome.NotTested, verdict.Outcome);
         Assert.Equal(CredCheckNotTestedReason.TimedOut, verdict.Reason);
+        Assert.Equal("8", verdict.Cause);
         Assert.False(verdict.StopsPort);
     }
 
