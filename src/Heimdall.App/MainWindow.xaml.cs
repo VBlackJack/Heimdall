@@ -4853,11 +4853,15 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             else
             {
                 _closeConfirmed = false;
+
+                // The exit does not go ahead: no consent the sweep confirmed stands any more.
+                vm.Connection.RevokeExitConsent();
             }
         }
         catch (Exception ex)
         {
             _closeConfirmed = false;
+            vm.Connection.RevokeExitConsent();
             Core.Logging.FileLogger.Error("Guarded main window close failed", ex);
             vm.DialogService.ShowWarning(
                 vm.Localize("SettingsCloseSaveFailedTitle"),

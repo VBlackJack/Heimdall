@@ -599,13 +599,14 @@ public partial class ConnectionViewModel : ObservableObject
     /// Asks every guarded pane of every open session, detached windows included, whether the
     /// application may exit. False means the user kept the window open.
     /// </summary>
-    internal Task<bool> ConfirmCloseForExitAsync(bool workspaceLocked = false)
+    internal async Task<bool> ConfirmCloseForExitAsync(bool workspaceLocked = false)
     {
         // Locked: no tool prompt, file dialog or pane title may appear behind the lock, so the
-        // close proceeds as it did before the sweep existed.
+        // close proceeds as it did before the sweep existed. Nobody was asked, so no consent a
+        // pane recorded stands for this exit.
         if (workspaceLocked)
         {
-            return Task.FromResult(true);
+            return true;
         }
 
         List<ExitCloseHost> hosts =
@@ -615,12 +616,50 @@ public partial class ConnectionViewModel : ObservableObject
                     .Select(pane => new ExitCloseHost(pane.HostControl, pane.Title)))
         ];
 
-        return ExitCloseGuardSweep.ConfirmAsync(
+        CloseRequest? sweepRequest = null;
+        bool confirmed = await ExitCloseGuardSweep.ConfirmAsync(
             hosts,
             _closeArbiter,
             (reasonKey, title) => _dialogService.ShowInfo(
                 _localizer[CloseGuardLocaleKeys.BlockedTitle],
-                _localizer.Format(reasonKey, title)));
+                _localizer.Format(reasonKey, title)),
+            request => sweepRequest = request);
+
+        // A yes to the exit stands only for the consents given under this sweep's request; a no
+        // leaves the window open, so none of them stands.
+        foreach (ExitCloseHost host in hosts)
+        {
+            if (host.Control is not IInlineEditTeardownTarget target)
+            {
+                continue;
+            }
+
+            if (confirmed && sweepRequest is not null)
+            {
+                target.ConfirmExitConsent(sweepRequest.RequestId);
+            }
+            else
+            {
+                target.RevokeExitConsent();
+            }
+        }
+
+        return confirmed;
+    }
+
+    /// <summary>
+    /// Withdraws every consent the exit sweep confirmed, because the exit did not go ahead after
+    /// all: the window stays open and the panes with it.
+    /// </summary>
+    internal void RevokeExitConsent()
+    {
+        foreach (SessionTabViewModel session in AllOpenSessions)
+        {
+            foreach (SessionPaneModel pane in Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent))
+            {
+                (pane.HostControl as IInlineEditTeardownTarget)?.RevokeExitConsent();
+            }
+        }
     }
 
     private static IReadOnlyList<object?> LeafHosts(SessionTabViewModel session)

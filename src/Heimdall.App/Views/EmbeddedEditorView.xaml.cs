@@ -164,6 +164,12 @@ public partial class EmbeddedEditorView : UserControl, ICloseGuard
         Dispatcher.BeginInvoke(() => Editor.Focus());
     }
 
+    /// <summary>
+    /// The text as it is now, typed edits included. Read on the UI thread; it is what a recovery
+    /// keeps, never the content the file was opened with.
+    /// </summary>
+    internal string CurrentText => Editor.Text;
+
     /// <summary>Shows a notice in the editor's own status bar.</summary>
     public void ShowNotice(string message)
     {

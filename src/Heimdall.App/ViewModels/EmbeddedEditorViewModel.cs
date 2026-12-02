@@ -468,6 +468,12 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
     /// </summary>
     public long ModifiedTransitions => Interlocked.Read(ref _modifiedTransitions);
 
+    /// <summary>
+    /// A counter that only ever increases, moved by every load and every edit of the text. A
+    /// consent to discard the text is valid only for the revision the user was shown.
+    /// </summary>
+    public long ContentRevision => Interlocked.Read(ref _contentRevision);
+
     private void UpdateDisplayTitle()
     {
         string name = Path.GetFileName(FilePath) ?? (_localizer?["EditorUntitled"] ?? "Untitled");

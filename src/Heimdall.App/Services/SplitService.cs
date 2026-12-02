@@ -673,6 +673,7 @@ public sealed class SplitService : ISplitService
             TearDownPaneState(pane);
         }
 
+        NoteTeardown(pane, request);
         DisconnectPaneHost(pane, request.Reason);
         pane.HostControl = null;
 
@@ -766,6 +767,7 @@ public sealed class SplitService : ISplitService
 
             // Dispose current host control through the shared teardown order before
             // replacing it with the reconnect placeholder state.
+            NoteTeardown(pane, CloseRequest.Silent(DisconnectReason.ReconnectInitiated));
             _sessionManager.DisconnectSession(pane, DisconnectReason.ReconnectInitiated);
             ReleaseOldConnectionStateOnce("ReconnectPane pre-connect");
             pane.FailureDetails = null;
@@ -1202,6 +1204,7 @@ public sealed class SplitService : ISplitService
                 TearDownPaneState(pane);
             }
 
+            NoteTeardown(pane, request);
             DisconnectPaneHost(pane, request.Reason);
             pane.HostControl = null;
         }
@@ -1505,6 +1508,29 @@ public sealed class SplitService : ISplitService
             {
                 SafeDispose(control as IDisposable);
             }
+        }
+    }
+
+    /// <summary>
+    /// Tells a pane host which request is about to dispose it, so the host can tell a close the
+    /// user was asked about from a teardown nobody asked them about. A host that does not care
+    /// is not asked, and a host that fails is logged without stopping the teardown.
+    /// </summary>
+    private static void NoteTeardown(SessionPaneModel pane, CloseRequest request)
+    {
+        if (pane.HostControl is not IInlineEditTeardownTarget target)
+        {
+            return;
+        }
+
+        try
+        {
+            target.NoteTeardown(request);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"NoteTeardown failed for pane '{pane.PaneId}': {ex.GetType().Name}");
         }
     }
 

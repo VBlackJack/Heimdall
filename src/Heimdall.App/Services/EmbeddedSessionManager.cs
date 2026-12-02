@@ -187,6 +187,14 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
     /// </summary>
     internal TerminalSizeHints? SizeHints { get; set; }
 
+    /// <summary>
+    /// What keeps the text of an unsaved inline edit when a file pane is torn down without the
+    /// user's consent. A property, as <see cref="SizeHints"/> is, and set by the container that
+    /// builds the manager: the constructor is pinned, and a manager built without it (a test)
+    /// leaves every pane to tear down as it always did.
+    /// </summary>
+    internal InlineEditRecovery? EditRecovery { get; set; }
+
     public EmbeddedSessionManager(
         LocalizationManager localizer,
         IDialogService dialogService,
@@ -1241,6 +1249,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             SessionLoggingOverride = sessionLoggingOverride,
             SftpSudoFallbackProvider = _sftpSudoFallbackProvider
         };
+
+        // What keeps the text of an unsaved edit when this pane is torn down without consent.
+        view.EditRecovery = EditRecovery;
         view.InitializeSession(
             browser, tab, displayName, string.Empty,
             _localizer, _dialogService, _hostKeyStore, sshParams, initialRemotePath);

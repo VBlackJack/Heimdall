@@ -43,16 +43,22 @@ internal static class ExitCloseGuardSweep
     /// <param name="hosts">Every leaf host of every open session, detached windows included.</param>
     /// <param name="arbiter">The shared arbiter, so grants and in-flight prompts are the tabs' own.</param>
     /// <param name="report">Says a refusal: the locale key of the reason and the pane title it takes.</param>
+    /// <param name="onRequest">
+    /// Told the sweep's own request before any host is asked, so the caller can tell the hosts which
+    /// consents were given for this exit. Optional: a caller that does not care passes nothing.
+    /// </param>
     internal static async Task<bool> ConfirmAsync(
         IReadOnlyList<ExitCloseHost> hosts,
         IPaneCloseArbiter arbiter,
-        Action<string, string> report)
+        Action<string, string> report,
+        Action<CloseRequest>? onRequest = null)
     {
         ArgumentNullException.ThrowIfNull(hosts);
         ArgumentNullException.ThrowIfNull(arbiter);
         ArgumentNullException.ThrowIfNull(report);
 
         CloseRequest request = CloseRequest.Interactive(DisconnectReason.UserAction);
+        onRequest?.Invoke(request);
         try
         {
             foreach (ExitCloseHost host in hosts)
