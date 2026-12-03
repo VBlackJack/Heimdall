@@ -146,7 +146,7 @@ public sealed class ExternalEditUnsentSaveCloseGuardTests
         SourceStatements.AssertStatementChain(
             handler,
             Flatten("if (_disposed)"),
-            Flatten("EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile);"));
+            Flatten("EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile, _ownerPane?.PaneId);"));
 
         // Alive: the pane's status, added to an error already there rather than replacing it.
         SourceStatements.AssertStatementChain(

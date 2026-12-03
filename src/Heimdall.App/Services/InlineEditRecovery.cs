@@ -234,6 +234,7 @@ internal sealed class InlineEditRecovery
     private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
     private readonly List<string> _pendingExternalKept = [];
+    private readonly List<string> _pendingExternalUnowned = [];
     private int _pendingKept;
     private int _pendingKeptInFolder;
     private int _pendingLost;
@@ -761,7 +762,12 @@ internal sealed class InlineEditRecovery
     /// </summary>
     /// <param name="fileName">The file name only, never a path.</param>
     /// <param name="reconnectProfile">The profile being reconnected, or null when the teardown is not a reconnect.</param>
-    internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null)
+    /// <param name="paneId">
+    /// The pane the file belonged to, or null when it is not known. A pane that comes back under the
+    /// same identifier says the sentence in its own status line (see <see cref="TakePaneNotice"/>);
+    /// a sentence with no pane stays for the connected status of the next session.
+    /// </param>
+    internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null, string? paneId = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(fileName);
 
@@ -770,6 +776,15 @@ internal sealed class InlineEditRecovery
         lock (_noticeGate)
         {
             _pendingExternalKept.Add(fileName);
+            if (string.IsNullOrEmpty(paneId))
+            {
+                _pendingExternalUnowned.Add(fileName);
+            }
+            else
+            {
+                RecordPaneExternalLocked(paneId, fileName, reconnectProfile);
+            }
+
             NoteReconnectProfileLocked(reconnectProfile);
             schedule = !_noticeScheduled && !deferred;
             if (schedule)
@@ -817,6 +832,7 @@ internal sealed class InlineEditRecovery
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
             _pendingExternalKept.Clear();
+            _pendingExternalUnowned.Clear();
             _pendingReconnectProfile = null;
             _pendingReconnectMixed = false;
         }
@@ -861,6 +877,7 @@ internal sealed class InlineEditRecovery
         int keptInFolder;
         int lost;
         string[] externalKept;
+        string[] externalUnowned;
         string? reconnectProfile;
         bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
@@ -876,11 +893,13 @@ internal sealed class InlineEditRecovery
             keptInFolder = _pendingKeptInFolder;
             lost = _pendingLost;
             externalKept = [.. _pendingExternalKept];
+            externalUnowned = [.. _pendingExternalUnowned];
             reconnectProfile = _pendingReconnectMixed ? null : _pendingReconnectProfile;
             _pendingKept = 0;
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
             _pendingExternalKept.Clear();
+            _pendingExternalUnowned.Clear();
             _pendingReconnectProfile = null;
             _pendingReconnectMixed = false;
             _noticeScheduled = false;
@@ -905,7 +924,7 @@ internal sealed class InlineEditRecovery
                     lock (_noticeGate)
                     {
                         _reconnectNoticeSuffix = text;
-                        _reconnectExternalSuffixPart = ComposeExternal(externalKept);
+                        _reconnectExternalSuffixPart = ComposeExternal(externalUnowned);
                         _reconnectNoticeSuffixProfile = reconnectProfile;
                         _reconnectNoticeSuffixStamp = _time.GetUtcNow();
                     }
@@ -1056,7 +1075,13 @@ internal sealed class InlineEditRecovery
         }
     }
 
-    private readonly record struct PaneCounts(int Kept, int KeptInFolder, int Lost, long Stamp, string? ReconnectProfile);
+    private readonly record struct PaneCounts(
+        int Kept,
+        int KeptInFolder,
+        int Lost,
+        long Stamp,
+        string? ReconnectProfile,
+        string[]? ExternalKept = null);
 
     private void RecordPaneNoticeLocked(string? paneId, InlineEditKeepOutcome outcome, string? reconnectProfile)
     {
@@ -1075,6 +1100,18 @@ internal sealed class InlineEditRecovery
         };
         _paneNotices[paneId] = counts with
         {
+            Stamp = _time.GetTimestamp(),
+            ReconnectProfile = reconnectProfile ?? counts.ReconnectProfile,
+        };
+    }
+
+    private void RecordPaneExternalLocked(string paneId, string fileName, string? reconnectProfile)
+    {
+        PrunePaneNoticesLocked();
+        _ = _paneNotices.TryGetValue(paneId, out PaneCounts counts);
+        _paneNotices[paneId] = counts with
+        {
+            ExternalKept = [.. counts.ExternalKept ?? [], fileName],
             Stamp = _time.GetTimestamp(),
             ReconnectProfile = reconnectProfile ?? counts.ReconnectProfile,
         };
@@ -1135,7 +1172,7 @@ internal sealed class InlineEditRecovery
 
         try
         {
-            string? text = ComposeNotice(counts.Kept, counts.KeptInFolder, counts.Lost);
+            string? text = ComposeNotice(counts.Kept, counts.KeptInFolder, counts.Lost, counts.ExternalKept);
             if (text is null)
             {
                 return null;
@@ -1148,8 +1185,9 @@ internal sealed class InlineEditRecovery
                 {
                     if (string.Equals(_reconnectNoticeSuffixProfile, counts.ReconnectProfile, StringComparison.Ordinal))
                     {
-                        // The pane words the inline counts only: a sentence about an unsent external
-                        // save is not in its notice, so it stays for the connected status to carry.
+                        // The pane words its own inline counts and external saves: what is left is
+                        // the sentence about a file of no known pane, which stays for the connected
+                        // status to carry.
                         _reconnectNoticeSuffix = _reconnectExternalSuffixPart;
                         if (_reconnectNoticeSuffix is null)
                         {
