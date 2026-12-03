@@ -2599,6 +2599,7 @@
   "TunnelStatusActive": "Activo",
   "TunnelStatusInterrupted": "Interrumpido",
   "StatusTunnelClosed": "T\u00fanel en el puerto {0} cerrado.",
+  "StatusTunnelClosedWithError": "T\u00fanel en el puerto {0} cerrado, pero su liberaci\u00f3n inform\u00f3 de un error.",
   "StatusTunnelLost": "T\u00fanel del puerto {0} cerrado: se perdi\u00f3 su conexi\u00f3n con la pasarela.",
   "ConfirmCloseTunnelInUseTitle": "Cerrar t\u00fanel",
   "ConfirmCloseTunnelInUseOne": "El t\u00fanel del puerto {0} transporta {1} sesi\u00f3n abierta. Cerrarlo desconecta esa sesi\u00f3n. \u00bfCerrarlo de todos modos?",

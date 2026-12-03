@@ -2597,6 +2597,7 @@
   "TunnelStatusActive": "Actif",
   "TunnelStatusInterrupted": "Interrompu",
   "StatusTunnelClosed": "Tunnel sur le port {0} ferm\u00e9.",
+  "StatusTunnelClosedWithError": "Tunnel sur le port {0} ferm\u00e9, mais sa lib\u00e9ration a signal\u00e9 une erreur.",
   "StatusTunnelLost": "Tunnel du port {0} ferm\u00e9 : sa connexion \u00e0 la passerelle a \u00e9t\u00e9 perdue.",
   "ConfirmCloseTunnelInUseTitle": "Fermer le tunnel",
   "ConfirmCloseTunnelInUseOne": "Le tunnel du port {0} transporte {1} session ouverte. Le fermer d\u00e9connecte cette session. Le fermer quand m\u00eame ?",

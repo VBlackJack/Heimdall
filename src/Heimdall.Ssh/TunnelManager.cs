@@ -1258,7 +1258,10 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            // The exception text can carry a host, a path or library English: it is neither logged
+            // nor relayed. The event names the exception type only, and the UI shows a fixed sentence.
+            Core.Logging.FileLogger.Warn($"TunnelManager tunnel close failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            error = ex.GetType().Name;
         }
 
         RaiseTunnelClosed(reportedPort, error);

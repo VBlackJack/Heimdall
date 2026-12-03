@@ -1341,13 +1341,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             RefreshList();
             RefreshAllTunnelBadgeStates();
 
-            var status = _localizer.Format("StatusTunnelClosed", localPort);
-            if (!string.IsNullOrEmpty(error))
-            {
-                status += $" ({error})";
-            }
-
-            _host.StatusText = status;
+            // The error argument is diagnostic only (an exception type name): the status bar shows a
+            // fixed localized sentence, never the relayed text.
+            _host.StatusText = string.IsNullOrEmpty(error)
+                ? _localizer.Format("StatusTunnelClosed", localPort)
+                : _localizer.Format("StatusTunnelClosedWithError", localPort);
         });
     }
 
