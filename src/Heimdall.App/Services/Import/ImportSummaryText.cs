@@ -173,6 +173,17 @@ internal static class ImportSummaryText
     internal static string KeyTypeLabelMismatches(LocalizationManager localizer, int count) =>
         localizer.FormatCount(count, "ToastImportKeyTypeLabelMismatchOne", "ToastImportKeyTypeLabelMismatch", count);
 
+    /// <summary>The Settings known_hosts import line, "2 keys imported, 1 already known."</summary>
+    internal static string KnownHostsSettings(LocalizationManager localizer, int imported, int matched) =>
+        localizer.Format(
+            "ToastImportSummary",
+            localizer.FormatCount(imported, "ToastImportKeysImportedOne", "ToastImportKeysImported", imported),
+            localizer.FormatCount(matched, "ToastImportKeysKnownOne", "ToastImportKeysKnown", matched));
+
+    /// <summary>The line telling how many known_hosts keys a file import refused because the key is revoked.</summary>
+    internal static string RefusedRevoked(LocalizationManager localizer, int count) =>
+        localizer.FormatCount(count, "ToastImportRefusedRevokedOne", "ToastImportRefusedRevoked", count);
+
     /// <summary>The rule part of the known_hosts preview line, "3 rules: 1 selected".</summary>
     internal static string KnownHostsRulesPreview(LocalizationManager localizer, int rules, int selected) =>
         localizer.Format(

@@ -273,13 +273,15 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
             if (resolution is null)
             {
                 RefreshPolicySummary();
-                StatusMessage = WithKeyTypeLabelMismatches(
-                    WithUnattachedHashedPins(
-                        WithIgnoredCertAuthorities(
-                            _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
-                            report.IgnoredCertAuthorities),
-                        report.UnattachedHashedPins),
-                    report.RefusedKeyTypeLabelMismatches);
+                StatusMessage = WithRefusedRevoked(
+                    WithKeyTypeLabelMismatches(
+                        WithUnattachedHashedPins(
+                            WithIgnoredCertAuthorities(
+                                Heimdall.App.Services.Import.ImportSummaryText.KnownHostsSettings(_localizer, report.Imported, report.Matched),
+                                report.IgnoredCertAuthorities),
+                            report.UnattachedHashedPins),
+                        report.RefusedKeyTypeLabelMismatches),
+                    report.RefusedRevoked);
                 return;
             }
 
@@ -317,16 +319,27 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         }
 
         RefreshPolicySummary();
-        StatusMessage = WithKeyTypeLabelMismatches(
-            WithUnattachedHashedPins(
-                WithIgnoredCertAuthorities(
-                    report.Conflicts.Count == 0
-                        ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
-                        : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
-                    report.IgnoredCertAuthorities),
-                report.UnattachedHashedPins),
-            report.RefusedKeyTypeLabelMismatches);
+        StatusMessage = WithRefusedRevoked(
+            WithKeyTypeLabelMismatches(
+                WithUnattachedHashedPins(
+                    WithIgnoredCertAuthorities(
+                        report.Conflicts.Count == 0
+                            ? Heimdall.App.Services.Import.ImportSummaryText.KnownHostsSettings(_localizer, report.Imported, report.Matched)
+                            : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
+                        report.IgnoredCertAuthorities),
+                    report.UnattachedHashedPins),
+                report.RefusedKeyTypeLabelMismatches),
+            report.RefusedRevoked);
     }
+
+    /// <summary>
+    /// Adds the count of keys the file import refused because they are revoked, so a revoked key is never
+    /// silently dropped.
+    /// </summary>
+    private string WithRefusedRevoked(string message, int refusedRevoked)
+        => refusedRevoked > 0
+            ? $"{message} {Heimdall.App.Services.Import.ImportSummaryText.RefusedRevoked(_localizer, refusedRevoked)}"
+            : message;
 
     /// <summary>
     /// Adds the count of known_hosts lines refused because their key-type label does not match their key,
