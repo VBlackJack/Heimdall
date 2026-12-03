@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
+             xmlns:controls="clr-namespace:Heimdall.App.Controls"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:loc="clr-namespace:Heimdall.App.Localization"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -23,12 +24,15 @@
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="0,0,0,1">
-            <DockPanel LastChildFill="True">
+            <DockPanel LastChildFill="True"
+                       KeyboardNavigation.TabNavigation="Local"
+                       KeyboardNavigation.ControlTabNavigation="Local">
                 <!-- Per-pane broadcast target toggle (visible only in SelectedPanes mode).
                      Docked Left so it is never squeezed out by the right-hand button cluster
                      on narrow split panes. -->
                 <CheckBox x:Name="BroadcastTargetToggle"
                           DockPanel.Dock="Left"
+                          KeyboardNavigation.TabIndex="0"
                           Visibility="Collapsed"
                           Click="OnBroadcastTargetToggleClick"
                           Content="{loc:Translate BroadcastTargetToggleLabel}"
@@ -39,12 +43,47 @@
                           FontSize="{StaticResource FontSizeSmallCaption}"
                           Foreground="{DynamicResource TextPrimaryBrush}"/>
 
+                <!-- Reconnect and Disconnect, in a panel of their own docked rightmost and declared
+                     first, so a narrow header can never clip them: the icons and the texts give way
+                     to them. Tab still follows the screen (toggle, icons, these two). -->
+                <StackPanel x:Name="SessionActionsPanel"
+                            DockPanel.Dock="Right"
+                            KeyboardNavigation.TabIndex="2"
+                            KeyboardNavigation.TabNavigation="Local"
+                            KeyboardNavigation.ControlTabNavigation="Local"
+                            Orientation="Horizontal">
+                    <Button x:Name="ReconnectButton"
+                            Content="{loc:Translate BtnReconnectSession}"
+                            Click="OnReconnectClick"
+                            ToolTip="{loc:Translate TooltipReconnectSession}"
+                            AutomationProperties.Name="{loc:Translate A11yReconnectSession}"
+                            Style="{DynamicResource PrimaryButtonStyle}"
+                            MinHeight="{StaticResource SessionHeaderMinTarget}"
+                            Padding="8,2"
+                            FontSize="{StaticResource FontSizeCaption}"
+                            Margin="8,0,0,0"
+                            Visibility="Collapsed"/>
+
+                    <Button x:Name="DisconnectButton"
+                            Content="{loc:Translate BtnDisconnectSession}"
+                            Click="OnDisconnectClick"
+                            ToolTip="{loc:Translate TooltipDisconnectSession}"
+                            AutomationProperties.Name="{loc:Translate A11yDisconnectSession}"
+                            Style="{DynamicResource SecondaryButtonStyle}"
+                            MinHeight="{StaticResource SessionHeaderMinTarget}"
+                            Padding="8,2"
+                            FontSize="{StaticResource FontSizeCaption}"
+                            Margin="8,0,0,0"/>
+                </StackPanel>
+
                 <!-- The right-hand controls, declared in screen order (left to right) so Tab
                      follows the eye: a DockPanel stacks right-docked children from the right,
                      so declaring them one by one made Tab run right to left. -->
-                <StackPanel x:Name="HeaderControls"
-                            DockPanel.Dock="Right"
-                            Orientation="Horizontal">
+                <controls:SessionHeaderIconPanel x:Name="HeaderControls"
+                                                 DockPanel.Dock="Right"
+                                                 KeyboardNavigation.TabIndex="1"
+                                                 KeyboardNavigation.TabNavigation="Local"
+                                                 KeyboardNavigation.ControlTabNavigation="Local">
                     <!-- A pipe-mode session cannot follow a new terminal width: the short label is the
                          badge, the full sentence its tooltip and automation name. -->
                     <Border x:Name="PipeSizeBadge"
@@ -101,105 +140,109 @@
                                    Foreground="{DynamicResource BadgeTextBrush}"/>
                     </Border>
 
-                    <Button x:Name="ElevateButton"
-                            Content="&#xE7EF;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnElevateClick"
-                            ToolTip="{loc:Translate TooltipElevateToRoot}"
-                            AutomationProperties.Name="{loc:Translate A11yElevateToRoot}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
-                            Visibility="Collapsed"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="8">
+                        <Button x:Name="ElevateButton"
+                                Content="&#xE7EF;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnElevateClick"
+                                ToolTip="{loc:Translate TooltipElevateToRoot}"
+                                AutomationProperties.Name="{loc:Translate A11yElevateToRoot}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
+                                Visibility="Collapsed"/>
+                    </Border>
 
-                    <Button x:Name="SplitButton"
-                            Content="&#xE8A9;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnSplitClick"
-                            ToolTip="{loc:Translate TooltipSplitSession}"
-                            AutomationProperties.Name="{loc:Translate A11ySplitSession}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="7">
+                        <Button x:Name="SplitButton"
+                                Content="&#xE8A9;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnSplitClick"
+                                ToolTip="{loc:Translate TooltipSplitSession}"
+                                AutomationProperties.Name="{loc:Translate A11ySplitSession}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    </Border>
 
-                    <Button x:Name="HighlightsToggleButton"
-                            Content="&#xE7E6;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnHighlightsToggleClick"
-                            ToolTip="{loc:Translate TooltipToggleTerminalHighlights}"
-                            AutomationProperties.Name="{loc:Translate A11yToggleTerminalHighlights}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="3">
+                        <Button x:Name="HighlightsToggleButton"
+                                Content="&#xE7E6;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnHighlightsToggleClick"
+                                ToolTip="{loc:Translate TooltipToggleTerminalHighlights}"
+                                AutomationProperties.Name="{loc:Translate A11yToggleTerminalHighlights}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    </Border>
 
-                    <Button x:Name="RecordCastButton"
-                            Content="&#xE7C8;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnRecordCastClick"
-                            ToolTip="{loc:Translate TooltipRecordAsciinemaCast}"
-                            AutomationProperties.Name="{loc:Translate A11yRecordAsciinemaCast}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="2">
+                        <Button x:Name="RecordCastButton"
+                                Content="&#xE7C8;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnRecordCastClick"
+                                ToolTip="{loc:Translate TooltipRecordAsciinemaCast}"
+                                AutomationProperties.Name="{loc:Translate A11yRecordAsciinemaCast}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    </Border>
 
-                    <Button x:Name="PlayCastButton"
-                            Content="&#xE768;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnPlayCastClick"
-                            ToolTip="{loc:Translate TooltipPlayAsciinemaCast}"
-                            AutomationProperties.Name="{loc:Translate A11yPlayAsciinemaCast}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="1">
+                        <Button x:Name="PlayCastButton"
+                                Content="&#xE768;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnPlayCastClick"
+                                ToolTip="{loc:Translate TooltipPlayAsciinemaCast}"
+                                AutomationProperties.Name="{loc:Translate A11yPlayAsciinemaCast}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    </Border>
 
-                    <Button x:Name="HotForwardButton"
-                            Content="&#xE8AB;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnHotForwardClick"
-                            ToolTip="{loc:Translate TooltipHotPortForward}"
-                            AutomationProperties.Name="{loc:Translate A11yHotPortForward}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
-                            Visibility="Collapsed"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="4">
+                        <Button x:Name="HotForwardButton"
+                                Content="&#xE8AB;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnHotForwardClick"
+                                ToolTip="{loc:Translate TooltipHotPortForward}"
+                                AutomationProperties.Name="{loc:Translate A11yHotPortForward}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
+                                Visibility="Collapsed"/>
+                    </Border>
 
-                    <Button x:Name="SessionInfoButton"
-                            Content="&#xE946;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnSessionInfoClick"
-                            ToolTip="{loc:Translate TooltipSessionCryptoInfo}"
-                            AutomationProperties.Name="{loc:Translate A11ySessionCryptoInfo}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
-                            Visibility="Collapsed"/>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="6">
+                        <Button x:Name="SessionInfoButton"
+                                Content="&#xE946;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnSessionInfoClick"
+                                ToolTip="{loc:Translate TooltipSessionCryptoInfo}"
+                                AutomationProperties.Name="{loc:Translate A11ySessionCryptoInfo}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
+                                Visibility="Collapsed"/>
+                    </Border>
 
-                    <Button x:Name="HealthToggleButton"
-                            Content="&#xE9D9;"
-                            FontFamily="{StaticResource FontFamilyIcons}"
-                            Click="OnHealthToggleClick"
-                            ToolTip="{loc:Translate TooltipToggleHealthMonitoring}"
-                            AutomationProperties.Name="{loc:Translate A11yToggleHealthMonitoring}"
-                            Style="{DynamicResource GhostButtonStyle}"
-                            Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
-                            Visibility="Collapsed"/>
-
-                    <Button x:Name="ReconnectButton"
-                            Content="{loc:Translate BtnReconnectSession}"
-                            Click="OnReconnectClick"
-                            ToolTip="{loc:Translate TooltipReconnectSession}"
-                            AutomationProperties.Name="{loc:Translate A11yReconnectSession}"
-                            Style="{DynamicResource PrimaryButtonStyle}"
-                            MinHeight="{StaticResource SessionHeaderMinTarget}"
-                            Padding="8,2"
-                            FontSize="{StaticResource FontSizeCaption}"
-                            Margin="8,0,0,0"
-                            Visibility="Collapsed"/>
-
-                    <Button x:Name="DisconnectButton"
-                            Content="{loc:Translate BtnDisconnectSession}"
-                            Click="OnDisconnectClick"
-                            ToolTip="{loc:Translate TooltipDisconnectSession}"
-                            AutomationProperties.Name="{loc:Translate A11yDisconnectSession}"
-                            Style="{DynamicResource SecondaryButtonStyle}"
-                            MinHeight="{StaticResource SessionHeaderMinTarget}"
-                            Padding="8,2"
-                            FontSize="{StaticResource FontSizeCaption}"
-                            Margin="8,0,0,0"/>
-                </StackPanel>
+                    <Border controls:SessionHeaderIconPanel.DropOrder="5">
+                        <Button x:Name="HealthToggleButton"
+                                Content="&#xE9D9;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnHealthToggleClick"
+                                ToolTip="{loc:Translate TooltipToggleHealthMonitoring}"
+                                AutomationProperties.Name="{loc:Translate A11yToggleHealthMonitoring}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"
+                                Visibility="Collapsed"/>
+                    </Border>
+                    <!-- The overflow slot: shown only while an icon does not fit. -->
+                    <Border controls:SessionHeaderIconPanel.IsOverflowButton="True">
+                        <Button x:Name="HeaderOverflowButton"
+                                Content="&#xE712;"
+                                FontFamily="{StaticResource FontFamilyIcons}"
+                                Click="OnHeaderOverflowClick"
+                                ToolTip="{loc:Translate TooltipSessionHeaderOverflow}"
+                                AutomationProperties.Name="{loc:Translate A11ySessionHeaderOverflow}"
+                                Style="{DynamicResource GhostButtonStyle}"
+                                Padding="6,2" FontSize="{StaticResource FontSizeBody}" Margin="4,0"/>
+                    </Border>
+                </controls:SessionHeaderIconPanel>
 
                 <!-- Separator and connection status, docked to the right of the text area, next to the
                      buttons and declared before the text grid so they are measured first. The status
@@ -211,7 +254,8 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0"
+                    <TextBlock x:Name="StatusSeparatorText"
+                               Grid.Column="0"
                                Text=" - " Foreground="{DynamicResource TextSecondaryBrush}"
                                FontSize="{StaticResource FontSizeCaption}" VerticalAlignment="Center"/>
                     <TextBlock x:Name="StatusTextBlock"

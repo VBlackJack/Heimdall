@@ -190,7 +190,19 @@ public partial class EmbeddedSshView
         Visibility now = TerminalWebView.Visibility;
         Visibility previous = _lastSurfaceVisibility;
         _lastSurfaceVisibility = now;
-        if (!_terminalReady || previous == now)
+        if (previous == now)
+        {
+            return;
+        }
+
+        // The native window is repositioned whether or not the page is ready: the veil can clear
+        // before the page says so, and the window is what stays stale.
+        if (now == Visibility.Visible && previous == Visibility.Hidden)
+        {
+            BeginInvokeIfAvailable(RefreshTerminalSurfacePosition, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        if (!_terminalReady)
         {
             return;
         }
@@ -203,6 +215,22 @@ public partial class EmbeddedSshView
         {
             SendViewportIfHidden();
         }
+    }
+
+    /// <summary>
+    /// Asks the hosted native window to take its place again once the surface is shown. A native
+    /// window shown after a veil can keep the position it had while hidden, and the veil (or the
+    /// connecting text) then stays painted over the terminal until the next resize.
+    /// </summary>
+    private void RefreshTerminalSurfacePosition()
+    {
+        if (_disposed || TerminalWebView.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        TerminalWebView.InvalidateArrange();
+        TerminalWebView.UpdateWindowPos();
     }
 
     /// <summary>
