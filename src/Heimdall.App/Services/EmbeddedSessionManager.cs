@@ -1453,6 +1453,45 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         }
     }
 
+    /// <summary>
+    /// Queues the attempt of an automatic reconnect for the view about to be created on the tab,
+    /// under the one rule every path shares: only an attempt past zero, and only for a session
+    /// the terminal view takes (a session whose kind is not known yet, null, is the pre-mounted
+    /// SSH tab, which always ends in such a view).
+    /// </summary>
+    internal static bool TryQueueReconnectSeed(
+        SessionTabViewModel tab,
+        int attempt,
+        ISessionResult? session)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (attempt <= 0 || session is not (null or TerminalSessionResult or SshSessionResult))
+        {
+            return false;
+        }
+
+        QueueReconnectAttempt(tab, attempt);
+        return true;
+    }
+
+    /// <summary>
+    /// Drops an attempt that was queued and not applied, so no later host of the tab (a pane
+    /// reconnect keeps the tab) starts from a count that belonged to a connect that did not land.
+    /// </summary>
+    internal static void ClearQueuedReconnectAttempt(SessionTabViewModel tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (!PendingReconnectStates.TryGetValue(tab, out PendingReconnectState? state))
+        {
+            return;
+        }
+
+        lock (state.SyncRoot)
+        {
+            state.Attempt = null;
+        }
+    }
+
     internal static void ApplyQueuedReconnectAttempt(
         EmbeddedSshView view,
         SessionTabViewModel tab)
