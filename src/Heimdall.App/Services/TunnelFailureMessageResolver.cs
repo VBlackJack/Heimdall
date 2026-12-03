@@ -97,9 +97,12 @@ internal static class TunnelFailureMessageResolver
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(localizer);
 
-        SshFailureCode code = exception is GatewayChainException chain
-            ? chain.Code
-            : FailureClassifier.Classify(exception).Code;
+        SshFailureCode code = exception switch
+        {
+            GatewayChainException chain => chain.Code,
+            _ when IsSshLayerFailure(exception) => FailureClassifier.Classify(exception).Code,
+            _ => SshFailureCode.Unknown
+        };
         string key = SshSessionDiagnosticFactory.GetMessageKey(code, SshLocalizationKeys.ErrorConnectionFailed);
         if (!localizer.HasKey(key))
         {
@@ -111,6 +114,16 @@ internal static class TunnelFailureMessageResolver
             ? localizer[SshLocalizationKeys.ErrorConnectionFailed]
             : sentence;
     }
+
+    // The classifier also reads the wording of a message ("refused", "protocol"), so an
+    // exception that is not an SSH or network failure must not reach it.
+    private static bool IsSshLayerFailure(Exception exception) =>
+        exception is Renci.SshNet.Common.SshException
+            or System.Net.Sockets.SocketException
+            or System.IO.IOException
+            or HostKeyRejectedException
+            or SshAgentSigningDeclinedException
+            or KeyboardInteractiveCancelledException;
 
     private static string Format(LocalizationManager localizer, string key, IReadOnlyList<object?> arguments)
     {

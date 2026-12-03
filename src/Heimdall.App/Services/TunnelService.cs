@@ -285,6 +285,8 @@ public sealed class TunnelService : ITunnelService
         }
         catch (GatewayChainException chainEx)
         {
+            Core.Logging.FileLogger.Warn(
+                $"Establish tunnel: gateway chain rejected: {chainEx.GetType().Name} Code={chainEx.Code} HResult=0x{chainEx.HResult:X8}");
             string chainMessage = TunnelFailureMessageResolver.DescribeException(chainEx, _localizer);
             _connectionSm.SetError(serverId, chainMessage);
             return new TunnelResult(false, null, chainMessage, chainEx.Code);

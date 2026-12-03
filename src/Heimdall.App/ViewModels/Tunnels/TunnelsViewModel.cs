@@ -1045,11 +1045,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
+            FileLogger.Warn($"[TunnelsViewModel] gateway chain setup failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return new TunnelResult(
                 false,
                 null,
                 TunnelFailureMessageResolver.DescribeException(ex, _localizer),
-                SshFailureCode.Unknown);
+                ex is GatewayChainException chainFailure ? chainFailure.Code : SshFailureCode.Unknown);
         }
 
         var agentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
@@ -1616,6 +1617,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     return;
                 }
 
+                FileLogger.Warn($"[TunnelsViewModel] reconnect attempt failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 string reconnectFailure = TunnelFailureMessageResolver.DescribeException(ex, _localizer);
                 entry.LastError = reconnectFailure;
                 if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
