@@ -15,6 +15,7 @@
  */
 
 using Heimdall.App.Localization;
+using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Localization;
 using Heimdall.Ssh;
 using Heimdall.Ssh.Plink;
@@ -83,6 +84,46 @@ internal static class TunnelFailureMessageResolver
             ? Format(localizer, messageOrKey, preflight!.MessageArguments)
             : messageOrKey;
     }
+
+    /// <summary>
+    /// Returns a fixed sentence in the user's language for an exception raised while a
+    /// tunnel was being set up or reconnected. The exception text is never shown: the
+    /// library and the gateway-chain resolver compose English, and a message may carry a
+    /// host or a path. A classified failure whose catalogue sentence is fixed (it takes
+    /// no argument) is shown as such; anything else is the generic connection sentence.
+    /// </summary>
+    public static string DescribeException(Exception exception, LocalizationManager localizer)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(localizer);
+
+        SshFailureCode code = exception switch
+        {
+            GatewayChainException chain => chain.Code,
+            _ when IsSshLayerFailure(exception) => FailureClassifier.Classify(exception).Code,
+            _ => SshFailureCode.Unknown
+        };
+        string key = SshSessionDiagnosticFactory.GetMessageKey(code, SshLocalizationKeys.ErrorConnectionFailed);
+        if (!localizer.HasKey(key))
+        {
+            return localizer[SshLocalizationKeys.ErrorConnectionFailed];
+        }
+
+        string sentence = localizer[key];
+        return sentence.Contains('{', StringComparison.Ordinal)
+            ? localizer[SshLocalizationKeys.ErrorConnectionFailed]
+            : sentence;
+    }
+
+    // The classifier also reads the wording of a message ("refused", "protocol"), so an
+    // exception that is not an SSH or network failure must not reach it.
+    private static bool IsSshLayerFailure(Exception exception) =>
+        exception is Renci.SshNet.Common.SshException
+            or System.Net.Sockets.SocketException
+            or System.IO.IOException
+            or HostKeyRejectedException
+            or SshAgentSigningDeclinedException
+            or KeyboardInteractiveCancelledException;
 
     private static string Format(LocalizationManager localizer, string key, IReadOnlyList<object?> arguments)
     {
