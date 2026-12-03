@@ -2599,6 +2599,7 @@
   "TunnelStatusActive": "Active",
   "TunnelStatusInterrupted": "Interrupted",
   "StatusTunnelClosed": "Tunnel on port {0} closed.",
+  "StatusTunnelClosedWithError": "Tunnel on port {0} closed, but releasing it reported an error.",
   "StatusTunnelLost": "Tunnel on port {0} closed: its connection to the gateway was lost.",
   "ConfirmCloseTunnelInUseTitle": "Close tunnel",
   "ConfirmCloseTunnelInUseOne": "The tunnel on port {0} carries {1} open session. Closing it disconnects that session. Close it anyway?",
