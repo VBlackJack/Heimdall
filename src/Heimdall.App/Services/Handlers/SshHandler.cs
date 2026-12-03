@@ -1064,13 +1064,14 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("PuTTY launch failed", ex);
-            _connectionSm.SetError(server.Id, ex.Message);
+            LogLaunchFailure("PuTTY launch failed", ex);
+            string launchFailure = LocalizeLaunchFailure(ex);
+            _connectionSm.SetError(server.Id, launchFailure);
             return new ConnectionResult(
                 false,
-                ex.Message,
+                launchFailure,
                 null,
-                SshSessionDiagnosticFactory.CreateGenericFailure(SshLocalizationKeys.ErrorConnectionFailed, ex.Message));
+                SshSessionDiagnosticFactory.CreateGenericFailure(SshLocalizationKeys.ErrorConnectionFailed, launchFailure));
         }
         finally
         {
@@ -1450,13 +1451,14 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     passwordFileRelease?.Release();
                     sizeSessionRelease?.Release();
                     agentKeyFileRelease?.Release();
-                    Core.Logging.FileLogger.Error("Plink SSH launch failed", ex);
-                    _connectionSm.SetError(server.Id, ex.Message);
+                    LogLaunchFailure("Plink SSH launch failed", ex);
+                    string launchFailure = LocalizeLaunchFailure(ex);
+                    _connectionSm.SetError(server.Id, launchFailure);
                     return new ConnectionResult(
                         false,
-                        ex.Message,
+                        launchFailure,
                         null,
-                        SshSessionDiagnosticFactory.CreatePipeModeFailure(ex.Message));
+                        SshSessionDiagnosticFactory.CreatePipeModeFailure(launchFailure));
                 }
             }
 

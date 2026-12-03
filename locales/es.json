@@ -2772,6 +2772,8 @@
   "ErrorPlinkProcessStartFailed": "No se pudo iniciar el proceso plink: {0}",
   "ErrorPlinkExitedBeforeTunnel": "Plink se cerr\u00f3 (c\u00f3digo {0}) antes de abrir el t\u00fanel: {1}",
   "ErrorPlinkExecutableNotFound": "No se encontr\u00f3 el ejecutable de Plink: {0}",
+  "ErrorSshLaunchFileNotFound": "No se encontr\u00f3 la herramienta SSH. Comprueba la ruta de PuTTY o Plink en los ajustes.",
+  "ErrorSshLaunchAccessDenied": "Windows rechaz\u00f3 iniciar la herramienta SSH. Comprueba tus permisos o tu software de seguridad.",
   "ErrorPlinkInvalidKeyPath": "La ruta de la clave SSH no es v\u00e1lida o no es absoluta.",
   "ErrorUnhandledTitle": "Error de Heimdall",
   "EditorBtnSave": "Guardar",

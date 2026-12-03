@@ -2770,6 +2770,8 @@
   "ErrorPlinkProcessStartFailed": "Impossible de d\u00e9marrer le processus plink : {0}",
   "ErrorPlinkExitedBeforeTunnel": "Plink s'est arr\u00eat\u00e9 (code {0}) avant d'ouvrir le tunnel : {1}",
   "ErrorPlinkExecutableNotFound": "Ex\u00e9cutable plink introuvable : {0}",
+  "ErrorSshLaunchFileNotFound": "L'outil SSH est introuvable. V\u00e9rifiez le chemin de PuTTY ou de Plink dans les param\u00e8tres.",
+  "ErrorSshLaunchAccessDenied": "Windows a refus\u00e9 de d\u00e9marrer l'outil SSH. V\u00e9rifiez ses autorisations ou votre logiciel de s\u00e9curit\u00e9.",
   "ErrorPlinkInvalidKeyPath": "Le chemin de la cl\u00e9 SSH est invalide ou n'est pas absolu.",
   "ErrorUnhandledTitle": "Erreur Heimdall",
   "EditorBtnSave": "Enregistrer",

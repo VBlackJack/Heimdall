@@ -637,6 +637,38 @@ internal sealed partial class SshHandler
         return true;
     }
 
+    /// <summary>
+    /// Records a failed external-client launch by exception type and HResult only: the message of
+    /// a launch failure names the executable path, which carries the Windows account name.
+    /// </summary>
+    private static void LogLaunchFailure(string context, Exception ex) =>
+        Core.Logging.FileLogger.Error($"{context}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+
+    /// <summary>
+    /// Chooses the fixed sentence shown for a failed PuTTY or Plink launch. The kind (file not
+    /// found, access denied, other) is the only thing taken from the exception: its text and the
+    /// executable path it names never reach the screen.
+    /// </summary>
+    private string LocalizeLaunchFailure(Exception ex)
+    {
+        const int ErrorFileNotFound = 2;
+        const int ErrorPathNotFound = 3;
+        const int ErrorAccessDenied = 5;
+        const int ErrorBlockedByPolicy = 1260;
+        const int ErrorVirusInfected = 225;
+        const int ErrorWdacBlocked = 4551;
+        int? nativeCode = (ex as System.ComponentModel.Win32Exception)?.NativeErrorCode;
+        string key = ex switch
+        {
+            FileNotFoundException or DirectoryNotFoundException => SshLocalizationKeys.ErrorSshLaunchFileNotFound,
+            UnauthorizedAccessException => SshLocalizationKeys.ErrorSshLaunchAccessDenied,
+            _ when nativeCode is ErrorFileNotFound or ErrorPathNotFound => SshLocalizationKeys.ErrorSshLaunchFileNotFound,
+            _ when nativeCode is ErrorAccessDenied or ErrorBlockedByPolicy or ErrorVirusInfected or ErrorWdacBlocked => SshLocalizationKeys.ErrorSshLaunchAccessDenied,
+            _ => SshLocalizationKeys.ErrorConnectionFailed,
+        };
+        return _localizer[key];
+    }
+
     private string LocalizeKeyPathError(
         SshKeyPathValidationError error,
         string? keyPath)
