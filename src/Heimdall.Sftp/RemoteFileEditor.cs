@@ -92,6 +92,14 @@ public sealed class RemoteFileEditor : IDisposable
     public event Action<string, bool>? ReloadRequested;
 
     /// <summary>
+    /// Raised when a session ended while the last save of its file had not reached the server, and
+    /// the staged copy was kept on this computer instead of being deleted. Parameter: the file name
+    /// only, never a path. Raised from whichever call ended the session, including
+    /// <see cref="Dispose"/>, so a handler must be safe to run on that thread.
+    /// </summary>
+    public event Action<string>? UnsentSaveKept;
+
+    /// <summary>
     /// Asks the user what to do when a saved file differs on the server from the one that was
     /// opened. With no resolver the answer is <see cref="RemoteEditConflictChoice.Cancel"/>: a
     /// save is never sent over a change nobody was asked about.
@@ -347,6 +355,10 @@ public sealed class RemoteFileEditor : IDisposable
                 }
 
                 Interlocked.Increment(ref _sessionTransitions);
+
+                // What the server was given: the copy as downloaded. Read before the watcher starts,
+                // so an untouched copy is never taken for an unsent save.
+                session.LastSentLocalCopy = session.ReadLocalCopyStamp();
                 StartWatcher(session);
                 AttachEditor(session);
             }
@@ -397,6 +409,26 @@ public sealed class RemoteFileEditor : IDisposable
     /// was open outside cannot be spent on a close that happens after one was opened.
     /// </summary>
     public long EditSessionTransitions => Interlocked.Read(ref _sessionTransitions);
+
+    /// <summary>
+    /// Whether a session of this instance holds a save that has not reached the server. The pane's
+    /// close guard asks it to say so before the pane is closed.
+    /// </summary>
+    public bool HasUnsentSaves
+    {
+        get
+        {
+            foreach (EditSession session in _activeSessions.Values)
+            {
+                if (session.HasUnsentSave())
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>The editor executable this instance launches, as configured.</summary>
     internal string EditorPath => _editorPath;
@@ -467,6 +499,16 @@ public sealed class RemoteFileEditor : IDisposable
         bool editorRunning = session.IsEditorRunning;
         DrainSession(session);
 
+        // After the drain, so an upload that finished or was cancelled by it is judged by what it
+        // left. This, not the editor process, is the protection of the user's last save:
+        // IsEditorRunning is unreliable for a launcher that exits at once (the notepad stub,
+        // code.cmd, a Notepad++ instance that hands the file to a running one).
+        if (session.HasUnsentSave())
+        {
+            KeepUnsentCopy(session);
+            return;
+        }
+
         if (editorRunning)
         {
             Heimdall.Core.Logging.FileLogger.Info(
@@ -475,6 +517,31 @@ public sealed class RemoteFileEditor : IDisposable
         }
 
         CleanupTempFile(session.LocalPath);
+    }
+
+    /// <summary>
+    /// Keeps the staged copy of a save that never reached the server, marks its directory so the
+    /// sweeper holds it for the longer retention, and tells the application.
+    /// </summary>
+    /// <remarks>
+    /// Sudo-staged copies are kept the same way: the directory is restricted to the current user,
+    /// Administrators and SYSTEM. Logs carry no path and no file name.
+    /// </remarks>
+    private void KeepUnsentCopy(EditSession session)
+    {
+        bool marked = Heimdall.Core.Utilities.EditorTempPaths.TryMarkKept(Path.GetDirectoryName(session.LocalPath));
+        Heimdall.Core.Logging.FileLogger.Info(
+            $"RemoteFileEditor kept the staged copy of a save that was not sent (sudo: {session.IsSudo}, marked: {marked}).");
+
+        try
+        {
+            UnsentSaveKept?.Invoke(Path.GetFileName(session.RemotePath));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor unsent save notice failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+        }
     }
 
     /// <summary>
@@ -646,6 +713,13 @@ public sealed class RemoteFileEditor : IDisposable
             if (outcome == SaveOutcome.Uploaded)
             {
                 session.LastUploadTime = DateTime.UtcNow;
+                session.AcknowledgeLocalCopy(attempted);
+            }
+            else if (outcome == SaveOutcome.Reload)
+            {
+                // The user chose to reopen the file from the server: this copy is answered for, and
+                // a close that follows has nothing unsent to keep.
+                session.AcknowledgeLocalCopy(attempted);
             }
 
             success = true;
@@ -1290,6 +1364,7 @@ internal readonly record struct LocalCopyStamp(long Length, DateTime LastWriteTi
 internal sealed class EditSession : IDisposable
 {
     private int _disposeState;
+    private bool _isRetryArmed;
     private readonly object _currentUploadLock = new();
     private Task? _currentUpload;
 
@@ -1336,7 +1411,18 @@ internal sealed class EditSession : IDisposable
     /// Whether the debounce timer was last armed to re-attempt the upload, rather than left idle
     /// until the next save.
     /// </summary>
-    internal bool IsRetryArmed { get; set; }
+    internal bool IsRetryArmed
+    {
+        get => Volatile.Read(ref _isRetryArmed);
+        set => Volatile.Write(ref _isRetryArmed, value);
+    }
+
+    /// <summary>
+    /// The staged copy as it was when the server last got it or the user last answered for it:
+    /// the download, then each saved copy that was sent. Null for a session that records none,
+    /// which is never reported as holding an unsent save.
+    /// </summary>
+    internal LocalCopyStamp? LastSentLocalCopy { get; set; }
 
     /// <summary>The external editor started on the staged copy, when one was.</summary>
     public Process? EditorProcess { get; set; }
@@ -1397,6 +1483,59 @@ internal sealed class EditSession : IDisposable
             return null;
         }
     }
+
+    /// <summary>Records <paramref name="attempted"/> as the copy the server got or the user answered for.</summary>
+    internal void AcknowledgeLocalCopy(LocalCopyStamp? attempted)
+    {
+        if (attempted is not null)
+        {
+            LastSentLocalCopy = attempted;
+        }
+    }
+
+    /// <summary>
+    /// Whether the staged copy holds a save that the server has not got: an upload still in flight
+    /// (after a drain, one that did not end), a retry waiting on the timer, or a copy that differs
+    /// from the last one sent. False for a session that records no stamp, and when no copy is left
+    /// on disk to keep.
+    /// </summary>
+    internal bool HasUnsentSave()
+    {
+        if (LastSentLocalCopy is not { } sent)
+        {
+            return false;
+        }
+
+        LocalCopyStamp current;
+        try
+        {
+            // FileInfo.Exists swallows every error and says "missing": the attributes throw instead,
+            // so a copy that cannot be read is told apart from one the user deleted.
+            _ = File.GetAttributes(LocalPath);
+            FileInfo info = new(LocalPath);
+            current = new LocalCopyStamp(info.Length, info.LastWriteTimeUtc);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (IsUnreadableCopyFailure(ex))
+        {
+            // A copy that cannot be read is not a copy that is gone: it may well hold a save.
+            return true;
+        }
+
+        Task? upload = CurrentUpload;
+        return (upload is not null && !upload.IsCompleted) || IsRetryArmed || current != sent;
+    }
+
+    /// <summary>
+    /// Whether a failure to read the staged copy's stamp says the copy cannot be read, as opposed
+    /// to being gone (a missing file or folder is not a failure of this kind).
+    /// </summary>
+    internal static bool IsUnreadableCopyFailure(Exception ex)
+        => ex is (IOException or UnauthorizedAccessException)
+            and not (FileNotFoundException or DirectoryNotFoundException);
 
     /// <summary>Whether the local copy is still the one the user answered Cancel for.</summary>
     internal bool IsLocalCopySuppressed()

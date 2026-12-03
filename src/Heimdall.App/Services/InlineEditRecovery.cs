@@ -38,6 +38,12 @@ internal static class RecoveredEditLocaleKeys
     /// <summary>The encrypted store failed and a temporary copy was kept instead.</summary>
     public const string KeptInEditorFolderStatus = "RecoveredEditKeptInEditorFolderStatus";
 
+    /// <summary>
+    /// The last save of a file open in an external editor had not reached the server, and its copy
+    /// was kept on this computer. Operand: the file name, never a path.
+    /// </summary>
+    public const string ExternalSaveKeptStatus = "RecoveredExternalSaveKeptStatus";
+
     /// <summary>Nothing could keep the text.</summary>
     public const string LostStatus = "RecoveredEditLostStatus";
 
@@ -227,6 +233,7 @@ internal sealed class InlineEditRecovery
     private readonly object _registryGate = new();
     private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
+    private readonly List<string> _pendingExternalKept = [];
     private int _pendingKept;
     private int _pendingKeptInFolder;
     private int _pendingLost;
@@ -239,6 +246,7 @@ internal sealed class InlineEditRecovery
     private bool _pendingReconnectMixed;
     private string? _reconnectNoticeSuffix;
     private string? _reconnectNoticeSuffixProfile;
+    private string? _reconnectExternalSuffixPart;
     private DateTimeOffset _reconnectNoticeSuffixStamp;
     private bool _exitSweepActive;
     private int _sweepKept;
@@ -559,6 +567,7 @@ internal sealed class InlineEditRecovery
 
             _reconnectNoticeSuffix = null;
             _reconnectNoticeSuffixProfile = null;
+            _reconnectExternalSuffixPart = null;
             return expired ? null : text;
         }
     }
@@ -579,6 +588,7 @@ internal sealed class InlineEditRecovery
             {
                 _reconnectNoticeSuffix = null;
                 _reconnectNoticeSuffixProfile = null;
+                _reconnectExternalSuffixPart = null;
             }
 
             // A notice still queued for this profile must not store a suffix once it runs.
@@ -693,17 +703,7 @@ internal sealed class InlineEditRecovery
             }
 
             RecordPaneNoticeLocked(paneId, outcome, reconnectProfile);
-            if (reconnectProfile is not null)
-            {
-                if (_pendingReconnectProfile is null)
-                {
-                    _pendingReconnectProfile = reconnectProfile;
-                }
-                else if (!string.Equals(_pendingReconnectProfile, reconnectProfile, StringComparison.Ordinal))
-                {
-                    _pendingReconnectMixed = true;
-                }
-            }
+            NoteReconnectProfileLocked(reconnectProfile);
 
             // While the workspace is locked the counts wait: FlushQueuedNotices posts them on unlock.
             schedule = !_noticeScheduled && !deferred;
@@ -730,6 +730,55 @@ internal sealed class InlineEditRecovery
         }
 
         FileLogger.Info($"Unsaved inline edit outcome: {outcome}");
+        if (schedule)
+        {
+            PostNotice();
+        }
+    }
+
+    private void NoteReconnectProfileLocked(string? reconnectProfile)
+    {
+        if (reconnectProfile is null)
+        {
+            return;
+        }
+
+        if (_pendingReconnectProfile is null)
+        {
+            _pendingReconnectProfile = reconnectProfile;
+        }
+        else if (!string.Equals(_pendingReconnectProfile, reconnectProfile, StringComparison.Ordinal))
+        {
+            _pendingReconnectMixed = true;
+        }
+    }
+
+    /// <summary>
+    /// Says on the main status line that the last save of a file open in an external editor had not
+    /// reached the server and that its copy was kept on this computer. It goes through the same turn
+    /// as the other notices: held while the workspace is locked, skipped (and logged) at shutdown,
+    /// and carried by the connected status of the next session for a reconnect.
+    /// </summary>
+    /// <param name="fileName">The file name only, never a path.</param>
+    /// <param name="reconnectProfile">The profile being reconnected, or null when the teardown is not a reconnect.</param>
+    internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(fileName);
+
+        bool schedule;
+        bool deferred = IsLockedAndNotShuttingDown();
+        lock (_noticeGate)
+        {
+            _pendingExternalKept.Add(fileName);
+            NoteReconnectProfileLocked(reconnectProfile);
+            schedule = !_noticeScheduled && !deferred;
+            if (schedule)
+            {
+                _noticeScheduled = true;
+            }
+        }
+
+        FileLogger.Info("Unsent external editor save kept: notice requested");
         if (schedule)
         {
             PostNotice();
@@ -767,6 +816,7 @@ internal sealed class InlineEditRecovery
             _pendingKept = 0;
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
+            _pendingExternalKept.Clear();
             _pendingReconnectProfile = null;
             _pendingReconnectMixed = false;
         }
@@ -786,7 +836,8 @@ internal sealed class InlineEditRecovery
         bool schedule;
         lock (_noticeGate)
         {
-            schedule = !_noticeScheduled && (_pendingKept > 0 || _pendingKeptInFolder > 0 || _pendingLost > 0);
+            schedule = !_noticeScheduled
+                && (_pendingKept > 0 || _pendingKeptInFolder > 0 || _pendingLost > 0 || _pendingExternalKept.Count > 0);
             if (schedule)
             {
                 _noticeScheduled = true;
@@ -809,6 +860,7 @@ internal sealed class InlineEditRecovery
         int kept;
         int keptInFolder;
         int lost;
+        string[] externalKept;
         string? reconnectProfile;
         bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
@@ -823,10 +875,12 @@ internal sealed class InlineEditRecovery
             kept = _pendingKept;
             keptInFolder = _pendingKeptInFolder;
             lost = _pendingLost;
+            externalKept = [.. _pendingExternalKept];
             reconnectProfile = _pendingReconnectMixed ? null : _pendingReconnectProfile;
             _pendingKept = 0;
             _pendingKeptInFolder = 0;
             _pendingLost = 0;
+            _pendingExternalKept.Clear();
             _pendingReconnectProfile = null;
             _pendingReconnectMixed = false;
             _noticeScheduled = false;
@@ -835,13 +889,13 @@ internal sealed class InlineEditRecovery
         if (_isShuttingDown())
         {
             FileLogger.Info(
-                $"Unsaved inline edit notice skipped at shutdown: {kept} kept, {keptInFolder} in editor folder, {lost} lost");
+                $"Unsaved inline edit notice skipped at shutdown: {kept} kept, {keptInFolder} in editor folder, {lost} lost, {externalKept.Length} external");
             return;
         }
 
         try
         {
-            string? text = ComposeNotice(kept, keptInFolder, lost);
+            string? text = ComposeNotice(kept, keptInFolder, lost, externalKept);
             if (text is not null)
             {
                 if (reconnectProfile is not null)
@@ -851,6 +905,7 @@ internal sealed class InlineEditRecovery
                     lock (_noticeGate)
                     {
                         _reconnectNoticeSuffix = text;
+                        _reconnectExternalSuffixPart = ComposeExternal(externalKept);
                         _reconnectNoticeSuffixProfile = reconnectProfile;
                         _reconnectNoticeSuffixStamp = _time.GetUtcNow();
                     }
@@ -888,7 +943,7 @@ internal sealed class InlineEditRecovery
     /// The wording of one turn: a lost edit outranks a copy in the editor folder, and the count of
     /// edits kept encrypted is said as well rather than dropped.
     /// </summary>
-    private string? ComposeNotice(int kept, int keptInFolder, int lost)
+    private string? ComposeNotice(int kept, int keptInFolder, int lost, IReadOnlyList<string>? externalKept = null)
     {
         string? problem = lost > 0
             ? _localizer[RecoveredEditLocaleKeys.LostStatus]
@@ -896,8 +951,18 @@ internal sealed class InlineEditRecovery
         string? count = kept > 0
             ? _localizer.FormatCount(kept, RecoveredEditLocaleKeys.KeptStatusOne, RecoveredEditLocaleKeys.KeptStatus, kept)
             : null;
-        return problem is null ? count : count is null ? problem : problem + " " + count;
+        string? inline = problem is null ? count : count is null ? problem : problem + " " + count;
+        string? external = ComposeExternal(externalKept);
+        return external is null ? inline : inline is null ? external : inline + " " + external;
     }
+
+    /// <summary>The sentences about unsent external saves that were kept, or null when there are none.</summary>
+    private string? ComposeExternal(IReadOnlyList<string>? externalKept)
+        => externalKept is null || externalKept.Count == 0
+            ? null
+            : string.Join(
+                " ",
+                externalKept.Select(name => _localizer.Format(RecoveredEditLocaleKeys.ExternalSaveKeptStatus, name)));
 
     /// <summary>Posts one drain of the held warning, when there is one and none is already posted.</summary>
     private void PostQueuedWarning()
@@ -1083,8 +1148,13 @@ internal sealed class InlineEditRecovery
                 {
                     if (string.Equals(_reconnectNoticeSuffixProfile, counts.ReconnectProfile, StringComparison.Ordinal))
                     {
-                        _reconnectNoticeSuffix = null;
-                        _reconnectNoticeSuffixProfile = null;
+                        // The pane words the inline counts only: a sentence about an unsent external
+                        // save is not in its notice, so it stays for the connected status to carry.
+                        _reconnectNoticeSuffix = _reconnectExternalSuffixPart;
+                        if (_reconnectNoticeSuffix is null)
+                        {
+                            _reconnectNoticeSuffixProfile = null;
+                        }
                     }
                 }
             }

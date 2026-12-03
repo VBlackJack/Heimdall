@@ -295,7 +295,7 @@ public sealed class EmbeddedSftpCloseGuardTests
         // message a tool gets when closing it could not save what it held, which used
         // to be reported as the tool being busy. The batch title and message, with its
         // singular, were removed: nothing ever displayed them.
-        Assert.Equal(19, keys.Length);
+        Assert.Equal(20, keys.Length);
         foreach (string key in keys)
         {
             Assert.NotEqual(key, english[key]);
