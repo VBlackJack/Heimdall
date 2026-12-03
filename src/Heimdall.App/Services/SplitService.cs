@@ -150,7 +150,7 @@ public sealed class SplitService : ISplitService
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"Cancelling the session token threw: {ex.Message}. Closing its panes anyway.");
+                    $"Cancelling the session token threw: {SshDialogFailureText.LogDetail(ex)}. Closing its panes anyway.");
             }
 
             // Deferred dispose: in-flight operations still hold token references
@@ -304,9 +304,9 @@ public sealed class SplitService : ISplitService
                 CleanupOrphanedPane(paneSessionId);
                 session.SetRootContent(SplitTreeHelper.RemovePane(
                     session.RootContent, newPane.PaneId) ?? session.PrimaryPane);
-                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Error(
-                    $"Split host creation failed for '{serverDto.DisplayName}': {ex.Message}", ex);
+                    $"Split host creation failed: {SshDialogFailureText.LogDetail(ex)}");
                 return;
             }
 
@@ -337,8 +337,8 @@ public sealed class SplitService : ISplitService
                 TeardownFailedConnectionState(pendingPaneSessionId);
             }
 
-            Core.Logging.FileLogger.Error($"Split session error: {ex.Message}", ex);
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            Core.Logging.FileLogger.Error($"Split session error: {SshDialogFailureText.LogDetail(ex)}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
         }
     }
 
@@ -903,10 +903,11 @@ public sealed class SplitService : ISplitService
             {
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
-                MarkPaneReconnectFailed(pane, "ErrorSplitSessionFailed", ex.Message);
-                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+                MarkPaneReconnectFailed(
+                    pane, "ErrorSplitSessionFailed", SshDialogFailureText.Fixed(_localizer, connectionFailed: false));
+                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Error(
-                    $"ReconnectPane host creation failed for '{paneScopedServerDto.DisplayName}': {ex.Message}", ex);
+                    $"ReconnectPane host creation failed: {SshDialogFailureText.LogDetail(ex)}");
                 return;
             }
 
@@ -928,10 +929,11 @@ public sealed class SplitService : ISplitService
         }
         catch (Exception ex)
         {
-            MarkPaneReconnectFailed(pane, "ErrorSplitSessionFailed", ex.Message);
+            MarkPaneReconnectFailed(
+                pane, "ErrorSplitSessionFailed", SshDialogFailureText.Fixed(_localizer, connectionFailed: false));
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane exception");
             ReleaseOldConnectionStateOnce("ReconnectPane exception");
-            Core.Logging.FileLogger.Error($"ReconnectPane error: {ex.Message}", ex);
+            Core.Logging.FileLogger.Error($"ReconnectPane error: {SshDialogFailureText.LogDetail(ex)}");
             SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
         }
         finally
