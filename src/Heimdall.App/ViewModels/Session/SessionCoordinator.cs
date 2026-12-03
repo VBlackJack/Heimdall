@@ -1402,6 +1402,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SessionDiagnostic diagnostic,
         ReconnectChainState? reconnectChain)
     {
+        // The kept tab of this very attempt shares the failed tab's session id: it goes first, in
+        // the same dispatcher frame, so its teardown of that id cannot run over the failed tab.
+        if (reconnectChain?.RetainedTab is { } kept
+            && string.Equals(kept.ServerId, sessionId, StringComparison.Ordinal))
+        {
+            ReleaseRetainedTab(reconnectChain);
+        }
+
         var tab = _main.Connection.AddSession(sessionId, displayName, connectionType);
         tab.OriginalServerId = originalServerId;
         // Free-form on purpose: a failed pane shows why it failed, and the display converter
@@ -1956,9 +1964,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error(
-                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {reconnectChain.ServerId}",
-                ex);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn(
+                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {reconnectChain.ServerId}: " +
+                $"{ex.GetType().Name} 0x{ex.HResult:X8}");
             reconnectChain.FailureObserved = true;
             restored = false;
         }
@@ -3140,8 +3149,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         CancellationToken tabCloseToken = _main.Split.GetSessionToken(tab);
         reconnectChain.RetainedTabCloseRegistration = tabCloseToken.CanBeCanceled
             ? tabCloseToken.Register(
-                static state => CancelReconnectChainSource((CancellationTokenSource)state!),
-                reconnectChain.CancellationSource)
+                static state => ((ReconnectChainState)state!).OnRetainedTabClosing(),
+                reconnectChain)
             : default;
     }
 
@@ -3166,7 +3175,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         reconnectChain.RetainedTab = null;
         reconnectChain.RetainedTabCloseRegistration.Dispose();
         reconnectChain.RetainedTabCloseRegistration = default;
-        if (!_main.Connection.ActiveSessions.Contains(retained))
+
+        // Detached to a floating window during the delay: still open, still ours to close. A tab
+        // whose session token is gone is already being closed (the user's close cancels it first):
+        // closing it again would dispose its host twice.
+        if (!_main.Connection.AllOpenSessions.Contains(retained)
+            || !_main.Split.GetSessionToken(retained).CanBeCanceled)
         {
             return;
         }
@@ -3228,16 +3242,21 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _withdrawnCompanions.Clear();
         _pendingRelayouts.Clear();
 
+        List<ReconnectChainState> endedChains;
         lock (_reconnectChainGate)
         {
-            foreach (ReconnectChainState reconnectChain in _activeReconnectChains)
-            {
-                reconnectChain.CancellationSource.Cancel();
-                reconnectChain.CancellationSource.Dispose();
-            }
-
+            endedChains = [.. _activeReconnectChains];
             _activeReconnectChains.Clear();
             _reconnectChainsBySessionId.Clear();
+        }
+
+        foreach (ReconnectChainState reconnectChain in endedChains)
+        {
+            // The kept tab and its close registration first: cancelling the chain below must not
+            // find a tab to close a second time.
+            ReleaseRetainedTab(reconnectChain);
+            CancelReconnectChain(reconnectChain);
+            reconnectChain.CancellationSource.Dispose();
         }
 
         // The 8 provider/callback wire-ups on Split + EmbeddedSessionManager
@@ -3439,6 +3458,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         return ex switch
         {
             TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "StatusReconnectFailedTimeout",
+            // A local file problem (a missing key file, for instance) is not a lost connection.
+            System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException => "StatusReconnectFailed",
             Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
                 => "StatusReconnectFailedConnection",
             _ => "StatusReconnectFailed",
@@ -3491,6 +3512,25 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         internal SessionTabViewModel? RetainedTab { get; set; }
 
         internal CancellationTokenRegistration RetainedTabCloseRegistration { get; set; }
+
+        /// <summary>
+        /// The user closed the kept tab: it is already closing, so it is forgotten first (a second
+        /// close would dispose its host twice), then the chain it belonged to ends.
+        /// </summary>
+        internal void OnRetainedTabClosing()
+        {
+            RetainedTab = null;
+            RetainedTabCloseRegistration.Dispose();
+            RetainedTabCloseRegistration = default;
+            try
+            {
+                CancellationSource.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The chain already ended and released its token.
+            }
+        }
 
         internal CancellationTokenSource CancellationSource { get; } = new CancellationTokenSource();
     }
