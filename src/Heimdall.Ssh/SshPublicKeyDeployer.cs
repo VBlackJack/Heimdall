@@ -41,7 +41,11 @@ public sealed record SshPublicKeyDeployResult(
     bool AlreadyInstalled,
     string? ErrorMessage = null,
     SshPublicKeyDeployErrorCode ErrorCode = SshPublicKeyDeployErrorCode.None,
-    int? ExitStatus = null);
+    int? ExitStatus = null)
+{
+    /// <summary>The classified failure behind <see cref="SshPublicKeyDeployErrorCode.Exception"/>, when one was caught.</summary>
+    public SshFailureInfo? Failure { get; init; }
+}
 
 /// <summary>
 /// Deploys an OpenSSH public key line to a remote POSIX host's <c>~/.ssh/authorized_keys</c>
@@ -242,7 +246,10 @@ public static class SshPublicKeyDeployer
                 false,
                 false,
                 ex.Message,
-                SshPublicKeyDeployErrorCode.Exception);
+                SshPublicKeyDeployErrorCode.Exception)
+            {
+                Failure = FailureClassifier.Classify(ex, connectionParams)
+            };
         }
     }
 }

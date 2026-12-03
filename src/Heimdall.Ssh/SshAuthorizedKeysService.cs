@@ -78,6 +78,9 @@ public sealed record SshAuthorizedKeysListResult(
     string? ErrorMessage = null,
     SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None)
 {
+    /// <summary>The classified failure behind a <see cref="SshAuthorizedKeysErrorCode.ConnectionFailed"/>, when one was caught.</summary>
+    public SshFailureInfo? Failure { get; init; }
+
     /// <summary>Files (relative to the remote home) that were inspected; the default file when nothing else is known.</summary>
     public IReadOnlyList<string> InspectedFiles { get; init; } = [AuthorizedKeysFileResolver.DefaultPrimaryPath];
 
@@ -96,6 +99,12 @@ public sealed record SshAuthorizedKeysMutationResult(
     SshAuthorizedKeysErrorCode ErrorCode = SshAuthorizedKeysErrorCode.None,
     int? ExitStatus = null)
 {
+    /// <summary>The classified failure behind a <see cref="SshAuthorizedKeysErrorCode.ConnectionFailed"/>, when one was caught.</summary>
+    public SshFailureInfo? Failure { get; init; }
+
+    /// <summary>The first authorized_keys file could not be inspected, so nothing was written or removed.</summary>
+    public bool PrimaryFileNotInspected { get; init; }
+
     /// <summary>The key is already there with other options than the requested ones; nothing was written.</summary>
     public bool PresentWithOtherOptions { get; init; }
 
@@ -462,7 +471,10 @@ public static class SshAuthorizedKeysService
         }
         catch (Exception ex)
         {
-            return new SshAuthorizedKeysListResult(false, [], ex.Message, SshAuthorizedKeysErrorCode.ConnectionFailed);
+            return new SshAuthorizedKeysListResult(false, [], ex.Message, SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            };
         }
     }
 
@@ -516,7 +528,10 @@ public static class SshAuthorizedKeysService
         }
         catch (Exception ex)
         {
-            return new SshAuthorizedKeysMutationResult(false, ErrorMessage: ex.Message, ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed);
+            return new SshAuthorizedKeysMutationResult(false, ErrorMessage: ex.Message, ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            };
         }
     }
 
@@ -581,7 +596,10 @@ public static class SshAuthorizedKeysService
         }
         catch (Exception ex)
         {
-            return new SshAuthorizedKeysMutationResult(false, ErrorMessage: ex.Message, ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed);
+            return new SshAuthorizedKeysMutationResult(false, ErrorMessage: ex.Message, ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            };
         }
     }
 
@@ -1143,7 +1161,10 @@ public static class SshAuthorizedKeysService
             return (new SshAuthorizedKeysMutationResult(
                 false,
                 ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed), null);
+                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            }, null);
         }
     }
 
@@ -1300,7 +1321,10 @@ public static class SshAuthorizedKeysService
             return (new SshAuthorizedKeysMutationResult(
                 false,
                 ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed), null);
+                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            }, null);
         }
     }
 
@@ -1347,7 +1371,7 @@ public static class SshAuthorizedKeysService
                 false,
                 ErrorMessage: "The first authorized_keys file could not be inspected; nothing was changed.",
                 ErrorCode: SshAuthorizedKeysErrorCode.RemoteCommandFailed)
-            { NotInspected = notInspected }
+            { NotInspected = notInspected, PrimaryFileNotInspected = true }
             : null;
 
     internal static SshAuthorizedKeysMutationResult ParseReplaceResponse(int? exitStatus, string output, string error)
@@ -1505,7 +1529,10 @@ public static class SshAuthorizedKeysService
             return (new SshAuthorizedKeysMutationResult(
                 false,
                 ErrorMessage: ex.Message,
-                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed), null);
+                ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, connParams)
+            }, null);
         }
     }
 }
