@@ -864,6 +864,13 @@ public sealed class KnownHostsImporter
                 // pin under a hashed token, a key written meanwhile): the row just merged is withdrawn, and
                 // a key of a new type is still a legitimate additional pin.
                 rollbacks.Add((item.Key, item.Candidate.Fingerprint));
+                if (result.Status == HostKeyImportStatus.RefusedKeyTypeMismatch)
+                {
+                    // The key blob names another type than the label: never trusted, not even as a new key type.
+                    skippedConflict++;
+                    continue;
+                }
+
                 if (result.Status == HostKeyImportStatus.RefusedUnattachedHashedPin)
                 {
                     // A pin under a hashed token with no main key appeared after the classification: it

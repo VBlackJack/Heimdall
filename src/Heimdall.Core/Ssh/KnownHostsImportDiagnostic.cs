@@ -34,7 +34,8 @@ public enum KnownHostsDiagnosticCode
     IntraFileFingerprintConflict,
     FileTooLarge,
     FileReadError,
-    HashedCrossCheckSkipped
+    HashedCrossCheckSkipped,
+    KeyTypeLabelMismatch
 }
 
 /// <summary>

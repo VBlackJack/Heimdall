@@ -169,6 +169,10 @@ internal static class ImportSummaryText
     internal static string UnattachedHashedPins(LocalizationManager localizer, int count) =>
         localizer.FormatCount(count, "ToastImportUnattachedHashedPinOne", "ToastImportUnattachedHashedPin", count);
 
+    /// <summary>The line telling how many known_hosts lines a file import refused for a key-type label that does not match their key.</summary>
+    internal static string KeyTypeLabelMismatches(LocalizationManager localizer, int count) =>
+        localizer.FormatCount(count, "ToastImportKeyTypeLabelMismatchOne", "ToastImportKeyTypeLabelMismatch", count);
+
     /// <summary>The rule part of the known_hosts preview line, "3 rules: 1 selected".</summary>
     internal static string KnownHostsRulesPreview(LocalizationManager localizer, int rules, int selected) =>
         localizer.Format(

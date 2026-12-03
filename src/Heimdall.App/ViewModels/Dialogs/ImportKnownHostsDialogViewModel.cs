@@ -314,6 +314,7 @@ public partial class ImportKnownHostsDialogViewModel(
             KnownHostsDiagnosticCode.FileTooLarge => "DiagKnownHostsFileTooLarge",
             KnownHostsDiagnosticCode.FileReadError => "DiagKnownHostsFileReadError",
             KnownHostsDiagnosticCode.HashedCrossCheckSkipped => "DiagKnownHostsHashedCrossCheckSkipped",
+            KnownHostsDiagnosticCode.KeyTypeLabelMismatch => "DiagKnownHostsKeyTypeLabelMismatch",
             _ => null
         };
 
@@ -330,6 +331,7 @@ public partial class ImportKnownHostsDialogViewModel(
             "DiagKnownHostsMalformedLine" or
             "DiagKnownHostsIntraFileFingerprintConflict" or
             "DiagKnownHostsLegacyKeyType" or
+            "DiagKnownHostsKeyTypeLabelMismatch" or
             "DiagKnownHostsPolicyLineInvalid" =>
                 _localizer.Format(key, diagnostic.SourceLineNumber, diagnostic.Context ?? string.Empty),
             not null => _localizer.Format(key, diagnostic.SourceLineNumber),

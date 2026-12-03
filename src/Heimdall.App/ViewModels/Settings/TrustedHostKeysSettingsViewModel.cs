@@ -293,11 +293,13 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
             if (resolution is null)
             {
                 RefreshPolicySummary();
-                StatusMessage = WithUnattachedHashedPins(
-                    WithIgnoredCertAuthorities(
-                        _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
-                        report.IgnoredCertAuthorities),
-                    report.UnattachedHashedPins);
+                StatusMessage = WithKeyTypeLabelMismatches(
+                    WithUnattachedHashedPins(
+                        WithIgnoredCertAuthorities(
+                            _localizer.Format("ToastImportSummary", report.Imported, report.Matched),
+                            report.IgnoredCertAuthorities),
+                        report.UnattachedHashedPins),
+                    report.RefusedKeyTypeLabelMismatches);
                 return;
             }
 
@@ -322,14 +324,25 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         }
 
         RefreshPolicySummary();
-        StatusMessage = WithUnattachedHashedPins(
-            WithIgnoredCertAuthorities(
-                report.Conflicts.Count == 0
-                    ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
-                    : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
-                report.IgnoredCertAuthorities),
-            report.UnattachedHashedPins);
+        StatusMessage = WithKeyTypeLabelMismatches(
+            WithUnattachedHashedPins(
+                WithIgnoredCertAuthorities(
+                    report.Conflicts.Count == 0
+                        ? _localizer.Format("ToastImportSummary", report.Imported, report.Matched)
+                        : _localizer.Format("ToastImportConflictSummary", kept, replaced, report.Imported),
+                    report.IgnoredCertAuthorities),
+                report.UnattachedHashedPins),
+            report.RefusedKeyTypeLabelMismatches);
     }
+
+    /// <summary>
+    /// Adds the count of known_hosts lines refused because their key-type label does not match their key,
+    /// so a refused line is never silently dropped.
+    /// </summary>
+    private string WithKeyTypeLabelMismatches(string message, int refusedKeyTypeLabelMismatches)
+        => refusedKeyTypeLabelMismatches > 0
+            ? $"{message} {Heimdall.App.Services.Import.ImportSummaryText.KeyTypeLabelMismatches(_localizer, refusedKeyTypeLabelMismatches)}"
+            : message;
 
     /// <summary>
     /// Adds the count of keys the file import left to their first connection because only a hashed entry

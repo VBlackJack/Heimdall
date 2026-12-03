@@ -383,6 +383,21 @@ public static class KnownHostsParser
                 continue;
             }
 
+            // A line whose key-type label disagrees with the type the key blob itself names is refused:
+            // the label decides which pin slot the key is stored under, so accepting it would store a key
+            // under a type it is not. A blob that names no readable type is left to the other checks.
+            var blobKeyType = ReadBlobKeyType(rawKeyBlob);
+            if (blobKeyType is not null && !string.Equals(blobKeyType, keyType, StringComparison.Ordinal))
+            {
+                diagnostics.Add(new KnownHostsImportDiagnostic(
+                    KnownHostsDiagnosticLevel.Warning,
+                    lineNumber,
+                    KnownHostsDiagnosticCode.KeyTypeLabelMismatch,
+                    // The blob names the type, so it is shown only when it is a type known here.
+                    $"{keyType} / {(SupportedKeyTypes.Contains(blobKeyType) ? blobKeyType : "unknown")}"));
+                continue;
+            }
+
             foreach (var token in hostsField.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (string.IsNullOrWhiteSpace(token))
@@ -448,6 +463,39 @@ public static class KnownHostsParser
         }
 
         return new KnownHostsParseResult(entries, diagnostics, policyCollector.ToEntries());
+    }
+
+    /// <summary>
+    /// Reads the key type a public key blob starts with (its first length-prefixed string), or null
+    /// when the blob is too short or that string is not a printable ASCII name.
+    /// </summary>
+    private static string? ReadBlobKeyType(byte[] blob)
+    {
+        const int LengthPrefixBytes = sizeof(uint);
+        if (blob.Length < LengthPrefixBytes)
+        {
+            return null;
+        }
+
+        var length = ((uint)blob[0] << 24) | ((uint)blob[1] << 16) | ((uint)blob[2] << 8) | blob[3];
+        if (length == 0 || length > blob.Length - LengthPrefixBytes)
+        {
+            return null;
+        }
+
+        var chars = new char[length];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            var b = blob[LengthPrefixBytes + i];
+            if (b is < 0x20 or > 0x7E)
+            {
+                return null;
+            }
+
+            chars[i] = (char)b;
+        }
+
+        return new string(chars);
     }
 
     private static bool TryParseHostToken(
