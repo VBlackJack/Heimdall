@@ -202,6 +202,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                     }
                     catch (Exception ex)
                     {
+                        FileLogger.Warn($"[SshServerAudit] fleet probe failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                         ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, null, DescribeProbeFailure(ex));
                     }
                 }
@@ -333,7 +334,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
             ShowEmptyState = false;
             ShowResults = true;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             ShowErrorMessage(L("ToolSshServerAuditCancelled"));
         }

@@ -18,6 +18,7 @@ using System.Net.Sockets;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Tests;
 
@@ -96,5 +97,53 @@ public sealed class SshServerAuditFailureTextTests
         var entry = Assert.Single(vm.FleetResults);
         Assert.Equal("ToolSshServerAuditErrProbeFailed", entry.ErrorMessage);
         Assert.DoesNotContain(LeakedText, entry.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SingleAudit_ProbeOwnTimeout_ShowsTheTimeoutKeyNotCancelled()
+    {
+        using var vm = new SshServerAuditViewModel(
+            (_, _, _, _) => throw new OperationCanceledException(LeakedText))
+        {
+            Host = "audit.example.test"
+        };
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.Equal("ToolSshServerAuditErrProbeTimeout", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SingleAudit_UserCancel_ShowsTheCancelledKey()
+    {
+        using var vm = new SshServerAuditViewModel(async (_, _, _, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        })
+        {
+            Host = "audit.example.test"
+        };
+
+        Task run = vm.RunAuditCommand.ExecuteAsync(null);
+        vm.CancelCommand.Execute(null);
+        await run;
+
+        Assert.Equal("ToolSshServerAuditCancelled", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task SingleAudit_AuthRejected_ShowsTheAuthKey()
+    {
+        using var vm = new SshServerAuditViewModel(
+            (_, _, _, _) => throw new SshAuthenticationException(LeakedText))
+        {
+            Host = "audit.example.test"
+        };
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.Equal("ToolSshServerAuditErrProbeAuth", vm.ErrorMessage);
+        Assert.DoesNotContain(LeakedText, vm.ErrorMessage, StringComparison.Ordinal);
     }
 }
