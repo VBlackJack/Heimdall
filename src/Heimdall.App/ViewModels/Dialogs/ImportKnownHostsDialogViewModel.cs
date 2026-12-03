@@ -159,6 +159,7 @@ public partial class ImportKnownHostsDialogViewModel(
             var notes = row.Status switch
             {
                 KnownHostsCandidateStatus.Existing => _localizer["NotesExistingSameFingerprint"],
+                KnownHostsCandidateStatus.Revoked => _localizer["NotesKnownHostRevoked"],
                 KnownHostsCandidateStatus.Conflict when row.HeldOnlyByUnattachedHashedPin =>
                     _localizer["NotesConflictUnattachedHashedPin"],
                 KnownHostsCandidateStatus.Conflict when !string.IsNullOrWhiteSpace(row.ExistingFingerprint)
@@ -295,6 +296,7 @@ public partial class ImportKnownHostsDialogViewModel(
             KnownHostsCandidateStatus.New => _localizer["StatusKnownHostNew"],
             KnownHostsCandidateStatus.Existing => _localizer["StatusKnownHostExisting"],
             KnownHostsCandidateStatus.Conflict => _localizer["StatusKnownHostConflict"],
+            KnownHostsCandidateStatus.Revoked => _localizer["StatusKnownHostRevoked"],
             _ => status.ToString()
         };
     }
@@ -372,7 +374,8 @@ public partial class ImportKnownHostsDialogViewModel(
             Items.Count,
             Items.Count(item => item.Status == KnownHostsCandidateStatus.New),
             Items.Count(item => item.Status == KnownHostsCandidateStatus.Existing),
-            Items.Count(item => item.Status == KnownHostsCandidateStatus.Conflict));
+            Items.Count(item => item.Status == KnownHostsCandidateStatus.Conflict),
+            Items.Count(item => item.Status == KnownHostsCandidateStatus.Revoked));
         RulesSummaryText = ImportSummaryText.KnownHostsRulesPreview(
             _localizer,
             Rules.Count,

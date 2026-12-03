@@ -205,13 +205,21 @@ internal static class ImportSummaryText
     }
 
     /// <summary>The preview line of the known_hosts import dialog.</summary>
-    internal static string KnownHostsPreview(LocalizationManager localizer, int entries, int fresh, int trusted, int conflicting) =>
-        localizer.Format(
-            "SummaryKnownHostsItems",
-            localizer.FormatCount(entries, "KnownHostsCountEntriesOne", "KnownHostsCountEntries", entries),
-            localizer.FormatCount(fresh, "KnownHostsCountNewOne", "KnownHostsCountNew", fresh),
-            localizer.FormatCount(trusted, "KnownHostsCountTrustedOne", "KnownHostsCountTrusted", trusted),
-            localizer.FormatCount(conflicting, "KnownHostsCountConflictingOne", "KnownHostsCountConflicting", conflicting));
+    internal static string KnownHostsPreview(LocalizationManager localizer, int entries, int fresh, int trusted, int conflicting, int revoked = 0) =>
+        revoked == 0
+            ? localizer.Format(
+                "SummaryKnownHostsItems",
+                localizer.FormatCount(entries, "KnownHostsCountEntriesOne", "KnownHostsCountEntries", entries),
+                localizer.FormatCount(fresh, "KnownHostsCountNewOne", "KnownHostsCountNew", fresh),
+                localizer.FormatCount(trusted, "KnownHostsCountTrustedOne", "KnownHostsCountTrusted", trusted),
+                localizer.FormatCount(conflicting, "KnownHostsCountConflictingOne", "KnownHostsCountConflicting", conflicting))
+            : localizer.Format(
+                "SummaryKnownHostsItemsWithRevoked",
+                localizer.FormatCount(entries, "KnownHostsCountEntriesOne", "KnownHostsCountEntries", entries),
+                localizer.FormatCount(fresh, "KnownHostsCountNewOne", "KnownHostsCountNew", fresh),
+                localizer.FormatCount(trusted, "KnownHostsCountTrustedOne", "KnownHostsCountTrusted", trusted),
+                localizer.FormatCount(conflicting, "KnownHostsCountConflictingOne", "KnownHostsCountConflicting", conflicting),
+                localizer.FormatCount(revoked, "KnownHostsCountRevokedOne", "KnownHostsCountRevoked", revoked));
 
     private static string Imported(LocalizationManager localizer, int count) =>
         localizer.FormatCount(count, "ImportCountImportedOne", "ImportCountImported", count);
