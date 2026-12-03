@@ -342,13 +342,14 @@ public static class PrivilegedFileCommands
         // Owner and mode first, then the extended attributes - never the other way round. On Linux
         // a chown clears the file capabilities stored in security.capability, so running it after
         // the attribute copy would silently strip exactly what that copy just restored.
-        + "chown -- \"$original_owner\" payload; chmod -- \"$original_mode\" payload; "
+        // A refused chown or chmod is the same refusal as a refused attribute copy: one guard, one exit 76.
         // The preserved set is listed explicitly rather than using --preserve=all, because GNU cp
         // does NOT fail when "all" cannot carry the extended attributes or the SELinux context: it
         // warns and exits zero. Naming xattr makes a failure a failure. "original" is a hard link
         // to the target, so it IS the target inode - these are the attributes the replaced file
         // really carried, and ACLs, capabilities and the SELinux context all travel as xattrs.
-        + "if cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- original payload; "
+        + "if chown -- \"$original_owner\" payload && chmod -- \"$original_mode\" payload "
+        + "&& cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- original payload; "
         + "then :; else "
         + "printf '%s\\n' 'Refusing: could not preserve the replaced file metadata.' >&2; "
         + "exit 76; fi; "
