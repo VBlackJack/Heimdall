@@ -521,6 +521,12 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
 
+        // A key blob that names another type than the label is never stored as an additional pin.
+        if (!PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm))
+        {
+            return false;
+        }
+
         // Re-classify under the current store state: the type may have been added (or the host
         // changed) between the verdict and the user's click. Never goes through Trust()/Store():
         // that would replace the primary entry and forget the other key types of the host.
@@ -794,13 +800,18 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
 
-        // A key blob that names another type than the label is never stored: the pin is kept without it.
+        // A key blob that names another type than the label is refused: nothing is stored.
+        if (!PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm))
+        {
+            return;
+        }
+
         Store(
             host,
             port,
             fingerprint,
             algorithm,
-            PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm) ? publicKeyBase64 : null,
+            publicKeyBase64,
             existing => new HostKeyEntry(
                 fingerprint,
                 importedAt,
@@ -823,7 +834,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         // A key blob that names another type than the label is refused before anything is read or written.
         if (!PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm))
         {
-            return new HostKeyImportResult(HostKeyImportStatus.Refused);
+            return new HostKeyImportResult(HostKeyImportStatus.RefusedKeyTypeMismatch);
         }
 
         // Never goes through Store(): an import must not take the changed-key path, which forgets

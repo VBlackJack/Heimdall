@@ -168,6 +168,15 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                     continue;
                 }
 
+                if (result.Status == HostKeyImportStatus.RefusedKeyTypeMismatch)
+                {
+                    // The key blob names another type than the label: refused like a mislabelled line the
+                    // parser drops, neither imported nor a conflict nor a revoked key.
+                    refusedKeyTypeLabelMismatches++;
+                    FileLogger.Warn($"known_hosts import refused a key whose type label does not match its key for {entry.Host}:{entry.Port}");
+                    continue;
+                }
+
                 if (result.Status == HostKeyImportStatus.RefusedUnattachedHashedPin)
                 {
                     // Held only by a pin under a hashed token with no main key: not trusted, so neither

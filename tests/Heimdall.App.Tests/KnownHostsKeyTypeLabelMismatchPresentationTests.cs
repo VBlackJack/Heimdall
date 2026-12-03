@@ -70,6 +70,67 @@ public sealed class KnownHostsKeyTypeLabelMismatchPresentationTests : IDisposabl
     }
 
     [Fact]
+    public async Task SettingsImport_ACancelledConflictDialog_StillSaysMislabelledLinesWereRefused()
+    {
+        var conflicts = new[]
+        {
+            new KnownHostsImportConflict("conflict.example.com", 22, "SHA256:existing", "SHA256:imported", "ssh-rsa", 4, "AAAAimported")
+        };
+        var report = new KnownHostsImportReport(0, 0, conflicts, RefusedKeyTypeLabelMismatches: 1);
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        var viewModel = new TrustedHostKeysSettingsViewModel(
+            new HostKeyTrustService(new HostKeyStore()),
+            () => report,
+            () => new KnownHostsExportReport(0, 0, 0),
+            localizer,
+            DispatchProxy.Create<IDialogService, CancelledConflictDialog>(),
+            new StubClipboardService(),
+            new FakeUiDispatcher());
+
+        await viewModel.ImportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("1 line was refused", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Importer_AMislabelledCandidate_IsSkippedAndNothingIsStoredOrPersisted()
+    {
+        var config = new InMemoryConfigManager();
+        var store = new HostKeyStore();
+        var importer = new KnownHostsImporter(config, new HostKeyTrustService(store));
+        var blob = Blob("ssh-ed25519");
+
+        var outcome = await importer.ImportSelectedAsync([Candidate("new.test", "ssh-rsa", blob)]);
+
+        Assert.Equal(0, outcome.Imported);
+        Assert.Equal(1, outcome.SkippedConflict);
+        Assert.Empty(store.GetAllEntries());
+        var settings = await config.LoadSettingsAsync();
+        Assert.Empty(settings.TrustedHostKeys);
+        Assert.Empty(settings.TrustedHostKeysV2);
+    }
+
+    [Fact]
+    public async Task Importer_AMislabelledCandidateOfANewTypeForAKnownHost_StoresNoAdditionalPin()
+    {
+        var config = new InMemoryConfigManager();
+        var store = new HostKeyStore();
+        var primary = Blob("ssh-ed25519");
+        var primaryFingerprint = HostKeyFormats.ComputeSha256Fingerprint(primary);
+        var entry = new HostKeyEntry(primaryFingerprint, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "ssh-ed25519", HostKeySource.UserConfirmed);
+        store.TrustEntry("known.test", 22, entry);
+        config.SetTrustedHostKey(HostKeyFormats.MakeKey("known.test", 22), primaryFingerprint);
+        var importer = new KnownHostsImporter(config, new HostKeyTrustService(store));
+        var other = Blob("ssh-ed25519", 9);
+
+        var outcome = await importer.ImportSelectedAsync([Candidate("known.test", "ssh-rsa", other)]);
+
+        Assert.Equal(0, outcome.Imported);
+        Assert.Empty(store.GetAllAdditionalEntries());
+    }
+
+    [Fact]
     public async Task ImportDialog_AKeyTypeLabelMismatchDiagnostic_IsShownAsALocalizedRefusedLine()
     {
         var localizer = new LocalizationManager();
@@ -91,12 +152,23 @@ public sealed class KnownHostsKeyTypeLabelMismatchPresentationTests : IDisposabl
         Assert.Contains("ssh-rsa / ssh-ed25519", diagnostic.Message, StringComparison.Ordinal);
     }
 
-    private static string Key(string type)
+    private static string Key(string type) => Convert.ToBase64String(Blob(type));
+
+    private static byte[] Blob(string type, byte tail = 4)
     {
         var name = Encoding.ASCII.GetBytes(type);
-        byte[] blob = [0, 0, 0, (byte)name.Length, .. name, 1, 2, 3, 4];
-        return Convert.ToBase64String(blob);
+        return [0, 0, 0, (byte)name.Length, .. name, 1, 2, 3, tail];
     }
+
+    private static KnownHostsImportCandidate Candidate(string host, string label, byte[] blob) => new()
+    {
+        Host = host,
+        Port = 22,
+        Fingerprint = HostKeyFormats.ComputeSha256Fingerprint(blob),
+        Algorithm = label,
+        PublicKeyBase64 = Convert.ToBase64String(blob),
+        SourceLineNumber = 1
+    };
 
     private static async Task<(TrustedHostKeysSettingsViewModel ViewModel, HostKeyStore Store)> CreateAsync(string path)
     {
@@ -127,6 +199,15 @@ public sealed class KnownHostsKeyTypeLabelMismatchPresentationTests : IDisposabl
         public void SetText(string text)
         {
         }
+    }
+
+    /// <summary>A dialog service whose only answer is a cancelled conflict dialog.</summary>
+    public class CancelledConflictDialog : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+            => targetMethod?.Name == nameof(IDialogService.ShowImportKnownHostsConflictAsync)
+                ? Task.FromResult<ImportKnownHostsConflictResolution?>(null)
+                : throw new NotSupportedException(targetMethod?.Name);
     }
 
     /// <summary>A dialog service no call of which is expected.</summary>

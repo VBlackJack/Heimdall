@@ -34,7 +34,13 @@ public enum HostKeyImportStatus
     /// "already trusted" and is not imported either. Nothing was written; the key is confirmed on the
     /// first connection.
     /// </summary>
-    RefusedUnattachedHashedPin
+    RefusedUnattachedHashedPin,
+
+    /// <summary>
+    /// The public key blob names another key type than the label it is imported under: nothing was
+    /// written, and the key is not a conflict and not a revoked key either.
+    /// </summary>
+    RefusedKeyTypeMismatch
 }
 
 /// <summary>

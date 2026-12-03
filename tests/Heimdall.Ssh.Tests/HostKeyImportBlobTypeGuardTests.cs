@@ -38,7 +38,7 @@ public sealed class HostKeyImportBlobTypeGuardTests
 
         var result = service.TryImportNew("host.test", 22, Fp(blob), Rsa, Seen, Convert.ToBase64String(blob));
 
-        Assert.Equal(HostKeyImportStatus.Refused, result.Status);
+        Assert.Equal(HostKeyImportStatus.RefusedKeyTypeMismatch, result.Status);
         Assert.Null(result.ConflictingFingerprint);
         Assert.Empty(store.GetAllEntries());
     }
@@ -56,14 +56,55 @@ public sealed class HostKeyImportBlobTypeGuardTests
     }
 
     [Fact]
-    public void Import_ABlobOfAnotherTypeThanTheLabel_IsStoredWithoutItsBlob()
+    public void Import_ABlobOfAnotherTypeThanTheLabel_StoresNothing()
     {
         var (store, service) = Create();
         var blob = Blob(Ed25519);
 
         service.Import("host.test", 22, Fp(blob), Rsa, Seen, Convert.ToBase64String(blob));
 
-        Assert.Null(Assert.Single(store.GetAllEntries()).Value.PublicKeyBase64);
+        Assert.Empty(store.GetAllEntries());
+    }
+
+    [Fact]
+    public void TrustNewAlgorithm_ABlobOfAnotherTypeThanTheLabel_IsRefusedAndNothingIsStored()
+    {
+        var (store, service) = Create();
+        store.TrustEntry("host.test", 22, new HostKeyEntry(Fp(Blob(Ed25519)), Seen, Seen, Ed25519, HostKeySource.UserConfirmed));
+        var blob = Blob(Ed25519, 9);
+
+        var trusted = service.TrustNewAlgorithm(
+            "host.test", 22, Fp(blob), Rsa, HostKeySource.ImportedKnownHosts, Convert.ToBase64String(blob));
+
+        Assert.False(trusted);
+        Assert.Empty(store.GetAllAdditionalEntries());
+    }
+
+    [Fact]
+    public void TrustNewAlgorithm_AnRsaSha2LabelWithAnSshRsaBlob_StillTrusts()
+    {
+        var (store, service) = Create();
+        store.TrustEntry("host.test", 22, new HostKeyEntry(Fp(Blob(Ed25519)), Seen, Seen, Ed25519, HostKeySource.UserConfirmed));
+        var blob = Blob(Rsa);
+
+        var trusted = service.TrustNewAlgorithm(
+            "host.test", 22, Fp(blob), "rsa-sha2-256", HostKeySource.ImportedKnownHosts, Convert.ToBase64String(blob));
+
+        Assert.True(trusted);
+        Assert.Single(store.GetAllAdditionalEntries());
+    }
+
+    [Fact]
+    public void TryImportNew_ACertificateAlgorithmLabel_IsNotJudgedAgainstTheBlob()
+    {
+        var (store, service) = Create();
+        var blob = Blob(Ed25519);
+
+        var result = service.TryImportNew(
+            "host.test", 22, Fp(blob), "ssh-ed25519-cert-v01@openssh.com", Seen, Convert.ToBase64String(blob));
+
+        Assert.Equal(HostKeyImportStatus.Imported, result.Status);
+        Assert.Single(store.GetAllEntries());
     }
 
     private static (HostKeyStore Store, HostKeyTrustService Service) Create()
@@ -72,10 +113,10 @@ public sealed class HostKeyImportBlobTypeGuardTests
         return (store, new HostKeyTrustService(store));
     }
 
-    private static byte[] Blob(string type)
+    private static byte[] Blob(string type, byte tail = 4)
     {
         var name = Encoding.ASCII.GetBytes(type);
-        return [0, 0, 0, (byte)name.Length, .. name, 1, 2, 3, 4];
+        return [0, 0, 0, (byte)name.Length, .. name, 1, 2, 3, tail];
     }
 
     private static string Fp(byte[] blob) => HostKeyFormats.ComputeSha256Fingerprint(blob);
