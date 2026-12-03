@@ -134,12 +134,13 @@ public sealed class TrustedHostKeysHashedRowDisplayTests
         var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
         var viewModel = new TrustedHostKeysSettingsViewModel(
             new HostKeyTrustService(store),
-            () => new KnownHostsImportReport(0, 0, []),
+            _ => new KnownHostsImportReport(0, 0, []),
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             dialog,
             new StubClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
         return (viewModel, store, localizer);
     }
 

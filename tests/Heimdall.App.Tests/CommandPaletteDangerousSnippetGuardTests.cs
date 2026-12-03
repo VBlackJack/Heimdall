@@ -179,12 +179,13 @@ public sealed class CommandPaletteDangerousSnippetGuardTests
                 new Heimdall.App.Services.Import.KnownHostsImporter(configManager, hostKeyStore));
             TrustedHostKeysSettingsViewModel trustedHostKeys = new(
                 new HostKeyTrustService(new HostKeyStore()),
-                () => new KnownHostsImportReport(0, 0, []),
+                _ => new KnownHostsImportReport(0, 0, []),
                 () => new KnownHostsExportReport(0, 0, 0),
                 localizer,
                 dialogService,
                 new FakeClipboardService(),
-                dispatcher);
+                dispatcher,
+                new DefaultPathImportFileDialogs());
             TrustedRdpCertificatesSettingsViewModel trustedRdpCertificates = new(
                 new RdpCertificateTrustStore(),
                 () => Task.FromResult<IReadOnlyList<ServerProfileDto>>([]),

@@ -107,26 +107,6 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
     internal TrustedHostKeysSettingsViewModel(
         IHostKeyTrustService trustService,
-        Func<KnownHostsImportReport> importKnownHosts,
-        Func<KnownHostsExportReport> exportKnownHosts,
-        LocalizationManager localizer,
-        IDialogService dialogService,
-        IClipboardService clipboard,
-        IUiDispatcher dispatcher)
-        : this(
-            trustService,
-            _ => importKnownHosts(),
-            exportKnownHosts,
-            localizer,
-            dialogService,
-            clipboard,
-            dispatcher,
-            new DefaultKnownHostsImportFileDialogs())
-    {
-    }
-
-    internal TrustedHostKeysSettingsViewModel(
-        IHostKeyTrustService trustService,
         Func<string?, KnownHostsImportReport> importKnownHosts,
         Func<KnownHostsExportReport> exportKnownHosts,
         LocalizationManager localizer,

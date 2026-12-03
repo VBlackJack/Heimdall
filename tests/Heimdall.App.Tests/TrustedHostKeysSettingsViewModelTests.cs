@@ -443,12 +443,13 @@ public sealed class TrustedHostKeysSettingsViewModelTests
             VmFixture? fixture = null;
             var viewModel = new TrustedHostKeysSettingsViewModel(
                 trust,
-                () => fixture!.ImportHandler(),
+                _ => fixture!.ImportHandler(),
                 () => fixture!.ExportHandler(),
                 localizer,
                 dialog,
                 clipboard,
-                dispatcher);
+                dispatcher,
+                new DefaultPathImportFileDialogs());
 
             fixture = new VmFixture(store, trust, viewModel, dialog, clipboard);
             return fixture;

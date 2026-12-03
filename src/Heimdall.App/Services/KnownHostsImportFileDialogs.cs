@@ -79,13 +79,3 @@ public sealed class Win32KnownHostsImportFileDialogs : IKnownHostsImportFileDial
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 }
-
-/// <summary>
-/// A picker that never asks and answers with the default file: for a caller that supplies its own import
-/// delegate and has no file to choose.
-/// </summary>
-internal sealed class DefaultKnownHostsImportFileDialogs : IKnownHostsImportFileDialogs
-{
-    /// <inheritdoc />
-    public string? PickImportFile(string defaultFilePath) => defaultFilePath;
-}

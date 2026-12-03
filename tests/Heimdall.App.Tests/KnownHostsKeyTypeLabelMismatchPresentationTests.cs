@@ -81,12 +81,13 @@ public sealed class KnownHostsKeyTypeLabelMismatchPresentationTests : IDisposabl
         await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
         var viewModel = new TrustedHostKeysSettingsViewModel(
             new HostKeyTrustService(new HostKeyStore()),
-            () => report,
+            _ => report,
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             DispatchProxy.Create<IDialogService, CancelledConflictDialog>(),
             new StubClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
 
         await viewModel.ImportKnownHostsCommand.ExecuteAsync(null);
 
