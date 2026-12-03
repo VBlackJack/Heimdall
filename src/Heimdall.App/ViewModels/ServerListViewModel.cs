@@ -2354,8 +2354,13 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     {
         if (failureReport == ConnectFailureReport.Silent)
         {
+            // Not final: an automatic reconnect chain reports once, on its last attempt. Only the
+            // failure kind is logged (stage, message key, code): the message carries the host.
+            SessionDiagnostic? failure = outcome.Failure;
             Core.Logging.FileLogger.Info(
-                $"ConnectAsync: '{server.DisplayName}' failed without a report to the user: {message}");
+                $"ConnectAsync: attempt failed, not reported yet (a later attempt or the end of the chain reports it): " +
+                $"status={outcome.Status} stage={failure?.Stage.ToString() ?? "none"} " +
+                $"key={failure?.MessageKey ?? "none"} code={failure?.Code?.ToString() ?? "none"}");
             return false;
         }
 
