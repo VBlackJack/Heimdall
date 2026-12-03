@@ -107,6 +107,7 @@ internal static class CredentialScanTestScanner
             key is DefaultCredentialScanner.UnexpectedReplyDetailKey
                 or DefaultCredentialScanner.UnexpectedDetailKey
                 or DefaultCredentialScanner.GatewayTimedOutDetailKey
+                or DefaultCredentialScanner.PasswordNotSentDetailKey
                 ? key + "|{0}"
                 : key + "|{0}|{1}");
 }
