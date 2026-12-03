@@ -53,7 +53,11 @@ public sealed record SshKeyRotationStepResult(
     bool Success,
     string? ErrorMessage = null,
     SshKeyRotationErrorCode ErrorCode = SshKeyRotationErrorCode.None,
-    int? ExitStatus = null);
+    int? ExitStatus = null)
+{
+    /// <summary>The classified failure behind a <see cref="SshKeyRotationErrorCode.ConnectionFailed"/>, when one was caught.</summary>
+    public SshFailureInfo? Failure { get; init; }
+}
 
 /// <summary>
 /// Safe transactional primitives for guided SSH key rotation:
@@ -233,7 +237,10 @@ public static class SshKeyRotator
         }
         catch (Exception ex)
         {
-            return new SshKeyRotationStepResult(false, ex.Message, SshKeyRotationErrorCode.ConnectionFailed);
+            return new SshKeyRotationStepResult(false, ex.Message, SshKeyRotationErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, isolatedNewKeyParams)
+            };
         }
     }
 
@@ -301,7 +308,10 @@ public static class SshKeyRotator
         }
         catch (Exception ex)
         {
-            return new SshKeyRotationStepResult(false, ex.Message, SshKeyRotationErrorCode.ConnectionFailed);
+            return new SshKeyRotationStepResult(false, ex.Message, SshKeyRotationErrorCode.ConnectionFailed)
+            {
+                Failure = FailureClassifier.Classify(ex, isolatedNewKeyParams)
+            };
         }
     }
 

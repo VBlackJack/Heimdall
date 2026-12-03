@@ -554,7 +554,9 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when mutation.ExitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
-        SshAuthorizedKeysErrorCode.ConnectionFailed => SshDialogFailureText.Fixed(_localizer, connectionFailed: true),
+        SshAuthorizedKeysErrorCode.FilesDisabled => _localizer["SshAuthKeysErrFilesDisabled"],
+        SshAuthorizedKeysErrorCode.RemoteCommandFailed => _localizer["SshAuthKeysErrRemoteRefused"],
+        SshAuthorizedKeysErrorCode.ConnectionFailed => SshDialogFailureText.ForConnectionFailure(mutation.Failure, _localizer, targetHost: null),
         _ => SshDialogFailureText.Fixed(_localizer, connectionFailed: false)
     };
 

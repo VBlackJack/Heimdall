@@ -39,7 +39,27 @@ public static class SshDialogFailureText
         ArgumentNullException.ThrowIfNull(ex);
         ArgumentNullException.ThrowIfNull(localizer);
 
-        SshFailureInfo failure = FailureClassifier.Classify(ex);
+        return Describe(FailureClassifier.Classify(ex), localizer, targetHost);
+    }
+
+    /// <summary>
+    /// Returns the localized sentence for a failure a service already classified, or the plain
+    /// connection failure sentence when the service kept none.
+    /// </summary>
+    public static string ForConnectionFailure(SshFailureInfo? failure, LocalizationManager localizer, string? targetHost)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return failure is null
+            ? localizer[SshDialogLocaleKeys.ConnectionFailed]
+            : Describe(failure, localizer, targetHost);
+    }
+
+    /// <summary>Returns the localized sentence for a classified failure.</summary>
+    public static string Describe(SshFailureInfo failure, LocalizationManager localizer, string? targetHost)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        ArgumentNullException.ThrowIfNull(localizer);
+
         switch (failure.Code)
         {
             // Their message is the exception's own text, handed to a template as its argument.

@@ -359,7 +359,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
                 switch (outcome.FailedStep)
                 {
                     case SshKeyRotationFailedStep.Verify when outcome.StepResult is not null:
-                        ReportError(FormatRotationStepError(outcome.StepResult));
+                        ReportError(FormatRotationStepError(outcome.StepResult, verifyStep: true));
                         break;
                     case SshKeyRotationFailedStep.Save:
                         ReportError(_localizer["SshKeyRotateErrProfileSaveFailed"]);
@@ -391,7 +391,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
                     _localizer["SshKeyRotatePartialSuccess"],
                     outcome.StepResult is null
                         ? _localizer["SshKeyRotateErrVerifyFailed"]
-                        : FormatRotationStepError(outcome.StepResult));
+                        : FormatRotationStepError(outcome.StepResult, verifyStep: false));
                 return;
         }
     }
@@ -434,7 +434,18 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             error);
     }
 
-    private string FormatRotationStepError(SshKeyRotationStepResult result) => result.ErrorCode switch
+    private string FormatRotationStepError(SshKeyRotationStepResult result, bool verifyStep)
+    {
+        string message = FormatRotationStepFailure(result, verifyStep);
+
+        // Only the verification runs before the old key is touched, so only there is it true that
+        // the old key is still exactly as it was.
+        return verifyStep
+            ? message + " " + _localizer["SshKeyRotateOldKeyUnchanged"]
+            : message;
+    }
+
+    private string FormatRotationStepFailure(SshKeyRotationStepResult result, bool verifyStep) => result.ErrorCode switch
     {
         SshKeyRotationErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshKeyRotationErrorCode.InvariantFailed => _localizer["SshKeyRotateErrInvariantFailed"],
@@ -444,9 +455,22 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         SshKeyRotationErrorCode.VerificationFailed => _localizer["SshKeyRotateErrVerifyFailed"],
         SshKeyRotationErrorCode.RemoteCommandFailed when result.ExitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["SshKeyRotateErrRemoteExit"], exitCode),
-        SshKeyRotationErrorCode.ConnectionFailed => SshDialogFailureText.Fixed(_localizer, connectionFailed: true),
+        SshKeyRotationErrorCode.RemoteCommandFailed => _localizer["SshAuthKeysErrRemoteRefused"],
+        SshKeyRotationErrorCode.ConnectionFailed when verifyStep && IsAuthenticationRefusal(result.Failure) =>
+            _localizer["SshKeyRotateErrVerifyFailed"],
+        SshKeyRotationErrorCode.ConnectionFailed => SshDialogFailureText.ForConnectionFailure(result.Failure, _localizer, _target.RemoteServer),
         _ => SshDialogFailureText.Fixed(_localizer, connectionFailed: false)
     };
+
+    private static bool IsAuthenticationRefusal(SshFailureInfo? failure) => failure?.Code is
+        SshFailureCode.AuthRejected
+        or SshFailureCode.KeyRejected
+        or SshFailureCode.PasswordRejected
+        or SshFailureCode.NoSupportedAuth
+        or SshFailureCode.TooManyAuthFailures
+        or SshFailureCode.PassphraseRejected
+        or SshFailureCode.KeyboardInteractiveNoPassword
+        or SshFailureCode.KeyboardInteractiveUnsupportedPrompt;
 
     private static string SuggestNewKeyPath(ServerProfileDto target)
     {

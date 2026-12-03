@@ -271,7 +271,7 @@ public sealed class SshKeyDialogFailureTextTests : IDisposable
             "private string FormatRevocationError(");
         string rotation = SourceStatements.Method(
             SourceStatements.Logic("src", "Heimdall.App", "ViewModels", "Dialogs", "SshKeyRotationDialogViewModel.cs"),
-            "private string FormatRotationStepError(");
+            "private string FormatRotationStepFailure(");
 
         foreach (string method in new[] { single, fleet, rotation })
         {
