@@ -1944,7 +1944,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         if (reconnectChain.UserCancelled || reconnectChain.CancellationSource.IsCancellationRequested)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
 
@@ -1956,6 +1956,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // opens a sign-in, agent or host key prompt; it notes the question and fails.
         BackgroundPromptRecorder backgroundPrompts = new();
         await NoteUnconfirmedPostConnectStepsAsync(reconnectChain, backgroundPrompts);
+        FileLogger.Info(
+            $"Auto-reconnect chain {reconnectChain.LineageId} attempt " +
+            $"{reconnectChain.Attempt}/{reconnectChain.MaxAttempts} starting");
         bool restored;
         try
         {
@@ -1969,7 +1972,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {
             reconnectChain.UserCancelled = true;
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
         catch (Exception ex)
@@ -1988,7 +1991,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         if (restored)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Restored);
             return;
         }
 
@@ -2003,7 +2006,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 $"Auto-reconnect chain {reconnectChain.LineageId} stopped at attempt {reconnectChain.Attempt}: " +
                 "the connection needs a sign-in, agent confirmation, host key decision or confirmation of " +
                 "post-connect commands from the user.");
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.NeedsUserPrompt);
             return;
         }
 
@@ -2073,7 +2076,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             || reconnectChain.CancellationSource.IsCancellationRequested
             || reconnectChain.Attempt >= reconnectChain.MaxAttempts)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(
+                reconnectChain,
+                reconnectChain.UserCancelled || reconnectChain.CancellationSource.IsCancellationRequested
+                    ? ReconnectChainEnd.Cancelled
+                    : ReconnectChainEnd.MaxAttemptsReached);
             return;
         }
 
@@ -2090,7 +2097,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {
             reconnectChain.UserCancelled = true;
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
         catch (Exception ex)
@@ -2098,7 +2105,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             FileLogger.Error(
                 $"Auto-reconnect scheduler failed for chain {reconnectChain.LineageId}",
                 ex);
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.SchedulerFailed);
             return;
         }
 
@@ -3112,11 +3119,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         ReconnectChainState? reconnectChain = RemoveReconnectChainSession(sessionId);
         if (reconnectChain is not null)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Restored);
         }
     }
 
-    private void CompleteReconnectChain(ReconnectChainState reconnectChain)
+    private void CompleteReconnectChain(ReconnectChainState reconnectChain, ReconnectChainEnd endReason)
     {
         bool disposeCancellationSource = false;
         lock (_reconnectChainGate)
@@ -3144,6 +3151,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         {
             reconnectChain.CancellationSource.Dispose();
         }
+
+        FileLogger.Info(
+            $"Auto-reconnect chain {reconnectChain.LineageId} ended at attempt " +
+            $"{reconnectChain.Attempt}/{reconnectChain.MaxAttempts}: {endReason}");
 
         // Whatever ended the chain, the tab it kept for the last failed attempt goes with it
         // unless a failed tab already took its place.
@@ -3490,6 +3501,16 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tabCloseRegistration.Dispose();
             source.Dispose();
         }
+    }
+
+    /// <summary>Why an automatic reconnect chain ended; written to the log, never shown to the user.</summary>
+    private enum ReconnectChainEnd
+    {
+        Restored,
+        Cancelled,
+        MaxAttemptsReached,
+        NeedsUserPrompt,
+        SchedulerFailed,
     }
 
     private sealed class ReconnectChainState(
