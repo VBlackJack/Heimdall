@@ -654,13 +654,16 @@ internal sealed partial class SshHandler
         const int ErrorFileNotFound = 2;
         const int ErrorPathNotFound = 3;
         const int ErrorAccessDenied = 5;
+        const int ErrorBlockedByPolicy = 1260;
+        const int ErrorVirusInfected = 225;
+        const int ErrorWdacBlocked = 4551;
         int? nativeCode = (ex as System.ComponentModel.Win32Exception)?.NativeErrorCode;
         string key = ex switch
         {
             FileNotFoundException or DirectoryNotFoundException => SshLocalizationKeys.ErrorSshLaunchFileNotFound,
             UnauthorizedAccessException => SshLocalizationKeys.ErrorSshLaunchAccessDenied,
             _ when nativeCode is ErrorFileNotFound or ErrorPathNotFound => SshLocalizationKeys.ErrorSshLaunchFileNotFound,
-            _ when nativeCode is ErrorAccessDenied => SshLocalizationKeys.ErrorSshLaunchAccessDenied,
+            _ when nativeCode is ErrorAccessDenied or ErrorBlockedByPolicy or ErrorVirusInfected or ErrorWdacBlocked => SshLocalizationKeys.ErrorSshLaunchAccessDenied,
             _ => SshLocalizationKeys.ErrorConnectionFailed,
         };
         return _localizer[key];
