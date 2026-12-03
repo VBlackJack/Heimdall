@@ -292,7 +292,8 @@ public static class UdpProbeEngine
         try
         {
             using var udp = new UdpClient(address.AddressFamily);
-            var packet = BuildSnmpGetRequest(community);
+            var requestId = Random.Shared.Next(1, 0x7FFFFFFF);
+            var packet = BuildSnmpGetRequest(community, requestId);
             try
             {
                 udp.Connect(address, port);
@@ -306,8 +307,20 @@ public static class UdpProbeEngine
 
             using var timeout = new CancellationTokenSource(timeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            var received = await udp.ReceiveAsync(linked.Token).ConfigureAwait(false);
-            return ParseSnmpResponse(received.Buffer) is null ? CredCheckResult.Rejected : CredCheckResult.Accepted;
+            while (true)
+            {
+                var received = await udp.ReceiveAsync(linked.Token).ConfigureAwait(false);
+                if (ParseSnmpResponse(received.Buffer) is null)
+                {
+                    return CredCheckResult.Rejected;
+                }
+
+                // A reply to another request (a stale or spoofed one) proves nothing about this community.
+                if (ReadSnmpRequestId(received.Buffer) == requestId)
+                {
+                    return CredCheckResult.Accepted;
+                }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -338,8 +351,38 @@ public static class UdpProbeEngine
     ];
 
     internal static byte[] BuildSnmpGetRequest(string community)
+        => BuildSnmpGetRequest(community, Random.Shared.Next(1, 0x7FFFFFFF));
+
+    /// <summary>Reads the request identifier of an SNMP message, or null when it cannot be read.</summary>
+    internal static long? ReadSnmpRequestId(byte[] data)
     {
-        var requestId = Random.Shared.Next(1, 0x7FFFFFFF);
+        try
+        {
+            var (_, messageContent) = Asn1ReadTlv(data, 0);
+            if (messageContent is null)
+            {
+                return null;
+            }
+
+            var (versionLength, _) = Asn1ReadTlv(messageContent, 0);
+            var (communityLength, _2) = Asn1ReadTlv(messageContent, versionLength);
+            var (_3, pduContent) = Asn1ReadTlv(messageContent, versionLength + communityLength);
+            if (pduContent is null)
+            {
+                return null;
+            }
+
+            var (_4, idContent) = Asn1ReadTlv(pduContent, 0);
+            return idContent is null ? null : TryDecodeUnsignedInt(idContent, long.MaxValue);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static byte[] BuildSnmpGetRequest(string community, int requestId)
+    {
 
         // Build varbind list: 3 OIDs with NULL values
         var varbinds = new List<byte>();

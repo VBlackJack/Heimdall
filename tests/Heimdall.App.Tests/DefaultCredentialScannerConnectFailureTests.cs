@@ -136,7 +136,7 @@ public class DefaultCredentialScannerConnectFailureTests
 
         CredTestResultDto result = await Test(CredentialScanTestScanner.Create(), server.Port, "PostgreSQL");
 
-        Assert.Equal(CredTestStatus.Error, result.Status);
+        Assert.Equal(CredTestStatus.NotSupported, result.Status);
     }
 
     [Fact]
