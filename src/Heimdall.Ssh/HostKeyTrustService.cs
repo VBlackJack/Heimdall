@@ -925,16 +925,24 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
             == HostKeyImportStatus.RefusedUnattachedHashedPin;
     }
 
+    /// <inheritdoc />
+    public bool WouldImportBeRefusedAsRevoked(string host, int port, string fingerprint)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // A hashed token cannot reveal its port, so the import asks whether the key is revoked on any port.
+        return _store.IsRevoked(host, port, fingerprint)
+            || (KnownHostsHash.IsHashedToken(host) && _store.IsRevokedForAnyPort(host, fingerprint));
+    }
+
     /// <summary>
     /// The verdict of an import without any write: a revoked key is refused, then whatever is stored
     /// for the host decides. Null when nothing is stored for the host under any spelling.
     /// </summary>
     private HostKeyImportResult? DecideImport(string host, int port, string fingerprint, string algorithm)
     {
-        // A hashed token cannot reveal its port, so the import asks whether the key is revoked on any port.
-        bool revoked = _store.IsRevoked(host, port, fingerprint)
-            || (KnownHostsHash.IsHashedToken(host) && _store.IsRevokedForAnyPort(host, fingerprint));
-        return revoked
+        return WouldImportBeRefusedAsRevoked(host, port, fingerprint)
             ? new HostKeyImportResult(HostKeyImportStatus.Refused)
             : DecideImportAgainstStore(host, port, fingerprint, algorithm);
     }

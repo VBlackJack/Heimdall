@@ -91,6 +91,15 @@ public interface IHostKeyTrustService
     /// </summary>
     bool IsHeldOnlyByUnattachedHashedPin(string host, int port, string fingerprint, string algorithm) => false;
 
+    /// <summary>
+    /// Pure check (no store write): true when <see cref="TryImportNew"/> would refuse this key because it is
+    /// revoked (for a hashed token host, revoked on any port), so a preview can say so before anything is
+    /// imported. It is the very expression the import takes first, so the preview and the import never
+    /// disagree. The default is false, which is fail-closed because the default <see cref="TryImportNew"/>
+    /// refuses every key.
+    /// </summary>
+    bool WouldImportBeRefusedAsRevoked(string host, int port, string fingerprint) => false;
+
     void TrustForSession(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null);
 
     void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null);

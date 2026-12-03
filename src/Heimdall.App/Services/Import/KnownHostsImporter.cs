@@ -234,6 +234,22 @@ public sealed class KnownHostsImporter
 
         CrossCheckHashed(decisions, storedPlain, diagnostics);
 
+        // A row still new is asked the import's own revoked check (one rule: the trust service answers it),
+        // so a key the import would refuse as revoked is never offered as new.
+        foreach (var decision in decisions.Where(static decision =>
+                     !decision.Dropped
+                     && !decision.BudgetRefused
+                     && decision.Status == KnownHostsCandidateStatus.New))
+        {
+            if (_hostKeyTrustService.WouldImportBeRefusedAsRevoked(
+                    decision.Candidate.Host,
+                    decision.Candidate.Port,
+                    decision.Candidate.Fingerprint))
+            {
+                decision.Status = KnownHostsCandidateStatus.Revoked;
+            }
+        }
+
         // A hashed row is judged only now: the comparison with the plain entries above has the last word on
         // a row it refuses or merges, and only a row still new is looked at for an unattached hashed pin.
         foreach (var decision in decisions.Where(static decision =>
@@ -780,7 +796,8 @@ public sealed class KnownHostsImporter
                 continue;
             }
 
-            if (decision.Status == KnownHostsCandidateStatus.Conflict)
+            // A Revoked row reaches this count only when a revocation is added between the preview and the import, because the dialog never lets one be ticked.
+            if (decision.Status is KnownHostsCandidateStatus.Conflict or KnownHostsCandidateStatus.Revoked)
             {
                 skippedConflict++;
                 continue;
@@ -1186,7 +1203,10 @@ public enum KnownHostsCandidateStatus
 {
     New,
     Existing,
-    Conflict
+    Conflict,
+
+    /// <summary>The key is revoked: the import refuses it (the same check the import itself takes), so it is not selectable.</summary>
+    Revoked
 }
 
 /// <param name="ExistingHostPort">
