@@ -227,7 +227,7 @@ public sealed class TelnetSession : ITerminalSession
         }
         catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException or ObjectDisposedException)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Keepalive: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Keepalive: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -264,7 +264,7 @@ public sealed class TelnetSession : ITerminalSession
         catch (OperationCanceledException) { /* Expected on session dispose */ }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Write: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Write: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _outbound?.Writer.TryComplete();
         }
     }
@@ -312,8 +312,8 @@ public sealed class TelnetSession : ITerminalSession
         _cts?.Cancel();
         CloseConnection();
 
-        try { _stream?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Dispose stream: {ex.Message}"); }
-        try { _client?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Dispose client: {ex.Message}"); }
+        try { _stream?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Dispose stream: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
+        try { _client?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] Dispose client: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
         _stream = null;
         _client = null;
         ResetParser();
@@ -326,8 +326,8 @@ public sealed class TelnetSession : ITerminalSession
         _cts?.Cancel();
         CloseConnection();
 
-        try { _stream?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CleanupFailedStart stream: {ex.Message}"); }
-        try { _client?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CleanupFailedStart client: {ex.Message}"); }
+        try { _stream?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CleanupFailedStart stream: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
+        try { _client?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CleanupFailedStart client: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
         _stream = null;
         _client = null;
         _isRunning = false;
@@ -348,7 +348,7 @@ public sealed class TelnetSession : ITerminalSession
             _stream?.Close();
             _client?.Close();
         }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CloseConnection: {ex.Message}"); }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] CloseConnection: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
     }
 
     /// <summary>
@@ -376,7 +376,7 @@ public sealed class TelnetSession : ITerminalSession
         catch (Exception ex)
         {
             readFailed = true;
-            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] ReadLoop: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[TelnetSession] ReadLoop: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         _isRunning = false;
