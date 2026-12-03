@@ -57,6 +57,8 @@ public sealed class KnownHostsImportMislabelledEntryTests
         var report = new KnownHostsImporter(service).Import(Parse(Entry("known.test", Rsa, Ed25519)), ImportedAt);
 
         Assert.Equal(0, report.Imported);
+        Assert.Empty(report.Conflicts);
+        Assert.Equal(1, report.RefusedKeyTypeLabelMismatches);
         Assert.Empty(store.GetAllAdditionalEntries());
     }
 

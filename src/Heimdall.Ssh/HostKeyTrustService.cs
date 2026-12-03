@@ -872,7 +872,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     /// the canonical <paramref name="algorithm"/> (both known): such a pair would store a key under a type
     /// it is not. A missing, unreadable or unknown-type blob is not judged here.
     /// </summary>
-    private static bool PublicKeyMatchesAlgorithm(string? publicKeyBase64, string algorithm)
+    internal static bool PublicKeyMatchesAlgorithm(string? publicKeyBase64, string algorithm)
     {
         if (string.IsNullOrWhiteSpace(publicKeyBase64) || !KnownHostsParser.IsSupportedKeyType(algorithm))
         {

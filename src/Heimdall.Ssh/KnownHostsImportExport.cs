@@ -173,7 +173,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                     // The key blob names another type than the label: refused like a mislabelled line the
                     // parser drops, neither imported nor a conflict nor a revoked key.
                     refusedKeyTypeLabelMismatches++;
-                    FileLogger.Warn($"known_hosts import refused a key whose type label does not match its key for {entry.Host}:{entry.Port}");
+                    FileLogger.Warn($"known_hosts import refused a key whose type label does not match its key (line {entry.SourceLineNumber})");
                     continue;
                 }
 
@@ -210,6 +210,14 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                 }
 
                 AddConflict(conflicts, entry, result.ConflictingFingerprint, fingerprint);
+                continue;
+            }
+
+            // A key blob that names another type than its label is refused, not offered as a conflict.
+            if (!HostKeyTrustService.PublicKeyMatchesAlgorithm(publicKey, entry.KeyType))
+            {
+                refusedKeyTypeLabelMismatches++;
+                FileLogger.Warn($"known_hosts import refused a key whose type label does not match its key (line {entry.SourceLineNumber})");
                 continue;
             }
 
