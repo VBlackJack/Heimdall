@@ -139,7 +139,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                     _cachedPromptedPassword = null;
                 }
 
-                ReportStatus(FormatError(result.ErrorCode, result.ErrorMessage, null), isError: true);
+                ReportStatus(FormatError(result.ErrorCode, null), isError: true);
                 return;
             }
 
@@ -193,7 +193,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                     _cachedPromptedPassword = null;
                 }
 
-                ReportStatus(FormatError(addResult.ErrorCode, addResult.ErrorMessage, addResult.ExitStatus), isError: true);
+                ReportStatus(FormatError(addResult.ErrorCode, addResult.ExitStatus), isError: true);
                 return;
             }
 
@@ -300,7 +300,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 _cachedPromptedPassword = null;
             }
 
-            ReportStatus(FormatError(replaceResult.ErrorCode, replaceResult.ErrorMessage, replaceResult.ExitStatus), isError: true);
+            ReportStatus(FormatError(replaceResult.ErrorCode, replaceResult.ExitStatus), isError: true);
             return;
         }
 
@@ -439,7 +439,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                     return;
                 }
 
-                ReportStatus(FormatError(removeResult.ErrorCode, removeResult.ErrorMessage, removeResult.ExitStatus), isError: true);
+                ReportStatus(FormatError(removeResult.ErrorCode, removeResult.ExitStatus), isError: true);
                 return;
             }
 
@@ -481,7 +481,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             .ConfigureAwait(true);
         if (!confirmed)
         {
-            ReportStatus(FormatError(SshAuthorizedKeysErrorCode.KeyNotFound, null, null), isError: true);
+            ReportStatus(FormatError(SshAuthorizedKeysErrorCode.KeyNotFound, null), isError: true);
             return;
         }
 
@@ -509,7 +509,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 _cachedPromptedPassword = null;
             }
 
-            ReportStatus(FormatError(identityResult.ErrorCode, identityResult.ErrorMessage, identityResult.ExitStatus), isError: true);
+            ReportStatus(FormatError(identityResult.ErrorCode, identityResult.ExitStatus), isError: true);
             return;
         }
 
@@ -672,8 +672,8 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshAuthorizedKeys] operation failed: {ex.Message}");
-            ReportStatus(ex.Message, isError: true);
+            FileLogger.Warn($"[SshAuthorizedKeys] operation failed: {SshDialogFailureText.LogDetail(ex)}");
+            ReportStatus(SshDialogFailureText.Describe(ex, _localizer, _target.RemoteServer), isError: true);
         }
         finally
         {
@@ -682,7 +682,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         }
     }
 
-    private string FormatError(SshAuthorizedKeysErrorCode code, string? rawMessage, int? exitStatus) => code switch
+    private string FormatError(SshAuthorizedKeysErrorCode code, int? exitStatus) => code switch
     {
         SshAuthorizedKeysErrorCode.InvalidPublicKey => _localizer["ToolSshKeyDeployErrInvalidKey"],
         SshAuthorizedKeysErrorCode.InvalidOptions => _localizer["SshAuthKeysErrInvalidOptions"],
@@ -696,7 +696,8 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         SshAuthorizedKeysErrorCode.FilesDisabled => _localizer["SshAuthKeysErrFilesDisabled"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when exitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
-        _ => rawMessage ?? string.Empty
+        SshAuthorizedKeysErrorCode.ConnectionFailed => SshDialogFailureText.Fixed(_localizer, connectionFailed: true),
+        _ => SshDialogFailureText.Fixed(_localizer, connectionFailed: false)
     };
 
     private void ReportStatus(string message, bool isError)

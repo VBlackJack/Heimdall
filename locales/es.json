@@ -3440,6 +3440,7 @@
   "QuickConnectSshTo": "[SSH] Conectar a {0}",
   "QuickConnectRdpTo": "[RDP] Conectar a {0}",
   "ErrorConnectionFailed": "Fall\u00f3 la conexi\u00f3n.",
+  "SshDialogOperationFailed": "No se pudo completar la operaci\u00f3n.",
   "ErrorConnectionTitle": "Error de conexi\u00f3n",
   "ErrorPreflightFailed": "Fall\u00f3 la comprobaci\u00f3n previa a la conexi\u00f3n.",
   "ErrorPreflightTitle": "Error de comprobaci\u00f3n previa",

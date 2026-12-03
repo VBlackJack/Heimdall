@@ -333,8 +333,8 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshKeyRotation] rotation failed: {ex.GetType().Name}");
-            ReportError(ex.Message);
+            FileLogger.Warn($"[SshKeyRotation] rotation failed: {SshDialogFailureText.LogDetail(ex)}");
+            ReportError(SshDialogFailureText.Describe(ex, _localizer, _target.RemoteServer));
         }
         finally
         {
@@ -444,9 +444,8 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         SshKeyRotationErrorCode.VerificationFailed => _localizer["SshKeyRotateErrVerifyFailed"],
         SshKeyRotationErrorCode.RemoteCommandFailed when result.ExitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["SshKeyRotateErrRemoteExit"], exitCode),
-        _ => string.IsNullOrWhiteSpace(result.ErrorMessage)
-            ? _localizer["SshKeyRotateErrVerifyFailed"]
-            : result.ErrorMessage
+        SshKeyRotationErrorCode.ConnectionFailed => SshDialogFailureText.Fixed(_localizer, connectionFailed: true),
+        _ => SshDialogFailureText.Fixed(_localizer, connectionFailed: false)
     };
 
     private static string SuggestNewKeyPath(ServerProfileDto target)

@@ -262,8 +262,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshFleetAuthorizedKeys] scan failed: {ex.Message}");
-            ReportStatus(ex.Message, isError: true);
+            FileLogger.Warn($"[SshFleetAuthorizedKeys] scan failed: {SshDialogFailureText.LogDetail(ex)}");
+            ReportStatus(SshDialogFailureText.Describe(ex, _localizer, targetHost: null), isError: true);
         }
         finally
         {
@@ -533,8 +533,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshFleetAuthorizedKeys] revocation failed: {ex.Message}");
-            ReportStatus(ex.Message, isError: true);
+            FileLogger.Warn($"[SshFleetAuthorizedKeys] revocation failed: {SshDialogFailureText.LogDetail(ex)}");
+            ReportStatus(SshDialogFailureText.Describe(ex, _localizer, targetHost: null), isError: true);
         }
         finally
         {
@@ -554,7 +554,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         SshAuthorizedKeysErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshAuthorizedKeysErrorCode.RemoteCommandFailed when mutation.ExitStatus is { } exitCode =>
             string.Format(CultureInfo.CurrentCulture, _localizer["ToolSshKeyDeployErrRemoteExit"], exitCode),
-        _ => mutation.ErrorMessage ?? string.Empty
+        SshAuthorizedKeysErrorCode.ConnectionFailed => SshDialogFailureText.Fixed(_localizer, connectionFailed: true),
+        _ => SshDialogFailureText.Fixed(_localizer, connectionFailed: false)
     };
 
     public string BuildCsvReport()

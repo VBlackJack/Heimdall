@@ -3440,6 +3440,7 @@
   "QuickConnectSshTo": "[SSH] Connect to {0}",
   "QuickConnectRdpTo": "[RDP] Connect to {0}",
   "ErrorConnectionFailed": "Connection failed.",
+  "SshDialogOperationFailed": "The operation could not be completed.",
   "ErrorConnectionTitle": "Connection Error",
   "ErrorPreflightFailed": "Connection preflight check failed.",
   "ErrorPreflightTitle": "Preflight Error",
