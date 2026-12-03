@@ -105,7 +105,7 @@ public static class AtomicLocalFile
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"AtomicLocalFile rollback failed for '{tempPath}': {ex.Message}");
+                $"AtomicLocalFile rollback failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 }

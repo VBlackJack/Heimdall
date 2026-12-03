@@ -664,7 +664,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 if (!IsListableEntryName(entry.Name))
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"[SftpBrowser] listing of {targetPath} skipped an entry with an unsafe name");
+                        "[SftpBrowser] a directory listing skipped an entry with an unsafe name");
                     continue;
                 }
 
@@ -1505,7 +1505,6 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             runner = CreateExecRunner(connectionParams, pinnedVerifier);
         }
 
-        string host = connectionParams?.Host ?? "the remote host";
         string command = ServerSideCopyCommand.Build(sourcePath, destinationPath, recursive);
 
         // A generous cap on the command itself, distinct from the caller's token: reaching it means the
@@ -1527,8 +1526,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             // would be server-specific, and every one of them means the same thing to the caller: the
             // exclusive reservation did not happen, so no safe copy took place.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy on {host} exited {result.ExitStatus}; "
-                + $"refusing the copy. stderr: {result.StandardError}");
+                $"[SftpBrowser] SFTP server-side copy exited {result.ExitStatus}; refusing the copy.");
             return ServerSideCopyOutcome.NonZeroExit;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1538,17 +1536,17 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         catch (OperationCanceledException)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy on {host} exceeded "
+                $"[SftpBrowser] SFTP server-side copy exceeded "
                 + $"{ServerSideCopyCommandTimeout.TotalMinutes:0} minutes; refusing the copy.");
             return ServerSideCopyOutcome.CommandTimedOut;
         }
         catch (HostKeyRejectedException)
         {
             // A host-key mismatch on the freshly-opened exec connection is a potential MITM signal, so it
-            // gets its own explicit log line rather than being lumped in with routine failures. Host and
-            // protocol context only, no credentials.
+            // gets its own explicit log line rather than being lumped in with routine failures. The line
+            // is fixed text: no host, no port, no credentials.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] host-key mismatch on server-side copy exec channel for {host} "
+                "[SftpBrowser] host-key mismatch on the server-side copy exec channel "
                 + "(possible MITM); refusing the copy.");
             return ServerSideCopyOutcome.HostKeyRejected;
         }
@@ -1564,8 +1562,8 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             ct.ThrowIfCancellationRequested();
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy unavailable on {host} "
-                + $"({ex.GetType().Name}); refusing the copy. {ex.Message}");
+                $"[SftpBrowser] SFTP server-side copy unavailable ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); "
+                + "refusing the copy.");
             return ServerSideCopyOutcome.TransportFailed;
         }
     }
@@ -1641,7 +1639,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 }
                 catch (Exception ex)
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] disconnect: {ex.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] disconnect failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
                 }
             }
 
@@ -1653,7 +1651,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             {
                 string teardownKind = lockTaken ? "dispose" : "forced dispose";
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[SftpBrowser] {teardownKind} during disconnect suppressed: {ex.Message}");
+                    $"[SftpBrowser] {teardownKind} during disconnect suppressed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             }
 
             disconnected = true;
@@ -1807,9 +1805,8 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             }
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"SFTP mode preservation failed for '{finalRemotePath}' (target mode {targetMode}, "
-                + $"temporary mode {tempMode}); commit will continue because permissions are not widened: "
-                + ex.Message);
+                $"SFTP mode preservation failed (target mode {targetMode}, temporary mode {tempMode}); "
+                + $"commit will continue because permissions are not widened ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
@@ -2034,8 +2031,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
 
         string standardError = result.StandardError ?? string.Empty;
         Heimdall.Core.Logging.FileLogger.Warn(
-            $"[SftpBrowser] recursive-delete command exited {result.ExitStatus}. "
-            + $"stderr: {standardError}");
+            $"[SftpBrowser] recursive-delete command exited {result.ExitStatus}.");
 
         RemoteRecursiveDeleteFailureReason reason = result.ExitStatus switch
         {
@@ -2124,7 +2120,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         // it a file was the defect: it made an object nobody could classify transferable like any
         // other, and the file-only paths downstream had no way to tell the difference.
         Heimdall.Core.Logging.FileLogger.Debug(
-            $"SftpBrowser: remote entry type could not be determined: {entry.FullName}");
+            "SftpBrowser: remote entry type could not be determined.");
         return RemoteEntryKind.Unknown;
     }
 
@@ -2142,13 +2138,13 @@ internal static class SftpFileAttributesExtensions
     public static int GetOwnerIdOrDefault(this SftpFileAttributes attrs)
     {
         try { return attrs.UserId; }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read UserId: {ex.Message}"); return -1; }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read UserId ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})."); return -1; }
     }
 
     public static int GetGroupIdOrDefault(this SftpFileAttributes attrs)
     {
         try { return attrs.GroupId; }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read GroupId: {ex.Message}"); return -1; }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read GroupId ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})."); return -1; }
     }
 
     public static int GetPermissionsOrDefault(this SftpFileAttributes attrs)
@@ -2175,7 +2171,7 @@ internal static class SftpFileAttributesExtensions
         catch (Exception ex)
         {
             // These attributes are display-only; some servers omit or reject them.
-            Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read permissions: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read permissions ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return 0;
         }
     }
