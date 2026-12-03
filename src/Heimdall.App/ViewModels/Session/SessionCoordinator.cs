@@ -924,7 +924,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
 
             reconnectChain.CurrentSessionId = sessionId;
-            EmbeddedSessionManager.QueueReconnectAttempt(tab, reconnectChain.Attempt);
+            EmbeddedSessionManager.TryQueueReconnectSeed(tab, reconnectChain.Attempt, session: null);
 
             // The tab of the attempt before leaves only now that this one is in the strip, so the
             // strip never shows a gap between two attempts of the chain.
@@ -1197,17 +1197,27 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             // An automatic reconnect that lands here (a Telnet session, or an SSH one with no
             // pre-mounted tab) hands its attempt to the new view, which counts on from it. The
             // chain is not registered by session id: that would change what completes it.
-            if (reconnectChain is not null && session is TerminalSessionResult or SshSessionResult)
+            if (reconnectChain is not null)
             {
-                EmbeddedSessionManager.QueueReconnectAttempt(tab, reconnectChain.Attempt);
+                EmbeddedSessionManager.TryQueueReconnectSeed(tab, reconnectChain.Attempt, session);
             }
 
-            object hostControl = _embeddedSessionManager.CreateHostControl(
-                tab,
-                displayName,
-                connectionType,
-                session,
-                _main.CurrentSettings);
+            object hostControl;
+            try
+            {
+                hostControl = _embeddedSessionManager.CreateHostControl(
+                    tab,
+                    displayName,
+                    connectionType,
+                    session,
+                    _main.CurrentSettings);
+            }
+            finally
+            {
+                // Applied by the view or not, nothing stays queued for a later host.
+                EmbeddedSessionManager.ClearQueuedReconnectAttempt(tab);
+            }
+
             tab.HostControl = hostControl;
             hostOwnsSession = true;
 
@@ -2183,17 +2193,20 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             {
                 // An automatic reconnect of a quick-connect terminal carries its attempt, so the
                 // new view counts on from it instead of from zero.
-                if (seedAttempt > 0 && result.Session is TerminalSessionResult or SshSessionResult)
+                EmbeddedSessionManager.TryQueueReconnectSeed(tab, seedAttempt, result.Session);
+                try
                 {
-                    EmbeddedSessionManager.QueueReconnectAttempt(tab, seedAttempt);
+                    tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                        tab,
+                        runtimeProfile.DisplayName,
+                        connectionType,
+                        result.Session,
+                        settings);
                 }
-
-                tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                    tab,
-                    runtimeProfile.DisplayName,
-                    connectionType,
-                    result.Session,
-                    settings);
+                finally
+                {
+                    EmbeddedSessionManager.ClearQueuedReconnectAttempt(tab);
+                }
             }
             catch
             {

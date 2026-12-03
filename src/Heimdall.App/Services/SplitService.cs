@@ -885,10 +885,7 @@ public sealed class SplitService : ISplitService
                 {
                     // An automatic reconnect of a pane carries its attempt to the new view. Nothing
                     // is awaited between this and the creation, so no other host takes it.
-                    if (seedAttempt > 0 && result.Session is TerminalSessionResult or SshSessionResult)
-                    {
-                        EmbeddedSessionManager.QueueReconnectAttempt(session, seedAttempt);
-                    }
+                    EmbeddedSessionManager.TryQueueReconnectSeed(session, seedAttempt, result.Session);
 
                     hostControl = _sessionManager.CreateHostControl(
                         session, paneScopedServerDto.DisplayName, effectiveConnectionType,
@@ -897,6 +894,9 @@ public sealed class SplitService : ISplitService
                 finally
                 {
                     pane.SftpReconnectPathHint = null;
+
+                    // The tab outlives a failed host: a count left queued would seed the next pane.
+                    EmbeddedSessionManager.ClearQueuedReconnectAttempt(session);
                 }
             }
             catch (Exception ex)
