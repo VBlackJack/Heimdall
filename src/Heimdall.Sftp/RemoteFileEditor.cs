@@ -899,6 +899,7 @@ public sealed class RemoteFileEditor : IDisposable
             or PrivilegedWriteFailedException { Kind: not PrivilegedWriteFailureKind.StagingFailed }
             or RemoteUploadTargetUnsupportedException
             or PrivilegedTransferRefusedException
+            or SudoMetadataNotPreservedException
             or RemoteEditSudoNotAuthorizedException
             or RemoteLoginShellUnsupportedException
             or Renci.SshNet.Common.SftpPermissionDeniedException;
@@ -1117,6 +1118,13 @@ public sealed class RemoteFileEditor : IDisposable
         }
 
         PrivilegedFileTransfer.EnsureStageSucceeded(result);
+
+        // The script could not carry the replaced file's owner and attributes over, so it refused
+        // before publishing anything: the target is as it was, and the same attempt would fail again.
+        if (result.ExitStatus == PrivilegedFileCommands.MetadataPreservationFailedExitStatus)
+        {
+            throw new SudoMetadataNotPreservedException();
+        }
 
         throw new InvalidOperationException(
             $"sudo atomic write failed (exit {result.ExitStatus}): "

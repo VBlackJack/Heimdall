@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-namespace Heimdall.App.ViewModels;
+namespace Heimdall.Sftp;
 
 /// <summary>
 /// A privileged atomic write could not carry the replaced file's owner, group, mode or attributes
@@ -24,7 +24,7 @@ namespace Heimdall.App.ViewModels;
 /// Raised for the exit status the script uses for that refusal. The script's own stderr is not
 /// kept: the message the user sees is localized, never the raw remote text.
 /// </remarks>
-internal sealed class SudoMetadataNotPreservedException : Exception
+public sealed class SudoMetadataNotPreservedException : Exception
 {
     public SudoMetadataNotPreservedException()
         : base("The privileged write could not keep the owner and attributes of the file; it was left unchanged.")
