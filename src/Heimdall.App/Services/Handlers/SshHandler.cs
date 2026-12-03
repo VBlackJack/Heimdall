@@ -989,7 +989,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 socksProxyPort: usesTunnel ? 0 : server.SocksProxyPort,
                 remoteBindPort: usesTunnel ? 0 : server.RemoteBindPort,
                 remoteLocalPort: usesTunnel ? 0 : server.RemoteLocalPort);
-            Core.Logging.FileLogger.Info($"Launching PuTTY: {puttyPath} for {targetHost}:{targetPort}");
+            Core.Logging.FileLogger.Info($"Launching PuTTY for {targetHost}:{targetPort}");
 
             System.Diagnostics.Process startedProcess = new()
             {
@@ -1403,13 +1403,14 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     usesTunnel);
                 if (preparation.Error is { } prepareError)
                 {
-                    Core.Logging.FileLogger.Error("Plink launch preparation failed", prepareError);
-                    _connectionSm.SetError(server.Id, prepareError.Message);
+                    LogLaunchFailure("Plink launch preparation failed", prepareError);
+                    string prepareFailure = _localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed];
+                    _connectionSm.SetError(server.Id, prepareFailure);
                     return new ConnectionResult(
                         false,
-                        prepareError.Message,
+                        prepareFailure,
                         null,
-                        SshSessionDiagnosticFactory.CreatePipeModeFailure(prepareError.Message));
+                        SshSessionDiagnosticFactory.CreatePipeModeFailure(prepareFailure));
                 }
 
                 string args = preparation.Args;

@@ -456,12 +456,29 @@ public sealed class SshHandlerAgentKeyTests
 
         // The writer fails after the password file exists: both are freed, and nothing launched.
         Assert.False(result.Success);
-        Assert.Equal("writer failed", result.ErrorMessage);
+        Assert.Equal(harness.Localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed], result.ErrorMessage);
         Assert.Equal(0, harness.Launches);
         Assert.Contains(deleted, path => !path.Contains("agentkey_", StringComparison.Ordinal));
         Assert.Contains(deleted, path => path.Contains("agentkey_", StringComparison.Ordinal));
         Assert.All(deleted, path => Assert.False(File.Exists(path), path));
         Assert.Null(passwordFilePath);
+    }
+
+    [Fact]
+    public async Task AnAccessDeniedWhilePreparingTheLaunch_ShowsThePreparationSentence_NotTheToolOne()
+    {
+        using Harness harness = await Harness.CreateAsync(
+            [new FakeAgent(PageantAgent.AgentName, [new FakeKey("a", BlobA)])],
+            attested: true,
+            dialogAnswer: "typed-secret",
+            writeKey: (_, _) => throw new UnauthorizedAccessException("denied"));
+
+        ConnectionResult result = await harness.ConnectViaPlinkAsync(harness.Server(FingerprintOf(BlobA)));
+
+        Assert.False(result.Success);
+        Assert.Equal(harness.Localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed], result.ErrorMessage);
+        Assert.NotEqual(harness.Localizer[SshLocalizationKeys.ErrorSshLaunchAccessDenied], result.ErrorMessage);
+        Assert.Equal(0, harness.Launches);
     }
 
     [Theory]
