@@ -35,7 +35,10 @@ namespace Heimdall.App.Services;
 /// </summary>
 internal static class SshPublicKeyDeployUiHelper
 {
-    public static string FormatDeployError(SshPublicKeyDeployResult result, LocalizationManager localizer)
+    public static string FormatDeployError(
+        SshPublicKeyDeployResult result,
+        LocalizationManager localizer,
+        string? targetHost = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(localizer);
@@ -52,7 +55,9 @@ internal static class SshPublicKeyDeployUiHelper
                     CultureInfo.CurrentCulture,
                     localizer["ToolSshKeyDeployErrRemoteExit"],
                     exitCode),
-            _ => result.ErrorMessage ?? string.Empty
+            SshPublicKeyDeployErrorCode.Exception =>
+                SshDialogFailureText.ForConnectionFailure(result.Failure, localizer, targetHost),
+            _ => SshDialogFailureText.Fixed(localizer, connectionFailed: false)
         };
     }
 
@@ -362,7 +367,7 @@ internal static class SshPublicKeyDeployUiHelper
                 return;
             }
 
-            var errorText = FormatDeployError(result, localizer);
+            var errorText = FormatDeployError(result, localizer, target.RemoteServer);
             FileLogger.Warn($"SSH public key deployment failed ({result.ErrorCode}): {errorText}");
             reportStatus(
                 string.Format(

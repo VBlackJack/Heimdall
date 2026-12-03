@@ -162,7 +162,7 @@ public sealed partial class SshKeyRotationDialogViewModel
 
             if (!deployResult.Success)
             {
-                owner.ReportError(SshPublicKeyDeployUiHelper.FormatDeployError(deployResult, Localizer));
+                owner.ReportError(SshPublicKeyDeployUiHelper.FormatDeployError(deployResult, Localizer, Target.RemoteServer));
                 return false;
             }
 

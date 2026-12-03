@@ -27,14 +27,18 @@ namespace Heimdall.Ssh.Tests;
 /// </summary>
 public sealed class SshServiceFailureCarryTests
 {
-    private static SshConnectionParams RefusedParams(bool isolated = false)
+    // One closed loopback port for the whole class: a port nobody listens on stays refused.
+    private static readonly Lazy<int> RefusedPort = new(() =>
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
-        return new SshConnectionParams { Host = "127.0.0.1", Port = port, Username = "ops", DisableAgentAuthentication = isolated };
-    }
+        return port;
+    });
+
+    private static SshConnectionParams RefusedParams(bool isolated = false) =>
+        new() { Host = "127.0.0.1", Port = RefusedPort.Value, Username = "ops", DisableAgentAuthentication = isolated };
 
     private static (string Line, string Type, string Blob) NewKey()
     {
@@ -134,6 +138,19 @@ public sealed class SshServiceFailureCarryTests
             RefusedParams(), oldKey.Line, newKey.Line, new HostKeyStore(), new RejectingVerifier());
 
         Assert.Equal(SshKeyRotationErrorCode.ConnectionFailed, result.ErrorCode);
+        Assert.NotNull(result.Failure);
+        Assert.Equal(SshFailureCode.NetworkRefused, result.Failure.Code);
+    }
+
+    [Fact]
+    public async Task KeyDeploy_KeepsTheClassifiedFailure()
+    {
+        var key = NewKey();
+
+        var result = await SshPublicKeyDeployer.DeployAsync(
+            RefusedParams(), key.Line, new HostKeyStore(), new RejectingVerifier());
+
+        Assert.Equal(SshPublicKeyDeployErrorCode.Exception, result.ErrorCode);
         Assert.NotNull(result.Failure);
         Assert.Equal(SshFailureCode.NetworkRefused, result.Failure.Code);
     }
