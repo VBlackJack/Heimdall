@@ -150,7 +150,20 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
     }
 
     [Fact]
-    public async Task TheSuffix_IsGivenOnlyToTheProfileItWasKeptFor_AndIsClearedEitherWay()
+    public async Task TheSuffix_IsGivenOnlyToTheProfileItWasKeptFor_AndKeptForItWhenAnotherAsks()
+    {
+        InlineEditRecovery recovery = NewRecovery();
+        RemoteTextDocument document = await ReadDocumentAsync();
+        _ = recovery.Keep(Request(document, DisconnectReason.ReconnectInitiated, ProfileA));
+        _dispatcher.RunQueued();
+        string notice = Assert.Single(_shown);
+
+        Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileB));
+        Assert.Equal(notice, recovery.TakeReconnectNoticeSuffix(ProfileA));
+    }
+
+    [Fact]
+    public async Task TheSuffix_StaysThroughSeveralOtherProfiles_AndIsTakenOnceByItsOwn()
     {
         InlineEditRecovery recovery = NewRecovery();
         RemoteTextDocument document = await ReadDocumentAsync();
@@ -158,6 +171,8 @@ public sealed class InlineEditReconnectNoticeSuffixTests : IDisposable
         _dispatcher.RunQueued();
 
         Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileB));
+        Assert.Null(recovery.TakeReconnectNoticeSuffix("profile-c"));
+        Assert.NotNull(recovery.TakeReconnectNoticeSuffix(ProfileA));
         Assert.Null(recovery.TakeReconnectNoticeSuffix(ProfileA));
     }
 

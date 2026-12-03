@@ -534,9 +534,10 @@ internal sealed class InlineEditRecovery
 
     /// <summary>
     /// The notice of the last turn whose kept edits included one kept for a reconnect, taken once by
-    /// the connected status of the session that follows, so the status does not overwrite it. Returns
-    /// null, and forgets it, when none is held, when it is older than
-    /// <see cref="ReconnectNoticeSuffixLifetime"/>, or when it was kept for another profile.
+    /// the connected status of the session that follows, so the status does not overwrite it. The
+    /// suffix is forgotten only when its own profile takes it or when it is older than
+    /// <see cref="ReconnectNoticeSuffixLifetime"/> (null is returned then); another profile gets
+    /// null and the suffix is kept for its own profile. Returns null when none is held.
     /// </summary>
     /// <param name="profileId">The profile of the session whose connected status asks.</param>
     internal string? TakeReconnectNoticeSuffix(string profileId)
@@ -544,17 +545,21 @@ internal sealed class InlineEditRecovery
         lock (_noticeGate)
         {
             string? text = _reconnectNoticeSuffix;
-            string? keptFor = _reconnectNoticeSuffixProfile;
-            _reconnectNoticeSuffix = null;
-            _reconnectNoticeSuffixProfile = null;
-            if (text is null
-                || !string.Equals(keptFor, profileId, StringComparison.Ordinal)
-                || _time.GetUtcNow() - _reconnectNoticeSuffixStamp > ReconnectNoticeSuffixLifetime)
+            if (text is null)
             {
                 return null;
             }
 
-            return text;
+            bool expired = _time.GetUtcNow() - _reconnectNoticeSuffixStamp > ReconnectNoticeSuffixLifetime;
+            bool ownProfile = string.Equals(_reconnectNoticeSuffixProfile, profileId, StringComparison.Ordinal);
+            if (!expired && !ownProfile)
+            {
+                return null;
+            }
+
+            _reconnectNoticeSuffix = null;
+            _reconnectNoticeSuffixProfile = null;
+            return expired ? null : text;
         }
     }
 
