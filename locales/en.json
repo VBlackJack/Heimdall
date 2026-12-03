@@ -1785,6 +1785,7 @@
   "DiagKnownHostsFileTooLarge": "The file is too large to import ({0}).",
   "DiagKnownHostsFileReadError": "The file could not be read: {0}",
   "DiagKnownHostsHashedCrossCheckSkipped": "Hashed entries could not be compared with the plain entries (more than {0} comparisons): they are shown as conflicts and are not imported.",
+  "DiagKnownHostsKeyTypeLabelMismatch": "Line {0} refused: its key-type label does not match the key it carries ({1}).",
   "LevelDiagnosticInfo": "Info",
   "LevelDiagnosticWarning": "Warning",
   "WarningSnapshotRestorePartial": "Restored {0} saved sessions out of {1}.",

@@ -1785,6 +1785,7 @@
   "DiagKnownHostsFileTooLarge": "El archivo es demasiado grande para importar ({0}).",
   "DiagKnownHostsFileReadError": "No se pudo leer el archivo: {0}",
   "DiagKnownHostsHashedCrossCheckSkipped": "No se pudieron comparar las entradas con hash con las entradas en claro (m\u00e1s de {0} comparaciones): se muestran como conflictos y no se importan.",
+  "DiagKnownHostsKeyTypeLabelMismatch": "L\u00ednea {0} rechazada: la etiqueta del tipo de clave no coincide con la clave que contiene ({1}).",
   "LevelDiagnosticInfo": "Informaci\u00f3n",
   "LevelDiagnosticWarning": "Aviso",
   "WarningSnapshotRestorePartial": "Se restauraron {0} sesiones guardadas de {1}.",

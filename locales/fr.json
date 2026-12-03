@@ -1785,6 +1785,7 @@
   "DiagKnownHostsFileTooLarge": "Le fichier est trop volumineux pour \u00eatre import\u00e9 ({0}).",
   "DiagKnownHostsFileReadError": "Le fichier n'a pas pu \u00eatre lu : {0}",
   "DiagKnownHostsHashedCrossCheckSkipped": "Les entr\u00e9es hach\u00e9es n'ont pas pu \u00eatre compar\u00e9es aux entr\u00e9es en clair (plus de {0} comparaisons) : elles sont affich\u00e9es en conflit et ne sont pas import\u00e9es.",
+  "DiagKnownHostsKeyTypeLabelMismatch": "Ligne {0} refus\u00e9e : l'\u00e9tiquette du type de cl\u00e9 ne correspond pas \u00e0 la cl\u00e9 qu'elle porte ({1}).",
   "LevelDiagnosticInfo": "Info",
   "LevelDiagnosticWarning": "Avertissement",
   "WarningSnapshotRestorePartial": "{0} sessions restaur\u00e9es sur {1}.",
