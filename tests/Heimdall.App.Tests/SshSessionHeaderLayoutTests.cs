@@ -22,7 +22,8 @@ using Heimdall.App.Tests.Views.EmbeddedRdp;
 namespace Heimdall.App.Tests;
 
 /// <summary>
-/// The terminal session header lets its texts shrink and trim instead of being cut mid-letter.
+/// The terminal session header lets its texts shrink and trim instead of being cut mid-letter: each text
+/// is capped by a shared token and sits in a shrinkable column of its own parent grid.
 /// </summary>
 /// <remarks>
 /// The header was a horizontal <c>StackPanel</c> with literal width caps. A horizontal stack panel
@@ -64,17 +65,17 @@ public sealed class SshSessionHeaderLayoutTests
     [Fact]
     public void TheHeaderTextsSitInShrinkableGridColumns()
     {
-        XElement header = HeaderPanel();
-
-        Assert.Equal(Presentation + "Grid", header.Name);
-        XElement[] columns = header
-            .Elements(Presentation + "Grid.ColumnDefinitions")
-            .Elements(Presentation + "ColumnDefinition")
-            .ToArray();
-
         foreach (string name in HeaderTexts)
         {
             XElement text = ViewSource.NamedElement(Markup(), name);
+            XElement parent = text.Parent!;
+
+            Assert.True(parent.Name == Presentation + "Grid", $"{name} is not a direct child of a Grid");
+            XElement[] columns = parent
+                .Elements(Presentation + "Grid.ColumnDefinitions")
+                .Elements(Presentation + "ColumnDefinition")
+                .ToArray();
+
             int column = int.Parse((string?)text.Attribute("Grid.Column") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
             string width = (string?)columns[column].Attribute("Width") ?? "*";
             Assert.True(width.EndsWith('*'), $"{name} sits in a column of width '{width}', which cannot shrink");
