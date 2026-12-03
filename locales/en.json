@@ -2776,6 +2776,7 @@
   "ErrorPlinkExecutableNotFound": "Plink executable not found: {0}",
   "ErrorSshLaunchFileNotFound": "The SSH tool could not be found. Check the PuTTY or Plink path in Settings.",
   "ErrorSshLaunchAccessDenied": "Windows refused to start the SSH tool. Check its permissions or your security software.",
+  "ErrorSshLaunchPreparationFailed": "Heimdall could not prepare the connection files (temporary folder or PuTTY settings).",
   "ErrorPlinkInvalidKeyPath": "The SSH key path is invalid or not absolute.",
   "ErrorUnhandledTitle": "Heimdall Error",
   "EditorBtnSave": "Save",

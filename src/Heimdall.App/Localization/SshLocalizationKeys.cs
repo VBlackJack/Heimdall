@@ -33,6 +33,10 @@ internal static class SshLocalizationKeys
 
     /// <summary>Windows refused to start the PuTTY or Plink executable.</summary>
     public const string ErrorSshLaunchAccessDenied = "ErrorSshLaunchAccessDenied";
+
+    /// <summary>The files a Plink launch needs (temporary folder, PuTTY settings) could not be prepared.</summary>
+    public const string ErrorSshLaunchPreparationFailed = "ErrorSshLaunchPreparationFailed";
+
     public const string ErrorHostKeyMismatch = "ErrorHostKeyMismatch";
     public const string ErrorHostKeyMismatchDetail = "ErrorHostKeyMismatchDetail";
     public const string ErrorInvalidSshUsername = "ErrorInvalidSshUsername";
