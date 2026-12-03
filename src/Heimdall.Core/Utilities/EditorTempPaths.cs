@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Text;
+
 namespace Heimdall.Core.Utilities;
 
 /// <summary>Where the remote file editor stages the files it opens.</summary>
@@ -34,6 +36,8 @@ public static class EditorTempPaths
     /// </summary>
     public const string KeptMarkerFileName = ".heimdall-kept";
 
+    private const int IdentityHexLength = 64;
+
     /// <summary>The editor's temporary root, one directory per open file beneath it.</summary>
     public static string Root =>
         Path.Combine(Path.GetTempPath(), ApplicationFolderName, EditFolderName);
@@ -43,13 +47,17 @@ public static class EditorTempPaths
     /// and sets the directory's write time to now, which is what the sweeper's age is counted from.
     /// </summary>
     /// <param name="directory">The working directory that holds the kept copy.</param>
+    /// <param name="identity">
+    /// The identity of the kept copy (see <c>KeptCopyIdentity</c>), written as the marker's content.
+    /// Null, or anything that is not 64 lowercase hexadecimal characters, writes the legacy empty marker.
+    /// </param>
     /// <returns>True when the directory is marked; false when the marker could not be written.</returns>
     /// <remarks>
     /// Never throws, and logs the exception type and its HResult only: a path carries the Windows
     /// account name. A directory that could not be marked is still kept, and is swept by the
     /// ordinary age.
     /// </remarks>
-    public static bool TryMarkKept(string? directory)
+    public static bool TryMarkKept(string? directory, string? identity = null)
     {
         if (string.IsNullOrEmpty(directory))
         {
@@ -59,7 +67,8 @@ public static class EditorTempPaths
         bool marked = false;
         try
         {
-            File.WriteAllBytes(Path.Combine(directory, KeptMarkerFileName), []);
+            byte[] content = IsWellFormedIdentity(identity) ? Encoding.ASCII.GetBytes(identity!) : [];
+            File.WriteAllBytes(Path.Combine(directory, KeptMarkerFileName), content);
             marked = true;
         }
         catch (Exception ex) when (IsMarkFailure(ex))
@@ -81,12 +90,88 @@ public static class EditorTempPaths
         return marked;
     }
 
+    /// <summary>Whether a string has the shape of an identity: 64 lowercase hexadecimal characters.</summary>
+    /// <param name="value">The string to test.</param>
+    public static bool IsWellFormedIdentity(string? value)
+    {
+        if (value is null || value.Length != IdentityHexLength)
+        {
+            return false;
+        }
+
+        foreach (char c in value)
+        {
+            if (!(c is >= '0' and <= '9' || c is >= 'a' and <= 'f'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Reads the identity a marker carries.</summary>
+    /// <param name="directory">The working directory.</param>
+    /// <returns>
+    /// The 64 lowercase hexadecimal characters of the marker, or null when there is no marker, it is
+    /// empty (a legacy marker), or its content is anything else. Never throws.
+    /// </returns>
+    public static string? TryReadIdentity(string? directory)
+    {
+        if (string.IsNullOrEmpty(directory))
+        {
+            return null;
+        }
+
+        try
+        {
+            string path = Path.Combine(directory, KeptMarkerFileName);
+            FileInfo info = new(path);
+            if (!info.Exists || info.Length != IdentityHexLength)
+            {
+                return null;
+            }
+
+            string text = Encoding.ASCII.GetString(File.ReadAllBytes(path));
+            return IsWellFormedIdentity(text) ? text : null;
+        }
+        catch (Exception ex) when (IsMarkFailure(ex))
+        {
+            LogFailure("The marker of a kept editor copy could not be read", ex);
+            return null;
+        }
+    }
+
+    /// <summary>Removes the marker of a working directory.</summary>
+    /// <param name="directory">The working directory.</param>
+    /// <returns>True when no marker remains; false when it could not be removed. Never throws.</returns>
+    public static bool TryUnmark(string? directory)
+    {
+        if (string.IsNullOrEmpty(directory))
+        {
+            return false;
+        }
+
+        try
+        {
+            File.Delete(Path.Combine(directory, KeptMarkerFileName));
+            return true;
+        }
+        catch (Exception ex) when (IsMarkFailure(ex))
+        {
+            LogFailure("The marker of a kept editor copy could not be removed", ex);
+            return false;
+        }
+    }
+
     private static bool IsMarkFailure(Exception ex)
         => ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
     private static void LogMarkFailure(Exception ex)
-        => Logging.FileLogger.Warn(
-            $"A kept editor copy could not be marked for the longer retention ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+        => LogFailure("A kept editor copy could not be marked for the longer retention", ex);
+
+    private static void LogFailure(string sentence, Exception ex)
+        => Logging.FileLogger.Warn($"{sentence} ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
 
     /// <summary>Whether a working directory carries the marker of a kept copy.</summary>
     /// <param name="directory">The working directory.</param>
@@ -138,7 +223,7 @@ public static class EditorTempPaths
             catch (Exception ex)
             {
                 Logging.FileLogger.Error(
-                    $"Failed to restrict the editor working directory ACL; refusing to stage the file ({ex.GetType().Name}): {ex.Message}");
+                    $"Failed to restrict the editor working directory ACL; refusing to stage the file ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
                 RemoveUnprotectedDirectory(directory);
                 throw new EditorWorkingDirectoryUnprotectedException(ex);
             }
