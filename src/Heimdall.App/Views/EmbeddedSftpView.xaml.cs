@@ -113,6 +113,12 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     // The consent scope of each file opened as root, by remote path, so a reload goes back through
     // the same gate with the answer already given and the saves read the setting again.
+    /// <summary>How many openings in an external editor are running now; a kept-copy notice raised during one is carried into its status.</summary>
+    private int _externalOpensInFlight;
+
+    /// <summary>The kept-copy notice raised while a file was being opened again, waiting for the "editing" status that would erase it.</summary>
+    private string? _keptNoticeForOpen;
+
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SftpSudoConsentScope> _editSudoScopes =
         new(StringComparer.Ordinal);
     private System.Threading.Timer? _healthTimer;
@@ -554,6 +560,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         _editor.HostKeyRotatedDuringUpload += OnHostKeyRotatedDuringUpload;
         _editor.SudoSaveCompleted += OnEditorSudoSaveCompleted;
         _editor.ReloadRequested += OnEditorReloadRequested;
+        _editor.UnsentSaveKept += OnEditorUnsentSaveKept;
         _editor.ConflictResolver = ResolveEditConflictAsync;
 
         // Hide sudo toggle for FTP sessions (no SSH channel for sudo)
@@ -673,7 +680,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             _editor.SudoSaveCompleted -= OnEditorSudoSaveCompleted;
             _editor.ReloadRequested -= OnEditorReloadRequested;
             _editor.ConflictResolver = null;
+
+            // Still subscribed while the editor is disposed: ending its sessions is what keeps the
+            // copy of a save that was not sent, and says so through the application's status line.
             _editor.Dispose();
+            _editor.UnsentSaveKept -= OnEditorUnsentSaveKept;
             _editor = null;
         }
 
@@ -786,7 +797,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             _inlineEditorSaveInProgress,
             HasUnsavedInlineEditorChanges(),
             HasExternalEdits(),
-            transferEpoch + _closeGuardEpoch + (_editor?.EditSessionTransitions ?? 0));
+            transferEpoch + _closeGuardEpoch + (_editor?.EditSessionTransitions ?? 0),
+            _editor?.HasUnsentSaves ?? false);
     }
 
     /// <summary>
@@ -795,6 +807,58 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// staged file under the editor still open on it.
     /// </summary>
     private bool HasExternalEdits() => _editor is not null && _editor.GetActiveEdits().Count > 0;
+
+    private const string SentenceSeparator = " ";
+
+    /// <summary>
+    /// Says that the last save of an external editor's file never reached the server and that its
+    /// copy was kept on this computer. While the pane lives the notice is on the pane's own status,
+    /// added to an error already shown there (a host key change, for one) rather than replacing it.
+    /// When the pane is being torn down it goes to the application's status line, which holds it
+    /// across a locked workspace and a reconnect and drops it at shutdown.
+    /// </summary>
+    private void OnEditorUnsentSaveKept(string fileName)
+    {
+        if (_disposed)
+        {
+            string? reconnectProfile = _editConsent.NotedReason == DisconnectReason.ReconnectInitiated
+                ? _ownerPane?.ProfileLookupServerId
+                : null;
+            EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile);
+            return;
+        }
+
+        // Read here, on the thread that closed the session: the opening that closed it is still running.
+        bool duringOpen = Volatile.Read(ref _externalOpensInFlight) > 0;
+
+        void Show()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            string notice = LF(RecoveredEditLocaleKeys.ExternalSaveKeptStatus, fileName);
+            string current = _viewModel.StatusText;
+            bool errorShown = _viewModel.IsErrorStatus && current.Length > 0;
+            ShowError(errorShown ? string.Concat(current, SentenceSeparator, notice) : notice);
+
+            // The opening ends with an "editing" status that replaces this one: it takes the notice along.
+            if (duringOpen)
+            {
+                _ = Interlocked.Exchange(ref _keptNoticeForOpen, notice);
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            Show();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(Show);
+        }
+    }
 
     /// <summary>
     /// Raises the guard's confirmation, filling the message template with the pane label so the
@@ -1905,6 +1969,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             return false;
         }
 
+        _ = Interlocked.Increment(ref _externalOpensInFlight);
         try
         {
             try
@@ -1935,12 +2000,12 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                         CreateSudoSaveAuthorizer(fullPath, editScope)));
             }
 
-            UpdateStatus(LF("SftpStatusEditing", name));
+            ShowEditingStatus(name);
             return true;
         }
         catch (ExternalEditorLaunchException ex)
         {
-            ShowError(LF("SftpErrorExternalEditorLaunchFailed", ex.EditorPath));
+            ShowOpenFailure(LF("SftpErrorExternalEditorLaunchFailed", ex.EditorPath));
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -1948,10 +2013,53 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         }
         catch (Exception ex)
         {
-            ShowError(_viewModel.DescribeTransferError(ex));
+            ShowOpenFailure(_viewModel.DescribeTransferError(ex));
+        }
+        finally
+        {
+            ReleaseExternalOpen();
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The "editing" status of a file opened in the external editor. When the opening closed an
+    /// earlier session of the same file whose last save was not sent, the notice that said so is
+    /// kept in the line: this status would otherwise replace it every time.
+    /// </summary>
+    private void ShowEditingStatus(string name)
+    {
+        string editing = LF("SftpStatusEditing", name);
+        string? kept = Interlocked.Exchange(ref _keptNoticeForOpen, null);
+        if (kept is null)
+        {
+            UpdateStatus(editing);
+        }
+        else
+        {
+            ShowError(string.Concat(editing, SentenceSeparator, kept));
+        }
+    }
+
+    /// <summary>
+    /// Shows why an external editor could not be opened. The notice of a kept copy that this
+    /// opening closed stays in the line: the failure would otherwise replace it, and the opening's
+    /// end forgets it.
+    /// </summary>
+    private void ShowOpenFailure(string failure)
+    {
+        string? kept = Interlocked.Exchange(ref _keptNoticeForOpen, null);
+        ShowError(kept is null ? failure : string.Concat(failure, SentenceSeparator, kept));
+    }
+
+    /// <summary>Ends one opening in an external editor; the last one forgets a notice nobody took.</summary>
+    private void ReleaseExternalOpen()
+    {
+        if (Interlocked.Decrement(ref _externalOpensInFlight) == 0)
+        {
+            _ = Interlocked.Exchange(ref _keptNoticeForOpen, null);
+        }
     }
 
     private void OnCtxCopyPathClick(object sender, RoutedEventArgs e)
@@ -2068,13 +2176,22 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                     RemoteFileEditor sudoEditor = _editor;
                     SshConnectionParams sudoParams = _sshParams;
                     _editSudoScopes[file.FullPath] = editScope;
-                    await _privilegedActs.RunEditOpenAsync(
-                        file.FullPath,
-                        () => sudoEditor.EditFileSudoAsync(
+                    _ = Interlocked.Increment(ref _externalOpensInFlight);
+                    try
+                    {
+                        await _privilegedActs.RunEditOpenAsync(
                             file.FullPath,
-                            sudoParams,
-                            CreateSudoSaveAuthorizer(file.FullPath, editScope)));
-                    UpdateStatus(LF("SftpStatusEditing", file.Name));
+                            () => sudoEditor.EditFileSudoAsync(
+                                file.FullPath,
+                                sudoParams,
+                                CreateSudoSaveAuthorizer(file.FullPath, editScope)));
+                        ShowEditingStatus(file.Name);
+                    }
+                    finally
+                    {
+                        ReleaseExternalOpen();
+                    }
+
                     CleanupEditTempDir(tempPath);
                     return;
                 }

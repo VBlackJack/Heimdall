@@ -26,8 +26,9 @@ namespace Heimdall.App.Tests;
 /// </summary>
 public sealed class EmbeddedSftpEditingStatusSourcePinTests
 {
-    private const string EditingExternal = "UpdateStatus(LF(\"SftpStatusEditing\", name));";
-    private const string EditingInline = "UpdateStatus(LF(\"SftpStatusEditing\", file.Name));";
+    // The status goes through ShowEditingStatus, which keeps a pending kept-copy notice in the line.
+    private const string EditingExternal = "ShowEditingStatus(name);";
+    private const string EditingInline = "ShowEditingStatus(file.Name);";
     private const string LoadingInline = "UpdateStatus(L(\"SftpStatusLoading\"));";
     private const string PermissionDeniedCatch =
         "catch (Exception ex) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(ex))";
@@ -64,12 +65,21 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     [Fact]
     public void TheInlineSudoBranch_ShowsEditingAfterTheExternalEditorIsOpen()
     {
+        // The run and the status sit in a try whose finally ends the opening count; the cleanup and
+        // the return follow it, still only after the editor is open.
         SourceStatements.AssertStatementChain(
             Edit(),
             "try",
             Flatten(PermissionDeniedCatch),
             Flatten("if (_editor is not null)"),
-            Flatten(SudoEditRun + EditingInline + "CleanupEditTempDir(tempPath); return;"));
+            "try",
+            Flatten(SudoEditRun + EditingInline));
+        SourceStatements.AssertStatementChain(
+            Edit(),
+            "try",
+            Flatten(PermissionDeniedCatch),
+            Flatten("if (_editor is not null)"),
+            Flatten("CleanupEditTempDir(tempPath); return;"));
     }
 
     [Fact]

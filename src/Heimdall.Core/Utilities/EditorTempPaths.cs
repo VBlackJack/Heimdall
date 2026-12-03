@@ -28,9 +28,70 @@ public static class EditorTempPaths
 
     private const string EditFolderName = "edit";
 
+    /// <summary>
+    /// The name of the marker file that says a working directory holds a copy of a save that
+    /// never reached the server. The sweeper keeps such a directory longer than an ordinary one.
+    /// </summary>
+    public const string KeptMarkerFileName = ".heimdall-kept";
+
     /// <summary>The editor's temporary root, one directory per open file beneath it.</summary>
     public static string Root =>
         Path.Combine(Path.GetTempPath(), ApplicationFolderName, EditFolderName);
+
+    /// <summary>
+    /// Marks a working directory as holding a kept copy: writes <see cref="KeptMarkerFileName"/>
+    /// and sets the directory's write time to now, which is what the sweeper's age is counted from.
+    /// </summary>
+    /// <param name="directory">The working directory that holds the kept copy.</param>
+    /// <returns>True when the directory is marked; false when the marker could not be written.</returns>
+    /// <remarks>
+    /// Never throws, and logs the exception type and its HResult only: a path carries the Windows
+    /// account name. A directory that could not be marked is still kept, and is swept by the
+    /// ordinary age.
+    /// </remarks>
+    public static bool TryMarkKept(string? directory)
+    {
+        if (string.IsNullOrEmpty(directory))
+        {
+            return false;
+        }
+
+        bool marked = false;
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory, KeptMarkerFileName), []);
+            marked = true;
+        }
+        catch (Exception ex) when (IsMarkFailure(ex))
+        {
+            LogMarkFailure(ex);
+        }
+
+        // Its own attempt: a marker that could not be written must not also leave the directory
+        // looking as old as it was, which is what the sweeper's ordinary age would act on.
+        try
+        {
+            Directory.SetLastWriteTimeUtc(directory, DateTime.UtcNow);
+        }
+        catch (Exception ex) when (IsMarkFailure(ex))
+        {
+            LogMarkFailure(ex);
+        }
+
+        return marked;
+    }
+
+    private static bool IsMarkFailure(Exception ex)
+        => ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
+
+    private static void LogMarkFailure(Exception ex)
+        => Logging.FileLogger.Warn(
+            $"A kept editor copy could not be marked for the longer retention ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+
+    /// <summary>Whether a working directory carries the marker of a kept copy.</summary>
+    /// <param name="directory">The working directory.</param>
+    public static bool IsMarkedKept(string directory)
+        => File.Exists(Path.Combine(directory, KeptMarkerFileName));
 
     /// <summary>
     /// Creates one working directory under <see cref="Root"/>, restricted on Windows to the
