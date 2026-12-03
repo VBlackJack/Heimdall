@@ -351,12 +351,13 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             // harness and every assertion about what loading the shell does.
             TrustedHostKeysSettingsViewModel trustedHostKeys = new(
                 new HostKeyTrustService(new HostKeyStore()),
-                () => new KnownHostsImportReport(0, 0, []),
+                _ => new KnownHostsImportReport(0, 0, []),
                 () => new KnownHostsExportReport(0, 0, 0),
                 localizer,
                 dialogService,
                 new FakeClipboardService(),
-                dispatcher);
+                dispatcher,
+                new DefaultPathImportFileDialogs());
             TrustedRdpCertificatesSettingsViewModel trustedRdpCertificates = new(
                 new RdpCertificateTrustStore(),
                 () => Task.FromResult<IReadOnlyList<ServerProfileDto>>([]),

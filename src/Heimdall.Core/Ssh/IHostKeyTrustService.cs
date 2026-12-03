@@ -96,6 +96,15 @@ public interface IHostKeyTrustService
     void Import(string host, int port, string fingerprint, string algorithm, DateTimeOffset importedAt, string? publicKeyBase64 = null);
 
     /// <summary>
+    /// Pure check (no store write): true when <see cref="Import"/> would store this entry, false when it
+    /// would refuse it and write nothing (a key blob that names another type than the label). A caller
+    /// that counts what <see cref="Import"/> replaced asks this first, so a refused entry is never counted
+    /// as replaced. The default is true: an implementation that does not know the verdict keeps the
+    /// behavior of a caller that assumed <see cref="Import"/> always stores.
+    /// </summary>
+    bool WouldImportAccept(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null) => true;
+
+    /// <summary>
     /// Registers an additional trusted host key for a different algorithm on the same
     /// <c>(host, port)</c> without replacing the primary entry.
     /// </summary>

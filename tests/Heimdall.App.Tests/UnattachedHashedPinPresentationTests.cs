@@ -113,12 +113,13 @@ public sealed class UnattachedHashedPinPresentationTests
         var dialog = DispatchProxy.Create<IDialogService, CancelledConflictDialog>();
         var viewModel = new TrustedHostKeysSettingsViewModel(
             new HostKeyTrustService(store),
-            () => report,
+            _ => report,
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             dialog,
             new StubClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
         return (viewModel, store);
     }
 

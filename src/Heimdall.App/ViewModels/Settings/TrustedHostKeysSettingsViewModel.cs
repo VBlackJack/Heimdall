@@ -107,26 +107,6 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
     internal TrustedHostKeysSettingsViewModel(
         IHostKeyTrustService trustService,
-        Func<KnownHostsImportReport> importKnownHosts,
-        Func<KnownHostsExportReport> exportKnownHosts,
-        LocalizationManager localizer,
-        IDialogService dialogService,
-        IClipboardService clipboard,
-        IUiDispatcher dispatcher)
-        : this(
-            trustService,
-            _ => importKnownHosts(),
-            exportKnownHosts,
-            localizer,
-            dialogService,
-            clipboard,
-            dispatcher,
-            new DefaultKnownHostsImportFileDialogs())
-    {
-    }
-
-    internal TrustedHostKeysSettingsViewModel(
-        IHostKeyTrustService trustService,
         Func<string?, KnownHostsImportReport> importKnownHosts,
         Func<KnownHostsExportReport> exportKnownHosts,
         LocalizationManager localizer,
@@ -307,6 +287,19 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
             foreach (var selection in resolution.Selections)
             {
                 if (!selection.ReplaceWithImported)
+                {
+                    kept++;
+                    continue;
+                }
+
+                // Import refuses an entry whose key blob names another type than its label and writes
+                // nothing: such a selection stays as it was, so it is kept, not replaced.
+                if (!_trustService.WouldImportAccept(
+                        selection.Host,
+                        selection.Port,
+                        selection.ImportedFingerprint,
+                        selection.Algorithm,
+                        selection.ImportedPublicKeyBase64))
                 {
                     kept++;
                     continue;

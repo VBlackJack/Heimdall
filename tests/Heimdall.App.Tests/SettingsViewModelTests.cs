@@ -4712,12 +4712,13 @@ public sealed partial class SettingsViewModelTests : IDisposable
         FakeDialogService dialog = new();
         TrustedHostKeysSettingsViewModel trustedHostKeys = new(
             trust,
-            () => new KnownHostsImportReport(0, 0, []),
+            _ => new KnownHostsImportReport(0, 0, []),
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             dialog,
             new FakeClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
         TrustedRdpCertificatesSettingsViewModel trustedRdpCertificates = new(
             new RdpCertificateTrustStore(),
             () => Task.FromResult<IReadOnlyList<ServerProfileDto>>([]),
@@ -4851,12 +4852,13 @@ public sealed partial class SettingsViewModelTests : IDisposable
             dialog,
             new TrustedHostKeysSettingsViewModel(
                 new HostKeyTrustService(new HostKeyStore()),
-                () => new KnownHostsImportReport(0, 0, []),
+                _ => new KnownHostsImportReport(0, 0, []),
                 () => new KnownHostsExportReport(0, 0, 0),
                 localizer,
                 dialog,
                 new FakeClipboardService(),
-                new FakeUiDispatcher()),
+                new FakeUiDispatcher(),
+                new DefaultPathImportFileDialogs()),
             trustedRdpCertificates,
             new PinManager(),
             new VaultLifecycleService(config),
@@ -4993,12 +4995,13 @@ public sealed partial class SettingsViewModelTests : IDisposable
         browserLauncher ??= new StubBrowserLauncher();
         var trustedHostKeys = new TrustedHostKeysSettingsViewModel(
             new HostKeyTrustService(new HostKeyStore()),
-            () => new KnownHostsImportReport(0, 0, []),
+            _ => new KnownHostsImportReport(0, 0, []),
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             dialog,
             new FakeClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
         var trustedRdpCertificates = new TrustedRdpCertificatesSettingsViewModel(
             new RdpCertificateTrustStore(),
             () => Task.FromResult<IReadOnlyList<ServerProfileDto>>([]),
