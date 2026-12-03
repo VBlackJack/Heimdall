@@ -181,7 +181,7 @@ public sealed class TrustedHostKeysSettingsViewModelTests
         await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
 
         Assert.Equal("SHA256:imported", fixture.Trust.GetEntry("imported.example.com", 22)?.Fingerprint);
-        Assert.Contains("1 keys imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("1 key imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]

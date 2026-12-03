@@ -49,13 +49,18 @@ public sealed record KnownHostsImportConflict(
 /// Lines refused because their key-type label does not match the type their key blob names: they are
 /// neither imported nor a conflict.
 /// </param>
+/// <param name="RefusedRevoked">
+/// Keys not imported because the key is revoked: there is no stored key to replace, so they are neither
+/// imported nor a conflict.
+/// </param>
 public sealed record KnownHostsImportReport(
     int Imported,
     int Matched,
     IReadOnlyList<KnownHostsImportConflict> Conflicts,
     int IgnoredCertAuthorities = 0,
     int UnattachedHashedPins = 0,
-    int RefusedKeyTypeLabelMismatches = 0);
+    int RefusedKeyTypeLabelMismatches = 0,
+    int RefusedRevoked = 0);
 
 public sealed record KnownHostsExportReport(
     int Written,
@@ -128,6 +133,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         var conflicts = new List<KnownHostsImportConflict>();
         var importedPrimaryHosts = new HashSet<string>(StringComparer.Ordinal);
         var refusedKeyTypeLabelMismatches = 0;
+        var refusedRevoked = 0;
 
         foreach (var diagnostic in parseResult.Diagnostics)
         {
@@ -183,7 +189,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                     // matched nor a conflict (there is no stored key to keep or replace). Confirmed on the
                     // first connection.
                     unattachedHashedPins++;
-                    FileLogger.Info($"known_hosts import left {entry.Host}:{entry.Port} to its first connection: only an unattached hashed pin holds the key");
+                    FileLogger.Info($"known_hosts import left a key to its first connection: only an unattached hashed pin holds it (line {entry.SourceLineNumber})");
                     continue;
                 }
 
@@ -205,7 +211,8 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
                 {
                     // Refused for another reason than a stored key: the key is revoked. There is no stored key
                     // to replace, so it is neither imported nor offered as a conflict.
-                    FileLogger.Warn($"known_hosts import skipped a revoked key for {entry.Host}:{entry.Port}");
+                    refusedRevoked++;
+                    FileLogger.Warn($"known_hosts import skipped a revoked key (line {entry.SourceLineNumber})");
                     continue;
                 }
 
@@ -233,7 +240,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             {
                 _trustService.Verify(entry.Host, entry.Port, fingerprint, entry.KeyType);
                 matched++;
-                FileLogger.Info($"known_hosts import matched existing trust entry for {entry.Host}:{entry.Port}");
+                FileLogger.Info($"known_hosts import matched an existing trust entry (line {entry.SourceLineNumber})");
                 continue;
             }
 
@@ -278,7 +285,8 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             matched,
             conflicts,
             UnattachedHashedPins: unattachedHashedPins,
-            RefusedKeyTypeLabelMismatches: refusedKeyTypeLabelMismatches);
+            RefusedKeyTypeLabelMismatches: refusedKeyTypeLabelMismatches,
+            RefusedRevoked: refusedRevoked);
     }
 
     private static void AddConflict(
@@ -291,7 +299,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         // a "replace" decision trust a key no connection has confirmed.
         if (string.Equals(existingFingerprint, importedFingerprint, StringComparison.Ordinal))
         {
-            FileLogger.Info($"known_hosts import skipped a conflict row for {entry.Host}:{entry.Port}: the stored key is the imported key");
+            FileLogger.Info($"known_hosts import skipped a conflict row (line {entry.SourceLineNumber}): the stored key is the imported key");
             return;
         }
 
@@ -303,8 +311,7 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             entry.KeyType,
             entry.SourceLineNumber,
             Convert.ToBase64String(entry.Base64Key)));
-        FileLogger.Warn(
-            $"known_hosts import conflict for {entry.Host}:{entry.Port}: existing={existingFingerprint} imported={importedFingerprint}");
+        FileLogger.Warn($"known_hosts import found a conflicting key (line {entry.SourceLineNumber})");
     }
 
     public static string GetDefaultKnownHostsPath()
@@ -315,8 +322,11 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
 
     private static void LogDiagnostic(KnownHostsImportDiagnostic diagnostic)
     {
+        // The context of an unsupported host pattern is the host token itself: never logged.
         var message = $"known_hosts line {diagnostic.SourceLineNumber}: {diagnostic.Code}"
-            + (diagnostic.Context is null ? string.Empty : $" ({diagnostic.Context})");
+            + (diagnostic.Context is null || diagnostic.Code == KnownHostsDiagnosticCode.UnsupportedHostPattern
+                ? string.Empty
+                : $" ({diagnostic.Context})");
 
         if (diagnostic.Level == KnownHostsDiagnosticLevel.Warning)
         {
