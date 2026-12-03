@@ -1123,7 +1123,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
             else
             {
-                _main.StatusText = ComposeConnectedStatus(sessionId, originalServerId, displayName);
+                _main.StatusText = ComposeConnectedStatus(sessionId, originalServerId, displayName, paneWillSayKeptNotice: false);
             }
 
             return;
@@ -1247,14 +1247,34 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// The connected status with the warning the connection ended on (certificate, port forward,
     /// agent confirmation not applied), which a plain status would overwrite.
     /// </summary>
-    private string ComposeConnectedStatus(string sessionId, string profileId, string displayName)
+    private string ComposeConnectedStatus(string sessionId, string profileId, string displayName, bool paneWillSayKeptNotice)
     {
         string connected = _localizer.Format("StatusConnected", displayName);
         string? warning = _main.ServerList.ConnectionService.TakeConnectWarning(sessionId);
 
+        // A file open in an external editor is said by the SFTP pane this session hosts, not here.
+        if (paneWillSayKeptNotice)
+        {
+            (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.LeaveKeptNoticeToPane(profileId);
+        }
+
         // The notice that an edit was kept for this reconnect, which the status would overwrite.
         string? keptNotice = (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix(profileId);
         return ComposeConnectedText(connected, warning, keptNotice);
+    }
+
+    /// <summary>
+    /// Adds to the main status the kept-copy sentence held for a profile, when the SFTP pane that
+    /// was to say it did not open. Nothing is added when none is held or a pane took it.
+    /// </summary>
+    private void AppendHeldKeptNoticeToStatus(string profileId)
+    {
+        InlineEditPaneNotice? notice =
+            (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeNoticeOfProfile(profileId);
+        if (notice is not null)
+        {
+            _main.StatusText = ComposeConnectedText(_main.StatusText, null, notice.Value.Text);
+        }
     }
 
     /// <summary>
@@ -1285,9 +1305,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // (uses sessionId - correct for state machine lookup; the profile names a shared gateway)
         tab.TunnelRoute = _main.Tunnels.ResolveRoute(sessionId, originalServerId);
 
+        // A kept-copy sentence is left to the SFTP pane this session is planned to host.
+        bool paneWillSayKeptNotice = string.Equals(connectionType, "SFTP", StringComparison.OrdinalIgnoreCase)
+            || WillOpenSftpCompanion(connectionType, _main.CurrentSettings);
         _main.StatusText = string.Equals(connectionType, "RDP", StringComparison.OrdinalIgnoreCase)
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
-            : ComposeConnectedStatus(sessionId, originalServerId, displayName);
+            : ComposeConnectedStatus(sessionId, originalServerId, displayName, paneWillSayKeptNotice);
 
         // Read once, before the chain is completed by the caller: a session that an automatic
         // reconnect produced opens its companion and runs its steps without asking anything.
@@ -1310,6 +1333,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             // The embedded client could not sign in and Plink did: a companion built on that client
             // would fail the same way, and opening it now would split the terminal again.
             _main.StatusText = _localizer.Format("StatusSftpCompanionNotOpenedAfterPlinkRetry", displayName);
+            AppendHeldKeptNoticeToStatus(originalServerId);
         }
         else if (WillOpenSftpCompanion(connectionType, _main.CurrentSettings))
         {
@@ -2529,6 +2553,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (!attached && !keptAsFailed && placeholder is not null)
             {
                 RemoveCompanionPlaceholder(tab, placeholder);
+            }
+
+            // The pane that was to say the kept-copy sentence never opened: the status says it.
+            if (!attached)
+            {
+                InvokeOnUi(() => AppendHeldKeptNoticeToStatus(serverId));
             }
         }
     }
