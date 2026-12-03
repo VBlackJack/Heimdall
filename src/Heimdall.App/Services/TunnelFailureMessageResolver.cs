@@ -15,6 +15,7 @@
  */
 
 using Heimdall.App.Localization;
+using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Localization;
 using Heimdall.Ssh;
 using Heimdall.Ssh.Plink;
@@ -82,6 +83,33 @@ internal static class TunnelFailureMessageResolver
         return localizer.HasKey(messageOrKey)
             ? Format(localizer, messageOrKey, preflight!.MessageArguments)
             : messageOrKey;
+    }
+
+    /// <summary>
+    /// Returns a fixed sentence in the user's language for an exception raised while a
+    /// tunnel was being set up or reconnected. The exception text is never shown: the
+    /// library and the gateway-chain resolver compose English, and a message may carry a
+    /// host or a path. A classified failure whose catalogue sentence is fixed (it takes
+    /// no argument) is shown as such; anything else is the generic connection sentence.
+    /// </summary>
+    public static string DescribeException(Exception exception, LocalizationManager localizer)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(localizer);
+
+        SshFailureCode code = exception is GatewayChainException chain
+            ? chain.Code
+            : FailureClassifier.Classify(exception).Code;
+        string key = SshSessionDiagnosticFactory.GetMessageKey(code, SshLocalizationKeys.ErrorConnectionFailed);
+        if (!localizer.HasKey(key))
+        {
+            return localizer[SshLocalizationKeys.ErrorConnectionFailed];
+        }
+
+        string sentence = localizer[key];
+        return sentence.Contains('{', StringComparison.Ordinal)
+            ? localizer[SshLocalizationKeys.ErrorConnectionFailed]
+            : sentence;
     }
 
     private static string Format(LocalizationManager localizer, string key, IReadOnlyList<object?> arguments)

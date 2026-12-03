@@ -285,13 +285,17 @@ public sealed class TunnelService : ITunnelService
         }
         catch (GatewayChainException chainEx)
         {
-            _connectionSm.SetError(serverId, chainEx.Message);
-            return new TunnelResult(false, null, chainEx.Message, chainEx.Code);
+            string chainMessage = TunnelFailureMessageResolver.DescribeException(chainEx, _localizer);
+            _connectionSm.SetError(serverId, chainMessage);
+            return new TunnelResult(false, null, chainMessage, chainEx.Code);
         }
         catch (Exception ex)
         {
-            _connectionSm.SetError(serverId, ex.Message);
-            return new TunnelResult(false, null, ex.Message, SshFailureCode.Unknown);
+            Core.Logging.FileLogger.Warn(
+                $"Establish tunnel: gateway chain setup failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            string setupMessage = TunnelFailureMessageResolver.DescribeException(ex, _localizer);
+            _connectionSm.SetError(serverId, setupMessage);
+            return new TunnelResult(false, null, setupMessage, SshFailureCode.Unknown);
         }
 
         // Composed here, from the settings instance the chain above was resolved from, because

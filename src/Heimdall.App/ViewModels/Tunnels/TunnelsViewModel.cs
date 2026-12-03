@@ -938,11 +938,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] manual open: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] manual open: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _host.StatusText = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
                 _localizer["StatusManualTunnelFailed"],
-                ex.Message);
+                TunnelFailureMessageResolver.DescribeException(ex, _localizer));
         }
     }
 
@@ -1045,7 +1045,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            return new TunnelResult(false, null, ex.Message, SshFailureCode.Unknown);
+            return new TunnelResult(
+                false,
+                null,
+                TunnelFailureMessageResolver.DescribeException(ex, _localizer),
+                SshFailureCode.Unknown);
         }
 
         var agentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
@@ -1612,7 +1616,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                entry.LastError = ex.Message;
+                string reconnectFailure = TunnelFailureMessageResolver.DescribeException(ex, _localizer);
+                entry.LastError = reconnectFailure;
                 if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
                 {
                     StopReconnectOnHostKey(entry);
@@ -1628,7 +1633,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 if (!TunnelReconnectPolicy.ShouldRetry(ex))
                 {
                     entry.State = TunnelLifecycleState.Degraded;
-                    _host.StatusText = _localizer.Format("StatusTunnelReconnectAbortedSecurity", DisplayPort(entry), ex.Message);
+                    _host.StatusText = _localizer.Format("StatusTunnelReconnectAbortedSecurity", DisplayPort(entry), reconnectFailure);
                     RefreshList();
                     return;
                 }
@@ -1790,7 +1795,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         {
             if (!IsReconnectAbandoned(entry, entry.TrackingKey, ct))
             {
-                ApplyUserReconnectFailure(entry, ex.Message);
+                ApplyUserReconnectFailure(entry, TunnelFailureMessageResolver.DescribeException(ex, _localizer));
             }
         }
     }
