@@ -45,12 +45,17 @@ public sealed record KnownHostsImportConflict(
 /// Host keys not imported because the only stored thing holding them is a pin under a hashed token
 /// with no main key: they are neither trusted nor a conflict, and are confirmed on the first connection.
 /// </param>
+/// <param name="RefusedKeyTypeLabelMismatches">
+/// Lines refused because their key-type label does not match the type their key blob names: they are
+/// neither imported nor a conflict.
+/// </param>
 public sealed record KnownHostsImportReport(
     int Imported,
     int Matched,
     IReadOnlyList<KnownHostsImportConflict> Conflicts,
     int IgnoredCertAuthorities = 0,
-    int UnattachedHashedPins = 0);
+    int UnattachedHashedPins = 0,
+    int RefusedKeyTypeLabelMismatches = 0);
 
 public sealed record KnownHostsExportReport(
     int Written,
@@ -122,10 +127,15 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         var unattachedHashedPins = 0;
         var conflicts = new List<KnownHostsImportConflict>();
         var importedPrimaryHosts = new HashSet<string>(StringComparer.Ordinal);
+        var refusedKeyTypeLabelMismatches = 0;
 
         foreach (var diagnostic in parseResult.Diagnostics)
         {
             LogDiagnostic(diagnostic);
+            if (diagnostic.Code == KnownHostsDiagnosticCode.KeyTypeLabelMismatch)
+            {
+                refusedKeyTypeLabelMismatches++;
+            }
         }
 
         foreach (var entry in parseResult.Entries)
@@ -246,7 +256,12 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
             AddConflict(conflicts, entry, existing.Fingerprint, fingerprint);
         }
 
-        return new KnownHostsImportReport(imported, matched, conflicts, UnattachedHashedPins: unattachedHashedPins);
+        return new KnownHostsImportReport(
+            imported,
+            matched,
+            conflicts,
+            UnattachedHashedPins: unattachedHashedPins,
+            RefusedKeyTypeLabelMismatches: refusedKeyTypeLabelMismatches);
     }
 
     private static void AddConflict(

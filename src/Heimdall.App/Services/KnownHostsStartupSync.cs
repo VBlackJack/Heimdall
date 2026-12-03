@@ -109,7 +109,7 @@ public sealed class KnownHostsStartupSync
         {
             var report = _importFile(knownHostsPath);
             FileLogger.Info(
-                $"known_hosts startup sync completed: imported={report.Imported}, matched={report.Matched}, conflicts={report.Conflicts.Count}, ignoredCertAuthorities={report.IgnoredCertAuthorities}, unattachedHashedPins={report.UnattachedHashedPins}");
+                $"known_hosts startup sync completed: imported={report.Imported}, matched={report.Matched}, conflicts={report.Conflicts.Count}, ignoredCertAuthorities={report.IgnoredCertAuthorities}, unattachedHashedPins={report.UnattachedHashedPins}, refusedKeyTypeLabelMismatches={report.RefusedKeyTypeLabelMismatches}");
         }
         catch (Exception ex)
         {

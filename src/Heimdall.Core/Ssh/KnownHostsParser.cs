@@ -393,7 +393,8 @@ public static class KnownHostsParser
                     KnownHostsDiagnosticLevel.Warning,
                     lineNumber,
                     KnownHostsDiagnosticCode.KeyTypeLabelMismatch,
-                    $"{keyType} / {blobKeyType}"));
+                    // The blob names the type, so it is shown only when it is a type known here.
+                    $"{keyType} / {(SupportedKeyTypes.Contains(blobKeyType) ? blobKeyType : "unknown")}"));
                 continue;
             }
 

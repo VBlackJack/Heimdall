@@ -6633,6 +6633,8 @@
   "ToastImportSummary": "{0} keys imported, {1} already known.",
   "ToastImportIgnoredCertAuthorities": "{0} @cert-authority rules were not imported. Review them in the Import trusted SSH hosts dialog.",
   "ToastImportIgnoredCertAuthoritiesOne": "{0} @cert-authority rule was not imported. Review it in the Import trusted SSH hosts dialog.",
+  "ToastImportKeyTypeLabelMismatch": "{0} lines were refused: their key-type label does not match their key.",
+  "ToastImportKeyTypeLabelMismatchOne": "{0} line was refused: its key-type label does not match its key.",
   "ToastImportUnattachedHashedPin": "{0} keys were not imported: only a hashed entry with no main key holds each of them. Confirm them when you first connect.",
   "ToastImportUnattachedHashedPinOne": "{0} key was not imported: only a hashed entry with no main key holds it. Confirm it when you first connect.",
   "ToastImportConflictSummary": "{0} kept, {1} replaced, {2} newly added.",

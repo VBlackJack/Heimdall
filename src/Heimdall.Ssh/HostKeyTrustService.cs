@@ -794,12 +794,13 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
 
+        // A key blob that names another type than the label is never stored: the pin is kept without it.
         Store(
             host,
             port,
             fingerprint,
             algorithm,
-            publicKeyBase64,
+            PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm) ? publicKeyBase64 : null,
             existing => new HostKeyEntry(
                 fingerprint,
                 importedAt,
@@ -818,6 +819,12 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
+
+        // A key blob that names another type than the label is refused before anything is read or written.
+        if (!PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm))
+        {
+            return new HostKeyImportResult(HostKeyImportStatus.Refused);
+        }
 
         // Never goes through Store(): an import must not take the changed-key path, which forgets
         // every other pin of the host. Anything stored for the host, under any spelling, is a refusal
@@ -847,6 +854,33 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         return winner is not null && HostKeyStore.ConstantTimeEquals(winner.Fingerprint, fingerprint)
             ? new HostKeyImportResult(HostKeyImportStatus.AlreadyTrusted)
             : new HostKeyImportResult(HostKeyImportStatus.Refused, winner?.Fingerprint);
+    }
+
+    /// <summary>
+    /// False when <paramref name="publicKeyBase64"/> is a readable key blob whose own type name differs from
+    /// the canonical <paramref name="algorithm"/> (both known): such a pair would store a key under a type
+    /// it is not. A missing, unreadable or unknown-type blob is not judged here.
+    /// </summary>
+    private static bool PublicKeyMatchesAlgorithm(string? publicKeyBase64, string algorithm)
+    {
+        if (string.IsNullOrWhiteSpace(publicKeyBase64) || !KnownHostsParser.IsSupportedKeyType(algorithm))
+        {
+            return true;
+        }
+
+        byte[] blob;
+        try
+        {
+            blob = Convert.FromBase64String(publicKeyBase64);
+        }
+        catch (FormatException)
+        {
+            return true;
+        }
+
+        var blobType = OpenSshHostKeyTypes.ReadBlobKeyType(blob);
+        return blobType is null
+            || string.Equals(blobType, KnownHostsParser.CanonicalizeKeyType(algorithm), StringComparison.Ordinal);
     }
 
     /// <summary>
