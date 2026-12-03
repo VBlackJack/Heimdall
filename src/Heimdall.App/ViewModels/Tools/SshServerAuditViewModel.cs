@@ -202,7 +202,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                     }
                     catch (Exception ex)
                     {
-                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, null, ex.Message);
+                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, null, DescribeProbeFailure(ex));
                     }
                 }
                 finally
@@ -339,11 +339,8 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] probe failed for {trimmedHost}:{portNum}: {ex.Message}");
-            ShowErrorMessage(string.Format(
-                CultureInfo.CurrentCulture,
-                L("ToolSshServerAuditErrProbeFailed"),
-                ex.Message));
+            FileLogger.Warn($"[SshServerAudit] probe failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            ShowErrorMessage(DescribeProbeFailure(ex));
         }
         finally
         {
@@ -364,6 +361,31 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>
+    /// Maps a probe failure to a fixed localized sentence by kind. The exception text is never
+    /// shown: it can carry library English, host names and gateway details.
+    /// </summary>
+    private string DescribeProbeFailure(Exception ex)
+    {
+        SshFailureCode code = ex is TimeoutException
+            ? SshFailureCode.NetworkTimedOut
+            : FailureClassifier.Classify(ex).Code;
+
+        string key = code switch
+        {
+            SshFailureCode.NetworkTimedOut or SshFailureCode.AuthTimeout => "ToolSshServerAuditErrProbeTimeout",
+            SshFailureCode.NetworkRefused => "ToolSshServerAuditErrProbeRefused",
+            SshFailureCode.AuthRejected
+                or SshFailureCode.KeyRejected
+                or SshFailureCode.PasswordRejected
+                or SshFailureCode.NoSupportedAuth
+                or SshFailureCode.TooManyAuthFailures => "ToolSshServerAuditErrProbeAuth",
+            _ => "ToolSshServerAuditErrProbeFailed"
+        };
+
+        return L(key);
+    }
 
     private static async Task<SshKexInitSnapshot> ProbeWithOptionalGatewayAsync(
         string host,
