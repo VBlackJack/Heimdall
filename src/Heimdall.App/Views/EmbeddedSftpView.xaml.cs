@@ -29,6 +29,7 @@ using Heimdall.Sftp;
 using Heimdall.Ssh;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Views;
 
@@ -2374,14 +2375,24 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 CleanupEditTempDir(tempPath);
             }
         }
+        catch (ExternalEditorLaunchException ex)
+        {
+            ShowError(L("SftpErrorExternalEditorLaunchFailedNoPath"));
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP inline edit open failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            if (tempPath is not null)
+            {
+                CleanupEditTempDir(tempPath);
+            }
+        }
         catch (Exception ex)
         {
-            ShowError(ex is SudoEditFileTooLargeException or EditorWorkingDirectoryUnprotectedException
+            ShowError((ex is SudoEditFileTooLargeException or EditorWorkingDirectoryUnprotectedException
                 or PrivilegedTransferRefusedException or SftpSudoNotRunException or SudoBatchStoppedException
-                or RemoteLoginShellUnsupportedException
-                ? _viewModel.DescribeTransferError(ex)
+                or RemoteLoginShellUnsupportedException or UnauthorizedAccessException
+                or SftpPermissionDeniedException || EmbeddedSftpViewModel.IsLocalDiskFull(ex))
+                ? _viewModel.DescribeTransferError(ex, logUnrecognised: false)
                 : L("SftpStatusEditOpenFailed"));
-            Core.Logging.FileLogger.Warn($"The inline edit could not be opened: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP inline edit open failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (tempPath is not null)
             {
                 CleanupEditTempDir(tempPath);

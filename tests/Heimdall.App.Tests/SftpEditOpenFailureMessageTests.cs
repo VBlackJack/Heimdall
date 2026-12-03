@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
@@ -23,37 +24,132 @@ namespace Heimdall.App.Tests;
 
 /// <summary>
 /// The SFTP "Edit" open failure shows a fixed localized sentence: the exception message can carry
-/// a remote path or a library text in English, so it never reaches the status line.
+/// a remote path, an editor path or a library text in English, so none of it reaches the status
+/// line or the log.
 /// </summary>
+/// <remarks>
+/// The view needs a desktop to run, so the site is read from source through the blanking reader
+/// and <see cref="ViewSource.IsStatementOfTheMethodBody"/>; the literals are blanked, so the keys
+/// themselves are pinned by the locale test below.
+/// </remarks>
 public sealed class SftpEditOpenFailureMessageTests
 {
-    private const string Key = "SftpStatusEditOpenFailed";
+    private const string MethodSignature = "private async Task EditFileCoreAsync(";
+
+    private const string FinalCatch = "catch (Exception ex) {";
+
+    private const string LaunchCatch = "catch (ExternalEditorLaunchException ex) {";
+
+    private const string RoutedStatement =
+        "ShowError((ex is SudoEditFileTooLargeException or EditorWorkingDirectoryUnprotectedException "
+        + "or PrivilegedTransferRefusedException or SftpSudoNotRunException or SudoBatchStoppedException "
+        + "or RemoteLoginShellUnsupportedException or UnauthorizedAccessException "
+        + "or SftpPermissionDeniedException || EmbeddedSftpViewModel.IsLocalDiskFull(ex)) "
+        + "? _viewModel.DescribeTransferError(ex, logUnrecognised: false) : L( ));";
 
     [Fact]
-    public void TheEditOpenFailure_NeverPutsTheExceptionMessageOnTheStatusLine()
+    public void TheFinalCatch_ShowsTheRoutedOrFixedSentenceAndNothingElse()
     {
-        // Read raw: the blanked reader drops the key literal this test is about.
-        string logic = Regex.Replace(
+        string block = FinalCatchBlock();
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(block, RoutedStatement),
+            "the status line is the routed description or the fixed sentence, never the exception text");
+    }
+
+    [Fact]
+    public void TheFinalCatch_NeverReadsTheExceptionText()
+    {
+        string block = FinalCatchBlock();
+
+        Assert.DoesNotContain(".Message", block, StringComparison.Ordinal);
+        Assert.DoesNotContain(".ToString(", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("InnerException", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("LF(", block, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheFinalCatch_ReadRaw_NeverReadsTheExceptionTextEvenInALogHole()
+    {
+        // Interpolation holes are blanked by the logic reader, so the log line is read raw.
+        string raw = ViewSource.HandlerBody(
             File.ReadAllText(
                 Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs")),
-            @"\s+",
-            " ");
+            MethodSignature);
+        string block = raw[raw.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal)..];
 
-        const char Quote = (char)34;
+        Assert.DoesNotContain(".Message", block, StringComparison.Ordinal);
+        Assert.DoesNotContain(".ToString(", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("InnerException", block, StringComparison.Ordinal);
+    }
 
-        Assert.DoesNotContain(Key + Quote + ", ex.Message", logic, StringComparison.Ordinal);
+    [Fact]
+    public void TheFinalCatch_LogsTheFailureAsAStepOfTheCatch()
+    {
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(FinalCatchBlock(), "Core.Logging.FileLogger.Warn("),
+            "the failure is logged (type and HResult only) as a step of the catch");
+    }
+
+    [Fact]
+    public void TheEditorLaunchFailure_HasItsOwnFixedSentenceAndLogsNoText()
+    {
+        string method = Method();
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(method, LaunchCatch),
+            "the external editor launch failure has its own catch");
+
+        string block = method[method.IndexOf(LaunchCatch, StringComparison.Ordinal)..];
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(block, "ShowError(L( ));"),
+            "the launch failure shows one fixed sentence");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(block, "Core.Logging.FileLogger.Warn("),
+            "the launch failure is logged");
+        Assert.DoesNotContain(".Message", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("EditorPath", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("LF(", block, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("en")]
-    [InlineData("fr")]
-    [InlineData("es")]
-    public void TheEditOpenSentence_HasNoPlaceholderToFill(string language)
+    [InlineData("SftpStatusEditOpenFailed")]
+    [InlineData("SftpErrorExternalEditorLaunchFailedNoPath")]
+    public void TheFixedSentences_AreNotEmptyHaveNoPlaceholderAndDifferPerLanguage(string key)
+    {
+        string[] sentences = new[] { "en", "fr", "es" }.Select(language => Sentence(language, key)).ToArray();
+
+        foreach (string sentence in sentences)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(sentence), "the sentence is not empty");
+            Assert.False(sentence.Contains((char)123), "the sentence must not carry a placeholder");
+        }
+
+        Assert.Equal(3, sentences.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    private static string Sentence(string language, string key)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), "locales", language + ".json");
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
-        string sentence = document.RootElement.GetProperty(Key).GetString()!;
+        return document.RootElement.GetProperty(key).GetString()!;
+    }
 
-        Assert.False(sentence.Contains((char)123), "the sentence must not carry a placeholder");
+    private static string Method()
+        => Regex.Replace(
+            SourceStatements.Method(
+                SourceStatements.Logic("src", "Heimdall.App", "Views", "EmbeddedSftpView.xaml.cs"),
+                MethodSignature),
+            @"\s+",
+            " ");
+
+    private static string FinalCatchBlock()
+    {
+        string method = Method();
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(method, FinalCatch),
+            "the method ends with a catch-all that reports the failure");
+
+        return method[method.LastIndexOf(FinalCatch, StringComparison.Ordinal)..];
     }
 }
