@@ -824,7 +824,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             string? reconnectProfile = _editConsent.NotedReason == DisconnectReason.ReconnectInitiated
                 ? _ownerPane?.ProfileLookupServerId
                 : null;
-            EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile);
+            EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile, _ownerPane?.PaneId);
             return;
         }
 
