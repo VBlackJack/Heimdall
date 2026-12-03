@@ -27,6 +27,12 @@ internal static class SshLocalizationKeys
     public const string InteractivePromptTitle = "SshInteractivePromptTitle";
     public const string InteractivePromptMessage = "SshInteractivePromptMessage";
     public const string ErrorConnectionFailed = "ErrorConnectionFailed";
+
+    /// <summary>The PuTTY or Plink executable could not be found when it was launched.</summary>
+    public const string ErrorSshLaunchFileNotFound = "ErrorSshLaunchFileNotFound";
+
+    /// <summary>Windows refused to start the PuTTY or Plink executable.</summary>
+    public const string ErrorSshLaunchAccessDenied = "ErrorSshLaunchAccessDenied";
     public const string ErrorHostKeyMismatch = "ErrorHostKeyMismatch";
     public const string ErrorHostKeyMismatchDetail = "ErrorHostKeyMismatchDetail";
     public const string ErrorInvalidSshUsername = "ErrorInvalidSshUsername";
