@@ -579,6 +579,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // The view starts under its connecting veil, so the surface starts out of its way.
         SyncTerminalSurfaceVisibility();
         TerminalWebView.SizeChanged += (_, _) => SendViewportIfHidden();
+        WireHeaderOverflow();
 
         Loaded += OnLoaded;
         IsVisibleChanged += OnVisibilityChanged;

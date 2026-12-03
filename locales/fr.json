@@ -7018,6 +7018,8 @@
   "ToolSshAuditFormatCertUser": "Certificat OpenSSH (Utilisateur)",
   "TooltipSessionCryptoInfo": "Diagnostic transport et cryptographie SSH (cliquer pour copier)",
   "A11ySessionCryptoInfo": "Diagnostic transport et cryptographie SSH",
+  "TooltipSessionHeaderOverflow": "Plus d'actions",
+  "A11ySessionHeaderOverflow": "Plus d'actions de la session",
   "SessionCryptoInfoSummary": "Serveur : {0}\nKEX : {1}\nCl\u00e9 d'h\u00f4te : {2}\nChiffrement : {3}\nMAC : {4}\nCompression : {5}\nRedirections actives : {6}",
   "SessionCryptoInfoWeakWarning": "Attention : algorithme SSH obsol\u00e8te ou faible n\u00e9goci\u00e9.",
   "SessionCryptoInfoPostQuantum": "\u00c9change de cl\u00e9s hybride post-quantique actif.",

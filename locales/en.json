@@ -7018,6 +7018,8 @@
   "ToolSshAuditFormatCertUser": "OpenSSH Certificate (User)",
   "TooltipSessionCryptoInfo": "SSH transport & crypto diagnostics (click to copy)",
   "A11ySessionCryptoInfo": "SSH transport and cryptography diagnostics",
+  "TooltipSessionHeaderOverflow": "More actions",
+  "A11ySessionHeaderOverflow": "More session actions",
   "SessionCryptoInfoSummary": "Server: {0}\nKEX: {1}\nHost key: {2}\nCipher: {3}\nMAC: {4}\nCompression: {5}\nActive forwards: {6}",
   "SessionCryptoInfoWeakWarning": "Warning: legacy or weak SSH algorithm negotiated.",
   "SessionCryptoInfoPostQuantum": "Post-quantum hybrid key exchange active.",

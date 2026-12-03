@@ -7018,6 +7018,8 @@
   "ToolSshAuditFormatCertUser": "Certificado OpenSSH (Usuario)",
   "TooltipSessionCryptoInfo": "Diagn\u00f3stico de transporte y criptograf\u00eda SSH (clic para copiar)",
   "A11ySessionCryptoInfo": "Diagn\u00f3stico de transporte y criptograf\u00eda SSH",
+  "TooltipSessionHeaderOverflow": "M\u00e1s acciones",
+  "A11ySessionHeaderOverflow": "M\u00e1s acciones de la sesi\u00f3n",
   "SessionCryptoInfoSummary": "Servidor: {0}\nKEX: {1}\nClave de host: {2}\nCifrado: {3}\nMAC: {4}\nCompresi\u00f3n: {5}\nReenv\u00edos activos: {6}",
   "SessionCryptoInfoWeakWarning": "Advertencia: se negoci\u00f3 un algoritmo SSH heredado o d\u00e9bil.",
   "SessionCryptoInfoPostQuantum": "Intercambio de claves h\u00edbrido poscu\u00e1ntico activo.",

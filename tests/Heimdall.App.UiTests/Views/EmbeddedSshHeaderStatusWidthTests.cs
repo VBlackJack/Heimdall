@@ -16,6 +16,7 @@
 
 using System.Windows;
 using System.Windows.Controls;
+using Heimdall.App.Controls;
 using Heimdall.App.UiTests.Infrastructure;
 using Heimdall.App.Views;
 
@@ -32,6 +33,8 @@ public sealed class EmbeddedSshHeaderStatusWidthTests
     private const double HeaderPadding = 16;
     private const double WidthLeftAtTheLiveCase = 40;
     private const double WidthLeftForTheTexts = 120;
+    private const double CompanionPaneWidth = 344;
+    private const double WideWidth = 1600;
     private const string Status = "Connected";
     private const string LongTitle = "production-database-server-01.example.internal";
 
@@ -92,6 +95,78 @@ public sealed class EmbeddedSshHeaderStatusWidthTests
         Assert.True(statusNeeded > 0);
         Assert.True(statusWidth >= statusNeeded - 0.5, $"The status is {statusWidth} px wide, its text needs {statusNeeded} px.");
         Assert.True(titleWidth < titleNeeded, $"The title is {titleWidth} px wide and was not trimmed (text needs {titleNeeded} px).");
+    }
+
+    // The pane header of an 800 px window with the SFTP companion, as measured live.
+    // Kills: Disconnect back in the icon cluster, which clips it from the right.
+    [StaFact]
+    public void AtTheCompanionWidth_DisconnectIsFullyVisible_TheStatusKeepsItsWidth_AndMoreHoldsTheIcons()
+    {
+        double right = 0;
+        double disconnectNeeded = 0;
+        double disconnectWidth = 0;
+        double statusWidth = 0;
+        double statusNeeded = 0;
+        Visibility more = Visibility.Collapsed;
+        string[] overflowed = [];
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedSshView view = new();
+            Prepare(view);
+            ShowConnectedIcons(view);
+            FrameworkElement disconnect = Find<FrameworkElement>(view, "DisconnectButton");
+            TextBlock status = Find<TextBlock>(view, "StatusTextBlock");
+            SessionHeaderIconPanel cluster = Find<SessionHeaderIconPanel>(view, "HeaderControls");
+
+            Layout(view, CompanionPaneWidth);
+
+            right = disconnect.TranslatePoint(new Point(0, 0), view).X + disconnect.ActualWidth;
+            disconnectWidth = disconnect.ActualWidth;
+            disconnectNeeded = disconnect.DesiredSize.Width - disconnect.Margin.Left - disconnect.Margin.Right;
+            statusWidth = status.ActualWidth;
+            statusNeeded = NaturalWidth(status);
+            more = ((FrameworkElement)Find<FrameworkElement>(view, "HeaderOverflowButton").Parent).Visibility;
+            overflowed = cluster.OverflowedIcons.Select(icon => ((FrameworkElement)icon).Name).ToArray();
+        });
+
+        Assert.True(right <= CompanionPaneWidth + 0.5, $"Disconnect ends at {right} px in a view {CompanionPaneWidth} px wide.");
+        Assert.True(disconnectWidth >= disconnectNeeded - 0.5, $"Disconnect is {disconnectWidth} px wide and needs {disconnectNeeded} px.");
+        Assert.True(statusWidth >= statusNeeded - 0.5, $"The status is {statusWidth} px wide, its text needs {statusNeeded} px.");
+        Assert.Equal(Visibility.Visible, more);
+        Assert.Contains("PlayCastButton", overflowed);
+        Assert.DoesNotContain("SplitButton", overflowed);
+    }
+
+    // Kills: the More slot kept when every icon fits.
+    [StaFact]
+    public void AtAWideWidth_EveryIconStays_AndThereIsNoMoreButton()
+    {
+        Visibility more = Visibility.Visible;
+        int overflowed = -1;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedSshView view = new();
+            Prepare(view);
+            ShowConnectedIcons(view);
+
+            Layout(view, WideWidth);
+
+            more = ((FrameworkElement)Find<FrameworkElement>(view, "HeaderOverflowButton").Parent).Visibility;
+            overflowed = Find<SessionHeaderIconPanel>(view, "HeaderControls").OverflowedIcons.Count;
+        });
+
+        Assert.Equal(Visibility.Collapsed, more);
+        Assert.Equal(0, overflowed);
+    }
+
+    private static void ShowConnectedIcons(EmbeddedSshView view)
+    {
+        foreach (string name in new[] { "HotForwardButton", "SessionInfoButton", "HealthToggleButton", "DisconnectButton" })
+        {
+            Find<FrameworkElement>(view, name).Visibility = Visibility.Visible;
+        }
     }
 
     private static void Prepare(EmbeddedSshView view)

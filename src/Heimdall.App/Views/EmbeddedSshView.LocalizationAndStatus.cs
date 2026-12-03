@@ -270,6 +270,7 @@ public partial class EmbeddedSshView
             _ => status
         };
         StatusTextBlock.Text = displayText;
+        UpdateHeaderReservation();
         Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
 
         var isDisconnected = string.Equals(status, SessionStatusTokens.Disconnected, StringComparison.OrdinalIgnoreCase)
