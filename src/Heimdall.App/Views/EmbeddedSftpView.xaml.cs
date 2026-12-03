@@ -2380,7 +2380,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 or PrivilegedTransferRefusedException or SftpSudoNotRunException or SudoBatchStoppedException
                 or RemoteLoginShellUnsupportedException
                 ? _viewModel.DescribeTransferError(ex)
-                : LF("SftpStatusEditOpenFailed", ex.Message));
+                : L("SftpStatusEditOpenFailed"));
+            Core.Logging.FileLogger.Warn($"The inline edit could not be opened: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (tempPath is not null)
             {
                 CleanupEditTempDir(tempPath);

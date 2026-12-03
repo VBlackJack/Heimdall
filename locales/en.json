@@ -1387,7 +1387,7 @@
   "SftpStatusLinkNotADirectory": "{0} does not point at a directory.",
   "SftpStatusLinkNavigationBusy": "{0} was not opened: another folder is still loading. Try again once it finishes.",
   "SftpErrorExternalEditorLaunchFailed": "The external editor could not be started: {0}. Check the editor path in Settings.",
-  "SftpStatusEditOpenFailed": "Could not open editor: {0}",
+  "SftpStatusEditOpenFailed": "Could not open the editor.",
   "SftpStatusEditUnsupportedEntry": "Cannot edit {0}: this entry is not a regular file.",
   "SftpStatusRenameUnsupportedEntry": "Cannot rename a symbolic link over SFTP: the server would rename its target instead.",
   "ValidationInlineSshUserRequired": "SSH username is required",
