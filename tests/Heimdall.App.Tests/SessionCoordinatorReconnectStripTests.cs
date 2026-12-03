@@ -376,7 +376,13 @@ public sealed partial class SessionCoordinatorPreMountTests
         using TestHarness harness = TestHarness.Create();
 
         // A delay nothing completes: only the coordinator's own disposal can take the tab away.
-        harness.Main.Session.ReconnectDelayAsync = (_, _) => new TaskCompletionSource().Task;
+        // Taking the delay is also the signal that the chain has reached its wait and kept the tab.
+        TaskCompletionSource scheduled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Main.Session.ReconnectDelayAsync = (_, _) =>
+        {
+            scheduled.TrySetResult();
+            return new TaskCompletionSource().Task;
+        };
         ServerProfileDto server = harness.CreateServer("SSH");
         await harness.PersistServerAsync(server);
         SessionTabViewModel source = AddReconnectSource(harness, server);
@@ -387,8 +393,8 @@ public sealed partial class SessionCoordinatorPreMountTests
         await firstHandler.Started.Task.WaitAsync(TestTimeout);
         SessionTabViewModel placeholder = Assert.Single(harness.Main.Connection.ActiveSessions);
         firstHandler.Result.SetResult(new ConnectionResult(false, "first failure", null));
-        await WaitUntilAsync(() => harness.Main.Session.ActiveReconnectChainCount == 1);
-        await Task.Delay(100);
+        await scheduled.Task.WaitAsync(TestTimeout);
+        Assert.Equal(1, harness.Main.Session.ActiveReconnectChainCount);
         Assert.Same(placeholder, Assert.Single(harness.Main.Connection.ActiveSessions));
 
         harness.Main.Session.Dispose();
