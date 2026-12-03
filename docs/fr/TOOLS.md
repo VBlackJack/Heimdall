@@ -358,9 +358,11 @@ jamais), et non dans le dossier de
 données (un programme ne démarre donc pas à côté des paramètres de Heimdall), et le supprime ensuite (les restes d'un arrêt brutal
 précédent sont supprimés au démarrage). Le programme démarre sans fenêtre, avec
 son entrée standard fermée, avec les droits et l'environnement de Heimdall
-lui-même, placé dans un objet de travail (job) Windows juste après son démarrage, qui
-arrête les processus qu'il a lancés quand l'exécution prend fin (un processus
-lancé dans ce tout premier instant peut y échapper) ; quand Windows refuse de créer le job, seule
+lui-même, créé suspendu puis placé dans un objet de travail (job) Windows avant sa première instruction, qui
+arrête les processus qu'il a lancés quand l'exécution prend fin (certains outils de
+protection des postes peuvent signaler un processus créé suspendu puis repris comme un
+motif suspect) ; quand Windows refuse de créer le job ou d'y placer le programme, le programme
+s'exécute sans job, l'exécution signale que le job était indisponible, et seule
 une exécution arrêtée ou ayant dépassé le délai arrête l'arbre de processus. Au
 plus 1 Mio de sortie est conservé par flux (2 Mio en tout quand l'erreur standard
 est gardée à part) : le reste est lu puis jeté, et une ligne indique que la

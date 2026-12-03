@@ -335,10 +335,12 @@ data folder in use, so that two instances never share it), not in the data folde
 program does not start next to the settings of Heimdall), and
 removes it afterwards (the leftovers of an earlier crash are removed at start).
 The program starts without a window, with its standard input closed, with the
-rights and the environment of Heimdall itself, placed in a Windows job object right
-after it starts, which ends the processes it started when the run ends (a
-process launched in that very first instant can escape it); when Windows refuses to create
-the job, only a run that is stopped or times out kills the process tree. At most
+rights and the environment of Heimdall itself, created suspended and placed in a Windows job object before its first instruction
+runs, which ends the processes it started when the run ends (some endpoint
+protection tools may flag a process that is created suspended and then resumed as a
+suspicious pattern); when Windows refuses to create
+the job or to place the program in it, the program runs without the job, the
+run reports that the job was unavailable, and only a run that is stopped or times out kills the process tree. At most
 1 MiB of output is kept per stream (2 MiB in all when standard error is kept
 apart): the rest is read and discarded, and a line says the output was cut. The
 cap counts bytes, not characters, so a UTF-16 output keeps half as many
