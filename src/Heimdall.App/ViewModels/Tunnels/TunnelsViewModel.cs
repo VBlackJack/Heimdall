@@ -333,7 +333,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] load profile panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] load profile panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -372,7 +372,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] persist profile panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] persist profile panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -493,7 +493,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] clipboard copy: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] clipboard copy: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -704,7 +704,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] promote hot forward to profile failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] promote hot forward to profile failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _host.StatusText = _localizer["StatusTunnelPromoteUnsupported"];
         }
     }
@@ -796,7 +796,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] save preset failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] save preset failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -885,7 +885,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] delete preset failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] delete preset failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -2003,7 +2003,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] resolve tunnel badge state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] resolve tunnel badge state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -2020,7 +2020,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] resolve panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] resolve panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
