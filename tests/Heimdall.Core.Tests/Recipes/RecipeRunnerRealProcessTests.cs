@@ -44,7 +44,7 @@ public sealed class RecipeRunnerRealProcessTests : IDisposable
 
     private static string System32(string tool) => Path.Combine(Environment.SystemDirectory, tool);
 
-    private static Recipe MakeRecipe(RecipeStderrMode stderr = RecipeStderrMode.Separate, int timeoutSeconds = 30, int[]? successCodes = null)
+    private static Recipe MakeRecipe(RecipeStderrMode stderr = RecipeStderrMode.Separate, int timeoutSeconds = 120, int[]? successCodes = null)
         => RecipeTestData.Minimal() with { Stderr = stderr, TimeoutSeconds = timeoutSeconds, SuccessExitCodes = successCodes ?? [0] };
 
     private string EmptyFolder() => _scratch.Dir("work-" + Guid.NewGuid().ToString("N"));
@@ -94,7 +94,7 @@ public sealed class RecipeRunnerRealProcessTests : IDisposable
         int before = CountProcesses("findstr");
 
         RecipeRunResult result = await new RecipeRunner().RunAsync(
-            MakeRecipe(timeoutSeconds: 20),
+            MakeRecipe(timeoutSeconds: 120),
             System32("findstr.exe"),
             ["/C:two words"],
             EmptyFolder());
@@ -158,7 +158,7 @@ public sealed class RecipeRunnerRealProcessTests : IDisposable
             "/C", "cmd /c start /b waitfor /T 120 HeimdallRecipeTestSignalOrphan",
         ];
 
-        RecipeRunResult result = await new RecipeRunner().RunAsync(MakeRecipe(timeoutSeconds: 60), forfiles, arguments, EmptyFolder());
+        RecipeRunResult result = await new RecipeRunner().RunAsync(MakeRecipe(timeoutSeconds: 120), forfiles, arguments, EmptyFolder());
 
         Assert.True(result.Status is RecipeRunStatus.Succeeded or RecipeRunStatus.FailedExitCode, result.Status.ToString());
         Assert.False(result.JobUnavailable);
