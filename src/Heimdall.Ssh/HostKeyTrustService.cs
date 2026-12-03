@@ -801,7 +801,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         ArgumentNullException.ThrowIfNull(fingerprint);
 
         // A key blob that names another type than the label is refused: nothing is stored.
-        if (!PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm))
+        if (!WouldImportAccept(host, port, fingerprint, algorithm, publicKeyBase64))
         {
             return;
         }
@@ -818,6 +818,15 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
                 importedAt,
                 NormalizeAlgorithm(algorithm, existing?.Algorithm),
                 HostKeySource.ImportedKnownHosts));
+    }
+
+    /// <inheritdoc />
+    public bool WouldImportAccept(string host, int port, string fingerprint, string algorithm, string? publicKeyBase64 = null)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+
+        return PublicKeyMatchesAlgorithm(publicKeyBase64, algorithm);
     }
 
     public HostKeyImportResult TryImportNew(

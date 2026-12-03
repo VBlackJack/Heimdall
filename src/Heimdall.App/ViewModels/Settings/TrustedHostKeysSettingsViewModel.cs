@@ -312,6 +312,19 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
                     continue;
                 }
 
+                // Import refuses an entry whose key blob names another type than its label and writes
+                // nothing: such a selection stays as it was, so it is kept, not replaced.
+                if (!_trustService.WouldImportAccept(
+                        selection.Host,
+                        selection.Port,
+                        selection.ImportedFingerprint,
+                        selection.Algorithm,
+                        selection.ImportedPublicKeyBase64))
+                {
+                    kept++;
+                    continue;
+                }
+
                 _trustService.Import(
                     selection.Host,
                     selection.Port,
