@@ -144,15 +144,14 @@ public sealed class RemoteFileEditor : IDisposable
     /// The file is already open for editing in another session.
     /// </exception>
     public Task EditFileAsync(string remotePath, CancellationToken ct = default)
-        => RunOpeningAsync(token => EditFileCoreAsync(remotePath, token), ct);
+        => RunOpeningAsync(
+            token => ReopenAroundAsync(remotePath, previous => EditFileCoreAsync(remotePath, previous, token), token),
+            ct);
 
-    private async Task EditFileCoreAsync(string remotePath, CancellationToken ct)
+    private async Task EditFileCoreAsync(string remotePath, EditSession? previous, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
-
-        // Close previous edit session for this file if one exists
-        CloseEdit(remotePath);
 
         string localPath = CreateTempFilePath(remotePath);
         RemoteFileBaseline baseline;
@@ -179,7 +178,7 @@ public sealed class RemoteFileEditor : IDisposable
             LastUploadTime = DateTime.UtcNow
         };
 
-        RegisterAndLaunch(session, ct);
+        RegisterAndLaunch(session, previous, ct);
     }
 
     /// <summary>
@@ -199,21 +198,24 @@ public sealed class RemoteFileEditor : IDisposable
         SshConnectionParams sshParams,
         Func<CancellationToken, Task<RemoteEditSudoAuthorization>> saveAuthorizer,
         CancellationToken ct = default)
-        => RunOpeningAsync(token => EditFileSudoCoreAsync(remotePath, sshParams, saveAuthorizer, token), ct);
+        => RunOpeningAsync(
+            token => ReopenAroundAsync(
+                remotePath,
+                previous => EditFileSudoCoreAsync(remotePath, sshParams, saveAuthorizer, previous, token),
+                token),
+            ct);
 
     private async Task EditFileSudoCoreAsync(
         string remotePath,
         SshConnectionParams sshParams,
         Func<CancellationToken, Task<RemoteEditSudoAuthorization>> saveAuthorizer,
+        EditSession? previous,
         CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
         ArgumentNullException.ThrowIfNull(sshParams);
         ArgumentNullException.ThrowIfNull(saveAuthorizer);
-
-        // Close previous edit session for this file if one exists
-        CloseEdit(remotePath);
 
         string localPath = CreateTempFilePath(remotePath);
 
@@ -321,7 +323,112 @@ public sealed class RemoteFileEditor : IDisposable
             LastUploadTime = DateTime.UtcNow
         };
 
-        RegisterAndLaunch(session, ct);
+        RegisterAndLaunch(session, previous, ct);
+    }
+
+    /// <summary>
+    /// Runs one open of a file. The previous session for the file stays registered, with its staged
+    /// copy, until the new one is downloaded and launched: a failed re-open must cost the user
+    /// nothing.
+    /// </summary>
+    private async Task ReopenAroundAsync(string remotePath, Func<EditSession?, Task> open, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
+
+        EditSession? previous = await BeginReopenAsync(remotePath, ct).ConfigureAwait(false);
+        try
+        {
+            await open(previous).ConfigureAwait(false);
+        }
+        catch
+        {
+            AbortReopen(previous);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Finds the session being replaced, if any, and pauses it: its watcher stops and an upload in
+    /// flight is awaited. Non-sudo SFTP writes are not atomic, so a download started while one runs
+    /// would read a torn file.
+    /// </summary>
+    private async Task<EditSession?> BeginReopenAsync(string remotePath, CancellationToken ct)
+    {
+        if (!_activeSessions.TryGetValue(remotePath, out EditSession? previous))
+        {
+            return null;
+        }
+
+        previous.Pause();
+        try
+        {
+            // An upload that passed the pause check just before it took effect may not be tracked
+            // yet: the semaphore it holds is the barrier. Once taken and given back, any upload
+            // that starts later sees the pause and stands down.
+            try
+            {
+                await previous.UploadSemaphore.WaitAsync(ct).ConfigureAwait(false);
+                previous.UploadSemaphore.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The session was closed meanwhile: there is nothing left to wait for.
+            }
+
+            Task? upload;
+            while ((upload = previous.CurrentUpload) is { IsCompleted: false })
+            {
+                try
+                {
+                    await upload.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // The upload handles and reports its own failure; only the wait matters here.
+                    Heimdall.Core.Logging.FileLogger.Warn(
+                        $"RemoteFileEditor re-open wait observed a fault ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+                }
+            }
+        }
+        catch
+        {
+            AbortReopen(previous);
+            throw;
+        }
+
+        return previous;
+    }
+
+    /// <summary>
+    /// Gives a session paused for a re-open back its watcher after the re-open failed. A save made
+    /// meanwhile raised no event: it is picked up by arming the debounce timer.
+    /// </summary>
+    private void AbortReopen(EditSession? previous)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+
+        // A session closed while the re-open ran is gone and released: it is not given back.
+        bool stillRegistered;
+        lock (_sessionGate)
+        {
+            stillRegistered = _activeSessions.TryGetValue(previous.RemotePath, out EditSession? current)
+                && ReferenceEquals(current, previous);
+        }
+
+        if (!stillRegistered)
+        {
+            return;
+        }
+
+        previous.Resume();
+        if (previous.HasUnsentSave())
+        {
+            ArmDebounceTimer(previous);
+        }
     }
 
     private async Task RunOpeningAsync(Func<CancellationToken, Task> open, CancellationToken ct)
@@ -341,26 +448,50 @@ public sealed class RemoteFileEditor : IDisposable
         }
     }
 
-    private void RegisterAndLaunch(EditSession session, CancellationToken ct)
+    private void RegisterAndLaunch(EditSession session, EditSession? previous, CancellationToken ct)
     {
+        bool replaced = false;
         lock (_sessionGate)
         {
             try
             {
                 ct.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                if (!_activeSessions.TryAdd(session.RemotePath, session))
-                {
-                    throw new InvalidOperationException("The remote file is already being edited.");
-                }
 
-                Interlocked.Increment(ref _sessionTransitions);
+                // The paused session may have been closed during the download: then this is a normal
+                // open, and the editor is never started for a swap that cannot happen.
+                bool previousStillRegistered = previous is not null
+                    && _activeSessions.TryGetValue(session.RemotePath, out EditSession? current)
+                    && ReferenceEquals(current, previous);
+                bool registered = !previousStillRegistered;
+                if (registered)
+                {
+                    if (!_activeSessions.TryAdd(session.RemotePath, session))
+                    {
+                        throw new InvalidOperationException("The remote file is already being edited.");
+                    }
+
+                    Interlocked.Increment(ref _sessionTransitions);
+                }
 
                 // What the server was given: the copy as downloaded. Read before the watcher starts,
                 // so an untouched copy is never taken for an unsent save.
                 session.LastSentLocalCopy = session.ReadLocalCopyStamp();
                 StartWatcher(session);
-                AttachEditor(session);
+                AttachEditor(session, registered);
+
+                if (!registered)
+                {
+                    // The editor started: only now does the new session take the place of the old one,
+                    // in one step, so the registry never holds no session for the file.
+                    if (!_activeSessions.TryUpdate(session.RemotePath, session, previous!))
+                    {
+                        throw new InvalidOperationException("The remote file is already being edited.");
+                    }
+
+                    Interlocked.Increment(ref _sessionTransitions);
+                    replaced = true;
+                }
             }
             catch
             {
@@ -373,6 +504,22 @@ public sealed class RemoteFileEditor : IDisposable
                 DrainSession(session);
                 CleanupTempFile(session.LocalPath);
                 throw;
+            }
+        }
+
+        // Outside the lock: the drain waits for an upload, up to its timeout. The new session is
+        // live and registered by now: a failure of the release is logged, never reported as a
+        // failed open.
+        if (replaced)
+        {
+            try
+            {
+                ReleaseSession(previous!);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"RemoteFileEditor release of the replaced session failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             }
         }
     }
@@ -548,7 +695,7 @@ public sealed class RemoteFileEditor : IDisposable
     /// Starts the external editor on a registered session, and unregisters the session when the
     /// editor cannot be started.
     /// </summary>
-    private void AttachEditor(EditSession session)
+    private void AttachEditor(EditSession session, bool registered)
     {
         try
         {
@@ -557,12 +704,14 @@ public sealed class RemoteFileEditor : IDisposable
         catch (ExternalEditorLaunchException)
         {
             // Registered and watching before the editor failed to start: a session with no editor
-            // would otherwise watch, for the life of the pane, a file nobody edits.
-            if (_activeSessions.TryRemove(session.RemotePath, out EditSession? orphan))
+            // would otherwise watch, for the life of the pane, a file nobody edits. A session that
+            // replaces another is not registered yet: the one in the registry is not this one.
+            if (registered
+                && _activeSessions.TryRemove(new KeyValuePair<string, EditSession>(session.RemotePath, session)))
             {
                 Interlocked.Increment(ref _sessionTransitions);
-                DrainSession(orphan);
-                CleanupTempFile(orphan.LocalPath);
+                DrainSession(session);
+                CleanupTempFile(session.LocalPath);
             }
 
             throw;
@@ -625,6 +774,11 @@ public sealed class RemoteFileEditor : IDisposable
 
     private void OnFileChanged(EditSession session)
     {
+        if (session.IsPaused)
+        {
+            return;
+        }
+
         CancellationToken ct;
         try
         {
@@ -702,6 +856,13 @@ public sealed class RemoteFileEditor : IDisposable
 
             enteredSemaphore = true;
             ct.ThrowIfCancellationRequested();
+
+            // Paused after the check in OnFileChanged: the re-open owns the file now, and what was
+            // saved is picked up again if that re-open fails.
+            if (session.IsPaused)
+            {
+                return;
+            }
 
             // Read before anything is asked or sent: this is the content the user's answer covers.
             LocalCopyStamp? attempted = session.ReadLocalCopyStamp();
@@ -917,13 +1078,18 @@ public sealed class RemoteFileEditor : IDisposable
 
         try
         {
+            // A re-open of the file cancels the question (the old behavior of closing the session)
+            // and leaves the save unsent; the copy is then kept.
+            using CancellationTokenSource question = CancellationTokenSource.CreateLinkedTokenSource(
+                ct,
+                session.PromptToken);
             RemoteEditConflictChoice choice = await resolver(
                     new RemoteEditConflict(session.RemotePath, session.IsSudo),
-                    ct)
+                    question.Token)
                 .ConfigureAwait(false);
 
             // A session closed during the question drops the answer: there is nothing left to send to.
-            ct.ThrowIfCancellationRequested();
+            question.Token.ThrowIfCancellationRequested();
             return choice;
         }
         catch (OperationCanceledException)
@@ -1407,6 +1573,62 @@ internal sealed class EditSession : IDisposable
     /// <summary>File system watcher for auto-upload on save.</summary>
     public FileSystemWatcher? Watcher { get; set; }
 
+    private bool _isPaused;
+    private CancellationTokenSource _promptCts = new();
+
+    /// <summary>Cancelled when the session is paused, so a question left open does not hold a re-open.</summary>
+    internal CancellationToken PromptToken => Volatile.Read(ref _promptCts).Token;
+
+    /// <summary>
+    /// Whether the session is held while the file is re-opened: the watcher and the timer start no
+    /// upload.
+    /// </summary>
+    internal bool IsPaused => Volatile.Read(ref _isPaused);
+
+    /// <summary>Stops the watcher and the debounce timer from starting an upload.</summary>
+    internal void Pause()
+    {
+        Volatile.Write(ref _isPaused, true);
+        try
+        {
+            Volatile.Read(ref _promptCts).Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        try
+        {
+            if (Watcher is { } watcher)
+            {
+                watcher.EnableRaisingEvents = false;
+            }
+
+            DebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>Lets the watcher start uploads again.</summary>
+    internal void Resume()
+    {
+        // A new source before the flag drops: a question asked after the resume is not born cancelled.
+        Interlocked.Exchange(ref _promptCts, new CancellationTokenSource());
+        Volatile.Write(ref _isPaused, false);
+        try
+        {
+            if (Watcher is { } watcher)
+            {
+                watcher.EnableRaisingEvents = true;
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     /// <summary>
     /// Whether the debounce timer was last armed to re-attempt the upload, rather than left idle
     /// until the next save.
@@ -1606,6 +1828,7 @@ internal sealed class EditSession : IDisposable
         DebounceTimer?.Dispose();
         UploadSemaphore.Dispose();
         UploadCts.Dispose();
+        Volatile.Read(ref _promptCts).Dispose();
         EditorProcess?.Dispose();
         GC.SuppressFinalize(this);
     }
