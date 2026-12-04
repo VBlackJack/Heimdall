@@ -93,6 +93,12 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     // raw _browser is kept only for events, is-checks, and lifecycle.
     private IRemoteBrowser? _operationsBrowser;
     private RemoteFileEditor? _editor;
+    // Stores the copy of an external-editor save that never reached the server. It may run on a pool
+    // thread, so it reads only the volatile context below, never the UI.
+    private ExternalKeptCopyKeeper? _externalKeeper;
+    private volatile string _keeperProfileId = string.Empty;
+    private volatile string _keeperPaneTitle = string.Empty;
+    private volatile string _keeperHost = string.Empty;
     // Records the editor's privileged (sudo) saves, which bypass both the decorator and the ViewModel.
     private SessionOperationEmitter _operationEmitter = SessionOperationEmitter.Disabled;
     // The funnel for the acts the view itself runs as root: it journals through the emitter above
@@ -274,6 +280,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     {
         ArgumentNullException.ThrowIfNull(pane);
         _ownerPane = pane;
+        _keeperProfileId = pane.ProfileLookupServerId ?? string.Empty;
+        _keeperPaneTitle = pane.Title ?? string.Empty;
         _ownerPane.SftpFollowSshDirectory = IsFollowSshDirectoryEnabled;
         _viewModel.OwnerPane = pane;
         ShowKeptEditNoticeOfThisPane(pane.PaneId);
@@ -567,6 +575,13 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         _editor.PreviousCopyStillOpen += OnEditorPreviousCopyStillOpen;
         _editor.ConflictResolver = ResolveEditConflictAsync;
 
+        if (EditRecovery is not null)
+        {
+            _keeperHost = sshParams?.LogicalHost ?? operationHost;
+            _externalKeeper = EditRecovery.CreateExternalKeeper(ReadKeeperContext);
+            _editor.KeptCopyKeeper = _externalKeeper;
+        }
+
         // Hide sudo toggle for FTP sessions (no SSH channel for sudo)
         BtnSudoMode.Visibility = sshParams is not null
             ? Visibility.Visible : Visibility.Collapsed;
@@ -781,7 +796,21 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     void IInlineEditTeardownTarget.KeepUnsavedEdit()
     {
         KeepUnsavedInlineEdit();
+
+        // The session is ending but the editor may be saved again: keep what it has not sent yet.
+        try
+        {
+            _ = _editor?.PreserveUnsentNow();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn($"External editor copies were not preserved: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
+
+    // Read off the UI thread by the keeper: volatile fields only.
+    private ExternalKeeperContext ReadKeeperContext()
+        => new(_keeperProfileId, _keeperHost, _keeperPaneTitle);
 
     /// <summary>
     /// One read of the three states this pane protects, stamped so the protocol can tell "the work
@@ -824,12 +853,13 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// </summary>
     private void OnEditorUnsentSaveKept(string fileName)
     {
+        bool stored = _externalKeeper?.TakeLastStored() ?? false;
         if (_disposed)
         {
             string? reconnectProfile = _editConsent.NotedReason == DisconnectReason.ReconnectInitiated
                 ? _ownerPane?.ProfileLookupServerId
                 : null;
-            EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile, _ownerPane?.PaneId);
+            EditRecovery?.NotifyExternalSaveKept(fileName, reconnectProfile, _ownerPane?.PaneId, stored);
             return;
         }
 
@@ -843,7 +873,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 return;
             }
 
-            string notice = LF(RecoveredEditLocaleKeys.ExternalSaveKeptStatus, fileName);
+            string notice = LF(
+                stored ? RecoveredEditLocaleKeys.ExternalSaveStoredStatus : RecoveredEditLocaleKeys.ExternalSaveKeptStatus,
+                fileName);
             string current = _viewModel.StatusText;
             bool errorShown = _viewModel.IsErrorStatus && current.Length > 0;
             ShowError(errorShown ? string.Concat(current, SentenceSeparator, notice) : notice);
@@ -3405,7 +3437,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP could not read the remote stamp of {remotePath}: {ex.GetType().Name}");
+                $"EmbeddedSFTP could not read the remote stamp ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})");
             return null;
         }
     }

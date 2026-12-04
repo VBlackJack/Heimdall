@@ -108,6 +108,59 @@ internal static class RemoteTextFileCodec
         return new RemoteTextDocument(text, encoding, preamble) { DecodedWithFallback = decodedWithFallback };
     }
 
+    /// <summary>
+    /// Decodes the bytes of a staged copy so that writing the result back with
+    /// <see cref="DocumentFor"/> gives exactly the same bytes. Strict decoders only: a copy that does
+    /// not survive that round trip (a byte order mark with an invalid tail, an odd-length UTF-16
+    /// body, bytes the editor wrote in some other encoding) is read as Latin-1 over every byte,
+    /// which maps each byte to one character and back, with no preamble.
+    /// </summary>
+    /// <param name="bytes">The staged copy.</param>
+    /// <param name="text">The decoded text.</param>
+    /// <param name="kind">The encoding kind to store.</param>
+    /// <param name="preamble">The byte order mark to store, possibly empty.</param>
+    /// <param name="decodedWithFallback">True when the bytes were read as Latin-1 because the strict decode did not round trip.</param>
+    internal static void DecodeExact(
+        byte[] bytes,
+        out string text,
+        out RecoveredEditEncodingKind kind,
+        out ReadOnlyMemory<byte> preamble,
+        out bool decodedWithFallback)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+
+        try
+        {
+            (Encoding Encoding, int PreambleLength) detected = DetectEncoding(bytes);
+            string decoded = detected.Encoding.GetString(
+                bytes,
+                detected.PreambleLength,
+                bytes.Length - detected.PreambleLength);
+            byte[] candidatePreamble = bytes[..detected.PreambleLength];
+            RemoteTextDocument document = new(decoded, detected.Encoding, candidatePreamble);
+            RecoveredEditEncodingKind candidateKind = KindOf(document);
+            RemoteTextDocument stored = DocumentFor(candidateKind, candidatePreamble);
+            byte[] roundTrip = Combine(candidatePreamble, stored.Encoding.GetBytes(decoded));
+            if (roundTrip.AsSpan().SequenceEqual(bytes))
+            {
+                text = decoded;
+                kind = candidateKind;
+                preamble = candidatePreamble;
+                decodedWithFallback = false;
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is DecoderFallbackException or EncoderFallbackException or ArgumentException)
+        {
+            // Not exact in its own encoding: the Latin-1 reading below is exact by construction.
+        }
+
+        text = Encoding.Latin1.GetString(bytes);
+        kind = RecoveredEditEncodingKind.Latin1;
+        preamble = ReadOnlyMemory<byte>.Empty;
+        decodedWithFallback = true;
+    }
+
     internal static async Task WriteAsync(
         string filePath,
         string text,

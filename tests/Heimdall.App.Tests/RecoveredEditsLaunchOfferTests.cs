@@ -120,6 +120,18 @@ public sealed class RecoveredEditsLaunchOfferTests : IDisposable
     }
 
     [Fact]
+    public void ShouldOfferAtLaunch_OffersAnUnsentExternalSaveOfAnEarlierProcess_NotOneOfItsOwn()
+    {
+        RecoveredEditEntry earlier = Entry("earlier", RecoveredEditReason.ExternalSaveNotSent, Guid.NewGuid(), false);
+        RecoveredEditEntry own = Entry("own", RecoveredEditReason.ExternalSaveNotSent, ThisProcess, false);
+        RecoveredEditEntry offered = Entry("offered", RecoveredEditReason.ExternalSaveNotSent, Guid.NewGuid(), true);
+
+        IReadOnlyList<string> ids = RecoveredEditsLaunchOffer.ShouldOfferAtLaunch([earlier, own, offered], ThisProcess);
+
+        Assert.Equal(["earlier"], ids);
+    }
+
+    [Fact]
     public async Task StartAsync_OpensTheDialogOnceTheDispatcherIsIdle_WithTheLaunchIntroOfTheCandidatesOnly()
     {
         string candidate = Write(RecoveredEditReason.ApplicationExit, Guid.NewGuid());
