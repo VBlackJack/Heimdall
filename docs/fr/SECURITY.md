@@ -1913,6 +1913,33 @@ La fin du processus reste le filet de sécurité, tous les chemins qui libèrent
 une barrière unique afin que la suppression s'exécute exactement une fois, et un lancement qui
 échoue ou qui est annulé libère sur-le-champ.
 
+**Ce qui subsiste, et pour combien de temps.** La suppression est liée à la preuve que le lanceur a
+lu le fichier, et la preuve diffère selon le chemin :
+
+- Une session interactive avec le plink fourni et attesté : le fichier est supprimé au premier octet
+  écrit par le lanceur. Entre l'écriture du fichier et cet octet, la fenêtre est normalement d'une
+  fraction de seconde à deux secondes, et peut atteindre environ vingt secondes quand l'hôte tarde à
+  répondre.
+- Un tunnel : le fichier est supprimé dès que le port local est lié, ce qui n'est **pas** conditionné
+  par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
+  trente environ.
+- **Un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
+  processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall ne
+  le signale pas encore.
+
+Si Heimdall est tué ou plante dans l'une de ces fenêtres, le fichier reste dans le dossier temporaire,
+réservé à son propriétaire, avec le préfixe `heimdall_ssh_pw_` (ou l'ancien `heimdall_pw_`). Au
+démarrage, Heimdall balaie ses propres fichiers de ce type de plus de 10 minutes, et continue tant
+qu'un fichier plus récent attend. L'âge n'est pas inférieur à 10 minutes parce que la garde
+d'instance unique est propre à chaque racine de données : une seconde instance partage donc le dossier
+temporaire, et les fichiers de clé publique de l'agent partagent le préfixe. Seuls les fichiers
+appartenant à l'utilisateur courant sont touchés.
+
+**Limite connue : le calendrier du balayage s'arrête dès qu'un balayage ne trouve rien en attente.**
+Un Heimdall qui tourne longtemps ne balaie donc plus avant son redémarrage. Un orphelin laissé par un
+plantage n'est récupéré qu'au démarrage suivant : il n'est **jamais** récupéré par Heimdall si Heimdall n'est pas
+relancé.
+
 ### Profils importés qui exécutent quelque chose
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.

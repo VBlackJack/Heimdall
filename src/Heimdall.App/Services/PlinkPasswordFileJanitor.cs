@@ -24,7 +24,14 @@ namespace Heimdall.App.Services;
 
 internal sealed class PlinkPasswordFileJanitor
 {
-    internal const int DefaultMaxAgeMinutes = 60;
+    /// <summary>
+    /// Age after which an own password file is treated as an orphan. A live file normally lasts
+    /// seconds (deleted at plink's first output byte, or once a tunnel port is bound), so ten
+    /// minutes is generous. It must not go lower: the single-instance guard is per data root,
+    /// so a second instance shares the same temp folder and must not sweep the first one's live
+    /// files, and agent public-key files share the swept prefix (see SshAgentKeyPreflight).
+    /// </summary>
+    internal const int DefaultMaxAgeMinutes = 10;
 
     private readonly Func<string> _tempDirectory;
     private readonly Func<string, IEnumerable<string>> _enumerateFiles;
@@ -64,12 +71,12 @@ internal sealed class PlinkPasswordFileJanitor
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate failed: {ex.Message}");
+            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             return new SensitiveFileJanitorSweepResult(0, null);
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate unauthorized: {ex.Message}");
+            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate unauthorized: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             return new SensitiveFileJanitorSweepResult(0, null);
         }
 
@@ -103,21 +110,21 @@ internal sealed class PlinkPasswordFileJanitor
                 }
                 catch (IOException ex)
                 {
-                    FileLogger.Warn($"[PlinkPasswordFileJanitor] Delete failed: {ex.Message}");
+                    FileLogger.Warn($"[PlinkPasswordFileJanitor] Delete failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
                 catch (UnauthorizedAccessException ex)
                 {
-                    FileLogger.Warn($"[PlinkPasswordFileJanitor] Delete unauthorized: {ex.Message}");
+                    FileLogger.Warn($"[PlinkPasswordFileJanitor] Delete unauthorized: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate failed: {ex.Message}");
+            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate unauthorized: {ex.Message}");
+            FileLogger.Warn($"[PlinkPasswordFileJanitor] Enumerate unauthorized: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
 
         if (removed > 0)
@@ -154,7 +161,7 @@ internal sealed class PlinkPasswordFileJanitor
         catch (Exception ex)
         {
             FileLogger.Warn(
-                $"[PlinkPasswordFileJanitor] Could not validate password-file ownership: {ex.Message}");
+                $"[PlinkPasswordFileJanitor] Could not validate password-file ownership: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
 
         return false;
