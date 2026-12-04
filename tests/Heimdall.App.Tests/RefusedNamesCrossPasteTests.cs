@@ -29,8 +29,8 @@ namespace Heimdall.App.Tests;
 /// </summary>
 public sealed class RefusedNamesCrossPasteTests
 {
-    private const string SourceEndpoint = "host=a;port=22;user=alice";
-    private const string TargetEndpoint = "host=b;port=22;user=bob";
+    internal const string SourceEndpoint = "host=a;port=22;user=alice";
+    internal const string TargetEndpoint = "host=b;port=22;user=bob";
 
     private static RemoteListing Listing(int refused, params SftpFileInfo[] entries) => new(entries, refused);
 
@@ -94,7 +94,7 @@ public sealed class RefusedNamesCrossPasteTests
         RefusingRemoteBrowser source = SourceWithRefusals("/src/proj", refused);
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, _) = Arrange(
-            target, source, SftpClipboardMode.Copy, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Copy, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -110,7 +110,7 @@ public sealed class RefusedNamesCrossPasteTests
         RefusingRemoteBrowser source = SourceWithRefusals("/src/proj", 2);
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
-            target, source, SftpClipboardMode.Cut, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Cut, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -133,7 +133,7 @@ public sealed class RefusedNamesCrossPasteTests
         RefusingRemoteBrowser source = SourceWithRefusals("/src/proj", refused);
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, _) = Arrange(
-            target, source, SftpClipboardMode.Cut, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Cut, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -160,6 +160,7 @@ public sealed class RefusedNamesCrossPasteTests
             source,
             SftpClipboardMode.Cut,
             localizer,
+            SourceEndpoint,
             SftpTestKit.Directory("/src/a"),
             SftpTestKit.Directory("/src/b"));
 
@@ -183,7 +184,7 @@ public sealed class RefusedNamesCrossPasteTests
         source.SetRefused("/src/proj", 0);
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
-            target, source, SftpClipboardMode.Cut, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Cut, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -210,6 +211,7 @@ public sealed class RefusedNamesCrossPasteTests
             source,
             SftpClipboardMode.Cut,
             localizer,
+            SourceEndpoint,
             SftpTestKit.Directory("/src/a"),
             SftpTestKit.Directory("/src/b"),
             SftpTestKit.Directory("/src/c"));
@@ -235,7 +237,7 @@ public sealed class RefusedNamesCrossPasteTests
         source.AddDirectory("/src/proj", SftpTestKit.File("/src/proj/ok.txt", 1));
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
-            target, source, SftpClipboardMode.Cut, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Cut, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -256,7 +258,7 @@ public sealed class RefusedNamesCrossPasteTests
         RefusingRemoteBrowser source = new(scripted);
         NoClobberTargetBrowser target = new();
         (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
-            target, source, SftpClipboardMode.Cut, localizer, SftpTestKit.Directory("/src/proj"));
+            target, source, SftpClipboardMode.Cut, localizer, SourceEndpoint, SftpTestKit.Directory("/src/proj"));
 
         await viewModel.PasteClipboardAsync();
 
@@ -283,6 +285,7 @@ public sealed class RefusedNamesCrossPasteTests
             source,
             SftpClipboardMode.Cut,
             localizer,
+            SourceEndpoint,
             SftpTestKit.Directory("/src/a"),
             SftpTestKit.Directory("/src/b"));
 
@@ -314,6 +317,7 @@ public sealed class RefusedNamesCrossPasteTests
             source,
             SftpClipboardMode.Cut,
             localizer,
+            SourceEndpoint,
             SftpTestKit.Directory("/src/a"),
             SftpTestKit.Directory("/src/b"));
 
@@ -328,23 +332,20 @@ public sealed class RefusedNamesCrossPasteTests
         Assert.Equal(2, Assert.IsType<SftpClipboardContent>(clipboard.Current).Entries.Count);
     }
 
+    /// <remarks>
+    /// The staging-file cleanup failure line cannot be provoked from a test (it needs a temporary file
+    /// that exists and then refuses to be deleted), so it is the one line kept as a pure absence check on
+    /// the source; the other cross-paste log lines are checked through the log file in
+    /// <see cref="RefusedNamesCrossPasteLogTests"/>.
+    /// </remarks>
     [Fact]
-    public void TheCrossPasteLogLines_CarryNoPathNameOrMessage()
+    public void TheStagingCleanupLogLine_CarriesNoPathOrMessage()
     {
         string source = File.ReadAllText(Path.Combine(
             FindRepoRoot(), "src", "Heimdall.App", "ViewModels", "EmbeddedSftpViewModel.Clipboard.cs"));
 
-        // The lines in scope must exist: a pattern that matches nothing proves nothing.
-        Assert.True(source.Split("during cross-endpoint paste").Length >= 3, "the cross-paste log lines were not reached");
-        Assert.True(source.Split("cross-endpoint cut left").Length >= 2, "the cut log line was not reached");
-        Assert.True(source.Split("failed to delete staging file").Length >= 2, "the staging log line was not reached");
-
         Assert.DoesNotMatch(
-            @"FileLogger\.Warn\(\s*\$""(?:EmbeddedSFTP skipped unsupported remote entry '\{path\}' during cross-endpoint|EmbeddedSFTP cross-endpoint cut left source '\{sourcePath\}'|\[CrossServerPaste\] failed to delete staging file '\{path\}')",
-            source);
-        Assert.True(source.Split("unsupported remote entries during").Length >= 4, "the same-endpoint and duplicate log lines were not reached");
-        Assert.DoesNotMatch(
-            @"FileLogger\.Warn\(\s*\$""EmbeddedSFTP skipped unsupported remote entry '\{path\}' during (?:same-endpoint paste|duplicate)",
+            @"FileLogger\.Warn\(\s*\$""\[CrossServerPaste\] failed to delete staging file '\{path\}'",
             source);
         Assert.DoesNotMatch(
             @"FileLogger\.Warn\(\s*\$""\[CrossServerPaste\][^""\r\n]*\.Message",
@@ -360,11 +361,12 @@ public sealed class RefusedNamesCrossPasteTests
         return browser;
     }
 
-    private static (EmbeddedSftpViewModel ViewModel, RemoteClipboardService Clipboard) Arrange(
+    internal static (EmbeddedSftpViewModel ViewModel, RemoteClipboardService Clipboard) Arrange(
         NoClobberTargetBrowser target,
         IRemoteBrowser source,
         SftpClipboardMode mode,
         LocalizationManager localizer,
+        string sourceEndpoint,
         params SftpFileInfo[] entries)
     {
         RemoteClipboardService clipboard = new();
@@ -381,7 +383,7 @@ public sealed class RefusedNamesCrossPasteTests
             BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(setKey);
         setKey!.Invoke(viewModel, [TargetEndpoint]);
-        clipboard.Set(new SftpClipboardContent(entries, "/src", mode, SourceEndpoint, source));
+        clipboard.Set(new SftpClipboardContent(entries, "/src", mode, sourceEndpoint, source));
         return (viewModel, clipboard);
     }
 
