@@ -274,7 +274,7 @@ public sealed class SplitService : ISplitService
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Warn(
-                    $"Split connection failed for '{serverDto.DisplayName}': {result.ErrorMessage}");
+                    $"Split connection failed for pane '{newPane.PaneId}'.");
                 return;
             }
 
@@ -287,7 +287,7 @@ public sealed class SplitService : ISplitService
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneSessionId);
                 Core.Logging.FileLogger.Info(
-                    $"Split cancelled for '{serverDto.DisplayName}' - session or pane removed during connection.");
+                    $"Split cancelled for pane '{newPane.PaneId}' - session or pane removed during connection.");
                 return;
             }
 
@@ -318,7 +318,7 @@ public sealed class SplitService : ISplitService
                 orientation, container.SplitRatio);
 
             Core.Logging.FileLogger.Info(
-                $"Split session '{session.Title}' with '{serverDto.DisplayName}' as {orientation}.");
+                $"Split session with server '{serverDto.Id}' as {orientation}.");
         }
         catch (OperationCanceledException)
         {
@@ -841,7 +841,7 @@ public sealed class SplitService : ISplitService
                     pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
                     SetStatusText?.Invoke(needMessage);
                     Core.Logging.FileLogger.Info(
-                        $"ReconnectPane stopped on a question for '{paneScopedServerDto.DisplayName}'.");
+                        $"ReconnectPane stopped on a question for server '{paneScopedServerDto.Id}'.");
                     return;
                 }
 
@@ -857,7 +857,7 @@ public sealed class SplitService : ISplitService
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Warn(
-                    $"ReconnectPane failed for '{paneScopedServerDto.DisplayName}': {result.ErrorMessage}");
+                    $"ReconnectPane failed for server '{paneScopedServerDto.Id}'.");
                 return;
             }
 
@@ -874,7 +874,7 @@ public sealed class SplitService : ISplitService
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
                 Core.Logging.FileLogger.Info(
-                    $"ReconnectPane cancelled for '{paneScopedServerDto.DisplayName}' - session or pane removed.");
+                    $"ReconnectPane cancelled for server '{paneScopedServerDto.Id}' - session or pane removed.");
                 return;
             }
 
@@ -934,7 +934,7 @@ public sealed class SplitService : ISplitService
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane exception");
             ReleaseOldConnectionStateOnce("ReconnectPane exception");
             Core.Logging.FileLogger.Error($"ReconnectPane error: {SshDialogFailureText.LogDetail(ex)}");
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
         }
         finally
         {
@@ -1118,7 +1118,7 @@ public sealed class SplitService : ISplitService
         {
             Core.Logging.FileLogger.Warn(
                 $"Connection state teardown failed for orphaned server '{serverId}': "
-                + $"{ex.Message}. Continuing the cleanup.");
+                + $"{SshDialogFailureText.LogDetail(ex)}. Continuing the cleanup.");
         }
 
         Core.Logging.FileLogger.Info(
@@ -1148,7 +1148,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to tear down the failed attempt state for '{key}': {ex.Message}");
+                $"{context}: failed to tear down the failed attempt state for '{key}': {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1257,7 +1257,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Connection state teardown failed for pane '{pane.PaneId}': {ex.Message}. "
+                $"Connection state teardown failed for pane '{pane.PaneId}': {SshDialogFailureText.LogDetail(ex)}. "
                 + "Closing the pane's host anyway, so the session is not left open.");
         }
     }
@@ -1389,7 +1389,7 @@ public sealed class SplitService : ISplitService
     private void NotifyForcedEmbeddedMode(ServerProfileDto serverDto)
     {
         Core.Logging.FileLogger.Info(
-            $"SplitService converted '{serverDto.DisplayName}' from External to Embedded for split-pane hosting");
+            $"SplitService converted server '{serverDto.Id}' from External to Embedded for split-pane hosting");
         _dialogService.ShowInfo(
             _localizer["SplitForcedEmbeddedTitle"],
             _localizer.Format("SplitForcedEmbeddedMessage", serverDto.DisplayName));
@@ -1418,7 +1418,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to release old connection state for '{oldServerId}': {ex.Message}");
+                $"{context}: failed to release old connection state for '{oldServerId}': {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1465,7 +1465,7 @@ public sealed class SplitService : ISplitService
         catch (ObjectDisposedException) { /* Expected when disposing already-closed host controls */ }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Unexpected exception during host control disposal: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Unexpected exception during host control disposal: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
