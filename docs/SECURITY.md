@@ -1707,6 +1707,28 @@ to protect here, and nothing about key-only connections is claimed by this.
 Process exit remains the backstop, every path that frees the file goes through one gate so the
 deletion runs exactly once, and a launch that fails or is cancelled releases on the spot.
 
+**What remains, and for how long.** Deletion is tied to proof that the launcher has read the file, and
+the proof differs by path:
+
+- An interactive session with the attested bundled plink: the file is deleted at the first byte the
+  launcher writes. The window between writing the file and that byte is normally a fraction of a
+  second to two seconds, and can reach about twenty seconds when the host is slow to answer.
+- A tunnel: the file is deleted once the local port is bound, which is **not** gated on the attestation
+  above. The window is normally one to four seconds, and up to about thirty.
+- **A custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
+  `PlinkPath` at another executable accepts that exposure. Heimdall does not yet warn about it.
+
+If Heimdall is killed or crashes inside one of these windows, the file is left behind in the temporary
+folder, owner-only, with the `heimdall_ssh_pw_` prefix (or the legacy `heimdall_pw_` one). At start-up
+Heimdall sweeps its own such files older than 10 minutes, and keeps sweeping while any younger one is
+still waiting. The age is not lower than 10 minutes because the single-instance guard is per data
+root, so a second instance shares the temporary folder, and agent public-key files share the prefix.
+Only files owned by the current user are touched.
+
+**Known gap: the sweep schedule stops once a sweep finds nothing waiting.** A long-running Heimdall
+therefore does not sweep again until it is restarted. An orphan left by a crash is only reclaimed at
+the next start, so it is **never** reclaimed if Heimdall is not started again.
+
 ### Imported profiles that run something
 
 A profile from a file can start a program on this computer (local shell executable, arguments, working directory, elevation; a web console's external program; a Citrix ICA file) or type post-connect commands into a session. Import sets `ExecutionConfirmed` to false, and while it is false Heimdall lists every value it would run, the post-connect commands included, as the dialog notice does (for a session whose only such value is a Citrix ICA file, it names that file in one sentence), and asks before running it. Accepting at connect saves the approval, and the default answer, which is also the one taken while Heimdall is closing, is "Do not run". Editing the profile does not change that: the session dialog shows a notice above its tabs listing every such value, the post-connect steps included even for a protocol whose dialog does not show them, and the profile is marked trusted only by the notice's "Allow to run" button followed by Save, or by accepting that prompt. A profile created in the dialog is trusted.
