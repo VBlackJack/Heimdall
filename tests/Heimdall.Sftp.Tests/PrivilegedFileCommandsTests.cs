@@ -22,9 +22,10 @@ namespace Heimdall.Sftp.Tests;
 public sealed class PrivilegedFileCommandsTests
 {
     // --- Extended metadata on the privileged path -----------------------------------------------
-    // The script already carried owner and mode. Timestamps, POSIX ACLs, extended attributes and
-    // file capabilities were dropped on every replacement - a file could come back with its ACL
-    // gone. "original" is a hard link to the target, so it IS the target inode, which is what makes
+    // The script already carried owner and mode. POSIX ACLs, extended attributes and file
+    // capabilities were dropped on every replacement - a file could come back with its ACL gone.
+    // Timestamps are not copied: the replaced file is dated by the server's write time.
+    // "original" is a hard link to the target, so it IS the target inode, which is what makes
     // a single attribute copy sufficient.
 
     [Fact]
@@ -36,7 +37,7 @@ public sealed class PrivilegedFileCommandsTests
         // extended attributes or the SELinux context - GNU cp warns and exits zero - so "all"
         // would let a silent metadata loss through the fail-closed guard below.
         Assert.Contains(
-            "cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- original payload",
+            "cp --attributes-only --preserve=mode,ownership,xattr -- original payload",
             command,
             StringComparison.Ordinal);
         Assert.DoesNotContain("--preserve=all", command, StringComparison.Ordinal);

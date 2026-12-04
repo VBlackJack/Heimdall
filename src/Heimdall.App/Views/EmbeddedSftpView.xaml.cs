@@ -2531,8 +2531,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                                 return false;
                             }
 
-                            // Read again: the upload keeps the old modification time, so our own save
-                            // would otherwise read as a change at the next one.
+                            // Read again: the server dates the overwritten file with its own write
+                            // time, so our own save would otherwise read as a change at the next one.
                             inlineBaseline = new RemoteFileBaseline(
                                 await ReadRemoteStampAsync(operationsBrowser, remotePath, inlineEditorCancellation));
                             UpdateStatus(LF("SftpStatusAutoUploaded", file.Name));

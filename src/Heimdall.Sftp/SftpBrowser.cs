@@ -1019,24 +1019,24 @@ public sealed class SftpBrowser
                                     return null;
                                 }
 
-                                // The destination's own stamps, taken here and nowhere else. Read
-                                // from the temporary they would simply be the upload's own clock.
+                                // The destination's own mode and group, taken here and nowhere
+                                // else. Timestamps are deliberately not read: the server dates the
+                                // overwritten file when the content lands.
                                 SftpFileAttributes targetAttributes = targetEntry.Attributes;
                                 return new SftpModePreservation.SftpPublicationAttributes(
                                     GetPermissionMode(targetAttributes),
-                                    targetAttributes.LastAccessTimeUtc,
-                                    targetAttributes.LastWriteTimeUtc,
                                     targetAttributes.GroupId);
                             },
                             // Mode still routed through the existing helper, so a mode that cannot
                             // be set refuses the commit rather than publishing wrong permissions.
-                            // Timestamps ride the same SetAttributes call: one round trip, and no
-                            // window in which the file carries the new mode but the old stamps.
+                            // Only mode and group are set. SSH.NET sends just the fields that were
+                            // changed, so no timestamp is written and the server's own write time
+                            // stands.
                             ApplyPublicationAttributes: desired =>
                             {
                                 SftpFileAttributes attributes = client.GetAttributes(tempRemotePath);
                                 // Changing group can clear special mode bits. Apply ownership first,
-                                // then fetch fresh attributes before restoring mode and timestamps.
+                                // then fetch fresh attributes before restoring the mode.
                                 if (desired.GroupId is { } groupId && attributes.GroupId != groupId)
                                 {
                                     attributes.GroupId = groupId;
@@ -1047,15 +1047,9 @@ public sealed class SftpBrowser
                                     remotePath,
                                     desired,
                                     GetPermissionMode(attributes),
-                                    (modeToApply, accessTime, writeTime) =>
+                                    modeToApply =>
                                     {
                                         ApplyPermissionMode(attributes, modeToApply);
-                                        if (accessTime is { } atime && writeTime is { } mtime)
-                                        {
-                                            attributes.LastAccessTimeUtc = atime;
-                                            attributes.LastWriteTimeUtc = mtime;
-                                        }
-
                                         client.SetAttributes(tempRemotePath, attributes);
                                     });
                             },
@@ -1064,8 +1058,6 @@ public sealed class SftpBrowser
                                 SftpFileAttributes applied = client.GetAttributes(tempRemotePath);
                                 return new SftpModePreservation.SftpPublicationAttributes(
                                     GetPermissionMode(applied),
-                                    applied.LastAccessTimeUtc,
-                                    applied.LastWriteTimeUtc,
                                     applied.GroupId);
                             },
                             Commit: () =>
@@ -1732,54 +1724,25 @@ public sealed class SftpBrowser
     }
 
     /// <summary>
-    /// Applies the mode and, for a replacement, the destination's timestamps to the staged file in
-    /// exactly one write.
+    /// Applies the mode to the staged file before it is published.
     /// </summary>
     /// <remarks>
-    /// The timestamps must NOT ride inside <see cref="ApplyUploadModeBeforeCommit"/>'s callback.
-    /// That helper returns without calling back when the target mode already equals the temporary
-    /// mode, which is not a rare case: the staging mode is owner read/write, so replacing any 0600
-    /// file matched exactly, no write was emitted, and the read-back then refused a commit that was
-    /// perfectly legitimate.
-    /// <para>
-    /// A replacement therefore writes unconditionally, mode and both stamps together, so there is
-    /// never a moment where the file carries the new mode and the old stamps. A creation keeps the
-    /// previous mode-only policy untouched, including its skip when nothing needs changing: there
-    /// is no destination whose timestamps could be inherited.
-    /// </para>
+    /// Only the mode travels here. The timestamps are never copied from the replaced file and never
+    /// written by Heimdall: the server dates the overwritten file with its own write time, and the
+    /// editors re-read that stamp after their own upload. A mode that already matches the staging
+    /// mode needs no write, and the read-back in <see cref="SftpModePreservation.RunStagedUpload"/>
+    /// still verifies what landed.
     /// </remarks>
     internal static void ApplyPublicationAttributesBeforeCommit(
         string finalRemotePath,
         SftpModePreservation.SftpPublicationAttributes desired,
         uint tempPermissions,
-        Action<uint, DateTime?, DateTime?> applyAll)
+        Action<uint> applyMode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
-        ArgumentNullException.ThrowIfNull(applyAll);
+        ArgumentNullException.ThrowIfNull(applyMode);
 
-        if (desired.LastAccessTimeUtc is not { } accessTime
-            || desired.LastWriteTimeUtc is not { } writeTime)
-        {
-            ApplyUploadModeBeforeCommit(
-                finalRemotePath,
-                desired.Mode,
-                tempPermissions,
-                mode => applyAll(mode, null, null));
-            return;
-        }
-
-        try
-        {
-            applyAll(desired.Mode, accessTime, writeTime);
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(
-                $"SFTP metadata preservation failed for '{finalRemotePath}': target mode "
-                + $"{FormatPermissionMode(desired.Mode)} with write time {writeTime:O} could not be "
-                + "applied to the staged file; commit refused because exact preservation is required.",
-                ex);
-        }
+        ApplyUploadModeBeforeCommit(finalRemotePath, desired.Mode, tempPermissions, applyMode);
     }
 
     internal static void ApplyUploadModeBeforeCommit(

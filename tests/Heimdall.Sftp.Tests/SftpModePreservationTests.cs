@@ -104,25 +104,21 @@ public sealed class SftpModePreservationTests
                 "Flush",
                 "Dispose",
                 "ReadTarget",
-                "ApplyPublicationMode:0x1a4",
+                "ApplyPublication:mode=0x1a4,group=none",
 
-                // Creation: no destination existed, so no timestamps are inherited. Dating a new
-                // file from a target that was never there would be invention, not preservation.
-                "ApplyStamps:a=none,w=none",
+                // Creation: no destination existed, so nothing is inherited and the file keeps
+                // the time the server gave it when the content was written.
                 "Commit"
             ],
             recorder.Log);
     }
 
     [Fact]
-    public void RunStagedUpload_Replacement_AppliesTheTargetsModeAndTimestampsBeforeCommit()
+    public void RunStagedUpload_Replacement_AppliesTheTargetsModeAndGroupBeforeCommit()
     {
         StagedUploadRecorder recorder = new(serverAssignedMode: 0x1A4, targetMode: 0x1ED)
         {
-            // Deliberately different from each other, so swapping them is visible. Equal stamps
-            // would make an atime/mtime inversion undetectable.
-            TargetAccessTimeUtc = new DateTime(2021, 3, 4, 5, 6, 7, DateTimeKind.Utc),
-            TargetWriteTimeUtc = new DateTime(2022, 8, 9, 10, 11, 12, DateTimeKind.Utc),
+            TargetGroupId = 4242,
         };
 
         SftpModePreservation.RunStagedUpload(
@@ -132,18 +128,18 @@ public sealed class SftpModePreservationTests
             CancellationToken.None);
 
         Assert.Equal(0x1EDu, recorder.PublishedMode);
-        Assert.Equal(recorder.TargetAccessTimeUtc, recorder.PublishedAccessTimeUtc);
-        Assert.Equal(recorder.TargetWriteTimeUtc, recorder.PublishedWriteTimeUtc);
+        Assert.Equal(4242, recorder.PublishedGroupId);
 
         // Order is the contract: the stream is flushed and closed, the destination is read, the
-        // attributes are applied, they are read back, and only then is the file published.
+        // mode and group are applied, they are read back, and only then is the file published. No
+        // timestamp is published at all: the server dates the overwritten file itself, so the
+        // replaced file's stamps are neither copied nor reset.
         Assert.Equal(
             [
                 "Flush",
                 "Dispose",
                 "ReadTarget",
-                "ApplyPublicationMode:0x1ed",
-                "ApplyStamps:a=2021-03-04T05:06:07.0000000Z,w=2022-08-09T10:11:12.0000000Z",
+                "ApplyPublication:mode=0x1ed,group=4242",
                 "ReadBack",
                 "Commit"
             ],
@@ -151,14 +147,34 @@ public sealed class SftpModePreservationTests
     }
 
     [Fact]
-    public void RunStagedUpload_Replacement_RefusesTheCommitWhenTheReadBackDisagrees()
+    public void RunStagedUpload_Replacement_AcceptsAReadBackThatCarriesNoTimestampAtAll()
+    {
+        // The read-back reports mode and group only, so a server that dated the file later than the
+        // replaced one (the normal outcome of an overwrite) cannot make the check fail.
+        StagedUploadRecorder recorder = new(serverAssignedMode: 0x1A4, targetMode: 0x1ED)
+        {
+            TargetGroupId = 4242,
+        };
+
+        SftpModePreservation.RunStagedUpload(
+            recorder.Operations,
+            new MemoryStream([1, 2, 3]),
+            recorder.Progress.Add,
+            CancellationToken.None);
+
+        Assert.Contains("ReadBack", recorder.Log);
+        Assert.Contains("Commit", recorder.Log);
+    }
+
+    [Fact]
+    public void RunStagedUpload_Replacement_RefusesTheCommitWhenTheReadBackModeDisagrees()
     {
         StagedUploadRecorder recorder = new(serverAssignedMode: 0x1A4, targetMode: 0x1ED)
         {
-            // A server that silently ignores the timestamp write: it accepts the call and leaves
-            // the file dated now. Reporting success there would claim a preservation that did not
-            // happen, which is the whole reason the read-back exists.
-            ReadBackWriteTimeUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            // A server that silently ignores the chmod: it accepts the call and leaves another
+            // mode behind. Reporting success there would claim a preservation that did not happen,
+            // which is the whole reason the read-back exists.
+            ReadBackMode = 0x180,
         };
 
         IOException exception = Assert.Throws<IOException>(() =>
@@ -173,13 +189,14 @@ public sealed class SftpModePreservationTests
     }
 
     [Fact]
-    public void RunStagedUpload_Replacement_RefusesTheCommitWhenTheAccessTimeAloneDisagrees()
+    public void RunStagedUpload_Replacement_RefusesTheCommitWhenTheGroupAloneDisagrees()
     {
-        // Checked separately from the write time: a read-back oracle that only compared mtime
-        // would accept an atime that was never applied.
+        // Checked separately from the mode: a read-back oracle that only compared the mode would
+        // accept a group that was never applied.
         StagedUploadRecorder recorder = new(serverAssignedMode: 0x1A4, targetMode: 0x1ED)
         {
-            ReadBackAccessTimeUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            TargetGroupId = 4242,
+            ReadBackGroupId = 0,
         };
 
         Assert.Throws<IOException>(() =>
@@ -211,7 +228,7 @@ public sealed class SftpModePreservationTests
     }
 
     [Fact]
-    public void RunStagedUpload_Creation_InheritsNoTimestamps()
+    public void RunStagedUpload_Creation_PublishesNoGroupAndNoReadBack()
     {
         StagedUploadRecorder recorder = new(serverAssignedMode: 0x1A4, targetMode: null);
 
@@ -222,8 +239,7 @@ public sealed class SftpModePreservationTests
             CancellationToken.None);
 
         // No destination existed, so there is nothing to restore and nothing to verify.
-        Assert.Null(recorder.PublishedAccessTimeUtc);
-        Assert.Null(recorder.PublishedWriteTimeUtc);
+        Assert.Null(recorder.PublishedGroupId);
         Assert.DoesNotContain("ReadBack", recorder.Log);
         Assert.Contains("Commit", recorder.Log);
     }
@@ -322,7 +338,7 @@ public sealed class SftpModePreservationTests
             cts.Token));
 
         Assert.DoesNotContain("Commit", recorder.Log);
-        Assert.DoesNotContain("ApplyPublicationMode", string.Join('|', recorder.Log));
+        Assert.DoesNotContain("ApplyPublication", string.Join('|', recorder.Log));
     }
 
     [Fact]
@@ -354,7 +370,7 @@ public sealed class SftpModePreservationTests
             CancellationToken.None);
 
         int dispose = recorder.Log.IndexOf("Dispose");
-        int publication = recorder.Log.FindIndex(entry => entry.StartsWith("ApplyPublicationMode", StringComparison.Ordinal));
+        int publication = recorder.Log.FindIndex(entry => entry.StartsWith("ApplyPublication", StringComparison.Ordinal));
         int commit = recorder.Log.IndexOf("Commit");
 
         // Nothing may be published while a write could still be buffered.
@@ -586,19 +602,16 @@ public sealed class SftpModePreservationTests
             {
                 Log.Add("ReadTarget");
                 return _targetMode is { } mode
-                    ? new SftpModePreservation.SftpPublicationAttributes(
-                        mode,
-                        TargetAccessTimeUtc,
-                        TargetWriteTimeUtc)
+                    ? new SftpModePreservation.SftpPublicationAttributes(mode, TargetGroupId)
                     : null;
             },
             ApplyPublicationAttributes: desired =>
             {
-                Log.Add($"ApplyPublicationMode:0x{desired.Mode:x}");
-                Log.Add($"ApplyStamps:a={Stamp(desired.LastAccessTimeUtc)},w={Stamp(desired.LastWriteTimeUtc)}");
+                Log.Add(
+                    $"ApplyPublication:mode=0x{desired.Mode:x},group="
+                    + (desired.GroupId is { } group ? group.ToString(System.Globalization.CultureInfo.InvariantCulture) : "none"));
                 PublishedMode = desired.Mode;
-                PublishedAccessTimeUtc = desired.LastAccessTimeUtc;
-                PublishedWriteTimeUtc = desired.LastWriteTimeUtc;
+                PublishedGroupId = desired.GroupId;
                 if (ApplyPublicationThrows)
                 {
                     throw new IOException("utimes refused");
@@ -609,29 +622,19 @@ public sealed class SftpModePreservationTests
                 Log.Add("ReadBack");
                 return new SftpModePreservation.SftpPublicationAttributes(
                     ReadBackMode ?? PublishedMode ?? 0,
-                    ReadBackAccessTimeUtc ?? PublishedAccessTimeUtc,
-                    ReadBackWriteTimeUtc ?? PublishedWriteTimeUtc);
+                    ReadBackGroupId ?? PublishedGroupId);
             },
             Commit: () => Log.Add("Commit"));
 
-        private static string Stamp(DateTime? value) =>
-            value is { } v ? v.ToString("O", System.Globalization.CultureInfo.InvariantCulture) : "none";
-
-        public DateTime TargetAccessTimeUtc { get; set; } = new(2021, 3, 4, 5, 6, 7, DateTimeKind.Utc);
-
-        public DateTime TargetWriteTimeUtc { get; set; } = new(2022, 8, 9, 10, 11, 12, DateTimeKind.Utc);
+        public int? TargetGroupId { get; set; }
 
         public bool ApplyPublicationThrows { get; set; }
 
         public uint? ReadBackMode { get; set; }
 
-        public DateTime? ReadBackAccessTimeUtc { get; set; }
+        public int? ReadBackGroupId { get; set; }
 
-        public DateTime? ReadBackWriteTimeUtc { get; set; }
-
-        public DateTime? PublishedAccessTimeUtc { get; private set; }
-
-        public DateTime? PublishedWriteTimeUtc { get; private set; }
+        public int? PublishedGroupId { get; private set; }
 
         private sealed class RecordingStream(StagedUploadRecorder owner) : Stream
         {

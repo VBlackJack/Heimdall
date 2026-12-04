@@ -536,12 +536,12 @@ public sealed class PosixSignalFactAttribute()
 /// </summary>
 public sealed class PosixAttributeCopyFactAttribute()
     : PosixProbeFactAttribute(
-        ": > copy && cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- target copy",
+        ": > copy && cp --attributes-only --preserve=mode,ownership,xattr -- target copy",
         "The cp of this sh cannot copy the extended attributes of a file.");
 
 /// <summary>The attribute copy of this shell works and its permission bits are real.</summary>
 public sealed class PosixAttributeCopyAndModeBitsFactAttribute()
     : PosixProbeFactAttribute(
-        ": > copy && cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- target copy "
+        ": > copy && cp --attributes-only --preserve=mode,ownership,xattr -- target copy "
         + "&& chmod 640 target && [ \"$(stat -c %a target)\" = 640 ]",
         "This sh cannot copy the extended attributes or does not keep real permission bits.");

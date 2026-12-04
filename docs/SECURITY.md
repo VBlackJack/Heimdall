@@ -802,8 +802,9 @@ keep working.
 Limits that remain: an account that can write in the folder can remove the empty work
 directory and make the transfer fail.
 
-A file that replaces another keeps its owner, mode, timestamps and extended
-attributes. A new file written as root belongs to root, with the folder's gid when
+A file that replaces another keeps its owner, mode and extended attributes, and is
+dated by the server with the time of the write: the old modification time is not
+kept. An FTP overwrite is dated the same way. A new file written as root belongs to root, with the folder's gid when
 the folder is setgid, and gets mode 0644, as `sudo cp` gave it, where the file system
 allows it. In a folder with a default ACL, the new file keeps what that ACL gives it
 instead. A secret uploaded as a new file is therefore readable by every account until
@@ -817,9 +818,9 @@ for a command with no known payload, plus the payload at 32 KiB/s for a transfer
 so a slow link cannot hold a command forever and a large upload is not cut short
 by a fixed bound.
 
-SFTP replacement copies the destination's POSIX GID before restoring mode and
-timestamps, then verifies all of them. A failed GID change or mismatching
-read-back refuses publication. Privileged listings use GNU find with NUL-separated
+SFTP replacement copies the destination's POSIX GID before restoring the mode,
+then verifies both. It sets no timestamp: the server dates the new file with its own
+write time. A failed GID change or mismatching read-back refuses publication. Privileged listings use GNU find with NUL-separated
 fields; embedded newlines cannot create fictitious rows. The listing starts with
 `find -H`, so a symbolic link given as the directory to list is followed, while
 links among its children are still reported as links; owners are reported by name

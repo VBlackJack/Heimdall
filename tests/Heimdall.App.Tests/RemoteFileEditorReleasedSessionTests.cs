@@ -550,7 +550,7 @@ public sealed class RemoteFileEditorReleasedSessionTests
         {
             Interlocked.Increment(ref _uploadCount);
             OnUpload?.Invoke();
-            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, Remote?.MtimeUnixSeconds ?? 1_000);
+            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, (Remote?.MtimeUnixSeconds ?? 1_000) + 1);
             return Task.CompletedTask;
         }
 
