@@ -68,7 +68,7 @@ public sealed partial class TunnelManager
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
         {
-            Core.Logging.FileLogger.Debug(cancelLogMessage, ex);
+            Core.Logging.FileLogger.Debug($"{cancelLogMessage}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             throw;
         }
     }
@@ -98,8 +98,7 @@ public sealed partial class TunnelManager
             {
                 int reportedLocalPort = ResolveStartedLocalPortOrDefault(context.FinalPort, localPort);
                 Core.Logging.FileLogger.Error(
-                    $"SSH forwarded port {reportedLocalPort} -> {remoteHost}:{remotePort} "
-                    + $"exception: {args.Exception.Message}");
+                    $"SSH forwarded port exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
                 RaiseForwardedPortFailed(new TunnelForwardedPortFailure(
                     reportedLocalPort,
                     remoteHost,
@@ -133,9 +132,9 @@ public sealed partial class TunnelManager
             // Only the main forward reported its failures; a SOCKS or reverse forward that failed
             // at run time did so without a trace.
             context.DynamicPort.Exception += (_, args) => Core.Logging.FileLogger.Error(
-                $"SOCKS5 proxy on port {socksProxyPort}{logSuffix} exception: {args.Exception.Message}");
+                $"SOCKS5 proxy{logSuffix} exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
             finalClient.AddForwardedPort(context.DynamicPort);
-            StartForwardedPortWithRetry(context.DynamicPort, $"SOCKS5 port {socksProxyPort}");
+            StartForwardedPortWithRetry(context.DynamicPort, "SOCKS5 proxy");
             Core.Logging.FileLogger.Info(
                 $"SOCKS5 proxy started on {localBindHost}:{socksProxyPort}{logSuffix}");
         }
@@ -147,7 +146,7 @@ public sealed partial class TunnelManager
                 LoopbackBinding.DefaultHost, (uint)remoteBindPort,
                 LoopbackBinding.DefaultHost, (uint)localFwd);
             context.RemotePortForward.Exception += (_, args) => Core.Logging.FileLogger.Error(
-                $"Remote forward server:{remoteBindPort} \u2192 local:{localFwd}{logSuffix} exception: {args.Exception.Message}");
+                $"Remote forward{logSuffix} exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
             finalClient.AddForwardedPort(context.RemotePortForward);
             context.RemotePortForward.Start();
             Core.Logging.FileLogger.Info(
@@ -478,7 +477,7 @@ public sealed partial class TunnelManager
             catch (SocketException ex) when (IsLocalBindAlreadyInUse(ex) && attempt < maxAttempts)
             {
                 Core.Logging.FileLogger.Info(
-                    $"Forwarded port {logContext} bind failed, retrying (attempt {attempt}/{maxAttempts}): {ex.Message}");
+                    $"Forwarded port {logContext} bind failed, retrying (attempt {attempt}/{maxAttempts}): {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 sleep(retryDelay);
             }
         }
@@ -493,7 +492,7 @@ public sealed partial class TunnelManager
     {
         if (resource is null) { return; }
         try { resource.Dispose(); }
-        catch (Exception ex) { Core.Logging.FileLogger.Debug(logMessage, ex); }
+        catch (Exception ex) { Core.Logging.FileLogger.Debug($"{logMessage}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
     }
 
     internal sealed class TunnelBuildContext
@@ -560,7 +559,7 @@ public sealed partial class TunnelManager
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             }
         }
 
@@ -577,7 +576,7 @@ public sealed partial class TunnelManager
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             }
         }
     }
@@ -606,7 +605,7 @@ public sealed partial class TunnelManager
                 }
                 catch (Exception ex)
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"[TunnelManager.ExternalTunnelSession] IsAlive: {ex.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn($"[TunnelManager.ExternalTunnelSession] IsAlive: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                     return false;
                 }
             }

@@ -361,9 +361,9 @@ public sealed partial class TunnelManager : IDisposable
             context.FinalClient = _createSshClient(gatewayParams);
             context.FinalClient.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveIntervalSeconds);
 
-            int reportedLocalPort = localPort;
             context.FinalClient.ErrorOccurred += (_, args) =>
-                Core.Logging.FileLogger.Error($"SSH tunnel error on port {reportedLocalPort}: {args.Exception.Message}");
+                Core.Logging.FileLogger.Error(
+                    $"SSH tunnel error: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
 
             await SshConnectionFactory.ConnectWithTransportBoundAsync(
                     context.FinalClient,
@@ -390,7 +390,6 @@ public sealed partial class TunnelManager : IDisposable
                 remoteLocalPort,
                 isChained: false,
                 localBindHost);
-            reportedLocalPort = boundLocalPort;
 
             var info = BuildTunnelInfo(
                 gatewayParams.Host,
@@ -794,7 +793,7 @@ public sealed partial class TunnelManager : IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Tunnel liveness read failed for port {session.Info.LocalPort}: {ex.Message}");
+                $"[TunnelManager] Tunnel liveness read failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -1045,7 +1044,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (AggregateException ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager lifetime cancellation callback failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager lifetime cancellation callback failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         List<(int LocalPort, IDisposable Session)> sessions;
@@ -1155,7 +1154,7 @@ public sealed partial class TunnelManager : IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Reusable tunnel liveness probe failed: {ex.Message}");
+                $"[TunnelManager] Reusable tunnel liveness probe failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -1312,7 +1311,7 @@ public sealed partial class TunnelManager : IDisposable
                 catch (SocketException ex)
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"TunnelManager: preferred local port {preferredPort} bind failed ({ex.SocketErrorCode}); using ephemeral.");
+                        $"TunnelManager: preferred local port bind failed ({ex.SocketErrorCode} HResult=0x{ex.HResult:X8}); using ephemeral.");
                 }
             }
         }
@@ -1338,7 +1337,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelOpened subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelOpened subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1382,7 +1381,7 @@ public sealed partial class TunnelManager : IDisposable
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"[TunnelManager] Liveness check failed for port {localPort}: {ex.Message}");
+                    $"[TunnelManager] Liveness check failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 alive = false;
             }
 
@@ -1435,7 +1434,8 @@ public sealed partial class TunnelManager : IDisposable
     // clients of the chain report at the same time.
     private void OnTunnelClientError(object? sender, ExceptionEventArgs args)
     {
-        Core.Logging.FileLogger.Warn($"[TunnelManager] SSH tunnel client error: {args.Exception.Message}");
+        Core.Logging.FileLogger.Warn(
+            $"[TunnelManager] SSH tunnel client error: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
         if (_disposed || Interlocked.Exchange(ref _livenessSweepQueued, 1) != 0)
         {
             return;
@@ -1456,7 +1456,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelLost subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelLost subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1468,7 +1468,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelLossNoticed subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelLossNoticed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1480,7 +1480,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelClosed subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelClosed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1494,7 +1494,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.ForwardedPortFailed subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.ForwardedPortFailed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 

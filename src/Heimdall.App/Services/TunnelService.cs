@@ -399,7 +399,7 @@ public sealed class TunnelService : ITunnelService
         catch (InvalidOperationException ex)
         {
             string message = _localizer[SshLocalizationKeys.ErrorTunnelNoLoopbackAlias];
-            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for {serverId}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _connectionSm.SetError(serverId, message);
             return new TunnelResult(false, null, message, SshFailureCode.PortInUse);
         }
@@ -489,7 +489,7 @@ public sealed class TunnelService : ITunnelService
             if (agentAtDial.HasPlinkCompatibleAgent)
             {
                 Core.Logging.FileLogger.Info(
-                    $"SSH.NET auth failed, falling back to Plink: {result.ErrorMessage}");
+                    "SSH.NET auth failed, falling back to Plink.");
 
                 int plinkLocalPort = useOsAssignedLocalPort
                     ? _tunnelManager.AllocatePort(0)
@@ -569,7 +569,7 @@ public sealed class TunnelService : ITunnelService
                     establishedLeaseId)
                 .ConfigureAwait(false);
 
-            Core.Logging.FileLogger.Info($"Tunnel established for {serverId} on port {establishedLocalPort}");
+            Core.Logging.FileLogger.Info("Tunnel established.");
             _connectionSm.SetTunnelInfo(serverId, establishedLocalPort, 0, establishedLeaseId);
             _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.TunnelEstablished);
 
@@ -847,7 +847,7 @@ public sealed class TunnelService : ITunnelService
         }
         catch (InvalidOperationException ex)
         {
-            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for Plink tunnel {serverId}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for Plink tunnel: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return Refuse(
                 _localizer[SshLocalizationKeys.ErrorTunnelNoLoopbackAlias],
                 SshFailureCode.PortInUse,
@@ -987,7 +987,7 @@ public sealed class TunnelService : ITunnelService
         _connectionSm.SetTunnelInfo(serverId, localPort, runner.ProcessId ?? 0, pLinkLeaseId);
         _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.TunnelEstablished);
         Core.Logging.FileLogger.Info(
-            $"Plink tunnel established for {serverId} on port {localPort} (pid={runner.ProcessId?.ToString() ?? "unknown"})");
+            $"Plink tunnel established (pid={runner.ProcessId?.ToString() ?? "unknown"})");
 
         return new TunnelResult(true, tunnelInfo with { LeaseId = pLinkLeaseId }, null, null);
     }
