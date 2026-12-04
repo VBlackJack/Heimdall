@@ -680,19 +680,24 @@ public sealed class RemoteFileEditor : IDisposable
         bool mayStillRun = session.IsEditorRunning || session.EditorMayOutliveProcess;
         DrainSession(session);
 
+        // Right after the drain and before HasUnsentSave: the stamp a later watch compares against
+        // is the copy this release judges. Read any later, a save made in between would be taken
+        // for the baseline and never kept.
+        LocalCopyStamp? releasedStamp = session.ReadLocalCopyStamp();
+
         // After the drain, so an upload that finished or was cancelled by it is judged by what it
         // left. This, not the editor process, is the protection of the user's last save:
         // IsEditorRunning is unreliable for a launcher that exits at once (the notepad stub,
         // code.cmd, a Notepad++ instance that hands the file to a running one).
         if (session.HasUnsentSave())
         {
-            KeepUnsentCopy(session, mayStillRun);
+            KeepUnsentCopy(session, mayStillRun, releasedStamp);
             return;
         }
 
         if (mayStillRun)
         {
-            KeepOpenCopy(session);
+            KeepOpenCopy(session, releasedStamp);
             return;
         }
 
@@ -703,8 +708,11 @@ public sealed class RemoteFileEditor : IDisposable
     /// Leaves the staged copy of a session whose editor may still hold it open, marked so the
     /// sweeper holds it for the longer retention: a later save in that editor is not swept.
     /// </summary>
-    /// <remarks>Nothing is stored and nobody is told: the copy holds nothing the server lacks.</remarks>
-    private void KeepOpenCopy(EditSession session)
+    /// <remarks>
+    /// Nothing is stored and nobody is told at release: the copy holds nothing the server lacks. The
+    /// copy is then handed to the keeper to be watched, so a later save in the editor is kept.
+    /// </remarks>
+    private void KeepOpenCopy(EditSession session, LocalCopyStamp? releasedStamp)
     {
         string? identity = TryComputeIdentity(KeptCopyKeeper, session.RemotePath);
         bool marked;
@@ -717,6 +725,38 @@ public sealed class RemoteFileEditor : IDisposable
 
         Heimdall.Core.Logging.FileLogger.Info(
             $"RemoteFileEditor left the staged copy in place: the external editor may still hold it (sudo: {session.IsSudo}, marked: {marked}).");
+
+        TryWatch(session, releasedStamp);
+    }
+
+    /// <summary>
+    /// Hands a released copy whose editor may still save it to the keeper, which watches it for the
+    /// life of the application. Never throws: a watch that cannot start must not fail a close.
+    /// </summary>
+    /// <param name="session">The released session.</param>
+    /// <param name="releasedStamp">The stamp of the copy at release, or null when it could not be read.</param>
+    private void TryWatch(EditSession session, LocalCopyStamp? releasedStamp)
+    {
+        IExternalKeptCopyKeeper? keeper = KeptCopyKeeper;
+        if (keeper is null || releasedStamp is not { } stamp)
+        {
+            return;
+        }
+
+        try
+        {
+            keeper.WatchReleased(new ReleasedExternalCopy(
+                session.LocalPath,
+                session.RemotePath,
+                session.IsSudo,
+                stamp.Length,
+                stamp.LastWriteTimeUtc));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor could not watch a released copy ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+        }
     }
 
     /// <summary>
@@ -939,8 +979,9 @@ public sealed class RemoteFileEditor : IDisposable
     /// Sudo-staged copies are kept the same way: the directory is restricted to the current user,
     /// Administrators and SYSTEM. Logs carry no path and no file name.
     /// </remarks>
-    private void KeepUnsentCopy(EditSession session, bool mayStillRun)
+    private void KeepUnsentCopy(EditSession session, bool mayStillRun, LocalCopyStamp? releasedStamp)
     {
+        bool watchAfter = false;
         IExternalKeptCopyKeeper? keeper = KeptCopyKeeper;
         if (keeper is null)
         {
@@ -964,7 +1005,16 @@ public sealed class RemoteFileEditor : IDisposable
                     && TryRemoveStoredPlaintext(session.LocalPath);
                 Heimdall.Core.Logging.FileLogger.Info(
                     $"RemoteFileEditor kept a save that was not sent (sudo: {session.IsSudo}, marked: {marked}, status: {result.Status}, mayStillRun: {mayStillRun}, plaintextRemoved: {plaintextRemoved}).");
+
+                // A copy too large for the store stays in plaintext and a watch could never store
+                // a later save of it either.
+                watchAfter = mayStillRun && result.Status != ExternalKeptCopyStatus.TooLarge;
             }
+        }
+
+        if (watchAfter)
+        {
+            TryWatch(session, releasedStamp);
         }
 
         try

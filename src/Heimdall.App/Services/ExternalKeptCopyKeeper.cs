@@ -51,6 +51,7 @@ internal sealed class ExternalKeptCopyKeeper : IExternalKeptCopyKeeper
     private readonly Guid _processId;
     private readonly Func<ExternalKeeperContext> _context;
     private readonly long _maxBytes;
+    private readonly ReleasedExternalCopyWatcher? _watcher;
     private readonly ThreadLocal<bool> _lastStored = new(() => false);
 
     /// <summary>Creates the keeper.</summary>
@@ -59,18 +60,21 @@ internal sealed class ExternalKeptCopyKeeper : IExternalKeptCopyKeeper
     /// <param name="processId">The identifier of this process, so the launch offer leaves out its own entries.</param>
     /// <param name="context">Reads where the copies come from; may be called from any thread.</param>
     /// <param name="maxBytes">The largest text the store accepts, in UTF-8 bytes.</param>
+    /// <param name="watcher">Watches the copies released while their editor may still save them; none when omitted.</param>
     public ExternalKeptCopyKeeper(
         RecoveredEditStore store,
         KeptCopyIdentity? identity,
         Guid processId,
         Func<ExternalKeeperContext> context,
-        long maxBytes = RecoveredEditStore.MaxEntryTextBytes)
+        long maxBytes = RecoveredEditStore.MaxEntryTextBytes,
+        ReleasedExternalCopyWatcher? watcher = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _identity = identity;
         _processId = processId;
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _maxBytes = maxBytes;
+        _watcher = watcher;
     }
 
     /// <inheritdoc />
@@ -113,6 +117,34 @@ internal sealed class ExternalKeptCopyKeeper : IExternalKeptCopyKeeper
         FileLogger.Info($"External kept copy: {outcome.Status}, sudo {request.IsSudo}");
         _lastStored.Value = outcome.Status == ExternalKeptCopyStatus.Stored;
         return new ExternalKeptCopyResult(outcome.Status, outcome.EntryId);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The context is read here, once: the pane that released the copy may be gone when a later save
+    /// is kept, so the watcher gets a snapshot and never the function that reads the pane.
+    /// </remarks>
+    public void WatchReleased(ReleasedExternalCopy copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+
+        if (_watcher is null)
+        {
+            return;
+        }
+
+        ExternalKeeperContext snapshot;
+        try
+        {
+            snapshot = _context();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            FileLogger.Warn($"External kept copy watch context failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return;
+        }
+
+        _watcher.Watch(copy, snapshot);
     }
 
     /// <summary>
