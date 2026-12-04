@@ -28,7 +28,7 @@ using Heimdall.Ssh.Agents;
 namespace Heimdall.App.Tests;
 
 /// <summary>
-/// The interactive Plink session ends with Heimdall, and so does the host key probe.
+/// The interactive Plink session ends with Heimdall.
 /// </summary>
 [Collection(CredentialProtectorAppCollection.Name)]
 public sealed class SshHandlerPlinkKillWithHeimdallTests

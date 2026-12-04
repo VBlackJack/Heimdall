@@ -47,6 +47,14 @@ public sealed class PlinkProcessJobExitedProcessTests
         }
     }
 
+    [Fact]
+    public void TryAssign_ProcessNeverStarted_ReturnsFalseWithoutThrowing()
+    {
+        using Process notStarted = new Process();
+
+        Assert.False(PlinkProcessJob.TryAssign(notStarted));
+    }
+
     private static void KillQuietly(Process child)
     {
         try
