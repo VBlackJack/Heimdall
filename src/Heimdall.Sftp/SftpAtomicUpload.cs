@@ -191,14 +191,12 @@ public static class SftpAtomicUpload
             if (!canDemote)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"SFTP atomic rename failed for '{finalRemotePath}' and fallback was not allowed "
-                    + $"({ex.GetType().Name}): {ex.Message}");
+                    $"SFTP atomic rename failed and fallback was not allowed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
                 throw;
             }
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"SFTP atomic rename unavailable for '{finalRemotePath}', probing the destination before "
-                + $"the plain rename fallback: {ex.Message}");
+                $"SFTP atomic rename unavailable, probing the destination before the plain rename fallback ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             demotedFailure = ex;
         }
 
@@ -228,7 +226,7 @@ public static class SftpAtomicUpload
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"SFTP temp upload rollback failed for '{tempRemotePath}': {ex.Message}");
+                $"SFTP temp upload rollback failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 }

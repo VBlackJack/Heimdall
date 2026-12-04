@@ -251,7 +251,7 @@ public sealed class FtpBrowser : IRemoteBrowser
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            FileLogger.Warn($"FtpBrowser: PWD failed, starting at the root: {ex.Message}");
+            FileLogger.Warn($"FtpBrowser: PWD failed, starting at the root ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return FallbackInitialDirectory;
         }
     }
@@ -999,7 +999,7 @@ public sealed class FtpBrowser : IRemoteBrowser
         if (!SftpPathGuard.IsValidChildName(item.Name))
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[FtpBrowser] listing of {parentPath} skipped an entry with an unsafe name");
+                "[FtpBrowser] a directory listing skipped an entry with an unsafe name");
             return null;
         }
 
@@ -1081,7 +1081,7 @@ public sealed class FtpBrowser : IRemoteBrowser
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"FTP temp upload rollback failed for '{tempRemotePath}': {ex.Message}");
+            FileLogger.Warn($"FTP temp upload rollback failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
