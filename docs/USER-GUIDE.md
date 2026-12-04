@@ -278,6 +278,7 @@ remote machine on the other.
   everything inside it, including entries Heimdall does not show, such as hidden files and names it
   cannot show. It cannot be undone. On an FTP server without MLSD, hidden files are not listed, so
   such a folder is not deleted and its hidden files remain.
+- **Entries not shown.** When a remote folder holds entries whose names Heimdall refuses to display (for example a name with a backslash or a control character), the status bar says how many, as "N entries not shown", with an explanation in the tooltip. A folder that holds only such entries says so instead of reading as empty. Deleting the folder still removes them. The count is not shown yet for a folder listed as root (sudo mode or the automatic sudo fallback).
 - **Drag remote entries onto a folder row** to move them into that folder on the same server. A
   name already in use there is given a new name; nothing is replaced.
 - **One transfer runs at a time.** A batch started while another one runs waits in the
