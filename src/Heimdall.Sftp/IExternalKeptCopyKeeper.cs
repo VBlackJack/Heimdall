@@ -54,6 +54,19 @@ public sealed record ExternalKeptCopyRequest(
     bool EditorMayStillRun,
     ExternalKeepTrigger Trigger);
 
+/// <summary>A staged copy that was released while its editor may still hold it open.</summary>
+/// <param name="LocalPath">The staged plaintext copy, still on disk.</param>
+/// <param name="RemotePath">The remote file the copy was staged from.</param>
+/// <param name="IsSudo">Whether the copy was read as root.</param>
+/// <param name="BaselineLength">The length of the copy when it was released.</param>
+/// <param name="BaselineWriteUtc">The write time of the copy when it was released.</param>
+public sealed record ReleasedExternalCopy(
+    string LocalPath,
+    string RemotePath,
+    bool IsSudo,
+    long BaselineLength,
+    DateTime BaselineWriteUtc);
+
 /// <summary>The outcome of a keep.</summary>
 /// <param name="Status">What happened.</param>
 /// <param name="EntryId">The id of the stored entry when <paramref name="Status"/> is <see cref="ExternalKeptCopyStatus.Stored"/>.</param>
@@ -75,4 +88,12 @@ public interface IExternalKeptCopyKeeper
     /// <summary>Stores a staged copy. Called outside the editor's registry lock, one call at a time.</summary>
     /// <param name="request">The copy and why it is handed over.</param>
     ExternalKeptCopyResult Keep(ExternalKeptCopyRequest request);
+
+    /// <summary>
+    /// Watches a released copy whose editor may still save it: a later save is kept like an unsent
+    /// one, for as long as the application runs. Must not throw, must not block, and sends nothing
+    /// to the server.
+    /// </summary>
+    /// <param name="copy">The released copy and its state at release.</param>
+    void WatchReleased(ReleasedExternalCopy copy);
 }

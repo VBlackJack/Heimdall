@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- External editor: a save made in an editor window whose copy was already released (after its pane was reconnected or closed, the workspace locked, or the file re-opened) is no longer silent: while Heimdall runs, that copy is watched, each later save is kept encrypted in Recovered edits (one entry per copy, replaced by the next save) and the status line says so once by file name; nothing is sent to the server, and copies released by an earlier run are not covered.
 - Security: interactive Plink SSH sessions and host key probes now end with Heimdall if it crashes or is killed, as tunnels already did.
 - Changed the start-up sweep of leftover Plink password files to remove the user's own files older than 10 minutes instead of 60, and stopped the password-file janitor's own log lines quoting the error text (they keep only the exception type and HResult). The sweep schedule still stops once a sweep finds nothing waiting, so a long-running session does not sweep again until restart; this is documented in SECURITY.md.
 - Changed SFTP and sudo overwrites (uploads, inline and external editor saves) to date the replaced file with the time of the write instead of keeping the old modification time; owner, group, mode and extended attributes are still preserved.

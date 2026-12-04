@@ -327,8 +327,9 @@ machine d'un côté, la machine distante de l'autre.
 - **Quand le fichier a changé sur le serveur depuis son ouverture**, un enregistrement demande avant
   d'envoyer quoi que ce soit : **Écraser** remplace la version du serveur par la vôtre, **Recharger**
   abandonne votre modification et rouvre la version du serveur (dans l'éditeur externe, comme une
-  nouvelle fenêtre ; l'ancienne n'est plus surveillée), et **Annuler** n'envoie rien et laisse votre
-  modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
+  nouvelle fenêtre ; un enregistrement fait dans l'ancienne pendant que Heimdall tourne n'est pas
+  envoyé ; il est conservé dans **Modifications récupérées**), et **Annuler** n'envoie rien et laisse
+  votre modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
   de modification, lues à l'ouverture puis après chacun de vos enregistrements. Limites : un
   changement qui garde la taille et la date est invisible ; la date a une granularité d'une seconde (une
   minute en FTP) ; et un changement qui tombe entre la vérification et l'envoi ne peut pas être
@@ -378,7 +379,12 @@ machine d'un côté, la machine distante de l'autre.
   que dans le menu jusqu'à ce que vous les enregistriez ou les supprimiez. La proposition ne
   s'ouvre jamais sur un écran de verrouillage ni sur une autre fenêtre : quand l'espace de travail
   est verrouillé, elle attend le déverrouillage, et quand une autre fenêtre est ouverte, ce
-  démarrage la saute et le suivant la propose de nouveau.
+  démarrage la saute et le suivant la propose de nouveau. Un enregistrement fait dans la fenêtre d'un
+  éditeur externe dont la copie a déjà été libérée (après la reconnexion ou la fermeture de son volet,
+  le verrouillage de l'espace de travail ou la réouverture du fichier) est conservé de la même façon
+  tant que Heimdall tourne : une entrée par copie, remplacée par l'enregistrement suivant, et la ligne
+  d'état le dit une seule fois, avec le nom du fichier. Rien n'est envoyé au serveur, et une copie
+  libérée par un lancement précédent n'est pas couverte.
 
 > La suppression dans l'explorateur de fichiers local est **définitive**. Elle n'utilise pas la
 > Corbeille, et un dossier part avec tout ce qu'il contient. La confirmation le dit ; lisez-la

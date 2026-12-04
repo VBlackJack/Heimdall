@@ -19,6 +19,7 @@ using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Security;
 using Heimdall.Core.Utilities;
+using Heimdall.Sftp;
 
 namespace Heimdall.App.Services;
 
@@ -220,7 +221,7 @@ internal sealed record InlineEditKeepRequest(
 /// computer and promises no way to reopen it. Logs carry an opaque identifier, counts and an
 /// exception type with its HResult; never the text, host, path, file name or pane title.</para>
 /// </remarks>
-internal sealed class InlineEditRecovery
+internal sealed class InlineEditRecovery : IDisposable
 {
     private const string FallbackPrefix = "unsaved-";
     private const string FallbackGenericExtension = ".txt";
@@ -252,6 +253,7 @@ internal sealed class InlineEditRecovery
     private readonly Guid _processId;
     private readonly KeptCopyIdentity? _keptCopyIdentity;
     private readonly TimeProvider _time;
+    private readonly ReleasedExternalCopyWatcher _releasedCopyWatcher;
     private readonly object _registryGate = new();
     private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
@@ -305,7 +307,20 @@ internal sealed class InlineEditRecovery
         _processId = processId ?? Guid.NewGuid();
         _time = timeProvider ?? TimeProvider.System;
         _keptCopyIdentity = keptCopyIdentity;
+        _releasedCopyWatcher = new ReleasedExternalCopyWatcher(
+            _store,
+            _processId,
+            (fileName, stored) => NotifyExternalSaveKept(fileName, stored: stored),
+            _isShuttingDown,
+            _time,
+            RemoteFileEditor.UploadDebounceInterval);
     }
+
+    /// <summary>
+    /// Keeps what the watched copies of the external editor hold that was not kept yet, within a
+    /// short budget, and stops watching them.
+    /// </summary>
+    public void Dispose() => _releasedCopyWatcher.Dispose();
 
     /// <summary>
     /// A keeper that stores the copies of an external editor in this recovery's store. Its entries
@@ -313,7 +328,7 @@ internal sealed class InlineEditRecovery
     /// </summary>
     /// <param name="context">Reads where the copies come from; called from any thread.</param>
     internal ExternalKeptCopyKeeper CreateExternalKeeper(Func<ExternalKeeperContext> context)
-        => new(_store, _keptCopyIdentity, _processId, context);
+        => new(_store, _keptCopyIdentity, _processId, context, watcher: _releasedCopyWatcher);
 
     /// <summary>
     /// Looks, off the calling thread, for an earlier copy of a file that is about to be opened
@@ -526,6 +541,27 @@ internal sealed class InlineEditRecovery
                 {
                     failed++;
                     LogFailure("Unsaved inline edit could not be preserved at session end", ex);
+                }
+            }
+
+            // After the panes, in the same budget: a save made in an editor window whose copy was
+            // already released is kept like the rest before the session ends.
+            foreach (Action flush in _releasedCopyWatcher.SnapshotFlushActions())
+            {
+                if (_time.GetElapsedTime(started) >= ExitPreserveBudget)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                try
+                {
+                    flush();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failed++;
+                    LogFailure("A released external copy could not be preserved at session end", ex);
                 }
             }
         }

@@ -369,6 +369,8 @@ public sealed class RemoteFileEditorKeeperTests
 
         public List<string> IssuedIds { get; } = [];
 
+        public List<ReleasedExternalCopy> Watched { get; } = [];
+
         public Func<ExternalKeptCopyRequest, ExternalKeptCopyResult>? Behavior { get; set; }
 
         public string? ComputeIdentity(string remotePath) => FakeIdentity;
@@ -382,6 +384,14 @@ public sealed class RemoteFileEditorKeeperTests
             }
 
             return new ExternalKeptCopyResult(ExternalKeptCopyStatus.Stored, id);
+        }
+
+        public void WatchReleased(ReleasedExternalCopy copy)
+        {
+            lock (_lock)
+            {
+                Watched.Add(copy);
+            }
         }
 
         public ExternalKeptCopyResult Keep(ExternalKeptCopyRequest request)

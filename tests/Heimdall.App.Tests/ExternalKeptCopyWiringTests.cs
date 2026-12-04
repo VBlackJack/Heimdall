@@ -41,11 +41,17 @@ public sealed class ExternalKeptCopyWiringTests : IDisposable
         "heimdall-external-wiring-" + Guid.NewGuid().ToString("N"));
 
     private readonly List<string> _directories = [];
+    private readonly List<InlineEditRecovery> _recoveries = [];
 
     public ExternalKeptCopyWiringTests() => Directory.CreateDirectory(_root);
 
     public void Dispose()
     {
+        foreach (InlineEditRecovery recovery in _recoveries)
+        {
+            recovery.Dispose();
+        }
+
         foreach (string directory in _directories.Append(_root))
         {
             try
@@ -158,6 +164,7 @@ public sealed class ExternalKeptCopyWiringTests : IDisposable
             () => false,
             () => false,
             keptCopyIdentity: new KeptCopyIdentity(_root));
+        _recoveries.Add(recovery);
         ExternalKeptCopyKeeper keeper = recovery.CreateExternalKeeper(
             () => new ExternalKeeperContext("profile-wiring", "host-wiring.example.test", "pane wiring"));
         RemoteFileEditor editor = new(
