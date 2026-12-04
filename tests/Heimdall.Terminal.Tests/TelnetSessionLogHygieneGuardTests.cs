@@ -14,18 +14,22 @@
  * limitations under the License.
  */
 
+using System.Text;
+using Heimdall.Core.Logging;
+
 namespace Heimdall.Terminal.Tests;
 
 /// <summary>
-/// Fails when a log line of the Telnet session carries an exception message or omits the
-/// exception type and HResult.
+/// Fails when a log line of the Telnet session carries an exception message, and pins on real
+/// failures that the line it writes names the exception type and HResult.
 /// </summary>
 /// <remarks>
 /// A socket or dispose failure message can name the remote host, the port or library English, and
 /// a Telnet target is a user-chosen host. The log therefore keeps the exception type and its
-/// HResult only. The failure paths cannot be provoked deterministically from a test, so the
-/// property is checked on the source, with a floor on the number of log lines so the sweep cannot
-/// pass over an empty set.
+/// HResult only. The absence of a message is checked on the source, with a floor on the number of
+/// log lines so the sweep cannot pass over an empty set. The presence of the type and HResult is
+/// asserted behaviourally, on the lines the read, write and teardown failures actually log, so a
+/// statement folded behind a false condition fails it.
 /// </remarks>
 public sealed class TelnetSessionLogHygieneGuardTests
 {
@@ -35,8 +39,16 @@ public sealed class TelnetSessionLogHygieneGuardTests
 
     private const int MinimumLogLines = 8;
 
+    private const int FaultHResult = unchecked((int)0x8007001F);
+
+    private const string FaultMessage = "secret-host.example:2323 refused";
+
+    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(10);
+
     [Fact]
-    public void EveryLogLineKeepsTheExceptionTypeAndHResultOnly()
+    public void NoLogLineCarriesAnExceptionMessage()
     {
         string[] lines = ReadSource();
         List<string> violations = [];
@@ -51,13 +63,11 @@ public sealed class TelnetSessionLogHygieneGuardTests
             }
 
             logLines++;
-            bool carriesMessage = line.Contains(".Message", StringComparison.Ordinal)
-                || line.Contains("ex.ToString", StringComparison.Ordinal)
-                || line.Contains("{ex}", StringComparison.Ordinal);
-            bool carriesTypeAndHResult = line.Contains("ex.GetType().Name", StringComparison.Ordinal)
-                && line.Contains("ex.HResult", StringComparison.Ordinal);
+            bool messageFree = !line.Contains(".Message", StringComparison.Ordinal)
+                && !line.Contains("ex.ToString", StringComparison.Ordinal)
+                && !line.Contains("{ex}", StringComparison.Ordinal);
 
-            if (carriesMessage || !carriesTypeAndHResult)
+            if (!messageFree)
             {
                 violations.Add($"  {SourceRelativePath}:{index + 1} - {line.Trim()}");
             }
@@ -68,10 +78,176 @@ public sealed class TelnetSessionLogHygieneGuardTests
             $"Expected at least {MinimumLogLines} log lines in {SourceRelativePath}, found {logLines}.");
         Assert.True(
             violations.Count == 0,
-            "A Telnet session log line carries an exception message or lacks the exception type and "
-            + "HResult; log ex.GetType().Name and ex.HResult only:"
+            "A Telnet session log line carries an exception message; log ex.GetType().Name and "
+            + "ex.HResult only:"
             + Environment.NewLine
             + string.Join(Environment.NewLine, violations));
+    }
+
+    [Fact]
+    public async Task WriteFailure_LogsTheTypeAndHResultButNotTheMessage()
+    {
+        using FaultyStream stream = new(failWrite: true, failRead: false, failClose: false);
+
+        string log = await RunAsync(
+            session =>
+            {
+                session.StartOnStream(stream);
+                session.Write("x");
+                return Task.CompletedTask;
+            },
+            "[TelnetSession] Write:");
+
+        AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] Write:");
+    }
+
+    [Fact]
+    public async Task ReadFailure_LogsTheTypeAndHResultButNotTheMessage()
+    {
+        using FaultyStream stream = new(failWrite: false, failRead: true, failClose: false);
+
+        string log = await RunAsync(
+            session =>
+            {
+                session.StartOnStream(stream);
+                return Task.CompletedTask;
+            },
+            "[TelnetSession] ReadLoop:");
+
+        AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] ReadLoop:");
+    }
+
+    [Fact]
+    public async Task TeardownFailure_LogsTheTypeAndHResultButNotTheMessage()
+    {
+        // Not disposed here: closing this stream throws by design, and the session already did it.
+        FaultyStream stream = new(failWrite: false, failRead: false, failClose: true);
+
+        string log = await RunAsync(
+            session =>
+            {
+                session.StartOnStream(stream);
+                session.Dispose();
+                return Task.CompletedTask;
+            },
+            "[TelnetSession] Dispose stream:");
+
+        AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] CloseConnection:");
+        AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] Dispose stream:");
+    }
+
+    private static async Task<string> RunAsync(Func<TelnetSession, Task> scenario, string awaitedMarker)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heimdall-telnet-log-" + Guid.NewGuid().ToString("N"));
+        FileLogger.Initialize(directory, flushIntervalMs: 60000);
+        try
+        {
+            using TelnetSession session = new("unused.invalid", 23);
+            await scenario(session);
+
+            using CancellationTokenSource timeout = new(Backstop);
+            while (true)
+            {
+                FileLogger.Flush();
+                string log = ReadLog(directory);
+                if (log.Contains(awaitedMarker, StringComparison.Ordinal))
+                {
+                    return log;
+                }
+
+                await Task.Delay(PollInterval, timeout.Token);
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Best effort: the logger may still hold the file for a moment.
+            }
+        }
+    }
+
+    private static string ReadLog(string directory)
+    {
+        StringBuilder text = new();
+        foreach (string file in Directory.GetFiles(directory))
+        {
+            using FileStream stream = new(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using StreamReader reader = new(stream);
+            _ = text.Append(reader.ReadToEnd());
+        }
+
+        return text.ToString();
+    }
+
+    private static void AssertLineNamesTypeAndHResultOnly(string log, string marker)
+    {
+        string expectedTail = $"{nameof(IOException)} HResult=0x{FaultHResult:X8}";
+        string line = log
+            .Split('\n')
+            .First(candidate => candidate.Contains(marker, StringComparison.Ordinal));
+
+        Assert.EndsWith(expectedTail, line.TrimEnd(), StringComparison.Ordinal);
+        Assert.DoesNotContain(FaultMessage, log, StringComparison.Ordinal);
+    }
+
+    private sealed class FaultyStream(bool failWrite, bool failRead, bool failClose) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => true;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (failRead)
+            {
+                throw new IOException(FaultMessage, FaultHResult);
+            }
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            failWrite ? throw new IOException(FaultMessage, FaultHResult) : ValueTask.CompletedTask;
+
+        public override void Flush()
+        {
+        }
+
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (failClose && disposing)
+            {
+                throw new IOException(FaultMessage, FaultHResult);
+            }
+
+            base.Dispose(disposing);
+        }
     }
 
     private static string[] ReadSource()
