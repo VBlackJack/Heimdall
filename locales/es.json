@@ -1380,6 +1380,7 @@
   "SftpEditConflictCancelledStatus": "Se cancel\u00f3 el guardado de {0}: el archivo cambi\u00f3 en el servidor. No se envi\u00f3 nada; vuelve a guardar para elegir de nuevo.",
   "SftpEditConflictReloadedExternalStatus": "{0} se recarg\u00f3 desde el servidor en una ventana de edici\u00f3n nueva. La ventana anterior ya no se vigila: ci\u00e9rrala.",
   "SftpEditConflictReloadedInlineNotice": "{0} se recarg\u00f3 desde el servidor. Se reemplaz\u00f3 tu edici\u00f3n sin guardar.",
+  "SftpEditPreviousCopyStillOpenStatus": "La copia anterior de {0} sigue abierta en tu editor; sus guardados ya no se env\u00edan al servidor y se conservan en este equipo.",
   "SftpEditSudoSaveRefusedBySetting": "No se envi\u00f3 el guardado de {0}: guardar como root est\u00e1 desactivado en Ajustes. Tu edici\u00f3n permanece en la copia local hasta que vuelvas a guardar.",
   "SftpEditSudoSaveDeclined": "No se envi\u00f3 el guardado de {0}: se rechaz\u00f3 guardar como root. Tu edici\u00f3n permanece en la copia local hasta que vuelvas a guardar.",
   "SftpErrorRemotePermissionDenied": "El servidor rechaz\u00f3 la operaci\u00f3n: permiso denegado.",

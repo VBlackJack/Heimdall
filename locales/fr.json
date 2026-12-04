@@ -1380,6 +1380,7 @@
   "SftpEditConflictCancelledStatus": "Enregistrement de {0} annul\u00e9 : le fichier a chang\u00e9 sur le serveur. Rien n'a \u00e9t\u00e9 envoy\u00e9 ; enregistrez \u00e0 nouveau pour choisir \u00e0 nouveau.",
   "SftpEditConflictReloadedExternalStatus": "{0} a \u00e9t\u00e9 recharg\u00e9 depuis le serveur dans une nouvelle fen\u00eatre d'\u00e9dition. L'ancienne fen\u00eatre n'est plus surveill\u00e9e : fermez-la.",
   "SftpEditConflictReloadedInlineNotice": "{0} a \u00e9t\u00e9 recharg\u00e9 depuis le serveur. Votre modification non enregistr\u00e9e a \u00e9t\u00e9 remplac\u00e9e.",
+  "SftpEditPreviousCopyStillOpenStatus": "L'ancienne copie de {0} est toujours ouverte dans votre \u00e9diteur ; ses enregistrements ne sont plus envoy\u00e9s au serveur et sont conserv\u00e9s sur cet ordinateur.",
   "SftpEditSudoSaveRefusedBySetting": "{0} n'a pas \u00e9t\u00e9 envoy\u00e9 : l'enregistrement en tant que root est d\u00e9sactiv\u00e9 dans les param\u00e8tres. Votre modification reste dans la copie locale jusqu'au prochain enregistrement.",
   "SftpEditSudoSaveDeclined": "{0} n'a pas \u00e9t\u00e9 envoy\u00e9 : l'enregistrement en tant que root a \u00e9t\u00e9 refus\u00e9. Votre modification reste dans la copie locale jusqu'au prochain enregistrement.",
   "SftpErrorRemotePermissionDenied": "Le serveur a refus\u00e9 l'op\u00e9ration : permission refus\u00e9e.",

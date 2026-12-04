@@ -342,6 +342,7 @@ public partial class MessageDialog : Window
     /// <param name="choices">One label per answer, laid out left to right.</param>
     /// <param name="defaultIndex">The answer Enter picks; drawn as the primary button.</param>
     /// <param name="cancelLabel">The label of the cancel button, which Escape presses.</param>
+    /// <param name="opened">Called with the dialog just before it is shown, so a caller can close it from elsewhere.</param>
     /// <returns>The index of the answer picked, or null when cancelled or closed.</returns>
     public static int? ShowChoice(
         Window? owner,
@@ -349,7 +350,8 @@ public partial class MessageDialog : Window
         string message,
         IReadOnlyList<string> choices,
         int defaultIndex,
-        string cancelLabel)
+        string cancelLabel,
+        Action<Window>? opened = null)
     {
         ArgumentNullException.ThrowIfNull(choices);
 
@@ -359,6 +361,7 @@ public partial class MessageDialog : Window
         dialog.ConfigureChoiceButtons(choices, defaultIndex, cancelLabel);
         ApplySeverityStyle(dialog, "info");
 
+        opened?.Invoke(dialog);
         dialog.ShowDialog();
         return dialog.ChoiceResult;
     }

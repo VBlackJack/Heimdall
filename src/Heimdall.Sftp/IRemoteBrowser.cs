@@ -125,10 +125,10 @@ public interface IRemoteBrowser : IDisposable
     /// Reads the size and the modification time of one remote file, in whole seconds, so an editor
     /// can tell whether the file changed since it was opened.
     /// </summary>
-    /// <returns>The stamp, or <see langword="null"/> when the file is missing or cannot be read.</returns>
+    /// <returns>The stamp, or <see langword="null"/> only when the file is missing; any other failure throws.</returns>
     /// <remarks>
     /// The default lists the parent folder and matches the entry by name, which is all a transport
-    /// without a single-entry query can do. A listing that cannot be made reads as missing.
+    /// without a single-entry query can do. A listing that cannot be made throws; only a missing entry reads as null.
     /// </remarks>
     async Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
     {
