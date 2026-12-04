@@ -51,7 +51,7 @@ public static class DownloadedFileTime
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-            or ArgumentOutOfRangeException or NotSupportedException)
+            or ArgumentException or NotSupportedException)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
                 $"[SftpDownload] could not keep the server modification time ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");

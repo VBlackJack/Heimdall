@@ -41,6 +41,10 @@ public sealed class DownloadedFileTimeTests : IDisposable
         {
             // A leftover temporary directory is not worth failing a test over.
         }
+        catch (UnauthorizedAccessException)
+        {
+            // Same.
+        }
     }
 
     [Fact]
@@ -132,6 +136,14 @@ public sealed class DownloadedFileTimeTests : IDisposable
     {
         string path = Path.Combine(_directory, "missing.bin");
 
+        Assert.False(DownloadedFileTime.TryApply(path, Noon, Now));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("bad\0name.bin")]
+    public void AnInvalidPath_ReturnsFalseWithoutThrowing(string path)
+    {
         Assert.False(DownloadedFileTime.TryApply(path, Noon, Now));
     }
 
