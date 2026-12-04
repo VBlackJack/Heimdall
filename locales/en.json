@@ -961,6 +961,8 @@
   "SftpSudoBatchStopped": "{0} Root was not tried again for the {1} remaining items that needed it.",
   "SftpSudoBatchStoppedOne": "{0} Root was not tried again for the {1} remaining item that needed it.",
   "SftpCutSourceNotDeleted": "Transfer completed, but the source could not be deleted.",
+  "SftpCutSourceKeptForRefused": "The source folder was kept because {0} entries inside it were not copied.",
+  "SftpCutSourceKeptForRefusedOne": "The source folder was kept because {0} entry inside it was not copied.",
   "SftpTransferInProgress": "A file transfer is already in progress.",
   "SftpCloseGuardTitle": "Transfer In Progress",
   "SftpCloseGuardEditorDirtyTitle": "Unsaved Changes",

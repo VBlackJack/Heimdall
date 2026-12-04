@@ -961,6 +961,8 @@
   "SftpSudoBatchStopped": "{0} L'op\u00e9ration en tant que root n'a pas \u00e9t\u00e9 retent\u00e9e pour les {1} \u00e9l\u00e9ments restants qui en avaient besoin.",
   "SftpSudoBatchStoppedOne": "{0} L'op\u00e9ration en tant que root n'a pas \u00e9t\u00e9 retent\u00e9e pour {1} \u00e9l\u00e9ment restant qui en avait besoin.",
   "SftpCutSourceNotDeleted": "Le transfert est termin\u00e9, mais la source n'a pas pu \u00eatre supprim\u00e9e.",
+  "SftpCutSourceKeptForRefused": "Le dossier source a \u00e9t\u00e9 conserv\u00e9 car {0} entr\u00e9es qu'il contient n'ont pas \u00e9t\u00e9 copi\u00e9es.",
+  "SftpCutSourceKeptForRefusedOne": "Le dossier source a \u00e9t\u00e9 conserv\u00e9 car {0} entr\u00e9e qu'il contient n'a pas \u00e9t\u00e9 copi\u00e9e.",
   "SftpTransferInProgress": "Un transfert de fichier est d\u00e9j\u00e0 en cours.",
   "SftpCloseGuardTitle": "Transfert en cours",
   "SftpCloseGuardEditorDirtyTitle": "Modifications non enregistr\u00e9es",

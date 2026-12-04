@@ -261,11 +261,8 @@ public sealed partial class EmbeddedSftpViewModel
 
             if (skippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in skippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during same-endpoint paste.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {skippedUnsupportedPaths.Count} unsupported remote entries during same-endpoint paste.");
 
                 string warning = LF(
                     "WarnRemoteEntriesSkippedUnsupported",
@@ -335,6 +332,8 @@ public sealed partial class EmbeddedSftpViewModel
         bool cutSourceNotDeleted = false;
         var processedCutSources = new HashSet<string>(StringComparer.Ordinal);
         var skippedUnsupportedPaths = new HashSet<string>(StringComparer.Ordinal);
+        int refusedTotal = 0;
+        int refusedInKeptRoots = 0;
         Action<SftpTransferProgress> sourceProgress = progress =>
         {
             _ = _uiDispatcher.InvokeAsync(() =>
@@ -375,15 +374,24 @@ public sealed partial class EmbeddedSftpViewModel
                     publisher,
                     plannedRoot,
                     targetDirectory,
+                    planned => refusedTotal += planned.RefusedRemoteNameCount,
                     ct)
                     .ConfigureAwait(false);
                 skippedUnsupportedPaths.UnionWith(plan.SkippedUnsupportedPaths);
 
+                // A cut root whose plan refused names is kept whole: say how many entries that covers.
+                if (cut && plan.RefusedRemoteNameCount > 0)
+                {
+                    refusedInKeptRoots += plan.RefusedRemoteNameCount;
+                }
+
                 // Reached only when every node of this root was published, because a collision and an
                 // unconfirmed outcome both throw out of the call above. An unconfirmed publication in
                 // particular must never authorise this: the destination may hold the file, or not, and
-                // deleting the source on a maybe is how the only copy disappears.
-                if (cut && plan.SkippedUnsupportedPaths.Count == 0)
+                // deleting the source on a maybe is how the only copy disappears. The same holds for a
+                // root whose listings refused any name: those entries were never copied, so deleting
+                // the root would destroy them. The gate is per root, never on the running total.
+                if (cut && plan.SkippedUnsupportedPaths.Count == 0 && plan.RefusedRemoteNameCount == 0)
                 {
                     bool sourceDeleted = await DeleteCrossEndpointSourceAsync(
                             sourceBrowser,
@@ -418,16 +426,29 @@ public sealed partial class EmbeddedSftpViewModel
             List<string> completionWarnings = [];
             if (skippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in skippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during cross-endpoint paste.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {skippedUnsupportedPaths.Count} unsupported remote entries during cross-endpoint paste.");
 
                 string warning = LF(
                     "WarnRemoteEntriesSkippedUnsupported",
                     skippedUnsupportedPaths.Count);
                 completionWarnings.Add(warning);
+            }
+
+            if (refusedTotal > 0)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP left out {refusedTotal} remote entries with a refused name during cross-endpoint paste.");
+                completionWarnings.Add(RefusedNamesSentence(refusedTotal));
+            }
+
+            if (refusedInKeptRoots > 0)
+            {
+                completionWarnings.Add(LFC(
+                    refusedInKeptRoots,
+                    "SftpCutSourceKeptForRefusedOne",
+                    "SftpCutSourceKeptForRefused",
+                    refusedInKeptRoots));
             }
 
             if (cutSourceNotDeleted)
@@ -452,27 +473,38 @@ public sealed partial class EmbeddedSftpViewModel
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() =>
-                UpdateStatus(L10n("SftpStatusTransferCancelled")))
+                UpdateStatus(WithRefusedNames(L10n("SftpStatusTransferCancelled"), refusedTotal)))
                 .ConfigureAwait(false);
         }
         catch (SourceSessionUnavailableException)
         {
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
-            await RunOnUiAsync(() => SetErrorStatus(SourceSessionUnavailableStatus()))
+            await RunOnUiAsync(() => SetErrorStatus(WithRefusedNames(SourceSessionUnavailableStatus(), refusedTotal)))
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
-            await RunOnUiAsync(() => SetTransferError(ex)).ConfigureAwait(false);
+            await RunOnUiAsync(() => SetErrorStatus(WithRefusedNames(DescribeTransferError(ex), refusedTotal)))
+                .ConfigureAwait(false);
         }
         finally
         {
             sourceBrowser.TransferProgress -= sourceProgress;
         }
     }
+
+    private string RefusedNamesSentence(int refusedCount)
+        => LFC(refusedCount, "WarnRemoteNamesRefusedOne", "WarnRemoteNamesRefused", refusedCount);
+
+    /// <summary>
+    /// Appends the refused-name sentence to an error or cancel status when a listing already refused
+    /// names, so the user learns of them even though the paste did not reach its summary.
+    /// </summary>
+    private string WithRefusedNames(string status, int refusedCount)
+        => refusedCount > 0 ? status + Environment.NewLine + RefusedNamesSentence(refusedCount) : status;
 
     /// <summary>
     /// Rebuilds the cut clipboard from the sources that were actually removed.
@@ -550,13 +582,18 @@ public sealed partial class EmbeddedSftpViewModel
         IRemoteNoClobberPublisher publisher,
         SftpFileInfo root,
         string targetDirectory,
+        Action<RemoteTransferPlan> onPlanned,
         CancellationToken ct)
     {
-        RemoteTransferPlan plan = await RemoteTransferTreePlanner.PlanAsync(
+        RemoteTransferPlan plan = await RemoteTransferTreePlanner.PlanWithRefusalsAsync(
             [root],
             targetDirectory,
             (path, listCt) => ListCrossEndpointSourceDirectoryAsync(sourceBrowser, path, listCt),
             ct).ConfigureAwait(false);
+
+        // Counted as soon as the plan exists, before any copy can throw, so a later failure still
+        // reports the entries this root left out.
+        onPlanned(plan);
 
         int totalFiles = plan.Ops.Count(op => op.Kind == RemoteTransferOpKind.TransferFile);
         int transferredFiles = 0;
@@ -662,14 +699,21 @@ public sealed partial class EmbeddedSftpViewModel
         return new HashSet<string>(entries.Select(entry => entry.Name), StringComparer.Ordinal);
     }
 
-    private static async Task<IReadOnlyList<SftpFileInfo>> ListCrossEndpointSourceDirectoryAsync(
+    private static async Task<RemoteListing> ListCrossEndpointSourceDirectoryAsync(
         IRemoteBrowser sourceBrowser,
         string path,
         CancellationToken ct)
     {
         try
         {
-            return await sourceBrowser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+            if (sourceBrowser is IRemoteListingWithRefusals counting)
+            {
+                return await counting.ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false);
+            }
+
+            return new RemoteListing(
+                await sourceBrowser.ListDirectoryAsync(path, ct).ConfigureAwait(false),
+                0);
         }
         catch (Exception ex) when (IsSourceUnavailableException(ex))
         {
@@ -690,7 +734,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (RemoteRecursiveDeleteException ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP cross-endpoint cut left source '{sourcePath}' in place ({ex.Reason}).");
+                $"EmbeddedSFTP cross-endpoint cut left the source in place ({ex.Reason}).");
             return false;
         }
         catch (Exception ex) when (IsSourceUnavailableException(ex))
@@ -758,7 +802,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[CrossServerPaste] failed to delete staging file '{path}': {ex.Message}");
+                $"[CrossServerPaste] failed to delete staging file ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
@@ -821,11 +865,8 @@ public sealed partial class EmbeddedSftpViewModel
 
             if (skippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in skippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during duplicate.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {skippedUnsupportedPaths.Count} unsupported remote entries during duplicate.");
 
                 string warning = LF(
                     "WarnRemoteEntriesSkippedUnsupported",
