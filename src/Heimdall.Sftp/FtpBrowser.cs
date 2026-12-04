@@ -763,7 +763,7 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
 
-        return $"{finalRemotePath}.{Guid.NewGuid():N}.part";
+        return StagingFileName.BuildRemotePath(finalRemotePath, ".part");
     }
 
     internal bool ValidateServerCertificate(

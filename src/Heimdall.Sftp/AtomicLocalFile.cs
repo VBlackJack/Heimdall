@@ -37,7 +37,7 @@ public static class AtomicLocalFile
         }
 
         string? directory = Path.GetDirectoryName(finalPath);
-        string tempFileName = $"{fileName}.{Guid.NewGuid():N}.part";
+        string tempFileName = StagingFileName.Build(fileName, ".part");
         return string.IsNullOrEmpty(directory)
             ? tempFileName
             : Path.Combine(directory, tempFileName);

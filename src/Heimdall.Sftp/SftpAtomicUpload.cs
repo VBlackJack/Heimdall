@@ -66,7 +66,7 @@ public static class SftpAtomicUpload
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
 
-        return $"{finalRemotePath}.{Guid.NewGuid():N}.part";
+        return StagingFileName.BuildRemotePath(finalRemotePath, ".part");
     }
 
     // CommitPublishIfAbsent lived here. It published an uploaded temp path with a plain rename and
