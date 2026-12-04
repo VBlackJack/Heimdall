@@ -22,10 +22,10 @@ namespace Heimdall.App.Services;
 
 /// <summary>
 /// Offers, once per process and at the next launch, the unsaved remote edits an earlier session
-/// kept when the application exited or the workspace was locked.
+/// kept when the application exited or the workspace was locked, and the saves of an external editor that never reached the server.
 /// </summary>
 /// <remarks>
-/// <para>Only the entries of those two reasons are candidates, never one this process wrote, never
+/// <para>Only the entries of those reasons are candidates, never one this process wrote, never
 /// one that was already offered. The dialog lists everything that is kept; the candidates are the
 /// ones it marks offered, and only after it is up, so an offer that could not open is made again
 /// at the next launch. An entry that was offered stays in the menu until it is saved, discarded
@@ -98,7 +98,9 @@ internal sealed class RecoveredEditsLaunchOffer
         return [.. entries
             .Where(entry => !entry.Offered
                 && entry.ProcessId != processId
-                && entry.Reason is RecoveredEditReason.ApplicationExit or RecoveredEditReason.WorkspaceLocked)
+                && entry.Reason is RecoveredEditReason.ApplicationExit
+                    or RecoveredEditReason.WorkspaceLocked
+                    or RecoveredEditReason.ExternalSaveNotSent)
             .Select(entry => entry.Id)];
     }
 

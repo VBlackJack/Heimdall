@@ -304,6 +304,7 @@ public sealed partial class RecoveredEditsDialogViewModel : ObservableObject
         RecoveredEditReason.Reconnect => _localizer[RecoveredEditLocaleKeys.ReasonReconnect],
         RecoveredEditReason.WorkspaceLocked => _localizer[RecoveredEditLocaleKeys.ReasonLocked],
         RecoveredEditReason.ApplicationExit => _localizer[RecoveredEditLocaleKeys.ReasonExit],
+        RecoveredEditReason.ExternalSaveNotSent => _localizer[RecoveredEditLocaleKeys.ReasonExternalUnsent],
         _ => _localizer[RecoveredEditLocaleKeys.ReasonClosed]
     };
 

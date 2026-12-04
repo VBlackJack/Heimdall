@@ -44,6 +44,12 @@ internal static class RecoveredEditLocaleKeys
     /// </summary>
     public const string ExternalSaveKeptStatus = "RecoveredExternalSaveKeptStatus";
 
+    /// <summary>
+    /// The last save of a file open in an external editor had not reached the server, and its copy
+    /// was kept encrypted in the recovered edits. Operand: the file name, never a path.
+    /// </summary>
+    public const string ExternalSaveStoredStatus = "RecoveredExternalSaveStoredStatus";
+
     /// <summary>Nothing could keep the text.</summary>
     public const string LostStatus = "RecoveredEditLostStatus";
 
@@ -73,6 +79,9 @@ internal static class RecoveredEditLocaleKeys
 
     /// <summary>Reason label: the application was exiting.</summary>
     public const string ReasonExit = "RecoveredEditsReasonExit";
+
+    /// <summary>Reason label: the last save of an external editor was not sent to the server.</summary>
+    public const string ReasonExternalUnsent = "RecoveredEditsReasonExternalUnsent";
 
     /// <summary>Reason label: the session was closed.</summary>
     public const string ReasonClosed = "RecoveredEditsReasonClosed";
@@ -229,12 +238,13 @@ internal sealed class InlineEditRecovery
     private readonly Func<bool> _isShuttingDown;
     private readonly Func<bool> _isWorkspaceLocked;
     private readonly Guid _processId;
+    private readonly KeptCopyIdentity? _keptCopyIdentity;
     private readonly TimeProvider _time;
     private readonly object _registryGate = new();
     private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
-    private readonly List<string> _pendingExternalKept = [];
-    private readonly List<string> _pendingExternalUnowned = [];
+    private readonly List<ExternalNotice> _pendingExternalKept = [];
+    private readonly List<ExternalNotice> _pendingExternalUnowned = [];
     private int _pendingKept;
     private int _pendingKeptInFolder;
     private int _pendingLost;
@@ -263,6 +273,7 @@ internal sealed class InlineEditRecovery
     /// <param name="isWorkspaceLocked">Whether the workspace is locked.</param>
     /// <param name="processId">The identifier of this process for the entries; generated when omitted.</param>
     /// <param name="timeProvider">The clock the exit budget is measured on; the system clock when omitted.</param>
+    /// <param name="keptCopyIdentity">Marks the copies the external editor keeps; none when omitted.</param>
     public InlineEditRecovery(
         RecoveredEditStore store,
         IUiDispatcher dispatcher,
@@ -270,7 +281,8 @@ internal sealed class InlineEditRecovery
         Func<bool> isShuttingDown,
         Func<bool> isWorkspaceLocked,
         Guid? processId = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        KeptCopyIdentity? keptCopyIdentity = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
@@ -279,7 +291,16 @@ internal sealed class InlineEditRecovery
         _isWorkspaceLocked = isWorkspaceLocked ?? throw new ArgumentNullException(nameof(isWorkspaceLocked));
         _processId = processId ?? Guid.NewGuid();
         _time = timeProvider ?? TimeProvider.System;
+        _keptCopyIdentity = keptCopyIdentity;
     }
+
+    /// <summary>
+    /// A keeper that stores the copies of an external editor in this recovery's store. Its entries
+    /// carry this process's identifier: this launch does not offer them, the next one does.
+    /// </summary>
+    /// <param name="context">Reads where the copies come from; called from any thread.</param>
+    internal ExternalKeptCopyKeeper CreateExternalKeeper(Func<ExternalKeeperContext> context)
+        => new(_store, _keptCopyIdentity, _processId, context);
 
     /// <summary>The identifier of this process the kept entries carry, so the launch offer can leave out its own.</summary>
     public Guid ProcessId => _processId;
@@ -801,7 +822,8 @@ internal sealed class InlineEditRecovery
     /// in its own status line (see <see cref="TakePaneNotice"/>); a sentence with no pane stays for
     /// the connected status of the next session.
     /// </param>
-    internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null, string? paneId = null)
+    /// <param name="stored">True when the copy was kept encrypted in the recovered edits; the sentence then says so.</param>
+    internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null, string? paneId = null, bool stored = false)
     {
         ArgumentException.ThrowIfNullOrEmpty(fileName);
 
@@ -809,14 +831,15 @@ internal sealed class InlineEditRecovery
         bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
         {
-            _pendingExternalKept.Add(fileName);
+            ExternalNotice external = new(fileName, stored);
+            _pendingExternalKept.Add(external);
             if (string.IsNullOrEmpty(paneId))
             {
-                _pendingExternalUnowned.Add(fileName);
+                _pendingExternalUnowned.Add(external);
             }
             else
             {
-                RecordPaneExternalLocked(paneId, fileName, reconnectProfile);
+                RecordPaneExternalLocked(paneId, external, reconnectProfile);
             }
 
             NoteReconnectProfileLocked(reconnectProfile);
@@ -910,8 +933,8 @@ internal sealed class InlineEditRecovery
         int kept;
         int keptInFolder;
         int lost;
-        string[] externalKept;
-        string[] externalUnowned;
+        ExternalNotice[] externalKept;
+        ExternalNotice[] externalUnowned;
         string? reconnectProfile;
         bool deferred = IsLockedAndNotShuttingDown();
         lock (_noticeGate)
@@ -996,7 +1019,7 @@ internal sealed class InlineEditRecovery
     /// The wording of one turn: a lost edit outranks a copy in the editor folder, and the count of
     /// edits kept encrypted is said as well rather than dropped.
     /// </summary>
-    private string? ComposeNotice(int kept, int keptInFolder, int lost, IReadOnlyList<string>? externalKept = null)
+    private string? ComposeNotice(int kept, int keptInFolder, int lost, IReadOnlyList<ExternalNotice>? externalKept = null)
     {
         string? problem = lost > 0
             ? _localizer[RecoveredEditLocaleKeys.LostStatus]
@@ -1010,12 +1033,16 @@ internal sealed class InlineEditRecovery
     }
 
     /// <summary>The sentences about unsent external saves that were kept, or null when there are none.</summary>
-    private string? ComposeExternal(IReadOnlyList<string>? externalKept)
+    private string? ComposeExternal(IReadOnlyList<ExternalNotice>? externalKept)
         => externalKept is null || externalKept.Count == 0
             ? null
             : string.Join(
                 " ",
-                externalKept.Select(name => _localizer.Format(RecoveredEditLocaleKeys.ExternalSaveKeptStatus, name)));
+                externalKept.Select(notice => _localizer.Format(
+                    notice.Stored
+                        ? RecoveredEditLocaleKeys.ExternalSaveStoredStatus
+                        : RecoveredEditLocaleKeys.ExternalSaveKeptStatus,
+                    notice.FileName)));
 
     /// <summary>Posts one drain of the held warning, when there is one and none is already posted.</summary>
     private void PostQueuedWarning()
@@ -1109,13 +1136,16 @@ internal sealed class InlineEditRecovery
         }
     }
 
+    /// <summary>One unsent external save to tell about: the file name and whether its copy is in the encrypted store.</summary>
+    private readonly record struct ExternalNotice(string FileName, bool Stored);
+
     private readonly record struct PaneCounts(
         int Kept,
         int KeptInFolder,
         int Lost,
         long Stamp,
         string? ReconnectProfile,
-        string[]? ExternalKept = null);
+        ExternalNotice[]? ExternalKept = null);
 
     private void RecordPaneNoticeLocked(string? paneId, InlineEditKeepOutcome outcome, string? reconnectProfile)
     {
@@ -1139,13 +1169,13 @@ internal sealed class InlineEditRecovery
         };
     }
 
-    private void RecordPaneExternalLocked(string paneId, string fileName, string? reconnectProfile)
+    private void RecordPaneExternalLocked(string paneId, ExternalNotice notice, string? reconnectProfile)
     {
         PrunePaneNoticesLocked();
         _ = _paneNotices.TryGetValue(paneId, out PaneCounts counts);
         _paneNotices[paneId] = counts with
         {
-            ExternalKept = [.. counts.ExternalKept ?? [], fileName],
+            ExternalKept = [.. counts.ExternalKept ?? [], notice],
             Stamp = _time.GetTimestamp(),
             ReconnectProfile = reconnectProfile ?? counts.ReconnectProfile,
         };
@@ -1194,7 +1224,7 @@ internal sealed class InlineEditRecovery
             return false;
         }
 
-        List<string> external = [];
+        List<ExternalNotice> external = [];
         foreach (string key in keys)
         {
             PaneCounts counts = _paneNotices[key];

@@ -1151,12 +1151,14 @@ public partial class App : System.Windows.Application
         // --data-dir override included): the startup sweep and the teardown recovery share it, so
         // its in-memory count and lock mean something.
         services.AddSingleton(_ => new RecoveredEditStore(dataRoot));
+        services.AddSingleton(_ => new KeptCopyIdentity(dataRoot));
         services.AddSingleton(sp => new InlineEditRecovery(
             sp.GetRequiredService<RecoveredEditStore>(),
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetRequiredService<LocalizationManager>(),
             () => IsShuttingDown,
-            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
+            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked,
+            keptCopyIdentity: sp.GetRequiredService<KeptCopyIdentity>()));
 
         // The dialog of the kept edits: it owns the store, the Save as picker and the lock state,
         // and reaches the main view model as a property because that constructor is pinned.

@@ -40,7 +40,13 @@ public enum RecoveredEditReason
     ApplicationExit,
 
     /// <summary>The session was closed.</summary>
-    Closed
+    Closed,
+
+    /// <summary>
+    /// The last save of a file open in an external editor was never sent to the server. The name is
+    /// persisted in every entry on disk and must not be renamed.
+    /// </summary>
+    ExternalSaveNotSent
 }
 
 /// <summary>
