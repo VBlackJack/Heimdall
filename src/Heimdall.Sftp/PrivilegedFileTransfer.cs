@@ -36,7 +36,7 @@ public static class PrivilegedFileCommands
     /// </summary>
     /// <remarks>
     /// The rename never runs in that case, so the old target survives untouched. A file that loses
-    /// its ACLs, capabilities or timestamps on replacement is a security regression, not a detail
+    /// its ACLs or capabilities on replacement is a security regression, not a detail
     /// to swallow - so this refuses rather than publishing a file with weaker metadata.
     /// <para>
     /// 76, not 74: the no-follow read path already exits 74 for a non-regular source, and reusing
@@ -348,8 +348,10 @@ public static class PrivilegedFileCommands
         // warns and exits zero. Naming xattr makes a failure a failure. "original" is a hard link
         // to the target, so it IS the target inode - these are the attributes the replaced file
         // really carried, and ACLs, capabilities and the SELinux context all travel as xattrs.
+        // Timestamps are left out on purpose: the payload keeps the modification time of the write,
+        // so an overwritten file is dated by the server's clock instead of inheriting the old one.
         + "if chown -- \"$original_owner\" payload && chmod -- \"$original_mode\" payload "
-        + "&& cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- original payload; "
+        + "&& cp --attributes-only --preserve=mode,ownership,xattr -- original payload; "
         + "then :; else "
         + "printf '%s\\n' 'Refusing: could not preserve the replaced file metadata.' >&2; "
         + "exit 76; fi; "
@@ -559,7 +561,7 @@ public static class PrivilegedFileCommands
     /// Builds a root-side streamed write that commits with a same-directory atomic rename.
     /// </summary>
     /// <remarks>
-    /// A replaced file takes the old file's owner, mode, timestamps and extended attributes. A new
+    /// A replaced file takes the old file's owner, mode and extended attributes, and is dated by the time of the write. A new
     /// file is published with mode 0644 where the filesystem allows it, or keeps the folder's
     /// default ACL when it has one (named or base-only); its group is the folder's when the folder is setgid, else
     /// root's. The chmod runs only when neither the work directory nor the payload carries an ACL and the

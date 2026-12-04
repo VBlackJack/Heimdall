@@ -172,9 +172,8 @@ public static class SftpMetadataPreflight
 
                 // Ownership. A replacement creates a new inode owned by the connecting user, and
                 // handing it back to another owner needs CAP_CHOWN, so a destination belonging to
-                // somebody else cannot be reproduced. Timestamps are deliberately NOT refused
-                // here: the owner can restore mtime and atime, so they are an implementation gap
-                // rather than something this session is unable to reproduce.
+                // somebody else cannot be reproduced. Timestamps are not part of the check: a
+                // replacement is dated by the server's own write time, never restored.
                 + "if command -v stat >/dev/null 2>&1 && command -v id >/dev/null 2>&1; then "
                 // GNU stat first, BSD stat (macOS, FreeBSD) second: the probe used to exit as
                 // "tooling unavailable" on every non-GNU server, and a replacement there was refused

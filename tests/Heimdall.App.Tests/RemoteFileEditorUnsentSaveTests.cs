@@ -435,7 +435,7 @@ public sealed class RemoteFileEditorUnsentSaveTests
             }
 
             Interlocked.Increment(ref _uploadCount);
-            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, Remote?.MtimeUnixSeconds ?? 1_000);
+            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, (Remote?.MtimeUnixSeconds ?? 1_000) + 1);
             return Task.CompletedTask;
         }
 

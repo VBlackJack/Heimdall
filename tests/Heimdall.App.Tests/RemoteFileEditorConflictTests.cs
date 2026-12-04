@@ -53,7 +53,7 @@ public sealed class RemoteFileEditorConflictTests
 
         await harness.SaveAsync();
 
-        // The server keeps the old modification time on a replaced file and reports the new size:
+        // The server dates a replaced file with its own write time and reports the new size:
         // a stamp that was not read again after the upload would call that a change.
         Assert.Equal(1, harness.Browser.UploadCount);
         harness.AllowAnotherSave();
@@ -379,8 +379,8 @@ public sealed class RemoteFileEditorConflictTests
             Interlocked.Increment(ref _uploadCount);
 
             // What a server does with a replaced file: the size follows the content, and the
-            // modification time stays the old one.
-            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, Remote?.MtimeUnixSeconds ?? 1_000);
+            // modification time moves to the time of the write.
+            Remote = new RemoteFileStamp(new FileInfo(localPath).Length, (Remote?.MtimeUnixSeconds ?? 1_000) + 1);
             return Task.CompletedTask;
         }
 

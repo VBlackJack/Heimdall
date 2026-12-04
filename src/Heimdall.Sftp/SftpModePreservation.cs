@@ -106,11 +106,11 @@ public static class SftpModePreservation
     /// <param name="ApplyTempMode">Sets the temporary file's permission bits.</param>
     /// <param name="ReadTargetAttributesAfterUpload">
     /// Re-reads the destination without following symlinks and validates its type, returning the
-    /// mode and timestamps it currently carries, or null when no regular file is there to inherit
+    /// mode and group it currently carries, or null when no regular file is there to inherit
     /// from. Throwing here refuses the commit, which is how the existing type validation keeps its
     /// effect.
     /// </param>
-    /// <param name="ApplyPublicationAttributes">Applies the mode and timestamps to the temporary file.</param>
+    /// <param name="ApplyPublicationAttributes">Applies the mode and group to the temporary file.</param>
     /// <param name="ReadTempAttributesAfterApply">Re-reads the temporary file to confirm what landed.</param>
     /// <param name="Commit">Publishes the temporary file over the destination.</param>
     internal sealed record StagedUploadOperations(
@@ -123,17 +123,15 @@ public static class SftpModePreservation
         Action Commit);
 
     /// <summary>
-    /// The mode, timestamps and group a published replacement must end up carrying.
+    /// The mode and group a published replacement must end up carrying.
     /// </summary>
     /// <remarks>
-    /// UTC on both ends, deliberately. SSH.NET exposes a local-time and a UTC property for each
-    /// stamp; reading one while writing the other shifts every timestamp by the client's offset,
-    /// which is the kind of corruption that only surfaces on a machine in another zone.
+    /// There is no timestamp on purpose: an overwritten file is dated by the server's own clock when
+    /// the content is written, so Heimdall neither copies the replaced file's stamps nor writes its
+    /// own. Leaving them unrepresentable keeps a later edit from reintroducing either.
     /// </remarks>
     internal readonly record struct SftpPublicationAttributes(
         uint Mode,
-        DateTime? LastAccessTimeUtc,
-        DateTime? LastWriteTimeUtc,
         int? GroupId = null);
 
     /// <summary>
@@ -215,12 +213,8 @@ public static class SftpModePreservation
         if (target is not { } existing)
         {
             // Creation. There is nothing to inherit, so the file keeps the mode the server gave a
-            // new file and whatever timestamps the write produced; inventing a target's stamps
-            // here would date a file that never existed.
-            operations.ApplyPublicationAttributes(new SftpPublicationAttributes(
-                serverAssignedMode,
-                LastAccessTimeUtc: null,
-                LastWriteTimeUtc: null));
+            // new file and the timestamps the write produced.
+            operations.ApplyPublicationAttributes(new SftpPublicationAttributes(serverAssignedMode));
             operations.Commit();
             return;
         }
@@ -228,27 +222,23 @@ public static class SftpModePreservation
         // From here the staging file carries the destination's mode, which may be wider than
         // the private one it was written under. It holds the final content already; the
         // window between this write and the rename is the price of publishing the mode and
-        // the timestamps in one round trip, and it is the last step before the rename.
+        // the group, and it is the last step before the rename.
         SftpPublicationAttributes desired = existing with { Mode = GetMode(existing.Mode) };
         operations.ApplyPublicationAttributes(desired);
 
-        // Read back what actually landed. A server may silently ignore a timestamp write, and a
-        // replacement that reports success while leaving the file dated today has not preserved
-        // anything. The commit is refused rather than published on an unverified claim.
+        // Read back what actually landed. A server may silently ignore a mode or group change, and a
+        // replacement that reports success without them has not preserved anything. The commit is
+        // refused rather than published on an unverified claim. Timestamps are not compared: the
+        // server dates the overwritten file itself.
         SftpPublicationAttributes applied = operations.ReadTempAttributesAfterApply();
         if (GetMode(applied.Mode) != desired.Mode
-            || (desired.GroupId is not null && applied.GroupId != desired.GroupId)
-            || applied.LastWriteTimeUtc != desired.LastWriteTimeUtc
-            || applied.LastAccessTimeUtc != desired.LastAccessTimeUtc)
+            || (desired.GroupId is not null && applied.GroupId != desired.GroupId))
         {
             throw new IOException(
                 "Refusing to publish the upload: the staged file reports mode "
-                + $"0{Convert.ToString(GetMode(applied.Mode), 8)} with write time "
-                + $"{applied.LastWriteTimeUtc:O} and access time {applied.LastAccessTimeUtc:O}, "
-                + $"group {applied.GroupId}, "
-                + $"but the destination carried mode 0{Convert.ToString(desired.Mode, 8)} with "
-                + $"write time {desired.LastWriteTimeUtc:O} and access time "
-                + $"{desired.LastAccessTimeUtc:O}, group {desired.GroupId}, so the replacement would not preserve them.");
+                + $"0{Convert.ToString(GetMode(applied.Mode), 8)}, group {applied.GroupId}, "
+                + $"but the destination carried mode 0{Convert.ToString(desired.Mode, 8)}, "
+                + $"group {desired.GroupId}, so the replacement would not preserve them.");
         }
 
         operations.Commit();

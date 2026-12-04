@@ -894,8 +894,9 @@ les fichiers de paquets sous `/usr`, continuent de fonctionner.
 Limites qui restent : un compte qui peut écrire dans le dossier peut supprimer le
 répertoire de travail vide et faire échouer le transfert.
 
-Un fichier qui en remplace un autre garde son propriétaire, son mode, ses horodatages
-et ses attributs étendus. Un nouveau fichier écrit en root appartient à root, avec le
+Un fichier qui en remplace un autre garde son propriétaire, son mode et ses attributs
+étendus, et reçoit du serveur la date de l'écriture : l'ancienne date de modification
+n'est pas conservée. Un écrasement FTP est daté de la même façon. Un nouveau fichier écrit en root appartient à root, avec le
 gid du dossier quand le dossier est setgid, et prend le mode 0644, comme avec
 `sudo cp`, là où le système de fichiers le permet. Dans un dossier qui a une ACL par
 défaut, le nouveau fichier garde plutôt ce que cette ACL lui donne. Un secret téléversé
@@ -910,8 +911,9 @@ pour une commande sans charge connue, plus la charge à 32 Kio/s pour un transfe
 lien lent ne peut pas retenir une commande indéfiniment, et un gros téléversement n'est
 pas coupé par une borne fixe.
 
-Un remplacement SFTP applique le GID POSIX de la cible avant le mode et les dates,
-puis relit tous ces attributs. Un échec de changement de GID ou une relecture
+Un remplacement SFTP applique le GID POSIX de la cible avant le mode, puis relit
+les deux. Il ne fixe aucune date : le serveur date le nouveau fichier avec l'heure de
+sa propre écriture. Un échec de changement de GID ou une relecture
 différente refuse la publication. Le listing privilégié utilise GNU find et des
 champs séparés par NUL ; les sauts de ligne ne peuvent pas créer de fausses entrées.
 Il commence par `find -H` : un lien symbolique donné comme répertoire à lister est

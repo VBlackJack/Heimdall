@@ -1322,8 +1322,9 @@ public sealed class RemoteFileEditor : IDisposable
             session.RemotePath,
             ct).ConfigureAwait(false);
 
-        // Read again, never derived from the local file: the upload keeps the old modification
-        // time, so a stamp computed here would call our own save a change at the next one.
+        // Read again, never derived from the local file: the server dates the overwritten file with
+        // its own write time, so a stamp computed here would call our own save a change at the next
+        // one.
         RemoteFileStamp? written = session.Baseline is not null
             ? await ReadStampOrNullAsync(session.RemotePath, ct).ConfigureAwait(false)
             : null;
@@ -1636,7 +1637,7 @@ public sealed class RemoteFileEditor : IDisposable
                 return null;
             }
 
-            // Read again, never derived locally: the replacement keeps the old modification time.
+            // Read again, never derived locally: the replacement carries the server's own write time.
             PrivilegedCommandResult after = await PrivilegedFileTransfer.ExecuteCommandAsync(
                     sshClient,
                     PrivilegedFileCommands.BuildNoFollowStatBody(session.RemotePath),

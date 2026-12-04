@@ -91,6 +91,31 @@ public sealed class PrivilegedNewFileModeRunTests
         Assert.Equal("600", (await area.ShellAsync("stat -c %a srv/out.txt")).Stdout.Trim());
     }
 
+    [PosixAttributeCopyAndModeBitsFact]
+    public async Task Write_ReplacingAnOldFileDatesItNowAndKeepsMode640()
+    {
+        // Seconds since the epoch of a moment far in the past, so a replacement that inherited the
+        // old modification time is unmistakable next to one dated by the write.
+        const long OldEpochSeconds = 1_000_000_000;
+        const int ClockToleranceSeconds = 120;
+
+        using var area = new Area();
+        area.Put("srv/out.txt", "old-content");
+        await area.ShellAsync($"chmod 640 srv/out.txt && touch -d @{OldEpochSeconds} srv/out.txt");
+
+        Run run = await area.RunAsync(WriteScript(true), "umask 022; ", Payload);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(Payload, area.Read("srv/out.txt"));
+        Assert.Equal("640", (await area.ShellAsync("stat -c %a srv/out.txt")).Stdout.Trim());
+        long modified = long.Parse(
+            (await area.ShellAsync("stat -c %Y srv/out.txt")).Stdout.Trim(),
+            System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(
+            modified >= DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ClockToleranceSeconds,
+            $"the replaced file kept an old modification time ({modified}).");
+    }
+
     [PosixModeBitsFact]
     public async Task Write_ANewFileInAPlainFolderTakesTheGroupOfTheAccount()
     {
