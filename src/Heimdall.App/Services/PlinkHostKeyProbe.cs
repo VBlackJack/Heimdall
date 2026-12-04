@@ -88,6 +88,12 @@ internal static class PlinkHostKeyProbe
             using var process = new Process { StartInfo = psi };
             process.Start();
 
+            // Accepted window: plink runs for a moment before it joins the job, and a Heimdall crash
+            // inside that window leaves this one probe behind. A suspended launch would close it
+            // and is deferred. The assign comes before StandardInput.Close() because it then happens
+            // while the probe is surely still alive.
+            Core.Ssh.PlinkProcessJob.TryAssign(process);
+
             // Nothing is ever typed into the probe: closing the input at once means a session that
             // did open would find its stream ended instead of waiting on us.
             process.StandardInput.Close();

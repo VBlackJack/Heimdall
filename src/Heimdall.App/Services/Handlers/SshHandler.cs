@@ -1349,7 +1349,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     ct)
                 .ConfigureAwait(false);
 
-            Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession();
+            Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession { KillWithHeimdall = true };
             Core.Logging.FileLogger.Info(
                 $"SSH via Plink ({terminalSession.GetType().Name}) using {plinkPath} for {targetHost}:{targetPort}");
 

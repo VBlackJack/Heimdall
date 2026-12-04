@@ -704,7 +704,10 @@ public sealed class PlinkTunnelRunner : IDisposable
                 return false;
             }
 
-            PlinkProcessJob.TryAssign(_inner);
+            // Accepted window: plink runs for a moment before it joins the job, and a Heimdall crash
+            // inside that window leaves this one plink behind. A suspended launch would close it
+            // and is deferred.
+            Heimdall.Core.Ssh.PlinkProcessJob.TryAssign(_inner);
             return true;
         }
 
