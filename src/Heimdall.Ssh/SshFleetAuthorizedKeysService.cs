@@ -169,7 +169,7 @@ public static class SshFleetAuthorizedKeysService
                         [],
                         0,
                         Success: false,
-                        ErrorMessage: listResult.ErrorMessage,
+                        ErrorMessage: null,
                         ErrorCode: listResult.ErrorCode)
                     {
                         InspectedFiles = [],
@@ -205,6 +205,7 @@ public static class SshFleetAuthorizedKeysService
             }
             catch (Exception ex)
             {
+                LogUnexpectedFailure("scan", ex);
                 ordered[index] = new SshFleetAuthorizedKeysHostResult(
                     target.ServerId,
                     target.DisplayName,
@@ -213,7 +214,7 @@ public static class SshFleetAuthorizedKeysService
                     [],
                     0,
                     Success: false,
-                    ErrorMessage: ex.Message,
+                    ErrorMessage: null,
                     ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed)
                 {
                     InspectedFiles = []
@@ -321,9 +322,10 @@ public static class SshFleetAuthorizedKeysService
                     }
                     catch (Exception ex)
                     {
+                        LogUnexpectedFailure("revoke", ex);
                         mutation = new SshAuthorizedKeysMutationResult(
                             false,
-                            ErrorMessage: ex.Message,
+                            ErrorMessage: null,
                             ErrorCode: SshAuthorizedKeysErrorCode.ConnectionFailed);
                     }
 
@@ -398,6 +400,13 @@ public static class SshFleetAuthorizedKeysService
             $"{normalized.ToLowerInvariant()}:{port}");
     }
 
+    // Logs the exception type and HResult only: the message can name a host, a path or an account.
+    private static void LogUnexpectedFailure(string operation, Exception ex)
+        => Core.Logging.FileLogger.Warn(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"Fleet authorized_keys {operation} failed: {ex.GetType().Name} (HResult 0x{ex.HResult:X8})"));
+
     private static (string Host, int Port) LogicalEndpoint(SshFleetAuthorizedKeysTarget target)
     {
         string host = string.IsNullOrWhiteSpace(target.ConnectionParams.LogicalHost)
@@ -430,7 +439,7 @@ public static class SshFleetAuthorizedKeysService
                     string.Empty,
                     string.Empty,
                     string.Empty,
-                    SshServerAuditEngine.SanitizeCsvCell(host.ErrorMessage ?? host.ErrorCode.ToString()),
+                    SshServerAuditEngine.SanitizeCsvCell(host.ErrorCode.ToString()),
                     string.Empty,
                     SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
                     SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
@@ -521,7 +530,7 @@ public static class SshFleetAuthorizedKeysService
             if (!host.Success)
             {
                 sb.AppendLine(
-                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | - | - | ERROR | - | {EscapeMarkdown(host.ErrorMessage ?? host.ErrorCode.ToString())} | - |");
+                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | - | - | ERROR | - | {EscapeMarkdown(host.ErrorCode.ToString())} | - |");
                 continue;
             }
 
