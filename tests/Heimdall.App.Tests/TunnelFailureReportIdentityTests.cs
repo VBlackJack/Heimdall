@@ -25,6 +25,7 @@ using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
 using Heimdall.Ssh.Agents;
+using Heimdall.Ssh.Pageant;
 using Heimdall.Ssh.Plink;
 using Microsoft.Extensions.Time.Testing;
 using Renci.SshNet;
@@ -46,6 +47,9 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     private const int GatewayPort = 2222;
     private const int TargetPort = 4455;
     private const string NoAgentKeySentence = "FIXTURE no agent key was loaded.";
+    private const string OneAgentKeySentence = "FIXTURE one agent key was offered and refused.";
+    private const string FallbackHostKeyUnavailableSentence =
+        "FIXTURE the Plink fallback could not read the gateway host key.";
 
     private static readonly Regex ChainNumber = new(@"gateway chain #(\d+)", RegexOptions.Compiled);
 
@@ -61,6 +65,8 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
             JsonSerializer.Serialize(new Dictionary<string, string>
             {
                 [SshAuthFailureLocaleKeys.NoAgentKeyLoaded] = NoAgentKeySentence,
+                [SshAuthFailureLocaleKeys.OneAgentKeyRefused] = OneAgentKeySentence,
+                [SshLocalizationKeys.ErrorSshHostKeyUnavailable] = FallbackHostKeyUnavailableSentence,
             }));
 
         _keyFilePath = Path.Combine(Path.GetTempPath(), $"heimdall-gateway-{Guid.NewGuid():N}.pem");
@@ -136,11 +142,31 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
         Assert.Single(lines.Select(ChainOf).Distinct());
     }
 
-    private async Task<Harness> HarnessAsync()
+    // One agent key refused, then the Plink fallback fails closed for want of a host key: the
+    // report keeps Heimdall's own two sentences and drops the gateway's wording.
+    [Fact]
+    public async Task APlinkFallbackThatFails_KeepsTheAgentAndFallbackSentences_AndNotTheRelayedRefusal()
+    {
+        Harness harness = await HarnessAsync(
+            [new FakeAgent(PageantAgent.AgentName, [new FakeAgentKey()])],
+            new NoPresentationPlinkHostKeyProbe());
+
+        await harness.ConnectAsync("gateway-one", "server-secret-1");
+
+        string report = Assert.Single(harness.FullReports);
+        Assert.Contains($"({SshFailureCode.HostKeyUnavailable}, ", report, StringComparison.Ordinal);
+        Assert.Contains(OneAgentKeySentence, report, StringComparison.Ordinal);
+        Assert.Contains(FallbackHostKeyUnavailableSentence, report, StringComparison.Ordinal);
+        Assert.DoesNotContain(RelayedServerRefusal, report, StringComparison.Ordinal);
+    }
+
+    private async Task<Harness> HarnessAsync(
+        IReadOnlyList<ISshAgent>? agents = null,
+        IPlinkHostKeyProbe? probe = null)
     {
         LocalizationManager localizer = new();
         await localizer.LoadAsync(_localesPath, "en");
-        return new Harness(_keyFilePath, localizer);
+        return new Harness(_keyFilePath, localizer, agents ?? [], probe ?? new NeverProbedPlinkHostKeyProbe());
     }
 
     private static void AssertNamesNothingOfTheSetup(string line, string gatewayId, string serverId)
@@ -181,7 +207,11 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     {
         private readonly string _keyFilePath;
 
-        public Harness(string keyFilePath, LocalizationManager localizer)
+        public Harness(
+            string keyFilePath,
+            LocalizationManager localizer,
+            IReadOnlyList<ISshAgent> agents,
+            IPlinkHostKeyProbe plinkHostKeyProbe)
         {
             _keyFilePath = keyFilePath;
             Clock = new FakeTimeProvider();
@@ -193,9 +223,9 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
                 new ConnectionStateMachine(),
                 localizer,
                 RejectingHostKeyVerifier.Instance,
-                new NeverProbedPlinkHostKeyProbe(),
+                plinkHostKeyProbe,
                 Clock,
-                _ => new SshAgentRegistry([]),
+                _ => new SshAgentRegistry(agents),
                 new TunnelFailureLogCoalescer(Clock, TunnelFailureLogCoalescer.DefaultWindow),
                 RecordLogLine);
         }
@@ -272,6 +302,33 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
             CancellationToken cancellationToken,
             string cancelLogMessage) =>
             throw new SshAuthenticationException(RelayedServerRefusal);
+    }
+
+    private sealed class NoPresentationPlinkHostKeyProbe : IPlinkHostKeyProbe
+    {
+        public Task<PlinkHostKeyPresentation?> ProbeAsync(
+            string plinkPath,
+            string host,
+            int port,
+            string? username,
+            int timeoutMs,
+            CancellationToken ct) =>
+            Task.FromResult<PlinkHostKeyPresentation?>(null);
+    }
+
+    private sealed class FakeAgent(string name, IReadOnlyList<ISshAgentKey> identities) : ISshAgent
+    {
+        public string Name { get; } = name;
+        public bool IsAvailable() => true;
+        public IReadOnlyList<ISshAgentKey> GetIdentities() => identities;
+    }
+
+    private sealed class FakeAgentKey : ISshAgentKey
+    {
+        public string Comment => "fake";
+        public string KeyType => "ssh-ed25519";
+        public byte[] PublicKeyBlob => [0, 0, 0, 11, 115, 115, 104, 45, 101, 100, 50, 53, 53, 49, 57];
+        public byte[] Sign(byte[] data, SshAgentSignFlags flags) => [1];
     }
 
     private sealed class NeverProbedPlinkHostKeyProbe : IPlinkHostKeyProbe
