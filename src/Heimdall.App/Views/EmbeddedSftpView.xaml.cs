@@ -281,8 +281,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     /// <summary>
     /// Says in this view what became of the unsaved edit the same pane left behind when it was torn
-    /// down to reconnect. Only a pane that comes back under the same identifier has one: a tab or a
-    /// quick connect gets a new identifier and the main status line has said it already.
+    /// down to reconnect. A pane that comes back under the same identifier has one, and so has a pane
+    /// of a tab-level reconnect (a new identifier) for a file open in an external editor, found by
+    /// its profile; the connected status leaves that sentence to this pane.
     /// </summary>
     /// <remarks>
     /// Shown after the first directory is loaded, because that load writes the status line, and not
@@ -291,7 +292,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// </remarks>
     private void ShowKeptEditNoticeOfThisPane(string paneId)
     {
-        InlineEditPaneNotice? notice = EditRecovery?.TakePaneNotice(paneId);
+        InlineEditPaneNotice? notice = EditRecovery?.TakePaneNotice(paneId, _ownerPane?.ProfileLookupServerId);
         if (notice is not { } taken)
         {
             return;
@@ -316,6 +317,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             if (_disposed || _viewModel.IsErrorStatus)
             {
+                // The pane cannot show it: the main status line says it instead.
+                EditRecovery?.SayInMainStatus(notice.Text);
                 return;
             }
 

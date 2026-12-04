@@ -248,6 +248,7 @@ internal sealed class InlineEditRecovery
     private string? _reconnectNoticeSuffix;
     private string? _reconnectNoticeSuffixProfile;
     private string? _reconnectExternalSuffixPart;
+    private string? _suffixLeftToPaneProfile;
     private DateTimeOffset _reconnectNoticeSuffixStamp;
     private bool _exitSweepActive;
     private int _sweepKept;
@@ -553,6 +554,8 @@ internal sealed class InlineEditRecovery
     {
         lock (_noticeGate)
         {
+            bool leftToPane = string.Equals(_suffixLeftToPaneProfile, profileId, StringComparison.Ordinal);
+            _suffixLeftToPaneProfile = null;
             string? text = _reconnectNoticeSuffix;
             if (text is null)
             {
@@ -566,10 +569,40 @@ internal sealed class InlineEditRecovery
                 return null;
             }
 
+            if (!expired && leftToPane)
+            {
+                return null;
+            }
+
             _reconnectNoticeSuffix = null;
             _reconnectNoticeSuffixProfile = null;
             _reconnectExternalSuffixPart = null;
+            if (!expired)
+            {
+                // The connected status says the sentence: a pane of the same profile must not say it again.
+                DropExternalPaneNoticesOfProfileLocked(profileId);
+            }
+
             return expired ? null : text;
+        }
+    }
+
+    /// <summary>
+    /// Asks that the very next <see cref="TakeReconnectNoticeSuffix"/> of <paramref name="profileId"/>
+    /// leave the sentence alone, when a held notice of that profile carries an external save: the
+    /// session being connected hosts an SFTP pane that takes it for itself (see
+    /// <see cref="TakePaneNotice"/>). A connected status says a sentence once, and the next change to
+    /// the tab rewrites that status. Without such a held file nothing is asked and the suffix is
+    /// taken as usual.
+    /// </summary>
+    /// <param name="profileId">The profile of the session whose connected status is about to ask.</param>
+    internal void LeaveKeptNoticeToPane(string profileId)
+    {
+        ArgumentNullException.ThrowIfNull(profileId);
+
+        lock (_noticeGate)
+        {
+            _suffixLeftToPaneProfile = PaneHoldsExternalNoticeLocked(profileId) ? profileId : null;
         }
     }
 
@@ -764,8 +797,9 @@ internal sealed class InlineEditRecovery
     /// <param name="reconnectProfile">The profile being reconnected, or null when the teardown is not a reconnect.</param>
     /// <param name="paneId">
     /// The pane the file belonged to, or null when it is not known. A pane that comes back under the
-    /// same identifier says the sentence in its own status line (see <see cref="TakePaneNotice"/>);
-    /// a sentence with no pane stays for the connected status of the next session.
+    /// same identifier, or a pane of the same profile after a tab-level reconnect, says the sentence
+    /// in its own status line (see <see cref="TakePaneNotice"/>); a sentence with no pane stays for
+    /// the connected status of the next session.
     /// </param>
     internal void NotifyExternalSaveKept(string fileName, string? reconnectProfile = null, string? paneId = null)
     {
@@ -1117,6 +1151,67 @@ internal sealed class InlineEditRecovery
         };
     }
 
+    private void DropExternalPaneNoticesOfProfileLocked(string profileId)
+    {
+        _ = TryTakeExternalNoticeOfProfileLocked(profileId, out _);
+    }
+
+    private bool PaneHoldsExternalNoticeLocked(string profileId)
+    {
+        PrunePaneNoticesLocked();
+        foreach (PaneCounts counts in _paneNotices.Values)
+        {
+            if (counts.ExternalKept is { Length: > 0 }
+                && string.Equals(counts.ReconnectProfile, profileId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Takes every notice held for a reconnect of <paramref name="profileId"/> that carries an
+    /// external save, whatever its pane identifier, and merges them. A tab-level reconnect builds a
+    /// new tab, so its panes have identifiers the teardown never knew.
+    /// </summary>
+    private bool TryTakeExternalNoticeOfProfileLocked(string profileId, out PaneCounts merged)
+    {
+        merged = default;
+        List<string>? keys = null;
+        foreach (KeyValuePair<string, PaneCounts> pair in _paneNotices)
+        {
+            if (pair.Value.ExternalKept is { Length: > 0 }
+                && string.Equals(pair.Value.ReconnectProfile, profileId, StringComparison.Ordinal))
+            {
+                (keys ??= []).Add(pair.Key);
+            }
+        }
+
+        if (keys is null)
+        {
+            return false;
+        }
+
+        List<string> external = [];
+        foreach (string key in keys)
+        {
+            PaneCounts counts = _paneNotices[key];
+            external.AddRange(counts.ExternalKept ?? []);
+            merged = merged with
+            {
+                Kept = merged.Kept + counts.Kept,
+                KeptInFolder = merged.KeptInFolder + counts.KeptInFolder,
+                Lost = merged.Lost + counts.Lost,
+            };
+            _ = _paneNotices.Remove(key);
+        }
+
+        merged = merged with { ReconnectProfile = profileId, ExternalKept = [.. external] };
+        return true;
+    }
+
     private void PrunePaneNoticesLocked()
     {
         List<string>? expired = null;
@@ -1145,7 +1240,12 @@ internal sealed class InlineEditRecovery
     /// application is shutting down, and (the notice is kept) while the workspace is locked. The main status line has said the same already.
     /// </summary>
     /// <param name="paneId">The identifier of the pane that came back.</param>
-    internal InlineEditPaneNotice? TakePaneNotice(string paneId)
+    /// <param name="profileId">
+    /// The profile of the pane that came back, or null. A tab-level reconnect gives its panes new
+    /// identifiers: when none matches, the pane takes the notice held for a reconnect of its profile
+    /// that carries an external save. Inline notices of another identifier stay for the connected status.
+    /// </param>
+    internal InlineEditPaneNotice? TakePaneNotice(string paneId, string? profileId = null)
     {
         ArgumentNullException.ThrowIfNull(paneId);
 
@@ -1159,7 +1259,11 @@ internal sealed class InlineEditRecovery
         lock (_noticeGate)
         {
             PrunePaneNoticesLocked();
-            if (!_paneNotices.Remove(paneId, out counts))
+
+            // Accepted: within the lifetime, any other SFTP pane of the same profile may take the
+            // notice here, once; the sentence says only that a copy was kept.
+            if (!_paneNotices.Remove(paneId, out counts)
+                && (profileId is null || !TryTakeExternalNoticeOfProfileLocked(profileId, out counts)))
             {
                 return null;
             }
@@ -1205,6 +1309,23 @@ internal sealed class InlineEditRecovery
             return null;
         }
     }
+
+    /// <summary>
+    /// Takes, once, the notice held for a reconnect of <paramref name="profileId"/> that carries an
+    /// external save, for a caller that says it in the main status because the SFTP pane that was
+    /// to say it did not open or could not show it. Null when none is held.
+    /// </summary>
+    /// <param name="profileId">The profile that was reconnected.</param>
+    internal InlineEditPaneNotice? TakeNoticeOfProfile(string profileId)
+    {
+        ArgumentNullException.ThrowIfNull(profileId);
+
+        return TakePaneNotice(string.Empty, profileId);
+    }
+
+    /// <summary>Says a sentence in the main status line, the way a notice does when it is first shown.</summary>
+    /// <param name="text">The sentence, with no file path.</param>
+    internal void SayInMainStatus(string text) => SetStatusText?.Invoke(text);
 
     private static void LogFailure(string message, Exception ex)
         => FileLogger.Warn($"{message}: {ex.GetType().Name} 0x{ex.HResult:X8}");
