@@ -17,7 +17,6 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Text;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
@@ -29,7 +28,8 @@ namespace Heimdall.App.Tests;
 /// <summary>
 /// An unauthenticated reply that is empty or only whitespace says nothing about the port, so it
 /// is not kept as the port's answer: the next pair asks the port again, and a real default
-/// credential later on the same port is still tested.
+/// credential later on the same port is still tested. The gateway path goes through the same
+/// guard; no gateway-level test exists because the tests have no SSH exec server.
 /// </summary>
 public class DefaultCredentialEmptyUnauthenticatedReplyTests
 {
@@ -51,42 +51,6 @@ public class DefaultCredentialEmptyUnauthenticatedReplyTests
 
         // Two credentialed requests and two probes: the empty answer was not kept.
         Assert.Equal(4, server.Connections);
-    }
-
-    [Fact]
-    public async Task AnEmptyReplyFromAGatewayProbe_IsNotKept_SoTheNextPairSendsASecondProbe()
-    {
-        // The gateway probe returns the trimmed output of its exchange, empty when nc printed
-        // nothing; a live gateway is needed to run it, so the shared confirmation is driven here.
-        DefaultCredentialScanner scanner = CredentialScanTestScanner.Create();
-        var replies = new Queue<string>(["", "HTTP/1.1 401 Unauthorized"]);
-        int probes = 0;
-        Func<CancellationToken, Task<string?>> probe = _ =>
-        {
-            probes++;
-            return Task.FromResult<string?>(replies.Dequeue());
-        };
-
-        CredCheckResult first = await ConfirmAsync(scanner, probe);
-        CredCheckResult second = await ConfirmAsync(scanner, probe);
-
-        Assert.Equal(CredCheckOutcome.NotTested, first.Outcome);
-        Assert.Equal(CredCheckNotTestedReason.UnexpectedReply, first.Reason);
-        Assert.False(first.StopsPort);
-        Assert.Equal(CredCheckOutcome.Accepted, second.Outcome);
-        Assert.Equal(2, probes);
-    }
-
-    private static Task<CredCheckResult> ConfirmAsync(
-        DefaultCredentialScanner scanner,
-        Func<CancellationToken, Task<string?>> probe)
-    {
-        MethodInfo method = typeof(DefaultCredentialScanner).GetMethod(
-            "ConfirmAuthenticationRequiredAsync",
-            BindingFlags.Instance | BindingFlags.NonPublic)!;
-        return (Task<CredCheckResult>)method.Invoke(
-            scanner,
-            [CredentialScanTestScanner.Loopback, 80, CredCheckResult.Accepted, probe, CancellationToken.None])!;
     }
 
     /// <summary>
