@@ -15,7 +15,9 @@
  */
 
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Heimdall.App.Localization;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
@@ -43,13 +45,24 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     private const string TargetHost = "target-host.example.test";
     private const int GatewayPort = 2222;
     private const int TargetPort = 4455;
+    private const string NoAgentKeySentence = "FIXTURE no agent key was loaded.";
 
     private static readonly Regex ChainNumber = new(@"gateway chain #(\d+)", RegexOptions.Compiled);
 
     private readonly string _keyFilePath;
+    private readonly string _localesPath;
 
     public TunnelFailureReportIdentityTests()
     {
+        _localesPath = Path.Combine(Path.GetTempPath(), $"heimdall-locales-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_localesPath);
+        File.WriteAllText(
+            Path.Combine(_localesPath, "en.json"),
+            JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                [SshAuthFailureLocaleKeys.NoAgentKeyLoaded] = NoAgentKeySentence,
+            }));
+
         _keyFilePath = Path.Combine(Path.GetTempPath(), $"heimdall-gateway-{Guid.NewGuid():N}.pem");
         File.WriteAllText(_keyFilePath, "not parsed: the SSH client factory is replaced in these tests");
     }
@@ -59,6 +72,7 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
         try
         {
             File.Delete(_keyFilePath);
+            Directory.Delete(_localesPath, recursive: true);
         }
         catch (IOException)
         {
@@ -69,32 +83,34 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     [Fact]
     public async Task TheFullReport_NamesNoServerGatewayTargetOrRelayedText()
     {
-        Harness harness = new(_keyFilePath);
+        Harness harness = await HarnessAsync();
 
         await harness.ConnectAsync("gateway-one", "server-secret-1");
 
         string report = Assert.Single(harness.FullReports);
         Assert.Contains("(AuthRejected, ", report, StringComparison.Ordinal);
+        Assert.Contains(NoAgentKeySentence, report, StringComparison.Ordinal);
         AssertNamesNothingOfTheSetup(report, "gateway-one", "server-secret-1");
     }
 
     [Fact]
     public async Task AHeldBackRepeat_NamesNoServerGatewayTargetOrRelayedText()
     {
-        Harness harness = new(_keyFilePath);
+        Harness harness = await HarnessAsync();
 
         await harness.ConnectAsync("gateway-one", "server-secret-1");
         await harness.ConnectAsync("gateway-one", "server-secret-2");
 
         string repeat = Assert.Single(harness.HeldBackRepeats);
         Assert.Contains("(AuthRejected, ", repeat, StringComparison.Ordinal);
+        Assert.Contains(NoAgentKeySentence, repeat, StringComparison.Ordinal);
         AssertNamesNothingOfTheSetup(repeat, "gateway-one", "server-secret-2");
     }
 
     [Fact]
     public async Task TwoGateways_GetTwoChainNumbers()
     {
-        Harness harness = new(_keyFilePath);
+        Harness harness = await HarnessAsync();
 
         await harness.ConnectAsync("gateway-one", "server-1");
         await harness.ConnectAsync("gateway-two", "server-2");
@@ -106,7 +122,7 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     [Fact]
     public async Task TenProfilesOnOneGateway_ShareOneChainNumber_AcrossTheReportAndItsRepeats()
     {
-        Harness harness = new(_keyFilePath);
+        Harness harness = await HarnessAsync();
 
         for (int profile = 0; profile < 10; profile++)
         {
@@ -118,6 +134,13 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
 
         Assert.Equal(10, lines.Count);
         Assert.Single(lines.Select(ChainOf).Distinct());
+    }
+
+    private async Task<Harness> HarnessAsync()
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(_localesPath, "en");
+        return new Harness(_keyFilePath, localizer);
     }
 
     private static void AssertNamesNothingOfTheSetup(string line, string gatewayId, string serverId)
@@ -158,7 +181,7 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
     {
         private readonly string _keyFilePath;
 
-        public Harness(string keyFilePath)
+        public Harness(string keyFilePath, LocalizationManager localizer)
         {
             _keyFilePath = keyFilePath;
             Clock = new FakeTimeProvider();
@@ -168,7 +191,7 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
                 new HostKeyStore(),
                 new HostKeyTrustService(new HostKeyStore()),
                 new ConnectionStateMachine(),
-                new LocalizationManager(),
+                localizer,
                 RejectingHostKeyVerifier.Instance,
                 new NeverProbedPlinkHostKeyProbe(),
                 Clock,

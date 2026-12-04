@@ -524,10 +524,20 @@ public sealed class TunnelService : ITunnelService
                     return fallback;
                 }
 
+                string? fallbackObservations = AgentObservationForLog(result.FailureCode, chain, agentAtDial);
+                if (fallback.FailureCode == SshFailureCode.HostKeyUnavailable)
+                {
+                    fallbackObservations = SshAuthFailureMessageComposer.AppendSentence(
+                        fallbackObservations,
+                        _localizer[SshLocalizationKeys.ErrorSshHostKeyUnavailable],
+                        SshLocalizationKeys.ErrorSshHostKeyUnavailable);
+                }
+
                 ReportTunnelFailure(
                     gatewayChainKey,
                     fallback,
-                    fallback.ErrorMessage ?? refusalMessage);
+                    fallback.ErrorMessage ?? refusalMessage,
+                    fallbackObservations);
                 return fallback;
             }
 
@@ -544,7 +554,11 @@ public sealed class TunnelService : ITunnelService
                 ReportTunnelFailure(
                     gatewayChainKey,
                     refusal,
-                    unusableAgentMessage);
+                    unusableAgentMessage,
+                    SshAuthFailureMessageComposer.AppendSentence(
+                        AgentObservationForLog(refusal.FailureCode, chain, agentAtDial),
+                        _localizer[SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported],
+                        SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported));
                 _connectionSm.SetError(serverId, unusableAgentMessage);
                 return refusal with { ErrorMessage = unusableAgentMessage };
             }
@@ -575,6 +589,7 @@ public sealed class TunnelService : ITunnelService
         }
         else
         {
+            string? observations = AgentObservationForLog(result.FailureCode, chain, agentAtDial);
             result = AppendAuthFailureContext(result, chain, agentAtDial);
             if (SshAuthFailureDiagnoser.IsAuthRejection(result.FailureCode))
             {
@@ -590,7 +605,7 @@ public sealed class TunnelService : ITunnelService
             }
 
             string message = result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed];
-            ReportTunnelFailure(gatewayChainKey, result, message);
+            ReportTunnelFailure(gatewayChainKey, result, message, observations);
             _connectionSm.SetError(serverId, message);
         }
 
@@ -645,6 +660,25 @@ public sealed class TunnelService : ITunnelService
         };
     }
 
+    private string? AgentObservationForLog(
+        SshFailureCode? failureCode,
+        IReadOnlyList<SshConnectionParams> chain,
+        SshAgentObservation agentAtDial)
+    {
+        if (!SshAuthFailureDiagnoser.IsAuthRejection(failureCode))
+        {
+            return null;
+        }
+
+        // The same composer as the user message, with the gateway's own sentence left out: what
+        // remains is fixed locale text and a count of agent keys, and names no host or account.
+        return SshAuthFailureMessageComposer.AppendAgentObservation(
+            _localizer,
+            null,
+            chain,
+            agentAtDial.OfferableIdentityCount);
+    }
+
     /// <summary>
     /// Writes one full report per (gateway chain, failure kind, message) per
     /// window. Reconnecting a session set produces the same failure once per
@@ -655,21 +689,29 @@ public sealed class TunnelService : ITunnelService
     /// shown to the user, and it can hold the gateway's own refusal wording, a
     /// host name or a user name. A line carries the failure code and two per-run
     /// numbers, one for the gateway chain and one for the diagnosis, which is
-    /// enough to tell which lines belong together.
+    /// enough to tell which lines belong together, then Heimdall's own diagnosis
+    /// sentences when there are any.
     /// </para>
     /// </summary>
     /// <param name="gatewayChainKey">Identity of the gateway chain that failed.</param>
     /// <param name="result">The failed result, read for its failure code only.</param>
     /// <param name="message">The composed message, used as a comparison key and never written.</param>
+    /// <param name="observations">
+    /// Heimdall's own diagnosis sentences for this failure (agent observation, fallback
+    /// refusal), built from fixed locale text without the gateway's wording; written after the
+    /// identity part when present.
+    /// </param>
     private void ReportTunnelFailure(
         string gatewayChainKey,
         TunnelResult result,
-        string message)
+        string message,
+        string? observations)
     {
         TunnelFailureReportDecision decision =
             _failureLogCoalescer.Evaluate(gatewayChainKey, result.FailureCode, message);
 
         string code = result.FailureCode?.ToString() ?? "Unclassified";
+        string detail = string.IsNullOrWhiteSpace(observations) ? string.Empty : $": {observations}";
         string identity =
             $"Tunnel failed for gateway chain #{decision.ChainOrdinal} ({code}, diagnosis #{decision.DiagnosisOrdinal})";
 
@@ -677,7 +719,7 @@ public sealed class TunnelService : ITunnelService
         {
             _failureLogWriter(
                 false,
-                $"{identity}, identical to the failure already reported; repeat {decision.SuppressedRepeats}");
+                $"{identity}, identical to the failure already reported; repeat {decision.SuppressedRepeats}{detail}");
             return;
         }
 
@@ -688,7 +730,7 @@ public sealed class TunnelService : ITunnelService
             _ => $" [{decision.SuppressedRepeats} identical failures since the previous report were logged at Debug]",
         };
 
-        _failureLogWriter(true, $"{identity}{repeatSuffix}");
+        _failureLogWriter(true, $"{identity}{detail}{repeatSuffix}");
     }
 
     private static void WriteTunnelFailureToFileLog(bool fullReport, string message)
