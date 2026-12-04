@@ -127,6 +127,7 @@ public sealed class TunnelFailureReportIdentityTests : IDisposable
             serverId,
             gatewayId,
             "server-",
+            "sha256:",
             RelayedServerRefusal,
             "relayed-account-name",
             GatewayHost,

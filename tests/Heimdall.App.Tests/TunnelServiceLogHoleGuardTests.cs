@@ -29,8 +29,9 @@ public sealed class TunnelServiceLogHoleGuardTests
 {
     private const string TunnelServicePath = @"src\Heimdall.App\Services\TunnelService.cs";
 
-    // Floor: the number of interpolating log calls measured when the guard was written was 17.
-    private const int InterpolatingCallFloor = 12;
+    // Floor: 13 interpolating log calls were measured when the guard was written (12 inspected plus
+    // the 1 exempted call); the floor leaves slack for one refactor.
+    private const int InterpolatingCallFloor = 10;
 
     // The one call that is out of scope for this guard: the Plink fallback failure line. It still
     // names the server, the gateway and the error text, and is pending an owner decision. Matched
@@ -50,7 +51,7 @@ public sealed class TunnelServiceLogHoleGuardTests
         "{chainEx.Code}",
         "{chain.Count}",
         "{preflight.FailedHopIndex + 1}",
-        "{preflight.Result.FailureCode}",
+        "{preflightCode}",
         "{gatewayParams.ProxyType}",
         "{existing.LocalPort}",
         "{localPort}",

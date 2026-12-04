@@ -382,8 +382,9 @@ public sealed class TunnelService : ITunnelService
         if (!preflight.Result.Success)
         {
             string msg = FormatChainPreflightMessage(preflight, chainDtos);
+            string preflightCode = preflight.Result.FailureCode?.ToString() ?? "Unclassified";
             Core.Logging.FileLogger.Warn(
-                $"Tunnel preflight refused at gateway hop {preflight.FailedHopIndex + 1}/{chain.Count} ({preflight.Result.FailureCode})");
+                $"Tunnel preflight refused at gateway hop {preflight.FailedHopIndex + 1}/{chain.Count} ({preflightCode})");
             _connectionSm.SetError(serverId, msg);
             return new TunnelResult(false, null, msg, preflight.Result.FailureCode);
         }

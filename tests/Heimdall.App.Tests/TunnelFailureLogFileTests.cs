@@ -50,8 +50,8 @@ public sealed class TunnelFailureLogFileCollection
 /// They do not, and no test could see it: the writer is a test seam, and both of
 /// its branches reach one <c>FileLogger</c> queue and one file, Debug included.
 /// What coalescing buys is a severity - one Error to find, the repeats demoted
-/// to Debug with their text intact - and that is what is pinned here, from the
-/// bytes on disk.
+/// to Debug carrying the failure code and the per-run numbers, with no server
+/// text - and that is what is pinned here, from the bytes on disk.
 /// </remarks>
 [Collection(TunnelFailureLogFileCollection.Name)]
 public sealed class TunnelFailureLogFileTests : IDisposable
