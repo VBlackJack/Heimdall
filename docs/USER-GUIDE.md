@@ -294,8 +294,8 @@ remote machine on the other.
   for example), the pane says why once and tries again the next time you save.
 - **When the file changed on the server since you opened it**, a save asks before it sends
   anything: **Overwrite** replaces the server version with yours, **Reload** drops your edit and
-  reopens the server version (in the external editor, as a new window; the old one is no longer
-  watched), and **Cancel** sends nothing and leaves your edit where it is. **Enter** reloads, never
+  reopens the server version (in the external editor, as a new window; a save made in the old window
+  is not sent, it is only kept in **Recovered edits** while Heimdall runs), and **Cancel** sends nothing and leaves your edit where it is. **Enter** reloads, never
   overwrites. Heimdall compares the size and the modification time, read when the file was opened
   and again after each of your own saves. Limits: a change that keeps the size and the time cannot be
   seen; the time has a granularity of one second (one minute for FTP); and a change landing between the
@@ -338,7 +338,11 @@ remote machine on the other.
   dialog opens by itself, over everything that is kept, and after that those edits are only in the
   menu until you save or discard them. The offer never opens over a lock screen or another
   dialog: when the workspace is locked it waits for the unlock, and when another dialog is open
-  that start skips it, so the next start offers it again.
+  that start skips it, so the next start offers it again. A save made in an external editor window
+  whose copy Heimdall already released (after its pane was reconnected or closed, the workspace
+  locked, or the file re-opened) is kept the same way while Heimdall runs: one entry per copy,
+  replaced by the next save, and the status line says so once by file name. Nothing is sent to the
+  server, and a copy released by an earlier run is not covered.
 
 > Deleting in the local file browser is **permanent**. It does not use the Recycle Bin, and a
 > folder goes with everything inside it. The confirmation says so; read it before clicking yes.

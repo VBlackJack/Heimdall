@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- External editor: a save made in an editor window whose copy was already released (after its pane was reconnected or closed, the workspace locked, or the file re-opened) is no longer silent: while Heimdall runs, that copy is watched, each later save is kept encrypted in Recovered edits (one entry per copy, replaced by the next save) and the status line says so once by file name; nothing is sent to the server, and copies released by an earlier run are not covered.
 - Security: interactive Plink SSH sessions and host key probes now end with Heimdall if it crashes or is killed, as tunnels already did.
 - Changed SFTP and sudo overwrites (uploads, inline and external editor saves) to date the replaced file with the time of the write instead of keeping the old modification time; owner, group, mode and extended attributes are still preserved.
 - Changed SFTP, FTP and sudo downloads to date each downloaded file with the modification time the server listed for it, instead of the time of the download; folders, and files whose listed time is unknown, before 1970 or in the future, keep the time of the download. On an FTP server that does not support MLSD, the time is only as precise as its listing (to the minute or the day) and can be off by the server's time zone. Editor copies are unchanged.
