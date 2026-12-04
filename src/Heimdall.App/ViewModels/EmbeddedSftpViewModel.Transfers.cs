@@ -875,6 +875,7 @@ public sealed partial class EmbeddedSftpViewModel
                     }
                 }
 
+                DownloadedFileTime.TryApply(step.EffectiveTargetPath, op.LastModified, DateTime.UtcNow);
                 tracker.CompleteFile();
                 downloaded++;
                 _downloadBatchProgress = (downloaded, fileSteps.Count);
