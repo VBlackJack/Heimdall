@@ -159,7 +159,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(GatewayForKeyFile(_keyFilePath), "server-rdp-1");
 
         string reported = Assert.Single(harness.FullReports);
-        Assert.Contains(RelayedServerRefusal, reported, StringComparison.Ordinal);
+        Assert.Contains("(AuthRejected, ", reported, StringComparison.Ordinal);
         Assert.Contains(OneAgentKeySentence, reported, StringComparison.Ordinal);
         Assert.Contains(FallbackAgentUnusableSentence, reported, StringComparison.Ordinal);
     }
@@ -186,7 +186,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
             $"{RelayedServerRefusal} {OneAgentKeySentence} {FallbackHostKeyUnavailableSentence}",
             outcome.ErrorMessage);
         Assert.Contains(
-            RelayedServerRefusal,
+            $"({SshFailureCode.HostKeyUnavailable}, ",
             Assert.Single(harness.FullReports),
             StringComparison.Ordinal);
     }
@@ -369,7 +369,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
 
         string reported = Assert.Single(harness.FullReports);
         Assert.Contains(NoAgentKeySentence, reported, StringComparison.Ordinal);
-        Assert.Equal(1, CountOccurrences(reported, RelayedServerRefusal));
+        Assert.DoesNotContain(RelayedServerRefusal, reported, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -404,7 +404,8 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(gateway, "server-b");
 
         string heldBack = Assert.Single(harness.HeldBackRepeats);
-        Assert.Contains(RelayedServerRefusal, heldBack, StringComparison.Ordinal);
+        Assert.Contains("(AuthRejected, ", heldBack, StringComparison.Ordinal);
+        Assert.DoesNotContain(RelayedServerRefusal, heldBack, StringComparison.Ordinal);
         Assert.Contains(NoAgentKeySentence, heldBack, StringComparison.Ordinal);
     }
 

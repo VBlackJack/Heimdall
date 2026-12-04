@@ -103,7 +103,6 @@ public sealed partial class TunnelManager
                     reportedLocalPort,
                     remoteHost,
                     remotePort,
-                    args.Exception.Message,
                     DateTimeOffset.UtcNow));
             };
 

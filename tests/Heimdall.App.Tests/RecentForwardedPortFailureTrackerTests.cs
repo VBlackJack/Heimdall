@@ -90,7 +90,6 @@ public sealed class RecentForwardedPortFailureTrackerTests
             localPort,
             remoteHost,
             3389,
-            "Session operation has timed out",
             occurredAtUtc);
     }
 }

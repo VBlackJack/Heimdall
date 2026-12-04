@@ -29,7 +29,21 @@ namespace Heimdall.App.Services;
 /// On a full report, how many identical failures were demoted since the last
 /// one. On a demoted failure, its rank among the repeats of the current window.
 /// </param>
-internal readonly record struct TunnelFailureReportDecision(bool ShouldReport, int SuppressedRepeats);
+/// <param name="ChainOrdinal">
+/// Per-run number of the gateway chain, 1-based, so a log line can tell two
+/// chains apart without naming either. Numbers are handed out in order of first
+/// appearance and never reused within a run.
+/// </param>
+/// <param name="DiagnosisOrdinal">
+/// Per-run number of the diagnosis (chain, failure code, message), 1-based. A
+/// held-back repeat carries the number of the full report it repeats, and a
+/// re-report after the window expired carries it forward.
+/// </param>
+internal readonly record struct TunnelFailureReportDecision(
+    bool ShouldReport,
+    int SuppressedRepeats,
+    int ChainOrdinal,
+    int DiagnosisOrdinal);
 
 /// <summary>
 /// Where a tunnel failure diagnosis is written. A full report and a held-back
@@ -48,10 +62,11 @@ internal delegate void TunnelFailureLogWriter(bool fullReport, string message);
 /// the same diagnosis, and ten copies at the same severity bury the line that
 /// mattered. This class answers <c>ShouldReport</c> once for a given
 /// (gateway chain, failure code, message) triple and denies it to that triple's
-/// identical repeats for a short window. A different gateway, a different
+/// identical repeats for a short window. A different gateway chain, a different
 /// failure code, or the same code carrying a different message is a different
 /// triple and is always reported - so "identical" is a comparison, not an
-/// assumption.
+/// assumption. The message is only a comparison key: the caller never writes it
+/// to the log.
 /// </para>
 /// <para>
 /// What that buys is a severity, not a smaller file. The caller writes the
@@ -59,9 +74,10 @@ internal delegate void TunnelFailureLogWriter(bool fullReport, string message);
 /// <c>TunnelService.ReportTunnelFailure</c>), and <c>FileLogger</c> has one
 /// queue and one file for every level: ten identical failures still put ten
 /// lines in the log, one of them Error. Filtering on Error is what leaves one
-/// line; nothing here removes text from the file, and the repeats deliberately
-/// carry the full diagnosis so a reader holding only the log can still answer
-/// "why did attempt N fail".
+/// line; nothing here removes a line from the file. Each line carries the
+/// per-run chain number, the failure code and the per-run diagnosis number
+/// handed out here, so a reader holding only the log can tell which repeats
+/// belong to which report without any server, gateway or target being named.
 /// </para>
 /// <para>
 /// This changes how a tunnel failure is recorded, never whether a connection is
@@ -85,7 +101,17 @@ internal sealed class TunnelFailureLogCoalescer
     /// </summary>
     private const int MaxTrackedPairs = 64;
 
+    /// <summary>
+    /// Upper bound on remembered gateway chains. Reaching it forgets them all;
+    /// the counter behind the numbers is never reset, so a chain seen again gets
+    /// a new number and a number is never given to two chains.
+    /// </summary>
+    private const int MaxTrackedChains = 256;
+
     private readonly Dictionary<FailureKey, FailureEntry> _entries = new();
+    private readonly Dictionary<string, int> _chainOrdinals = new(StringComparer.Ordinal);
+    private int _lastChainOrdinal;
+    private int _lastDiagnosisOrdinal;
     private readonly object _gate = new();
     private readonly TimeSpan _window;
     private readonly TimeProvider _timeProvider;
@@ -113,10 +139,11 @@ internal sealed class TunnelFailureLogCoalescer
     /// The composed message this failure would report. It is part of the key, so
     /// the thing being deduplicated is the thing being compared: ten profiles
     /// failing on one gateway produce one Error line because their messages are
-    /// byte-identical, while the same gateway failing under the same code with a
-    /// different message - a different target host, or a diagnosis that changed
-    /// because the user loaded a key between attempts - reopens immediately
-    /// instead of being demoted behind a report that no longer describes it.
+    /// byte-identical, while the same gateway chain failing under the same code
+    /// with a different message - for example a diagnosis that changed because
+    /// the user loaded a key between attempts - reopens immediately instead of
+    /// being demoted behind a report that no longer describes it. The message is
+    /// compared, never logged.
     /// </param>
     public TunnelFailureReportDecision Evaluate(
         string? gatewayChainKey,
@@ -128,22 +155,41 @@ internal sealed class TunnelFailureLogCoalescer
 
         lock (_gate)
         {
+            int chainOrdinal = ChainOrdinalUnderLock(key.GatewayChainKey);
+
             if (_entries.TryGetValue(key, out FailureEntry entry)
                 && now - entry.ReportedAt <= _window)
             {
                 int repeat = entry.SuppressedRepeats + 1;
                 _entries[key] = entry with { SuppressedRepeats = repeat };
-                return new TunnelFailureReportDecision(false, repeat);
+                return new TunnelFailureReportDecision(false, repeat, chainOrdinal, entry.DiagnosisOrdinal);
             }
 
-            int carried = _entries.TryGetValue(key, out FailureEntry expired)
-                ? expired.SuppressedRepeats
-                : 0;
+            bool known = _entries.TryGetValue(key, out FailureEntry expired);
+            int carried = known ? expired.SuppressedRepeats : 0;
+            int diagnosisOrdinal = known ? expired.DiagnosisOrdinal : ++_lastDiagnosisOrdinal;
 
             EvictClosedWindowsIfCrowdedUnderLock(key, now);
-            _entries[key] = new FailureEntry(now, 0);
-            return new TunnelFailureReportDecision(true, carried);
+            _entries[key] = new FailureEntry(now, 0, diagnosisOrdinal);
+            return new TunnelFailureReportDecision(true, carried, chainOrdinal, diagnosisOrdinal);
         }
+    }
+
+    private int ChainOrdinalUnderLock(string gatewayChainKey)
+    {
+        if (_chainOrdinals.TryGetValue(gatewayChainKey, out int existing))
+        {
+            return existing;
+        }
+
+        if (_chainOrdinals.Count >= MaxTrackedChains)
+        {
+            _chainOrdinals.Clear();
+        }
+
+        int assigned = ++_lastChainOrdinal;
+        _chainOrdinals[gatewayChainKey] = assigned;
+        return assigned;
     }
 
     private void EvictClosedWindowsIfCrowdedUnderLock(FailureKey incoming, DateTimeOffset now)
@@ -182,5 +228,5 @@ internal sealed class TunnelFailureLogCoalescer
         SshFailureCode? FailureCode,
         string Message);
 
-    private readonly record struct FailureEntry(DateTimeOffset ReportedAt, int SuppressedRepeats);
+    private readonly record struct FailureEntry(DateTimeOffset ReportedAt, int SuppressedRepeats, int DiagnosisOrdinal);
 }
