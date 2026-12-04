@@ -999,6 +999,8 @@
   "RecoveredEditsKeptStatusOne": "{0} modification non enregistr\u00e9e a \u00e9t\u00e9 conserv\u00e9e, chiffr\u00e9e, sur cet ordinateur.",
   "RecoveredEditsKeptStatus": "{0} modifications non enregistr\u00e9es ont \u00e9t\u00e9 conserv\u00e9es, chiffr\u00e9es, sur cet ordinateur.",
   "RecoveredEditKeptInEditorFolderStatus": "Votre modification non enregistr\u00e9e n'a pas pu \u00eatre conserv\u00e9e chiffr\u00e9e. Une copie temporaire a \u00e9t\u00e9 enregistr\u00e9e sur cet ordinateur pour environ un jour.",
+  "RecoveredExternalEarlierCopyStoredStatus": "Une copie ant\u00e9rieure de \"{0}\" avec des modifications non envoy\u00e9es se trouve dans les modifications r\u00e9cup\u00e9r\u00e9es.",
+  "RecoveredExternalEarlierCopyKeptStatus": "Une copie ant\u00e9rieure de \"{0}\" est conserv\u00e9e sur cet ordinateur ; elle peut contenir des modifications non envoy\u00e9es.",
   "RecoveredExternalSaveKeptStatus": "La derni\u00e8re sauvegarde de \"{0}\" n'a pas \u00e9t\u00e9 envoy\u00e9e au serveur. Une copie a \u00e9t\u00e9 conserv\u00e9e sur cet ordinateur pour environ une semaine.",
   "RecoveredExternalSaveStoredStatus": "La derni\u00e8re sauvegarde de \"{0}\" n'a pas \u00e9t\u00e9 envoy\u00e9e au serveur. Elle a \u00e9t\u00e9 conserv\u00e9e, chiffr\u00e9e, dans les modifications r\u00e9cup\u00e9r\u00e9es pour environ une semaine.",
   "RecoveredEditLostStatus": "Une modification non enregistr\u00e9e n'a pas pu \u00eatre conserv\u00e9e.",

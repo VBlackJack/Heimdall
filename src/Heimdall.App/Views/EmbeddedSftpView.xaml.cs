@@ -280,8 +280,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     {
         ArgumentNullException.ThrowIfNull(pane);
         _ownerPane = pane;
-        _keeperProfileId = pane.ProfileLookupServerId ?? string.Empty;
-        _keeperPaneTitle = pane.Title ?? string.Empty;
+        RefreshKeeperContext();
         _ownerPane.SftpFollowSshDirectory = IsFollowSshDirectoryEnabled;
         _viewModel.OwnerPane = pane;
         ShowKeptEditNoticeOfThisPane(pane.PaneId);
@@ -577,7 +576,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         if (EditRecovery is not null)
         {
-            _keeperHost = sshParams?.LogicalHost ?? operationHost;
+            _keeperHost = sshParams?.LogicalHost ?? sshParams?.Host ?? string.Empty;
             _externalKeeper = EditRecovery.CreateExternalKeeper(ReadKeeperContext);
             _editor.KeptCopyKeeper = _externalKeeper;
         }
@@ -811,6 +810,16 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     // Read off the UI thread by the keeper: volatile fields only.
     private ExternalKeeperContext ReadKeeperContext()
         => new(_keeperProfileId, _keeperHost, _keeperPaneTitle);
+
+    /// <summary>
+    /// Takes the profile and the pane title the keeper files a copy under. UI thread only: the
+    /// keeper reads the snapshot from any thread.
+    /// </summary>
+    private void RefreshKeeperContext()
+    {
+        _keeperProfileId = _ownerPane?.ProfileLookupServerId ?? string.Empty;
+        _keeperPaneTitle = DescribeClosePane();
+    }
 
     /// <summary>
     /// One read of the three states this pane protects, stamped so the protocol can tell "the work
@@ -2042,6 +2051,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             return false;
         }
 
+        RefreshKeeperContext();
+        EarlierCopyLookup? earlier = StartEarlierCopyLookup(fullPath);
         _ = Interlocked.Increment(ref _externalOpensInFlight);
         try
         {
@@ -2073,6 +2084,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                         CreateSudoSaveAuthorizer(fullPath, editScope)));
             }
 
+            await JoinEarlierCopyNoticeAsync(earlier, fullPath, name);
             ShowEditingStatus(name);
             return true;
         }
@@ -2094,6 +2106,94 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         }
 
         return false;
+    }
+
+    /// <summary>How long an open waits for the lookup of an earlier copy; past it the open says nothing about one.</summary>
+    private static readonly TimeSpan EarlierCopyLookupBudget = TimeSpan.FromSeconds(1);
+
+    /// <summary>A lookup of an earlier copy in flight, and the way to stop it.</summary>
+    private sealed record EarlierCopyLookup(
+        Task<EarlierKeptCopy> Task,
+        CancellationTokenSource Cancel,
+        string ProfileId,
+        string Host);
+
+    /// <summary>
+    /// Starts looking for an earlier copy of the file about to be opened, off the UI thread. A file
+    /// that is already open is skipped: its re-open already says what happened to the old copy.
+    /// </summary>
+    private EarlierCopyLookup? StartEarlierCopyLookup(string fullPath)
+    {
+        InlineEditRecovery? recovery = EditRecovery;
+        ExternalKeptCopyKeeper? keeper = _externalKeeper;
+        if (recovery is null || keeper is null || _editor is null)
+        {
+            return null;
+        }
+
+        ExternalKeeperContext context = ReadKeeperContext();
+        if (context.ProfileId.Length == 0
+            || _editor.GetActiveEdits().Contains(fullPath, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        CancellationTokenSource cancel = new();
+        Task<EarlierKeptCopy> lookup = recovery.FindEarlierKeptCopyAsync(
+            () => keeper.ComputeIdentity(fullPath),
+            context.ProfileId,
+            context.Host,
+            fullPath,
+            cancel.Token);
+        return new EarlierCopyLookup(lookup, cancel, context.ProfileId, context.Host);
+    }
+
+    /// <summary>
+    /// Waits a moment for the lookup started by this open, and when it found an earlier copy that
+    /// this process has not told about yet, joins the sentence to the notice the editing status
+    /// carries. A lookup that is late, fails or finds nothing says nothing.
+    /// </summary>
+    private async Task JoinEarlierCopyNoticeAsync(EarlierCopyLookup? earlier, string fullPath, string name)
+    {
+        if (earlier is null)
+        {
+            return;
+        }
+
+        EarlierKeptCopy found = EarlierKeptCopy.None;
+        try
+        {
+            found = await earlier.Task.WaitAsync(EarlierCopyLookupBudget);
+        }
+        catch (TimeoutException)
+        {
+            earlier.Cancel.Cancel();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP earlier copy lookup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        if (_disposed
+            || found == EarlierKeptCopy.None
+            || EditRecovery?.TryClaimEarlierCopyNotice(earlier.ProfileId, earlier.Host, fullPath) != true)
+        {
+            return;
+        }
+
+        string notice = LF(
+            found == EarlierKeptCopy.InRecoveredEdits
+                ? RecoveredEditLocaleKeys.EarlierCopyStoredStatus
+                : RecoveredEditLocaleKeys.EarlierCopyKeptStatus,
+            name);
+        string? waiting;
+        string joined;
+        do
+        {
+            waiting = Volatile.Read(ref _keptNoticeForOpen);
+            joined = waiting is null ? notice : string.Concat(waiting, SentenceSeparator, notice);
+        }
+        while (!ReferenceEquals(Interlocked.CompareExchange(ref _keptNoticeForOpen, joined, waiting), waiting));
     }
 
     /// <summary>

@@ -50,6 +50,18 @@ internal static class RecoveredEditLocaleKeys
     /// </summary>
     public const string ExternalSaveStoredStatus = "RecoveredExternalSaveStoredStatus";
 
+    /// <summary>
+    /// Opening a file again found an earlier copy of it, with changes that were not sent, in the
+    /// recovered edits. Operand: the file name, never a path.
+    /// </summary>
+    public const string EarlierCopyStoredStatus = "RecoveredExternalEarlierCopyStoredStatus";
+
+    /// <summary>
+    /// Opening a file again found an earlier copy of it kept on this computer, which may hold
+    /// changes that were not sent. Operand: the file name, never a path.
+    /// </summary>
+    public const string EarlierCopyKeptStatus = "RecoveredExternalEarlierCopyKeptStatus";
+
     /// <summary>Nothing could keep the text.</summary>
     public const string LostStatus = "RecoveredEditLostStatus";
 
@@ -243,6 +255,7 @@ internal sealed class InlineEditRecovery
     private readonly object _registryGate = new();
     private readonly List<WeakReference<IInlineEditTeardownTarget>> _live = [];
     private readonly object _noticeGate = new();
+    private readonly HashSet<(string ProfileId, string Host, string RemotePath)> _earlierCopyNoticed = [];
     private readonly List<ExternalNotice> _pendingExternalKept = [];
     private readonly List<ExternalNotice> _pendingExternalUnowned = [];
     private int _pendingKept;
@@ -301,6 +314,52 @@ internal sealed class InlineEditRecovery
     /// <param name="context">Reads where the copies come from; called from any thread.</param>
     internal ExternalKeptCopyKeeper CreateExternalKeeper(Func<ExternalKeeperContext> context)
         => new(_store, _keptCopyIdentity, _processId, context);
+
+    /// <summary>
+    /// Looks, off the calling thread, for an earlier copy of a file that is about to be opened
+    /// again: an entry of the recovered edits or a marked editor folder. Never throws.
+    /// </summary>
+    /// <param name="identity">Computes the marker identity of the file; called off the calling thread.</param>
+    /// <param name="profileId">The profile the file is opened from.</param>
+    /// <param name="host">The server host.</param>
+    /// <param name="remotePath">The remote path of the file.</param>
+    /// <param name="ct">Stops the lookup.</param>
+    internal Task<EarlierKeptCopy> FindEarlierKeptCopyAsync(
+        Func<string?> identity,
+        string profileId,
+        string host,
+        string remotePath,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        return Task.Run(
+            () => EarlierKeptCopyFinder.Find(
+                _store,
+                EditorTempPaths.Root,
+                identity(),
+                profileId,
+                host,
+                remotePath,
+                _time.GetUtcNow(),
+                EarlierKeptCopyFinder.MaxScannedDirectories,
+                ct));
+    }
+
+    /// <summary>
+    /// Takes the right to say, once for this process, that a file has an earlier copy: the same
+    /// file, from any pane, is told only once.
+    /// </summary>
+    /// <param name="profileId">The profile the file is opened from.</param>
+    /// <param name="host">The server host.</param>
+    /// <param name="remotePath">The remote path of the file.</param>
+    /// <returns>True the first time, false after.</returns>
+    internal bool TryClaimEarlierCopyNotice(string profileId, string host, string remotePath)
+    {
+        lock (_noticeGate)
+        {
+            return _earlierCopyNoticed.Add((profileId, host, remotePath));
+        }
+    }
 
     /// <summary>The identifier of this process the kept entries carry, so the launch offer can leave out its own.</summary>
     public Guid ProcessId => _processId;
