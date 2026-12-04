@@ -20,6 +20,16 @@ using Heimdall.Core.Logging;
 namespace Heimdall.Terminal.Tests;
 
 /// <summary>
+/// The global <see cref="FileLogger"/> has one instance, so a class that re-points it must not
+/// run beside another that is reading its own log.
+/// </summary>
+[CollectionDefinition(TelnetLogFileCollection.Name, DisableParallelization = true)]
+public sealed class TelnetLogFileCollection
+{
+    public const string Name = "Telnet session log file";
+}
+
+/// <summary>
 /// Fails when a log line of the Telnet session carries an exception message, and pins on real
 /// failures that the line it writes names the exception type and HResult.
 /// </summary>
@@ -29,8 +39,11 @@ namespace Heimdall.Terminal.Tests;
 /// HResult only. The absence of a message is checked on the source, with a floor on the number of
 /// log lines so the sweep cannot pass over an empty set. The presence of the type and HResult is
 /// asserted behaviourally, on the lines the read, write and teardown failures actually log, so a
-/// statement folded behind a false condition fails it.
+/// statement folded behind a false condition fails it. Keepalive (TelnetSession.cs:230), Dispose
+/// client (:316) and CleanupFailedStart (:329-330) are covered by the absence scan only, because
+/// those failures cannot be provoked from a test.
 /// </remarks>
+[Collection(TelnetLogFileCollection.Name)]
 public sealed class TelnetSessionLogHygieneGuardTests
 {
     private const string SourceRelativePath = "src/Heimdall.Terminal/TelnetSession.cs";
@@ -96,7 +109,8 @@ public sealed class TelnetSessionLogHygieneGuardTests
                 session.Write("x");
                 return Task.CompletedTask;
             },
-            "[TelnetSession] Write:");
+            "[TelnetSession] Write:",
+            pollForMarker: true);
 
         AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] Write:");
     }
@@ -107,12 +121,17 @@ public sealed class TelnetSessionLogHygieneGuardTests
         using FaultyStream stream = new(failWrite: false, failRead: true, failClose: false);
 
         string log = await RunAsync(
-            session =>
+            async session =>
             {
+                TaskCompletionSource exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                session.ProcessExited += _ => exited.TrySetResult();
                 session.StartOnStream(stream);
-                return Task.CompletedTask;
+
+                // The read loop logs before it fires the exit, so the exit is the bounded signal.
+                await exited.Task.WaitAsync(Backstop);
             },
-            "[TelnetSession] ReadLoop:");
+            "[TelnetSession] ReadLoop:",
+            pollForMarker: false);
 
         AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] ReadLoop:");
     }
@@ -130,22 +149,28 @@ public sealed class TelnetSessionLogHygieneGuardTests
                 session.Dispose();
                 return Task.CompletedTask;
             },
-            "[TelnetSession] Dispose stream:");
+            "[TelnetSession] Dispose stream:",
+            pollForMarker: false);
 
         AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] CloseConnection:");
         AssertLineNamesTypeAndHResultOnly(log, "[TelnetSession] Dispose stream:");
     }
 
-    private static async Task<string> RunAsync(Func<TelnetSession, Task> scenario, string awaitedMarker)
+    private static async Task<string> RunAsync(
+        Func<TelnetSession, Task> scenario,
+        string awaitedMarker,
+        bool pollForMarker)
     {
         string directory = Path.Combine(Path.GetTempPath(), "heimdall-telnet-log-" + Guid.NewGuid().ToString("N"));
+        bool previousLoggingEnabled = FileLogger.IsEnabled;
+        FileLogger.SetEnabled(true);
         FileLogger.Initialize(directory, flushIntervalMs: 60000);
         try
         {
             using TelnetSession session = new("unused.invalid", 23);
             await scenario(session);
 
-            using CancellationTokenSource timeout = new(Backstop);
+            DateTime deadline = DateTime.UtcNow + Backstop;
             while (true)
             {
                 FileLogger.Flush();
@@ -155,11 +180,17 @@ public sealed class TelnetSessionLogHygieneGuardTests
                     return log;
                 }
 
-                await Task.Delay(PollInterval, timeout.Token);
+                if (!pollForMarker || DateTime.UtcNow >= deadline)
+                {
+                    Assert.Fail($"The log never carried '{awaitedMarker}'. What was logged:{Environment.NewLine}{log}");
+                }
+
+                await Task.Delay(PollInterval);
             }
         }
         finally
         {
+            FileLogger.SetEnabled(previousLoggingEnabled);
             try
             {
                 Directory.Delete(directory, recursive: true);
