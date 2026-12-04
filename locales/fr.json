@@ -1474,6 +1474,8 @@
   "SftpErrorLocalAccessDenied": "L'acc\u00e8s au dossier local a \u00e9t\u00e9 refus\u00e9. Choisissez un autre dossier ou v\u00e9rifiez ses droits.",
   "SftpErrorLocalDiskFull": "Le disque local est plein. Lib\u00e9rez de l'espace puis r\u00e9essayez.",
   "SftpErrorLoginShellUnsupported": "Le shell de connexion distant est fish, que Heimdall ne prend pas en charge pour cette op\u00e9ration. Utilisez un shell de connexion POSIX pour ce compte.",
+  "WarnRemoteNamesRefused": "{0} entr\u00e9es ignor\u00e9es : leur nom contient une barre oblique inverse ou un caract\u00e8re de contr\u00f4le, que Heimdall ne transf\u00e8re pas.",
+  "WarnRemoteNamesRefusedOne": "{0} entr\u00e9e ignor\u00e9e : son nom contient une barre oblique inverse ou un caract\u00e8re de contr\u00f4le, que Heimdall ne transf\u00e8re pas.",
   "WarnRemoteNamesSkippedUnsafe": "{0} entr\u00e9es ignor\u00e9es : leur nom ne peut pas \u00eatre enregistr\u00e9 en toute s\u00e9curit\u00e9 sur cet ordinateur. Voir le journal pour le d\u00e9tail.",
   "WarnRemoteNamesSkippedUnsafeOne": "{0} entr\u00e9e ignor\u00e9e : son nom ne peut pas \u00eatre enregistr\u00e9 en toute s\u00e9curit\u00e9 sur cet ordinateur. Voir le journal pour le d\u00e9tail.",
   "SftpStatusDeleting": "Suppression de {0} ({1}/{2})...",

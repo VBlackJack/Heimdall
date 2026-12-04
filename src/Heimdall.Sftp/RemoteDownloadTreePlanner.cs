@@ -52,7 +52,14 @@ public sealed record RemoteDownloadOp(
 public sealed record RemoteDownloadPlan(
     IReadOnlyList<RemoteDownloadOp> Ops,
     IReadOnlyList<string> SkippedUnsupportedPaths,
-    IReadOnlyList<string> SkippedUnsafeNames);
+    IReadOnlyList<string> SkippedUnsafeNames)
+{
+    /// <summary>
+    /// How many remote entries the listings refused for their name (a backslash or a control
+    /// character) and so never reached the walk. Only a count: such names are never transferred.
+    /// </summary>
+    public int RefusedRemoteNameCount { get; init; }
+}
 
 /// <summary>
 /// Pure planner that flattens remote files and directories into ordered local operations for a
@@ -105,6 +112,38 @@ public static class RemoteDownloadTreePlanner
         Action<int>? onEntryPlanned = null,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(listDirectory);
+        return await PlanWithRefusalsAsync(
+                roots,
+                targetLocalDirectory,
+                async (directory, token) =>
+                    new RemoteListing(await listDirectory(directory, token).ConfigureAwait(false), 0),
+                resolveLocalChild,
+                onEntryPlanned,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Builds the plan like <see cref="PlanAsync"/>, and sums the entries every listing refused for
+    /// their name into <see cref="RemoteDownloadPlan.RefusedRemoteNameCount"/>.
+    /// </summary>
+    /// <param name="roots">The selected remote entries.</param>
+    /// <param name="targetLocalDirectory">The local folder the selection lands in.</param>
+    /// <param name="listDirectory">Lists the immediate children of a remote directory, with the refused count.</param>
+    /// <param name="resolveLocalChild">Returns the contained local path of a child, or null when unsafe.</param>
+    /// <param name="onEntryPlanned">Optional report of how many entries the walk has planned so far.</param>
+    /// <param name="ct">Observed before every step.</param>
+    /// <exception cref="IOException">Recursion exceeds <see cref="MaxDownloadDepth"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    public static async Task<RemoteDownloadPlan> PlanWithRefusalsAsync(
+        IReadOnlyList<SftpFileInfo> roots,
+        string targetLocalDirectory,
+        Func<string, CancellationToken, Task<RemoteListing>> listDirectory,
+        Func<string, string, string?> resolveLocalChild,
+        Action<int>? onEntryPlanned = null,
+        CancellationToken ct = default)
+    {
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetLocalDirectory);
         ArgumentNullException.ThrowIfNull(listDirectory);
@@ -113,6 +152,7 @@ public static class RemoteDownloadTreePlanner
         List<RemoteDownloadOp> ops = [];
         List<string> skippedUnsupported = [];
         List<string> skippedUnsafe = [];
+        int[] refused = [0];
 
         foreach (SftpFileInfo root in roots)
         {
@@ -125,23 +165,25 @@ public static class RemoteDownloadTreePlanner
                     ops,
                     skippedUnsupported,
                     skippedUnsafe,
+                    refused,
                     onEntryPlanned,
                     ct)
                 .ConfigureAwait(false);
         }
 
-        return new RemoteDownloadPlan(ops, skippedUnsupported, skippedUnsafe);
+        return new RemoteDownloadPlan(ops, skippedUnsupported, skippedUnsafe) { RefusedRemoteNameCount = refused[0] };
     }
 
     private static async Task AppendEntryAsync(
         SftpFileInfo entry,
         string parentLocalDirectory,
-        Func<string, CancellationToken, Task<IReadOnlyList<SftpFileInfo>>> listDirectory,
+        Func<string, CancellationToken, Task<RemoteListing>> listDirectory,
         Func<string, string, string?> resolveLocalChild,
         int depth,
         List<RemoteDownloadOp> ops,
         List<string> skippedUnsupported,
         List<string> skippedUnsafe,
+        int[] refused,
         Action<int>? onEntryPlanned,
         CancellationToken ct)
     {
@@ -183,8 +225,9 @@ public static class RemoteDownloadTreePlanner
         ops.Add(new RemoteDownloadOp(RemoteDownloadOpKind.MakeDirectory, entry.FullPath, localPath, 0));
         onEntryPlanned?.Invoke(ops.Count);
 
-        IReadOnlyList<SftpFileInfo> children = await listDirectory(entry.FullPath, ct).ConfigureAwait(false);
-        foreach (SftpFileInfo child in children)
+        RemoteListing listing = await listDirectory(entry.FullPath, ct).ConfigureAwait(false);
+        refused[0] += listing.RefusedNameCount;
+        foreach (SftpFileInfo child in listing.Entries)
         {
             await AppendEntryAsync(
                     child,
@@ -195,6 +238,7 @@ public static class RemoteDownloadTreePlanner
                     ops,
                     skippedUnsupported,
                     skippedUnsafe,
+                    refused,
                     onEntryPlanned,
                     ct)
                 .ConfigureAwait(false);

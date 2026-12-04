@@ -1474,6 +1474,8 @@
   "SftpErrorLocalAccessDenied": "Access to the local folder was denied. Choose another folder or check its permissions.",
   "SftpErrorLocalDiskFull": "The local disk is full. Free some space and try again.",
   "SftpErrorLoginShellUnsupported": "The remote login shell is fish, which Heimdall does not support for this operation. Use a POSIX login shell for this account.",
+  "WarnRemoteNamesRefused": "Skipped {0} entries whose name contains a backslash or a control character, which Heimdall does not transfer.",
+  "WarnRemoteNamesRefusedOne": "Skipped {0} entry whose name contains a backslash or a control character, which Heimdall does not transfer.",
   "WarnRemoteNamesSkippedUnsafe": "Skipped {0} entries whose name cannot be saved safely on this computer. See the log for details.",
   "WarnRemoteNamesSkippedUnsafeOne": "Skipped {0} entry whose name cannot be saved safely on this computer. See the log for details.",
   "SftpStatusDeleting": "Deleting {0} ({1}/{2})...",

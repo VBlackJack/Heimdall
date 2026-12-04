@@ -30,7 +30,8 @@ namespace Heimdall.Sftp;
 /// <see cref="CancellationToken"/> is honoured at operation boundaries and by
 /// cancellation-aware file streams during transfers.
 /// </remarks>
-public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability
+public sealed class SftpBrowser
+    : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals
 {
     /// <inheritdoc/>
     /// <remarks>
@@ -636,6 +637,12 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     public async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryAsync(
         string? path = null,
         CancellationToken ct = default)
+        => (await ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false)).Entries;
+
+    /// <inheritdoc/>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(
+        string? path = null,
+        CancellationToken ct = default)
     {
         string targetPath = path ?? CurrentDirectory;
 
@@ -650,6 +657,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             }, ct).ConfigureAwait(false);
 
             var result = new List<SftpFileInfo>();
+            int refused = 0;
             foreach (ISftpFile entry in entries)
             {
                 if (entry.Name is "." or "..")
@@ -663,15 +671,20 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 // untrusted value enters, rather than by each consumer separately.
                 if (!IsListableEntryName(entry.Name))
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn(
-                        "[SftpBrowser] a directory listing skipped an entry with an unsafe name");
+                    refused++;
                     continue;
                 }
 
                 result.Add(ToSftpFileInfo(entry));
             }
 
-            return result;
+            if (refused > 0)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[SftpBrowser] a directory listing skipped {refused} entries with an unsafe name");
+            }
+
+            return new RemoteListing(result, refused);
         }
         finally
         {
