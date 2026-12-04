@@ -261,11 +261,8 @@ public sealed partial class EmbeddedSftpViewModel
 
             if (skippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in skippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during same-endpoint paste.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {skippedUnsupportedPaths.Count} unsupported remote entries during same-endpoint paste.");
 
                 string warning = LF(
                     "WarnRemoteEntriesSkippedUnsupported",
@@ -483,7 +480,7 @@ public sealed partial class EmbeddedSftpViewModel
         {
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
-            await RunOnUiAsync(() => SetErrorStatus(SourceSessionUnavailableStatus()))
+            await RunOnUiAsync(() => SetErrorStatus(WithRefusedNames(SourceSessionUnavailableStatus(), refusedTotal)))
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -868,11 +865,8 @@ public sealed partial class EmbeddedSftpViewModel
 
             if (skippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in skippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during duplicate.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {skippedUnsupportedPaths.Count} unsupported remote entries during duplicate.");
 
                 string warning = LF(
                     "WarnRemoteEntriesSkippedUnsupported",

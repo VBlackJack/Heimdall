@@ -267,6 +267,68 @@ public sealed class RefusedNamesCrossPasteTests
     }
 
     [Fact]
+    public async Task Cut_WhenTheSourceSessionDropsOnALaterRoot_StillReportsTheRefusedNames_AndKeepsTheEarlierRoot()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        ScriptedRemoteBrowser scripted = new()
+        {
+            ListingFailure = path => path == "/src/b" ? new ObjectDisposedException("session") : null,
+        };
+        scripted.AddDirectory("/src/a", SftpTestKit.File("/src/a/ok.txt", 1));
+        RefusingRemoteBrowser source = new(scripted);
+        source.SetRefused("/src/a", 2);
+        NoClobberTargetBrowser target = new();
+        (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
+            target,
+            source,
+            SftpClipboardMode.Cut,
+            localizer,
+            SftpTestKit.Directory("/src/a"),
+            SftpTestKit.Directory("/src/b"));
+
+        await viewModel.PasteClipboardAsync();
+
+        Assert.True(viewModel.IsErrorStatus);
+        Assert.Equal(
+            localizer["SftpErrorSourceSessionUnavailable"] + Environment.NewLine
+                + localizer.Format("WarnRemoteNamesRefused", 2),
+            viewModel.StatusText);
+        Assert.Empty(scripted.Deletes);
+        Assert.Equal(2, Assert.IsType<SftpClipboardContent>(clipboard.Current).Entries.Count);
+    }
+
+    [Fact]
+    public async Task Cut_WhenALaterRootIsCancelled_StillReportsTheRefusedNames_AndKeepsTheEarlierRoot()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        ScriptedRemoteBrowser scripted = new()
+        {
+            ListingFailure = path => path == "/src/b" ? new OperationCanceledException() : null,
+        };
+        scripted.AddDirectory("/src/a", SftpTestKit.File("/src/a/ok.txt", 1));
+        RefusingRemoteBrowser source = new(scripted);
+        source.SetRefused("/src/a", 2);
+        NoClobberTargetBrowser target = new();
+        (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = Arrange(
+            target,
+            source,
+            SftpClipboardMode.Cut,
+            localizer,
+            SftpTestKit.Directory("/src/a"),
+            SftpTestKit.Directory("/src/b"));
+
+        await viewModel.PasteClipboardAsync();
+
+        Assert.False(viewModel.IsErrorStatus);
+        Assert.Equal(
+            localizer["SftpStatusTransferCancelled"] + Environment.NewLine
+                + localizer.Format("WarnRemoteNamesRefused", 2),
+            viewModel.StatusText);
+        Assert.Empty(scripted.Deletes);
+        Assert.Equal(2, Assert.IsType<SftpClipboardContent>(clipboard.Current).Entries.Count);
+    }
+
+    [Fact]
     public void TheCrossPasteLogLines_CarryNoPathNameOrMessage()
     {
         string source = File.ReadAllText(Path.Combine(
@@ -279,6 +341,10 @@ public sealed class RefusedNamesCrossPasteTests
 
         Assert.DoesNotMatch(
             @"FileLogger\.Warn\(\s*\$""(?:EmbeddedSFTP skipped unsupported remote entry '\{path\}' during cross-endpoint|EmbeddedSFTP cross-endpoint cut left source '\{sourcePath\}'|\[CrossServerPaste\] failed to delete staging file '\{path\}')",
+            source);
+        Assert.True(source.Split("unsupported remote entries during").Length >= 4, "the same-endpoint and duplicate log lines were not reached");
+        Assert.DoesNotMatch(
+            @"FileLogger\.Warn\(\s*\$""EmbeddedSFTP skipped unsupported remote entry '\{path\}' during (?:same-endpoint paste|duplicate)",
             source);
         Assert.DoesNotMatch(
             @"FileLogger\.Warn\(\s*\$""\[CrossServerPaste\][^""\r\n]*\.Message",
