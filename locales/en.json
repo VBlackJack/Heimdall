@@ -999,6 +999,8 @@
   "RecoveredEditsKeptStatusOne": "{0} unsaved edit was kept, encrypted, on this computer.",
   "RecoveredEditsKeptStatus": "{0} unsaved edits were kept, encrypted, on this computer.",
   "RecoveredEditKeptInEditorFolderStatus": "Your unsaved edit could not be kept encrypted. A temporary copy was saved on this computer for about a day.",
+  "RecoveredExternalEarlierCopyStoredStatus": "An earlier copy of \"{0}\" with changes that were not sent is in the recovered edits.",
+  "RecoveredExternalEarlierCopyKeptStatus": "An earlier copy of \"{0}\" is kept on this computer; it may hold changes that were not sent.",
   "RecoveredExternalSaveKeptStatus": "The last save of \"{0}\" was not sent to the server. A copy was kept on this computer for about a week.",
   "RecoveredExternalSaveStoredStatus": "The last save of \"{0}\" was not sent to the server. It was kept, encrypted, in the recovered edits for about a week.",
   "RecoveredEditLostStatus": "An unsaved edit could not be kept.",
