@@ -276,7 +276,8 @@ remote machine on the other.
   and devices are left out, and the pane says how many were skipped.
 - **Delete** on a remote folder asks first, and says that the folder is deleted on the server with
   everything inside it, including entries Heimdall does not show, such as hidden files and names it
-  cannot show. It cannot be undone.
+  cannot show. It cannot be undone. On an FTP server without MLSD, hidden files are not listed, so
+  such a folder is not deleted and its hidden files remain.
 - **Drag remote entries onto a folder row** to move them into that folder on the same server. A
   name already in use there is given a new name; nothing is replaced.
 - **One transfer runs at a time.** A batch started while another one runs waits in the
