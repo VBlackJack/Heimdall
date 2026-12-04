@@ -41,6 +41,10 @@ public sealed class PrivilegedFileCommandsTests
             command,
             StringComparison.Ordinal);
         Assert.DoesNotContain("--preserve=all", command, StringComparison.Ordinal);
+
+        // No timestamp is copied or set: the replaced file is dated by the server's write time.
+        Assert.DoesNotContain("timestamps", command, StringComparison.Ordinal);
+        Assert.DoesNotContain("touch -r", command, StringComparison.Ordinal);
     }
 
     [Fact]
