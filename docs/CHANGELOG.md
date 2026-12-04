@@ -15,6 +15,7 @@ All notable changes to Heimdall are documented in this file.
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
 - Changed SFTP and sudo overwrites (uploads, inline and external editor saves) to date the replaced file with the time of the write instead of keeping the old modification time; owner, group, mode and extended attributes are still preserved.
+- Fixed a default-credential scan treating an HTTP port that closed the unauthenticated check without answering as answered, which then reported every later credential on that port as an error instead of testing it.
 - Updated the DOMPurify bundled in the Notes Markdown editor to 3.5.1, for advisories GHSA-hrxw-jjj6-2g2j (high) and GHSA-qm7q-q8h9-jg8q (medium).
 - Fixed uploads, downloads and FTP overwrites of a file with a very long name failing because the temporary .part or .bak name went past 255 characters: past that length the temporary name is now shortened with a short fingerprint of the original, and the file still lands under its own name.
 - Fixed a recursive SFTP, FTP or sudo download reporting Done while leaving out remote entries whose name contains a backslash or a control character: the walk now counts them and the summary says how many were skipped (singular and plural, in English, French and Spanish); such names are still never transferred.

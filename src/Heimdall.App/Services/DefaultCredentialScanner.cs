@@ -746,7 +746,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             try
             {
                 var reply = await probe(ct).ConfigureAwait(false);
-                if (reply is null)
+                if (string.IsNullOrWhiteSpace(reply))
                 {
                     return UnexpectedUnauthenticatedReply();
                 }
