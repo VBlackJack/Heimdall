@@ -299,7 +299,7 @@ public sealed class SftpBrowser
     /// </summary>
     /// <remarks>
     /// Enough to locate the failure without disclosing anything about the payload: the operation, the
-    /// exception type, the protocol, and the endpoint when it is known. Never the remote path, a
+    /// exception type, the protocol, and its HResult. Never the remote path, a
     /// fingerprint, a credential, or file content.
     /// </remarks>
     /// <param name="operation">Short name of the failing step.</param>
@@ -307,15 +307,11 @@ public sealed class SftpBrowser
     /// <param name="detail">Optional extra non-sensitive detail, such as an exit status.</param>
     private void LogNoClobberFailure(string operation, Exception failure, string? detail = null)
     {
-        SshConnectionParams? connectionParams = _connectionParams;
-        string endpoint = connectionParams is null
-            ? "an unknown endpoint"
-            : $"{connectionParams.Host}:{connectionParams.Port}";
         string suffix = detail is null ? string.Empty : $" {detail}";
 
         Heimdall.Core.Logging.FileLogger.Warn(
-            $"[SftpBrowser] {operation} failed over SFTP to {endpoint} "
-            + $"({failure.GetType().Name}).{suffix}");
+            $"[SftpBrowser] {operation} failed over SFTP "
+            + $"({failure.GetType().Name}, HResult 0x{failure.HResult:X8}).{suffix}");
     }
 
     /// <summary>

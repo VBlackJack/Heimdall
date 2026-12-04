@@ -222,7 +222,5 @@ tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|HostKeyCatch_DerivesItsVerd
 tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|HostKeyCatch_DerivesItsVerdictFromTheDescriptionHelper|index-of|"FileLogger.Warn("
 tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|HostKeyCatch_DerivesItsVerdictFromTheDescriptionHelper|index-of|"throw new RemoteNoClobberPublishUnavailableException("
 tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|TraceHelper_WarnsOnce_AndNamesNoRemotePath|assert-presence|"failure.GetType().Name"
-tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|TraceHelper_WarnsOnce_AndNamesNoRemotePath|assert-presence|"connectionParams.Host"
-tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|TraceHelper_WarnsOnce_AndNamesNoRemotePath|assert-presence|"connectionParams.Port"
 tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|UnavailableExceptionDocumentation_DescribesAnUnconfirmedOutcome|assert-presence|"could not be confirmed"
 tests/Heimdall.Sftp.Tests/SftpNoClobberGuardTests.cs|UnavailableExceptionDocumentation_DescribesAnUnconfirmedOutcome|assert-presence|"unconfirmed"
