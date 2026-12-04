@@ -159,9 +159,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(GatewayForKeyFile(_keyFilePath), "server-rdp-1");
 
         string reported = Assert.Single(harness.FullReports);
-        Assert.Contains(RelayedServerRefusal, reported, StringComparison.Ordinal);
-        Assert.Contains(OneAgentKeySentence, reported, StringComparison.Ordinal);
-        Assert.Contains(FallbackAgentUnusableSentence, reported, StringComparison.Ordinal);
+        Assert.Contains("(AuthRejected, ", reported, StringComparison.Ordinal);
     }
 
     // The owner's nearest neighbour, exactly: Pageant running with a key this
@@ -186,7 +184,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
             $"{RelayedServerRefusal} {OneAgentKeySentence} {FallbackHostKeyUnavailableSentence}",
             outcome.ErrorMessage);
         Assert.Contains(
-            RelayedServerRefusal,
+            $"({SshFailureCode.HostKeyUnavailable}, ",
             Assert.Single(harness.FullReports),
             StringComparison.Ordinal);
     }
@@ -359,7 +357,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
     }
 
     [Fact]
-    public async Task TheFullReport_QuotesTheServerWordingExactlyOnce()
+    public async Task TheFullReport_QuotesNeitherTheServerWordingNorTheAgentObservation()
     {
         Harness harness = await HarnessRefusingAsync(
             new SshAuthenticationException(RelayedServerRefusal),
@@ -368,8 +366,8 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(GatewayForKeyFile(_keyFilePath), "server-rdp-1");
 
         string reported = Assert.Single(harness.FullReports);
-        Assert.Contains(NoAgentKeySentence, reported, StringComparison.Ordinal);
-        Assert.Equal(1, CountOccurrences(reported, RelayedServerRefusal));
+        Assert.DoesNotContain(RelayedServerRefusal, reported, StringComparison.Ordinal);
+        Assert.DoesNotContain(NoAgentKeySentence, reported, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -390,10 +388,10 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         Assert.Equal(9, harness.HeldBackRepeats.Count);
     }
 
-    // A held-back repeat that only asserts sameness cannot answer "why did
-    // attempt N fail" for a reader who has nothing but the log file.
+    // A held-back repeat names the failure code and the diagnosis it repeats,
+    // and never the server's wording: that text can name hosts and accounts.
     [Fact]
-    public async Task AHeldBackRepeat_CarriesTheFailureTextItIsHoldingBack()
+    public async Task AHeldBackRepeat_CarriesTheFailureCode_AndNotTheTextItIsHoldingBack()
     {
         Harness harness = await HarnessRefusingAsync(
             new SshAuthenticationException(RelayedServerRefusal),
@@ -404,8 +402,8 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(gateway, "server-b");
 
         string heldBack = Assert.Single(harness.HeldBackRepeats);
-        Assert.Contains(RelayedServerRefusal, heldBack, StringComparison.Ordinal);
-        Assert.Contains(NoAgentKeySentence, heldBack, StringComparison.Ordinal);
+        Assert.Contains("(AuthRejected, ", heldBack, StringComparison.Ordinal);
+        Assert.DoesNotContain(RelayedServerRefusal, heldBack, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -460,8 +458,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         await harness.ConnectAsync(gateway, "server-0");
 
         Assert.Equal(2, harness.FullReports.Count);
-        Assert.Contains(NoAgentKeySentence, harness.FullReports[0], StringComparison.Ordinal);
-        Assert.Contains(OneAgentKeySentence, harness.FullReports[1], StringComparison.Ordinal);
+        Assert.NotEqual(harness.FullReports[0], harness.FullReports[1]);
         Assert.Empty(harness.HeldBackRepeats);
     }
 

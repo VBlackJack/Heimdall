@@ -108,10 +108,11 @@ public sealed class TunnelFailureLogFileTests : IDisposable
         Assert.Equal(9, lines.Count(line => line.Contains("[DEBUG]", StringComparison.Ordinal)));
     }
 
-    // The reason the repeats are written at all: a reader holding nothing but
-    // the file can still say why attempt seven failed.
+    // The repeats are written at all so a reader holding nothing but the file
+    // can count them and tell which failure code they repeat. They carry no
+    // server text: the refusal wording can name hosts and accounts.
     [Fact]
-    public async Task EveryDemotedRepeat_CarriesTheRefusalTextInFull()
+    public async Task EveryDemotedRepeat_CarriesTheFailureCode_AndNoServerText()
     {
         Harness harness = new Harness(_keyFilePath, _gatewayId);
 
@@ -126,7 +127,12 @@ public sealed class TunnelFailureLogFileTests : IDisposable
             .ToList();
 
         Assert.Equal(9, demoted.Count);
-        Assert.All(demoted, line => Assert.Contains(RelayedServerRefusal, line, StringComparison.Ordinal));
+        Assert.All(demoted, line =>
+        {
+            Assert.Contains("(AuthRejected, ", line, StringComparison.Ordinal);
+            Assert.Contains("identical to the failure already reported", line, StringComparison.Ordinal);
+            Assert.DoesNotContain(RelayedServerRefusal, line, StringComparison.Ordinal);
+        });
     }
 
     // The counterpart, and the positive control for the count above: ten
@@ -150,11 +156,10 @@ public sealed class TunnelFailureLogFileTests : IDisposable
     }
 
     /// <summary>
-    /// The failure-report lines this test's own gateway produced. Two filters,
-    /// both needed: the logger is global, so the file can hold lines written by
-    /// anything else running at the same time, and this gateway's own id also
-    /// appears in the "Establish tunnel" line written before every attempt.
-    /// Both report shapes - the full one and the demoted repeat - open with
+    /// The failure-report lines this test wrote. The logger is global, so the
+    /// file can hold lines written by anything else running at the same time;
+    /// no report line names a gateway, so the prefix is the only filter. Both
+    /// report shapes - the full one and the demoted repeat - open with
     /// <c>Tunnel failed for</c>.
     /// </summary>
     private IReadOnlyList<string> ReadFailureLines()
@@ -162,8 +167,7 @@ public sealed class TunnelFailureLogFileTests : IDisposable
         FileLogger.Flush();
         string path = Directory.EnumerateFiles(_logDirectory, "heimdall_*.log").Single();
         return File.ReadAllLines(path)
-            .Where(line => line.Contains(_gatewayId, StringComparison.Ordinal)
-                && line.Contains(FailureReportPrefix, StringComparison.Ordinal))
+            .Where(line => line.Contains(FailureReportPrefix, StringComparison.Ordinal))
             .ToList();
     }
 
