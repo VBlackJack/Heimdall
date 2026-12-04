@@ -961,6 +961,8 @@
   "SftpSudoBatchStopped": "{0} No se volvi\u00f3 a intentar como root con los {1} elementos restantes que lo necesitaban.",
   "SftpSudoBatchStoppedOne": "{0} No se volvi\u00f3 a intentar como root con {1} elemento restante que lo necesitaba.",
   "SftpCutSourceNotDeleted": "La transferencia se complet\u00f3, pero no se pudo eliminar el origen.",
+  "SftpCutSourceKeptForRefused": "Se ha conservado la carpeta de origen porque {0} entradas que contiene no se han copiado.",
+  "SftpCutSourceKeptForRefusedOne": "Se ha conservado la carpeta de origen porque {0} entrada que contiene no se ha copiado.",
   "SftpTransferInProgress": "Ya hay una transferencia de archivos en curso.",
   "SftpCloseGuardTitle": "Transferencia en curso",
   "SftpCloseGuardEditorDirtyTitle": "Cambios sin guardar",
