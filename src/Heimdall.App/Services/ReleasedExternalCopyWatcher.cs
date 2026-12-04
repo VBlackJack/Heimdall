@@ -337,6 +337,21 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
             return;
         }
 
+        // An eviction or a dispose may have retired the state between its registration and the
+        // creation of the timer and the watcher above: Retire then found nothing to dispose.
+        bool retiredMeanwhile;
+        lock (state.Gate)
+        {
+            retiredMeanwhile = state.Retired;
+        }
+
+        if (retiredMeanwhile)
+        {
+            state.Watcher?.Dispose();
+            state.Timer?.Dispose();
+            return;
+        }
+
         CopyStamp? current = ReadStamp(state.LocalPath);
         if (current is null)
         {
@@ -365,11 +380,14 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
         try
         {
             byte[]? hash = TryHash(state.LocalPath);
-            if (hash is not null && ReadStamp(state.LocalPath) == state.Handled)
+            if (hash is not null && ReadStamp(state.LocalPath) == state.Baseline)
             {
                 lock (state.Gate)
                 {
-                    if (!state.Retired && state.Hash is null)
+                    // Only while nothing was handled since the release: a hash of the released
+                    // content recorded after a save was stored would make a later save that
+                    // reverts to it look unchanged.
+                    if (!state.Retired && state.Hash is null && state.Handled == state.Baseline)
                     {
                         state.Hash = hash;
                     }
@@ -677,7 +695,30 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
 
         public object Gate { get; } = new();
 
-        public CopyStamp Handled { get; set; } = baseline;
+        private CopyStamp _handled = baseline;
+
+        /// <summary>The stamp of the copy when it was released, never changed.</summary>
+        public CopyStamp Baseline { get; } = baseline;
+
+        /// <summary>The stamp of the last copy dealt with; read and written under the gate, as it is two words wide.</summary>
+        public CopyStamp Handled
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return _handled;
+                }
+            }
+
+            set
+            {
+                lock (Gate)
+                {
+                    _handled = value;
+                }
+            }
+        }
 
         public byte[]? Hash { get; set; }
 

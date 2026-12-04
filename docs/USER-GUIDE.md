@@ -295,8 +295,8 @@ remote machine on the other.
 - **When the file changed on the server since you opened it**, a save asks before it sends
   anything: **Overwrite** replaces the server version with yours, **Reload** drops your edit and
   reopens the server version (in the external editor, as a new window; a save made in the old window
-  is not sent, it is only kept in **Recovered edits** while Heimdall runs), and **Cancel** sends nothing and leaves your edit where it is. **Enter** reloads, never
-  overwrites. Heimdall compares the size and the modification time, read when the file was opened
+  while Heimdall runs is not sent; it is kept in **Recovered edits**), and **Cancel** sends nothing
+  and leaves your edit where it is. **Enter** reloads, never overwrites. Heimdall compares the size and the modification time, read when the file was opened
   and again after each of your own saves. Limits: a change that keeps the size and the time cannot be
   seen; the time has a granularity of one second (one minute for FTP); and a change landing between the
   check and the upload cannot be caught, because SFTP has no compare-and-swap.

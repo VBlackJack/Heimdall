@@ -322,9 +322,9 @@ machine d'un côté, la machine distante de l'autre.
 - **Quand le fichier a changé sur le serveur depuis son ouverture**, un enregistrement demande avant
   d'envoyer quoi que ce soit : **Écraser** remplace la version du serveur par la vôtre, **Recharger**
   abandonne votre modification et rouvre la version du serveur (dans l'éditeur externe, comme une
-  nouvelle fenêtre ; un enregistrement fait dans l'ancienne n'est pas envoyé, il est seulement
-  conservé dans **Modifications récupérées** tant que Heimdall tourne), et **Annuler** n'envoie rien et laisse votre
-  modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
+  nouvelle fenêtre ; un enregistrement fait dans l'ancienne pendant que Heimdall tourne n'est pas
+  envoyé ; il est conservé dans **Modifications récupérées**), et **Annuler** n'envoie rien et laisse
+  votre modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
   de modification, lues à l'ouverture puis après chacun de vos enregistrements. Limites : un
   changement qui garde la taille et la date est invisible ; la date a une granularité d'une seconde (une
   minute en FTP) ; et un changement qui tombe entre la vérification et l'envoi ne peut pas être
