@@ -152,6 +152,18 @@ public interface IDialogService
         => Task.FromResult<int?>(defaultIndex);
 
     /// <summary>
+    /// Opens a scope in which the choice dialogs this call shows are closed, as if the user had
+    /// cancelled them, when <paramref name="ct"/> is cancelled. Dispose the scope when the question
+    /// is over. Only the dialogs shown under this scope are closed: never another caller's, never
+    /// one shown with no scope.
+    /// </summary>
+    /// <param name="ct">Cancelled when the question lost its meaning while it was open.</param>
+    /// <remarks>
+    /// The default does nothing: a surface with no dialog to show has nothing to close.
+    /// </remarks>
+    IDisposable BeginCancellableChoice(CancellationToken ct) => NoChoiceScope.Instance;
+
+    /// <summary>
     /// Shows a text input dialog and returns the entered value.
     /// </summary>
     /// <param name="title">Dialog title.</param>
@@ -401,3 +413,13 @@ public interface IDialogService
 /// <param name="Password">The password; may be empty.</param>
 /// <param name="Remember">Whether the user chose to remember it on this computer.</param>
 public sealed record PasswordPromptResult(string Password, bool Remember);
+
+/// <summary>The scope of a surface that has no choice dialog to close.</summary>
+internal sealed class NoChoiceScope : IDisposable
+{
+    public static readonly NoChoiceScope Instance = new();
+
+    public void Dispose()
+    {
+    }
+}

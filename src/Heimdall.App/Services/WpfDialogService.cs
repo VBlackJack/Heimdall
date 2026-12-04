@@ -41,6 +41,7 @@ public sealed class WpfDialogService(
     private readonly LocalizationManager _localizer = localizer;
     private readonly IConfigManager _configManager = configManager;
     private readonly IServiceScopeFactory _scopeFactory = scopeFactory;
+    private readonly ChoiceCancellation _choiceCancellation = new();
 
     /// <inheritdoc/>
     public Task<bool> ShowConfirmAsync(string title, string message, string severity = "info")
@@ -189,9 +190,48 @@ public sealed class WpfDialogService(
             return Task.FromResult<int?>(null);
         }
 
-        var result = Views.Dialogs.MessageDialog.ShowChoice(
-            GetOwnerWindow(), title, message, choices, defaultIndex, cancelLabel);
-        return Task.FromResult(result);
+        // Cancelled before it could open: it is never shown.
+        if (_choiceCancellation.IsCurrentCancelled)
+        {
+            return Task.FromResult<int?>(null);
+        }
+
+        IDisposable? registration = null;
+        try
+        {
+            var result = Views.Dialogs.MessageDialog.ShowChoice(
+                GetOwnerWindow(),
+                title,
+                message,
+                choices,
+                defaultIndex,
+                cancelLabel,
+                opened: dialog => registration = _choiceCancellation.Opened(() => CloseOnItsDispatcher(dialog)));
+            return Task.FromResult(result);
+        }
+        finally
+        {
+            registration?.Dispose();
+        }
+    }
+
+    /// <inheritdoc/>
+    public IDisposable BeginCancellableChoice(CancellationToken ct) => _choiceCancellation.Begin(ct);
+
+    private static void CloseOnItsDispatcher(Window dialog)
+    {
+        if (dialog.Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        _ = dialog.Dispatcher.BeginInvoke(() =>
+        {
+            if (dialog.IsVisible)
+            {
+                dialog.Close();
+            }
+        });
     }
 
     /// <inheritdoc/>

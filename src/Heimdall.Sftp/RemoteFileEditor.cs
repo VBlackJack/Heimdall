@@ -100,6 +100,14 @@ public sealed class RemoteFileEditor : IDisposable
     public event Action<string>? UnsentSaveKept;
 
     /// <summary>
+    /// Raised when a re-open of a file replaced an edit session whose external editor may still be
+    /// running: that editor keeps the old staged copy open, its saves are no longer sent to the
+    /// server, and the copy stays on this computer. Parameter: the file name only, never a path.
+    /// Raised from the thread that ran the re-open, so a handler must be safe to run on it.
+    /// </summary>
+    public event Action<string>? PreviousCopyStillOpen;
+
+    /// <summary>
     /// Asks the user what to do when a saved file differs on the server from the one that was
     /// opened. With no resolver the answer is <see cref="RemoteEditConflictChoice.Cancel"/>: a
     /// save is never sent over a change nobody was asked about.
@@ -160,7 +168,7 @@ public sealed class RemoteFileEditor : IDisposable
         {
             // Read before the download: a change that lands between the two reads as a conflict at
             // the first save, and never as a miss.
-            baseline = new RemoteFileBaseline(await ReadStampAsync(remotePath, ct).ConfigureAwait(false));
+            baseline = new RemoteFileBaseline(await ReadStampOrNullAsync(remotePath, ct).ConfigureAwait(false));
             await _browser.DownloadFileAsync(remotePath, localPath, ct).ConfigureAwait(false);
         }
         catch
@@ -512,14 +520,22 @@ public sealed class RemoteFileEditor : IDisposable
         // failed open.
         if (replaced)
         {
+            // Read before the release: the drain disposes the process object.
+            bool previousEditorRunning = previous!.IsEditorRunning;
+            string previousFileName = Path.GetFileName(previous.RemotePath);
             try
             {
-                ReleaseSession(previous!);
+                ReleaseSession(previous);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
                     $"RemoteFileEditor release of the replaced session failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            }
+
+            if (previousEditorRunning)
+            {
+                NotifyPreviousCopyStillOpen(previousFileName);
             }
         }
     }
@@ -659,11 +675,25 @@ public sealed class RemoteFileEditor : IDisposable
         if (editorRunning)
         {
             Heimdall.Core.Logging.FileLogger.Info(
-                $"RemoteFileEditor left the staged copy of {session.RemotePath} in place: the external editor is still running.");
+                $"RemoteFileEditor left the staged copy in place: the external editor is still running (sudo: {session.IsSudo}).");
             return;
         }
 
         CleanupTempFile(session.LocalPath);
+    }
+
+    /// <summary>Tells the application that the editor of a replaced session may still hold its copy open.</summary>
+    private void NotifyPreviousCopyStillOpen(string fileName)
+    {
+        try
+        {
+            PreviousCopyStillOpen?.Invoke(fileName);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor previous copy notice failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+        }
     }
 
     /// <summary>
@@ -774,7 +804,9 @@ public sealed class RemoteFileEditor : IDisposable
 
     private void OnFileChanged(EditSession session)
     {
-        if (session.IsPaused)
+        // A released session is gone: its editor may still be saving the old copy, and none of
+        // those saves is sent.
+        if (session.IsReleased || session.IsPaused)
         {
             return;
         }
@@ -826,6 +858,11 @@ public sealed class RemoteFileEditor : IDisposable
     private async Task OnFileChangedAsync(EditSession session, CancellationToken ct)
     {
         var enteredSemaphore = false;
+        if (session.IsReleased)
+        {
+            return;
+        }
+
         session.IsRetryArmed = false;
 
         // A save the user already answered with Cancel is not asked again until the file is saved
@@ -859,7 +896,7 @@ public sealed class RemoteFileEditor : IDisposable
 
             // Paused after the check in OnFileChanged: the re-open owns the file now, and what was
             // saved is picked up again if that re-open fails.
-            if (session.IsPaused)
+            if (session.IsPaused || session.IsReleased)
             {
                 return;
             }
@@ -885,10 +922,16 @@ public sealed class RemoteFileEditor : IDisposable
 
             success = true;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || session.IsReleased)
         {
-            Heimdall.Core.Logging.FileLogger.Info(
-                $"RemoteFileEditor auto-upload cancelled for {session.RemotePath}.");
+            // A released session reports nothing: its copy was handed back to its editor, and
+            // there is nobody left to tell that a save did not go.
+            if (session.IsReleased)
+            {
+                return;
+            }
+
+            Heimdall.Core.Logging.FileLogger.Info("RemoteFileEditor auto-upload cancelled.");
             FileUploaded?.Invoke(session.RemotePath, false);
             return;
         }
@@ -897,7 +940,7 @@ public sealed class RemoteFileEditor : IDisposable
             // A host key change between the open-edit step and the upload step
             // is a security event, not a benign upload failure.
             Heimdall.Core.Logging.FileLogger.Error(
-                $"RemoteFileEditor: host key rejected during upload of {session.RemotePath} "
+                $"RemoteFileEditor: host key rejected during upload "
                 + $"({ex.Host}:{ex.Port}, presented={ex.PresentedFingerprint}, stored={ex.StoredFingerprint ?? "<none>"}). Upload aborted.");
             HostKeyRotatedDuringUpload?.Invoke(new HostKeyRotationEvent(
                 session.RemotePath,
@@ -916,14 +959,14 @@ public sealed class RemoteFileEditor : IDisposable
             success = false;
             refusal = ex;
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor auto-upload refused for {session.RemotePath} ({ex.GetType().Name}); "
+                $"RemoteFileEditor auto-upload refused ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); "
                 + "not retrying until the next save.");
         }
         catch (Exception ex)
         {
             success = false;
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor auto-upload failed for {session.RemotePath} ({ex.GetType().Name}).");
+                $"RemoteFileEditor auto-upload failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             ArmDebounceTimer(session);
         }
         finally
@@ -1020,7 +1063,7 @@ public sealed class RemoteFileEditor : IDisposable
         // Read again, never derived from the local file: the upload keeps the old modification
         // time, so a stamp computed here would call our own save a change at the next one.
         RemoteFileStamp? written = session.Baseline is not null
-            ? await ReadStampAsync(session.RemotePath, ct).ConfigureAwait(false)
+            ? await ReadStampOrNullAsync(session.RemotePath, ct).ConfigureAwait(false)
             : null;
         session.RecordUploaded(written);
         return SaveOutcome.Uploaded;
@@ -1071,7 +1114,7 @@ public sealed class RemoteFileEditor : IDisposable
     private async Task<RemoteEditConflictChoice> ResolveConflictAsync(EditSession session, CancellationToken ct)
     {
         Func<RemoteEditConflict, CancellationToken, Task<RemoteEditConflictChoice>>? resolver = ConflictResolver;
-        if (resolver is null)
+        if (resolver is null || ct.IsCancellationRequested || session.IsReleased)
         {
             return RemoteEditConflictChoice.Cancel;
         }
@@ -1090,6 +1133,14 @@ public sealed class RemoteFileEditor : IDisposable
 
             // A session closed during the question drops the answer: there is nothing left to send to.
             question.Token.ThrowIfCancellationRequested();
+
+            // A question still open when the session was released (a dialog nobody closed) is
+            // answered for nobody: neither Overwrite nor Reload may go on to touch the server.
+            if (session.IsReleased)
+            {
+                throw new OperationCanceledException();
+            }
+
             return choice;
         }
         catch (OperationCanceledException)
@@ -1099,26 +1150,43 @@ public sealed class RemoteFileEditor : IDisposable
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor conflict question failed for {session.RemotePath}: {ex.GetType().Name}");
+                $"RemoteFileEditor conflict question failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return RemoteEditConflictChoice.Cancel;
         }
     }
 
-    /// <summary>Reads the remote stamp; a file that cannot be read has no stamp, and that compares as a change.</summary>
+    /// <summary>
+    /// Reads the remote stamp before a save is judged. A file the server reports as missing has no
+    /// stamp, and that compares as a change; a read that failed for any other reason throws, so the
+    /// save is retried and its copy is kept rather than a question put about a file nobody saw.
+    /// </summary>
     private async Task<RemoteFileStamp?> ReadStampAsync(string remotePath, CancellationToken ct)
     {
         try
         {
             return await _browser.GetFileStampAsync(remotePath, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Type and HResult only: the remote path can carry an account name.
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor could not read the remote stamp ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             throw;
         }
-        catch (Exception ex)
+    }
+
+    /// <summary>
+    /// Reads the remote stamp for a record that does not decide a save (the open, the read after
+    /// an upload): a read that fails leaves no stamp, which the next save compares as a change.
+    /// </summary>
+    private async Task<RemoteFileStamp?> ReadStampOrNullAsync(string remotePath, CancellationToken ct)
+    {
+        try
         {
-            Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor could not read the remote stamp of {remotePath}: {ex.GetType().Name}");
+            return await ReadStampAsync(remotePath, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
             return null;
         }
     }
@@ -1146,6 +1214,13 @@ public sealed class RemoteFileEditor : IDisposable
 
     private static void ArmDebounceTimer(EditSession session)
     {
+        // A released session is never retried: arming would only run the upload of a copy that
+        // was handed back to its editor.
+        if (session.IsReleased)
+        {
+            return;
+        }
+
         session.IsRetryArmed = true;
         try
         {
@@ -1267,12 +1342,7 @@ public sealed class RemoteFileEditor : IDisposable
                         session.SshParams.Password,
                         ct)
                     .ConfigureAwait(false);
-                RemoteFileStamp? current = null;
-                if (before.ExitStatus == 0
-                    && PrivilegedFileCommands.TryParseStamp(before.Result, out RemoteFileStamp beforeStamp))
-                {
-                    current = beforeStamp;
-                }
+                RemoteFileStamp? current = ParseSudoStatBeforeWrite(before);
 
                 if (RemoteFileConflictCheck.IsConflict(expected, current))
                 {
@@ -1321,6 +1391,44 @@ public sealed class RemoteFileEditor : IDisposable
             sshClient.Disconnect();
         }
     }
+
+    /// <summary>
+    /// Reads the stamp a privileged save looked at before it writes. A stat that exited with a
+    /// failure is a failed read, not an answer: it throws and the copy is kept, unless the file is
+    /// reported missing, which has no stamp and compares as a change. A failure that sudo itself
+    /// gave (a rejected or missing password, an account that may not use sudo, no sudo) is named
+    /// like the write path names it, so the save is not retried: each retry is one more failed
+    /// sudo login, and a lockout policy counts them.
+    /// </summary>
+    /// <exception cref="PrivilegedWriteFailedException">sudo refused or could not run; retrying cannot help.</exception>
+    /// <exception cref="InvalidOperationException">The stat failed for another reason than a missing file.</exception>
+    internal static RemoteFileStamp? ParseSudoStatBeforeWrite(PrivilegedCommandResult result)
+    {
+        if (result.ExitStatus == 0)
+        {
+            return PrivilegedFileCommands.TryParseStamp(result.Result, out RemoteFileStamp stamp) ? stamp : null;
+        }
+
+        PrivilegedWriteFailureKind kind = PrivilegedFileTransfer.ClassifyWrite(result);
+        if (kind is PrivilegedWriteFailureKind.PasswordRejected
+            or PrivilegedWriteFailureKind.NotPermitted
+            or PrivilegedWriteFailureKind.SudoMissing
+            or PrivilegedWriteFailureKind.PasswordUnavailable)
+        {
+            // No remote text: it can name an account.
+            throw new PrivilegedWriteFailedException(kind, string.Empty);
+        }
+
+        if (result.Error?.Contains(MissingFileStatMessage, StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return null;
+        }
+
+        // The exit status only: the error text can name an account or a path.
+        throw new InvalidOperationException($"sudo stat failed (exit {result.ExitStatus}).");
+    }
+
+    private const string MissingFileStatMessage = "No such file or directory";
 
     /// <summary>
     /// Refuses a fish login shell on this connection before any command line is sent through it.
@@ -1373,6 +1481,10 @@ public sealed class RemoteFileEditor : IDisposable
 
     internal static void DrainSession(EditSession session)
     {
+        // First, before anything is cancelled or waited for: from here on no event of this session
+        // starts, retries or answers anything.
+        session.MarkReleased();
+
         try
         {
             session.UploadCts.Cancel();
@@ -1574,7 +1686,18 @@ internal sealed class EditSession : IDisposable
     public FileSystemWatcher? Watcher { get; set; }
 
     private bool _isPaused;
+    private bool _released;
     private CancellationTokenSource _promptCts = new();
+
+    /// <summary>
+    /// Whether the session was given up (closed, replaced by a re-open, or drained after a failed
+    /// launch). Never reset: a session that is gone neither starts an upload, nor arms a retry, nor
+    /// lets a question still open send anything. A pause is not a release.
+    /// </summary>
+    internal bool IsReleased => Volatile.Read(ref _released);
+
+    /// <summary>Marks the session as given up; see <see cref="IsReleased"/>.</summary>
+    internal void MarkReleased() => Volatile.Write(ref _released, true);
 
     /// <summary>Cancelled when the session is paused, so a question left open does not hold a re-open.</summary>
     internal CancellationToken PromptToken => Volatile.Read(ref _promptCts).Token;

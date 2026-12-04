@@ -141,7 +141,7 @@ public sealed class RemoteFileEditorConflictTests
     }
 
     [Fact]
-    public async Task AStampThatCannotBeRead_IsAskedAboutBecauseItCannotBeShownUnchanged()
+    public async Task AStampThatCannotBeRead_IsNeverAskedAbout_AndNothingIsSent()
     {
         using Harness harness = Harness.Create(Opened, remote: Opened);
         harness.Browser.StatFails = true;
@@ -149,7 +149,7 @@ public sealed class RemoteFileEditorConflictTests
 
         await harness.SaveAsync();
 
-        Assert.Equal(1, harness.ResolverCalls);
+        Assert.Equal(0, harness.ResolverCalls);
         Assert.Equal(0, harness.Browser.UploadCount);
     }
 

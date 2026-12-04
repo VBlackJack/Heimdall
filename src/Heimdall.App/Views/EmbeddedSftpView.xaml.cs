@@ -564,6 +564,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         _editor.SudoSaveCompleted += OnEditorSudoSaveCompleted;
         _editor.ReloadRequested += OnEditorReloadRequested;
         _editor.UnsentSaveKept += OnEditorUnsentSaveKept;
+        _editor.PreviousCopyStillOpen += OnEditorPreviousCopyStillOpen;
         _editor.ConflictResolver = ResolveEditConflictAsync;
 
         // Hide sudo toggle for FTP sessions (no SSH channel for sudo)
@@ -682,6 +683,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             _editor.HostKeyRotatedDuringUpload -= OnHostKeyRotatedDuringUpload;
             _editor.SudoSaveCompleted -= OnEditorSudoSaveCompleted;
             _editor.ReloadRequested -= OnEditorReloadRequested;
+            _editor.PreviousCopyStillOpen -= OnEditorPreviousCopyStillOpen;
             _editor.ConflictResolver = null;
 
             // Still subscribed while the editor is disposed: ending its sessions is what keeps the
@@ -861,6 +863,42 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             _ = Dispatcher.BeginInvoke(Show);
         }
+    }
+
+    /// <summary>
+    /// Says that a re-open replaced a copy whose external editor may still be open: that window is
+    /// no longer watched, its saves are kept on this computer and never sent. The sentence names the
+    /// file, never a path. A re-open ends with an "editing" status that would replace it, so while
+    /// one runs the sentence is carried into that status with any kept-copy notice already waiting.
+    /// </summary>
+    private void OnEditorPreviousCopyStillOpen(string fileName)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        string notice = LF("SftpEditPreviousCopyStillOpenStatus", fileName);
+        if (Volatile.Read(ref _externalOpensInFlight) > 0)
+        {
+            string? waiting;
+            string joined;
+            do
+            {
+                waiting = Volatile.Read(ref _keptNoticeForOpen);
+                joined = waiting is null ? notice : string.Concat(waiting, SentenceSeparator, notice);
+            }
+            while (!ReferenceEquals(Interlocked.CompareExchange(ref _keptNoticeForOpen, joined, waiting), waiting));
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed)
+            {
+                UpdateStatus(notice);
+            }
+        });
     }
 
     /// <summary>
@@ -3224,6 +3262,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             int? picked;
             try
             {
+                // A dialog this question put on screen is closed when the token is cancelled (the
+                // session it asks about is gone), and only that one: the scope belongs to this call.
+                using IDisposable choiceScope = dialogService.BeginCancellableChoice(ct);
                 Task<int?> pending = await Dispatcher.InvokeAsync(
                     () => dialogService.ShowChoiceAsync(
                         L("SftpEditConflictTitle"),
