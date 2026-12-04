@@ -4038,12 +4038,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     // Every privileged listing goes through here: the toggle, the automatic fallback and the
     // download walk. The indicator counts it apart from the operations.
-    private Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoAsync(
+    private async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoAsync(
         string path,
         CancellationToken ct)
-        => _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct));
+        => (await _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct))
+            .ConfigureAwait(false)).Entries;
 
-    private async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoCoreAsync(
+    private async Task<RemoteListing> ListDirectoryViaSudoCoreAsync(
         string path,
         CancellationToken ct)
     {
@@ -4057,7 +4058,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             EnsureSudoSucceeded(cmd, "find");
 
-            return SudoDirectoryListing.Parse(cmd.Result ?? string.Empty, path);
+            return SudoDirectoryListing.ParseWithRefusals(cmd.Result ?? string.Empty, path);
         }
         finally
         {

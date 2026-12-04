@@ -31,7 +31,7 @@ namespace Heimdall.Sftp;
 /// Provides the same <see cref="IRemoteBrowser"/> surface as <see cref="SftpBrowser"/>
 /// so the embedded file browser view can work with both SFTP and FTP.
 /// </summary>
-public sealed class FtpBrowser : IRemoteBrowser
+public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
 {
     private const int DefaultTimeoutMilliseconds = 30_000;
 
@@ -272,43 +272,8 @@ public sealed class FtpBrowser : IRemoteBrowser
         string? path = null,
         CancellationToken ct = default)
     {
-        List<SftpFileInfo> result;
-        List<string> rawNames;
-
-        await _opLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            AsyncFtpClient client = GetConnectedClient();
-            string targetPath = NormalizePath(path ?? CurrentDirectory);
-            FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
-            result = new List<SftpFileInfo>();
-
-            // Presence is read from the RAW listing, not from the mapped one. The mapper
-            // drops entries whose name fails the path guard, so a residue whose original is
-            // sitting right there, unmapped, would otherwise be reported as orphaned.
-            rawNames = new List<string>(items.Length);
-
-            foreach (FtpListItem item in items)
-            {
-                if (item.Name is "." or "..")
-                {
-                    continue;
-                }
-
-                rawNames.Add(item.Name);
-
-                SftpFileInfo? mapped = MapFtpItemToFileInfo(item, targetPath);
-                if (mapped is not null)
-                {
-                    result.Add(mapped);
-                }
-            }
-
-        }
-        finally
-        {
-            _opLock.Release();
-        }
+        (List<SftpFileInfo> result, List<string> rawNames, _) =
+            await ReadListingAsync(path, ct).ConfigureAwait(false);
 
         // Outside the lock on purpose. A subscriber runs on this thread, and the one in the
         // product marshals to the dispatcher, but raising an event while holding the
@@ -316,6 +281,49 @@ public sealed class FtpBrowser : IRemoteBrowser
         // waits for a lock its own caller is holding.
         RaiseBackupResidueWarnings(result, rawNames);
         return result;
+    }
+
+    /// <inheritdoc/>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(
+        string? path = null,
+        CancellationToken ct = default)
+    {
+        (List<SftpFileInfo> result, List<string> rawNames, int refused) =
+            await ReadListingAsync(path, ct).ConfigureAwait(false);
+
+        // Outside the lock, for the same reason as in ListDirectoryAsync.
+        RaiseBackupResidueWarnings(result, rawNames);
+        return new RemoteListing(result, refused);
+    }
+
+    private async Task<(List<SftpFileInfo> Result, List<string> RawNames, int Refused)> ReadListingAsync(
+        string? path,
+        CancellationToken ct)
+    {
+        List<SftpFileInfo> result;
+        List<string> rawNames;
+        int refused;
+
+        await _opLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            AsyncFtpClient client = GetConnectedClient();
+            string targetPath = NormalizePath(path ?? CurrentDirectory);
+            FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
+            (result, rawNames, refused) = MapListing(items, targetPath);
+
+            if (refused > 0)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[FtpBrowser] a directory listing skipped {refused} entries with an unsafe name");
+            }
+        }
+        finally
+        {
+            _opLock.Release();
+        }
+
+        return (result, rawNames, refused);
     }
 
     /// <summary>
@@ -992,14 +1000,51 @@ public sealed class FtpBrowser : IRemoteBrowser
         return type == FtpObjectType.File ? RemoteEntryKind.File : RemoteEntryKind.Unknown;
     }
 
+    /// <summary>
+    /// Maps a raw listing: the kept entries, the raw names, and how many names were refused.
+    /// The dot entries are skipped and are not a refusal.
+    /// </summary>
+    internal static (List<SftpFileInfo> Entries, List<string> RawNames, int Refused) MapListing(
+        IReadOnlyCollection<FtpListItem> items,
+        string parentPath)
+    {
+        List<SftpFileInfo> result = new();
+
+        // Presence is read from the RAW listing, not from the mapped one. The mapper
+        // drops entries whose name fails the path guard, so a residue whose original is
+        // sitting right there, unmapped, would otherwise be reported as orphaned.
+        List<string> rawNames = new(items.Count);
+        int refused = 0;
+
+        foreach (FtpListItem item in items)
+        {
+            if (item.Name is "." or "..")
+            {
+                continue;
+            }
+
+            rawNames.Add(item.Name);
+
+            SftpFileInfo? mapped = MapFtpItemToFileInfo(item, parentPath);
+            if (mapped is not null)
+            {
+                result.Add(mapped);
+            }
+            else
+            {
+                refused++;
+            }
+        }
+
+        return (result, rawNames, refused);
+    }
+
     internal static SftpFileInfo? MapFtpItemToFileInfo(FtpListItem item, string parentPath)
     {
         // The server names the entry, and that name becomes a path every operation trusts.
         // A name that is not a single clean segment is refused here, at the boundary.
         if (!SftpPathGuard.IsValidChildName(item.Name))
         {
-            Heimdall.Core.Logging.FileLogger.Warn(
-                "[FtpBrowser] a directory listing skipped an entry with an unsafe name");
             return null;
         }
 

@@ -46,7 +46,7 @@ namespace Heimdall.App.Services;
 /// </para>
 /// </remarks>
 public sealed class LoggingRemoteBrowser
-    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity
+    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -155,6 +155,16 @@ public sealed class LoggingRemoteBrowser
     /// <inheritdoc />
     public Task<IReadOnlyList<SftpFileInfo>> ListDirectoryAsync(string? path = null, CancellationToken ct = default)
         => _inner.ListDirectoryAsync(path, ct);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Forwards to the inner browser when it can count refused names. An inner browser that cannot
+    /// answers with its plain listing and a count of zero, so nothing is claimed that was not measured.
+    /// </remarks>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(string? path = null, CancellationToken ct = default)
+        => _inner is IRemoteListingWithRefusals counting
+            ? await counting.ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false)
+            : new RemoteListing(await _inner.ListDirectoryAsync(path, ct).ConfigureAwait(false), 0);
 
     /// <inheritdoc />
     public Task<string> GetCurrentDirectoryAsync(CancellationToken ct = default)

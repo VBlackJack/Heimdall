@@ -49,6 +49,13 @@ public static class SudoDirectoryListing
 
     /// <summary>Rejects malformed records and excludes names unsupported by remote operations.</summary>
     public static IReadOnlyList<SftpFileInfo> Parse(string output, string parentPath)
+        => ParseWithRefusals(output, parentPath).Entries;
+
+    /// <summary>
+    /// Parses like <see cref="Parse(string, string)"/> and also counts the entries refused for their
+    /// name, so a caller can say that something was left out instead of dropping it silently.
+    /// </summary>
+    public static RemoteListing ParseWithRefusals(string output, string parentPath)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentException.ThrowIfNullOrWhiteSpace(parentPath);
@@ -59,12 +66,13 @@ public static class SudoDirectoryListing
         }
 
         List<SftpFileInfo> entries = [];
+        int refused = 0;
         for (int index = 0; index < fields.Length - 1; index += FieldCount)
         {
             string name = fields[index + 6];
             if (!SftpPathGuard.IsValidChildName(name))
             {
-                Core.Logging.FileLogger.Warn("Sudo directory listing skipped an entry with an unsafe name.");
+                refused++;
                 continue;
             }
 
@@ -87,7 +95,12 @@ public static class SudoDirectoryListing
                 FormatPermissions(fields[index][0], mode), fields[index + 2], fields[index + 3]));
         }
 
-        return entries;
+        if (refused > 0)
+        {
+            Core.Logging.FileLogger.Warn($"Sudo directory listing skipped {refused} entries with an unsafe name.");
+        }
+
+        return new RemoteListing(entries, refused);
     }
 
     private static string FormatPermissions(char kind, int mode)
