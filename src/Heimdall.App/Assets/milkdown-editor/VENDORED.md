@@ -8,7 +8,7 @@ and copied to `../milkdown/index.html`, which is what ships (`VENDORED.md` there
 |-----------|---------|---------------------------------------|---------|
 | Milkdown  | 7.23.0  | https://github.com/Milkdown/milkdown  | MIT     |
 
-Last reviewed: 2026-10-28
+Last reviewed: 2026-12-04 (DOMPurify, pulled in by Crepe and the Milkdown components, updated to 3.5.1 within its declared range; no override)
 
 ## Rebuilding
 
