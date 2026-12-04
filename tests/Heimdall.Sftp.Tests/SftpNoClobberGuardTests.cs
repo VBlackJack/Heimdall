@@ -381,8 +381,9 @@ public sealed class SftpNoClobberGuardTests
         Assert.Equal(1, CountOccurrences(helper, "FileLogger."));
 
         Assert.Contains("failure.GetType().Name", helper, StringComparison.Ordinal);
-        Assert.Contains("connectionParams.Host", helper, StringComparison.Ordinal);
-        Assert.Contains("connectionParams.Port", helper, StringComparison.Ordinal);
+        Assert.DoesNotContain("connectionParams.Host", helper, StringComparison.Ordinal);
+        Assert.DoesNotContain("connectionParams.Port", helper, StringComparison.Ordinal);
+        Assert.DoesNotContain("connectionParams", helper, StringComparison.Ordinal);
 
         // A trace is written to a file on disk. The destination path is the one piece of the operation
         // that names the operator's data, so it must never appear in it.
