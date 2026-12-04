@@ -51,6 +51,12 @@ public sealed class RemoteFileEditor : IDisposable
     private long _sessionTransitions;
     private bool _disposed;
     private readonly object _sessionGate = new();
+
+    // Serializes every keeper call and every mark of a staged copy. Taken only after a session was
+    // drained and never while _sessionGate is held: a keeper may encrypt a large copy.
+    private readonly object _keepGate = new();
+    private readonly Dictionary<string, string> _keptEntryIds = new(StringComparer.Ordinal);
+    private const int KeptEntryIdLength = 32;
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly SemaphoreSlim _openingGate = new(1, 1);
 
@@ -117,6 +123,16 @@ public sealed class RemoteFileEditor : IDisposable
     /// lock is held, so one question is open per file at a time.
     /// </remarks>
     public Func<RemoteEditConflict, CancellationToken, Task<RemoteEditConflictChoice>>? ConflictResolver { get; set; }
+
+    /// <summary>
+    /// Keeps a copy that must outlive its edit session somewhere safer than a plaintext folder.
+    /// With none, a copy that is kept stays as a marked plaintext file only.
+    /// </summary>
+    /// <remarks>
+    /// Assigned by the application after construction. It is called outside the registry lock,
+    /// one call at a time, and an exception it throws is a failed keep: the plaintext copy stays.
+    /// </remarks>
+    public IExternalKeptCopyKeeper? KeptCopyKeeper { get; set; }
 
     /// <summary>
     /// Creates a new <see cref="RemoteFileEditor"/> backed by the given SFTP browser.
@@ -659,7 +675,9 @@ public sealed class RemoteFileEditor : IDisposable
     private void ReleaseSession(EditSession session)
     {
         Interlocked.Increment(ref _sessionTransitions);
-        bool editorRunning = session.IsEditorRunning;
+
+        // Both read before the drain, which disposes the process object.
+        bool mayStillRun = session.IsEditorRunning || session.EditorMayOutliveProcess;
         DrainSession(session);
 
         // After the drain, so an upload that finished or was cancelled by it is judged by what it
@@ -668,18 +686,235 @@ public sealed class RemoteFileEditor : IDisposable
         // code.cmd, a Notepad++ instance that hands the file to a running one).
         if (session.HasUnsentSave())
         {
-            KeepUnsentCopy(session);
+            KeepUnsentCopy(session, mayStillRun);
             return;
         }
 
-        if (editorRunning)
+        if (mayStillRun)
         {
-            Heimdall.Core.Logging.FileLogger.Info(
-                $"RemoteFileEditor left the staged copy in place: the external editor is still running (sudo: {session.IsSudo}).");
+            KeepOpenCopy(session);
             return;
         }
 
         CleanupTempFile(session.LocalPath);
+    }
+
+    /// <summary>
+    /// Leaves the staged copy of a session whose editor may still hold it open, marked so the
+    /// sweeper holds it for the longer retention: a later save in that editor is not swept.
+    /// </summary>
+    /// <remarks>Nothing is stored and nobody is told: the copy holds nothing the server lacks.</remarks>
+    private void KeepOpenCopy(EditSession session)
+    {
+        string? identity = TryComputeIdentity(KeptCopyKeeper, session.RemotePath);
+        bool marked;
+        lock (_keepGate)
+        {
+            marked = Heimdall.Core.Utilities.EditorTempPaths.TryMarkKept(
+                Path.GetDirectoryName(session.LocalPath),
+                identity);
+        }
+
+        Heimdall.Core.Logging.FileLogger.Info(
+            $"RemoteFileEditor left the staged copy in place: the external editor may still hold it (sudo: {session.IsSudo}, marked: {marked}).");
+    }
+
+    /// <summary>
+    /// Whether a path names an editor that hands the file to another process and exits at once, or
+    /// to a window that outlives the process it started: its process says nothing about whether the
+    /// file is still open.
+    /// </summary>
+    /// <param name="path">The resolved editor executable path.</param>
+    internal static bool IsHandOffLauncher(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(path.Trim());
+        if (HandOffEditors.Contains(fileName))
+        {
+            return true;
+        }
+
+        string extension = Path.GetExtension(fileName);
+        return string.Equals(extension, ".cmd", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, ".bat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly HashSet<string> HandOffEditors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "notepad.exe",
+        "notepad++.exe",
+        "code.exe",
+        "code-insiders.exe",
+        "subl.exe",
+    };
+
+    private static string? TryComputeIdentity(IExternalKeptCopyKeeper? keeper, string remotePath)
+    {
+        if (keeper is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return keeper.ComputeIdentity(remotePath);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor kept copy identity failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            return null;
+        }
+    }
+
+    private static ExternalKeptCopyResult TryKeep(IExternalKeptCopyKeeper keeper, ExternalKeptCopyRequest request)
+    {
+        try
+        {
+            return keeper.Keep(request) ?? new ExternalKeptCopyResult(ExternalKeptCopyStatus.Failed, null);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor kept copy store failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            return new ExternalKeptCopyResult(ExternalKeptCopyStatus.Failed, null);
+        }
+    }
+
+    private static bool IsValidKeptEntryId(string? id)
+        => id is not null
+            && id.Length == KeptEntryIdLength
+            && id.All(static c => c is >= '0' and <= '9' || c is >= 'a' and <= 'f');
+
+    /// <summary>
+    /// Marks the staged copy and hands it to the keeper. Returns the keeper's answer, with the id
+    /// it gave recorded for the next keep of the same remote file. Call with _keepGate held.
+    /// </summary>
+    private ExternalKeptCopyResult MarkAndKeep(
+        EditSession session,
+        IExternalKeptCopyKeeper keeper,
+        bool mayStillRun,
+        ExternalKeepTrigger trigger,
+        out bool marked)
+    {
+        string? identity = TryComputeIdentity(keeper, session.RemotePath);
+        marked = Heimdall.Core.Utilities.EditorTempPaths.TryMarkKept(
+            Path.GetDirectoryName(session.LocalPath),
+            identity);
+
+        _keptEntryIds.TryGetValue(session.RemotePath, out string? replaceId);
+        ExternalKeptCopyResult result = TryKeep(
+            keeper,
+            new ExternalKeptCopyRequest(
+                session.LocalPath,
+                session.RemotePath,
+                session.IsSudo,
+                replaceId,
+                mayStillRun,
+                trigger));
+
+        if (result.Status == ExternalKeptCopyStatus.Stored && IsValidKeptEntryId(result.EntryId))
+        {
+            _keptEntryIds[session.RemotePath] = result.EntryId!;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Removes a plaintext copy that is stored: the file, then its marker, then its folder. The
+    /// order leaves, after a crash, a marked copy or an empty marked folder, never an unmarked copy.
+    /// </summary>
+    /// <returns>True when the file is gone.</returns>
+    private static bool TryRemoveStoredPlaintext(string localPath)
+    {
+        string? directory = Path.GetDirectoryName(localPath);
+        try
+        {
+            File.Delete(localPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"RemoteFileEditor could not remove a stored staged copy ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            return false;
+        }
+
+        if (directory is not null && Heimdall.Core.Utilities.EditorTempPaths.TryUnmark(directory))
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"RemoteFileEditor could not remove the folder of a stored staged copy ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Stores the copy of every live session whose last save the server has not got, without
+    /// ending any session: the files stay, the sessions stay registered and watched, and nothing is
+    /// deleted. For the moment the application learns that the window is going away.
+    /// </summary>
+    /// <returns>The number of copies stored.</returns>
+    /// <remarks>Never throws. With no keeper it does nothing.</remarks>
+    public int PreserveUnsentNow()
+    {
+        IExternalKeptCopyKeeper? keeper = KeptCopyKeeper;
+        if (keeper is null)
+        {
+            return 0;
+        }
+
+        EditSession[] sessions;
+        lock (_sessionGate)
+        {
+            sessions = _activeSessions.Values.ToArray();
+        }
+
+        int stored = 0;
+        foreach (EditSession session in sessions)
+        {
+            try
+            {
+                lock (_keepGate)
+                {
+                    // Judged inside the gate: a release that drained the session meanwhile is
+                    // waiting for it, and keeps or deletes the file only afterwards.
+                    if (session.IsReleased || !session.HasUnsentSave())
+                    {
+                        continue;
+                    }
+
+                    bool mayStillRun = session.IsEditorRunning || session.EditorMayOutliveProcess;
+                    ExternalKeptCopyResult result = MarkAndKeep(
+                        session, keeper, mayStillRun, ExternalKeepTrigger.SessionEnding, out bool marked);
+                    if (result.Status == ExternalKeptCopyStatus.Stored)
+                    {
+                        stored++;
+                    }
+
+                    Heimdall.Core.Logging.FileLogger.Info(
+                        $"RemoteFileEditor preserved a save that was not sent (sudo: {session.IsSudo}, marked: {marked}, status: {result.Status}).");
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"RemoteFileEditor preserve failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            }
+        }
+
+        return stored;
     }
 
     /// <summary>Tells the application that the editor of a replaced session may still hold its copy open.</summary>
@@ -704,11 +939,33 @@ public sealed class RemoteFileEditor : IDisposable
     /// Sudo-staged copies are kept the same way: the directory is restricted to the current user,
     /// Administrators and SYSTEM. Logs carry no path and no file name.
     /// </remarks>
-    private void KeepUnsentCopy(EditSession session)
+    private void KeepUnsentCopy(EditSession session, bool mayStillRun)
     {
-        bool marked = Heimdall.Core.Utilities.EditorTempPaths.TryMarkKept(Path.GetDirectoryName(session.LocalPath));
-        Heimdall.Core.Logging.FileLogger.Info(
-            $"RemoteFileEditor kept the staged copy of a save that was not sent (sudo: {session.IsSudo}, marked: {marked}).");
+        IExternalKeptCopyKeeper? keeper = KeptCopyKeeper;
+        if (keeper is null)
+        {
+            bool markedLegacy;
+            lock (_keepGate)
+            {
+                markedLegacy = Heimdall.Core.Utilities.EditorTempPaths.TryMarkKept(Path.GetDirectoryName(session.LocalPath));
+            }
+
+            Heimdall.Core.Logging.FileLogger.Info(
+                $"RemoteFileEditor kept the staged copy of a save that was not sent (sudo: {session.IsSudo}, marked: {markedLegacy}).");
+        }
+        else
+        {
+            lock (_keepGate)
+            {
+                ExternalKeptCopyResult result = MarkAndKeep(
+                    session, keeper, mayStillRun, ExternalKeepTrigger.Released, out bool marked);
+                bool plaintextRemoved = result.Status == ExternalKeptCopyStatus.Stored
+                    && !mayStillRun
+                    && TryRemoveStoredPlaintext(session.LocalPath);
+                Heimdall.Core.Logging.FileLogger.Info(
+                    $"RemoteFileEditor kept a save that was not sent (sudo: {session.IsSudo}, marked: {marked}, status: {result.Status}, mayStillRun: {mayStillRun}, plaintextRemoved: {plaintextRemoved}).");
+            }
+        }
 
         try
         {
@@ -730,6 +987,10 @@ public sealed class RemoteFileEditor : IDisposable
         try
         {
             session.EditorProcess = LaunchEditor(_editorPath, session.LocalPath);
+
+            // After a successful launch only: a session whose editor never started has no editor
+            // that could outlive anything.
+            session.EditorMayOutliveProcess = IsHandOffLauncher(ResolveEditorPath(_editorPath));
         }
         catch (ExternalEditorLaunchException)
         {
@@ -766,7 +1027,7 @@ public sealed class RemoteFileEditor : IDisposable
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"RemoteFileEditor temp cleanup failed for {localPath}: {ex.Message}");
+                $"RemoteFileEditor temp cleanup failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
@@ -834,8 +1095,9 @@ public sealed class RemoteFileEditor : IDisposable
             {
                 if (task.Exception is { } exception)
                 {
+                    Exception fault = exception.GetBaseException();
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"RemoteFileEditor auto-upload task faulted unexpectedly: {exception.GetBaseException().Message}");
+                        $"RemoteFileEditor auto-upload task faulted unexpectedly ({fault.GetType().Name}, HResult 0x{fault.HResult:X8}).");
                 }
             },
             CancellationToken.None,
@@ -1771,6 +2033,13 @@ internal sealed class EditSession : IDisposable
 
     /// <summary>The external editor started on the staged copy, when one was.</summary>
     public Process? EditorProcess { get; set; }
+
+    /// <summary>
+    /// Whether the editor that was launched may keep the staged copy open after its process ended
+    /// (it hands the file to a running window, or is a script that starts one). Set only by a
+    /// successful launch of a known hand-off editor; a session built without a launch never has it.
+    /// </summary>
+    internal bool EditorMayOutliveProcess { get; set; }
 
     /// <summary>Whether the external editor still runs, and so may still hold the staged copy.</summary>
     public bool IsEditorRunning
