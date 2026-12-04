@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
+- Security: interactive Plink SSH sessions and host key probes now end with Heimdall if it crashes or is killed, as tunnels already did.
 - Changed SFTP and sudo overwrites (uploads, inline and external editor saves) to date the replaced file with the time of the write instead of keeping the old modification time; owner, group, mode and extended attributes are still preserved.
 - Updated the DOMPurify bundled in the Notes Markdown editor to 3.5.1, for advisories GHSA-hrxw-jjj6-2g2j (high) and GHSA-qm7q-q8h9-jg8q (medium).
 - Fixed uploads, downloads and FTP overwrites of a file with a very long name failing because the temporary .part or .bak name went past 255 characters: past that length the temporary name is now shortened with a short fingerprint of the original, and the file still lands under its own name.

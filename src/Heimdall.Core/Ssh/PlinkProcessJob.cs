@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Heimdall.Ssh.Plink;
+namespace Heimdall.Core.Ssh;
 
 /// <summary>
-/// Ties the plink.exe processes that carry tunnels to Heimdall's own lifetime.
+/// Ties the plink.exe processes that carry tunnels, interactive sessions and host key probes to Heimdall's own lifetime.
 /// </summary>
 /// <remarks>
 /// A normal exit stops every plink through the tunnel manager. A crash, a kill from the task
@@ -32,7 +31,7 @@ namespace Heimdall.Ssh.Plink;
 /// and ends every plink still in the job. Off Windows, and wherever the job cannot be set up, the
 /// process simply runs as before and the reason is logged.
 /// </remarks>
-internal static class PlinkProcessJob
+public static class PlinkProcessJob
 {
     private const int JobObjectExtendedLimitInformation = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x2000;
@@ -68,12 +67,12 @@ internal static class PlinkProcessJob
                 return true;
             }
 
-            Core.Logging.FileLogger.Warn(
-                $"[PlinkProcessJob] Could not tie plink pid={process.Id} to Heimdall's lifetime: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+            Logging.FileLogger.Warn(
+                $"[PlinkProcessJob] Could not tie plink pid={process.Id} to Heimdall's lifetime: Win32 error {Marshal.GetLastWin32Error()}");
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[PlinkProcessJob] Could not tie plink to Heimdall's lifetime: {ex.Message}");
+            Logging.FileLogger.Warn($"[PlinkProcessJob] Could not tie plink to Heimdall's lifetime: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         return false;
@@ -89,8 +88,8 @@ internal static class PlinkProcessJob
         SafeFileHandle job = CreateJobObject(IntPtr.Zero, null);
         if (job.IsInvalid)
         {
-            Core.Logging.FileLogger.Warn(
-                $"[PlinkProcessJob] CreateJobObject failed: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+            Logging.FileLogger.Warn(
+                $"[PlinkProcessJob] CreateJobObject failed: Win32 error {Marshal.GetLastWin32Error()}");
             return null;
         }
 
@@ -104,8 +103,8 @@ internal static class PlinkProcessJob
                 ref limits,
                 (uint)Marshal.SizeOf<JobObjectExtendedLimit>()))
         {
-            Core.Logging.FileLogger.Warn(
-                $"[PlinkProcessJob] SetInformationJobObject failed: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
+            Logging.FileLogger.Warn(
+                $"[PlinkProcessJob] SetInformationJobObject failed: Win32 error {Marshal.GetLastWin32Error()}");
             job.Dispose();
             return null;
         }

@@ -52,6 +52,13 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
     private long _lastStandardErrorSequence;
     private long _lastStandardOutputSequence;
 
+    /// <summary>
+    /// When true, the started process joins the kill-on-close job and ends with Heimdall even if
+    /// Heimdall crashes. Off by default: the job also ends it on a normal exit, which would kill
+    /// children a user started from a local shell.
+    /// </summary>
+    public bool KillWithHeimdall { get; init; }
+
     /// <inheritdoc />
     public bool HasReceivedRemoteOutput => Interlocked.Read(ref _lastStandardOutputSequence) != 0;
 
@@ -217,6 +224,14 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
             }
 
             processStarted = true;
+
+            // Accepted window: the process runs for a moment before it joins the job, and a Heimdall
+            // crash inside that window leaves this one process behind. A suspended launch would
+            // close it and is deferred.
+            if (KillWithHeimdall)
+            {
+                Heimdall.Core.Ssh.PlinkProcessJob.TryAssign(_process);
+            }
 
             // Background read loops for stdout + stderr (both → DataReceived events)
             // Stderr must be merged so Plink host key prompts and error messages
