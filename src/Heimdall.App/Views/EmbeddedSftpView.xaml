@@ -1072,6 +1072,17 @@
                            FontSize="{StaticResource FontSizeCaption}"
                            Margin="0,0,12,0"
                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <!-- Entries the listing refused for their names: counted, never named. -->
+                <TextBlock x:Name="RefusedEntriesText"
+                           DockPanel.Dock="Right"
+                           Text="{Binding RefusedEntriesText}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Margin="0,0,12,0"
+                           Foreground="{DynamicResource WarningTextBrush}"
+                           ToolTip="{Binding RefusedEntriesReason}"
+                           AutomationProperties.Name="{Binding RefusedEntriesText}"
+                           AutomationProperties.HelpText="{Binding RefusedEntriesReason}"
+                           Visibility="{Binding HasRefusedEntries, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <!-- Connection health dot -->
                 <Ellipse x:Name="HealthDot"
                          Width="{StaticResource SftpHealthDotSize}" Height="{StaticResource SftpHealthDotSize}"

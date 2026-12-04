@@ -58,6 +58,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         /// <summary>The directory holds entries, and only hidden ones.</summary>
         HiddenEntriesOnly,
+
+        /// <summary>The directory holds entries, and every one has a name Heimdall refuses to display.</summary>
+        RefusedEntriesOnly,
     }
 
     private enum TransferStartState
@@ -133,6 +136,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     /// <summary>Serialises directory loads: an atomic gate, where two reads of IsLoading raced.</summary>
     private int _loadGate;
+
+    /// <summary>How many entry names the listing now shown refused; set with the listing, never by a filter.</summary>
+    private int _listingRefusedCount;
 
     /// <summary>The navigation a double-click started, observable by tests.</summary>
     internal Task PendingNavigation { get; private set; } = Task.CompletedTask;
@@ -285,6 +291,25 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     /// <summary>Whether the empty-state overlay offers an action.</summary>
     public bool HasEmptyStateAction => EmptyStateActionText.Length > 0;
+
+    /// <summary>
+    /// How many entries of the shown folder were left out of the listing because their names are
+    /// refused. Zero when the listing source cannot count them.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRefusedEntries))]
+    private int _refusedEntryCount;
+
+    /// <summary>Whether the shown folder holds entries the pane does not list.</summary>
+    public bool HasRefusedEntries => RefusedEntryCount > 0;
+
+    /// <summary>The status-bar text saying how many entries are not shown, or empty when none.</summary>
+    [ObservableProperty]
+    private string _refusedEntriesText = string.Empty;
+
+    /// <summary>The explanation of the not-shown entries, for the tooltip and the accessible help text.</summary>
+    [ObservableProperty]
+    private string _refusedEntriesReason = string.Empty;
 
     /// <summary>Whether the remote browser is currently connected.</summary>
     [ObservableProperty]
@@ -698,6 +723,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         List<SftpFileInfo> sortedEntries = sorted.ToList();
         FilesReplacing?.Invoke();
         Files.ReplaceAll(sortedEntries);
+        UpdateRefusedEntries();
         UpdateEmptyState(afterHiddenPolicy.Count, filterText);
 
         if (selectedPaths.Count > 0)
@@ -726,6 +752,34 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         => SftpPermissionMode.TryParseSymbolic(entry.Permissions, out int mode) ? mode : -1;
 
     /// <summary>
+    /// Publishes the count of entries the last listing refused. It is recomputed from the listing,
+    /// never from the filter, so filtering and sorting leave it alone.
+    /// </summary>
+    private void UpdateRefusedEntries()
+    {
+        int refused = _listingRefusedCount;
+        RefusedEntryCount = refused;
+        if (refused > 0)
+        {
+            RefusedEntriesText = LFC(
+                refused,
+                "SftpRefusedEntriesNotShownOne",
+                "SftpRefusedEntriesNotShown",
+                refused.ToString(CultureInfo.CurrentCulture));
+            RefusedEntriesReason = LFC(
+                refused,
+                "SftpRefusedEntriesReasonOne",
+                "SftpRefusedEntriesReason",
+                refused.ToString(CultureInfo.CurrentCulture));
+        }
+        else
+        {
+            RefusedEntriesText = string.Empty;
+            RefusedEntriesReason = string.Empty;
+        }
+    }
+
+    /// <summary>
     /// Works out why the listing is empty: an empty folder, a text filter that hides every entry,
     /// or a folder whose entries are all hidden. They used to share one "this directory is empty"
     /// message, which was false for the last two.
@@ -739,7 +793,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
         else if (UnfilteredEntries.Count == 0)
         {
-            state = SftpEmptyState.EmptyDirectory;
+            state = _listingRefusedCount > 0
+                ? SftpEmptyState.RefusedEntriesOnly
+                : SftpEmptyState.EmptyDirectory;
         }
         else if (entriesAfterHiddenPolicy == 0)
         {
@@ -757,6 +813,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             SftpEmptyState.EmptyDirectory => (L10n("SftpEmptyDirectory"), string.Empty),
             SftpEmptyState.NoFilterMatch => (LF("SftpEmptyNoFilterMatch", filterText), L10n("SftpEmptyClearFilter")),
             SftpEmptyState.HiddenEntriesOnly => (L10n("SftpEmptyHiddenOnly"), L10n("SftpEmptyShowHidden")),
+            SftpEmptyState.RefusedEntriesOnly => (L10n("SftpEmptyRefusedOnly"), string.Empty),
             _ => (string.Empty, string.Empty),
         };
     }
@@ -3906,6 +3963,10 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             IReadOnlyList<SftpFileInfo> entries;
 
+            // Entries the listing refused for their names. A privileged listing does not report them
+            // here yet: that path stays at zero.
+            int refusedCount = 0;
+
             // One scope per listing: whatever this load asks, it asks once.
             SftpSudoConsentScope listingScope = new(SftpRootActKind.Listing);
             if (SudoMode
@@ -3924,7 +3985,17 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 try
                 {
-                    entries = await _browser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+                    if (_browser is IRemoteListingWithRefusals counting)
+                    {
+                        RemoteListing listing = await counting.ListDirectoryWithRefusalsAsync(path, ct)
+                            .ConfigureAwait(false);
+                        entries = listing.Entries;
+                        refusedCount = listing.RefusedNameCount;
+                    }
+                    else
+                    {
+                        entries = await _browser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+                    }
                 }
                 catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
                 {
@@ -3970,6 +4041,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 }
 
                 UnfilteredEntries = [.. entries];
+                _listingRefusedCount = refusedCount;
                 ApplyFilterAndSort();
                 CanGoBack = _navigationHistory.Count > 0;
                 UpdateStatus(L10n("SftpStatusReady"));
