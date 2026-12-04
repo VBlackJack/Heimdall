@@ -1727,7 +1727,7 @@ Only files owned by the current user are touched.
 
 **Known gap: the sweep schedule stops once a sweep finds nothing waiting.** A long-running Heimdall
 therefore does not sweep again until it is restarted. An orphan left by a crash is only reclaimed at
-the next start, so it is **never** reclaimed if Heimdall is not started again.
+the next start, so it is **never** reclaimed by Heimdall if Heimdall is not started again.
 
 ### Imported profiles that run something
 

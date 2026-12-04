@@ -1921,11 +1921,11 @@ lu le fichier, et la preuve diffère selon le chemin :
   fraction de seconde à deux secondes, et peut atteindre environ vingt secondes quand l'hôte tarde à
   répondre.
 - Un tunnel : le fichier est supprimé dès que le port local est lié, ce qui n'est **pas** conditionné
-  par l'attestation ci-dessus. La fenêtre est normalement de une à quatre secondes, et monte jusqu'à
+  par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
   trente environ.
 - **Un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
   processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall ne
-  l'avertit pas encore.
+  le signale pas encore.
 
 Si Heimdall est tué ou plante dans l'une de ces fenêtres, le fichier reste dans le dossier temporaire,
 réservé à son propriétaire, avec le préfixe `heimdall_ssh_pw_` (ou l'ancien `heimdall_pw_`). Au
@@ -1937,7 +1937,7 @@ appartenant à l'utilisateur courant sont touchés.
 
 **Limite connue : le calendrier du balayage s'arrête dès qu'un balayage ne trouve rien en attente.**
 Un Heimdall qui tourne longtemps ne balaie donc plus avant son redémarrage. Un orphelin laissé par un
-plantage n'est récupéré qu'au démarrage suivant : il n'est **jamais** récupéré si Heimdall n'est pas
+plantage n'est récupéré qu'au démarrage suivant : il n'est **jamais** récupéré par Heimdall si Heimdall n'est pas
 relancé.
 
 ### Profils importés qui exécutent quelque chose
