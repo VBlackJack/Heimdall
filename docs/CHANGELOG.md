@@ -16,6 +16,7 @@ All notable changes to Heimdall are documented in this file.
 
 - Security: interactive Plink SSH sessions and host key probes now end with Heimdall if it crashes or is killed, as tunnels already did.
 - Changed SFTP and sudo overwrites (uploads, inline and external editor saves) to date the replaced file with the time of the write instead of keeping the old modification time; owner, group, mode and extended attributes are still preserved.
+- Changed SFTP, FTP and sudo downloads to date each downloaded file with the modification time the server listed for it, instead of the time of the download; folders, and files whose listed time is unknown, before 1970 or in the future, keep the time of the download. On an FTP server that does not support MLSD, the time is only as precise as its listing (to the minute or the day) and can be off by the server's time zone. Editor copies are unchanged.
 - Fixed a default-credential scan treating an HTTP port that closed the unauthenticated check without answering as answered, which then reported every later credential on that port as an error instead of testing it.
 - Updated the DOMPurify bundled in the Notes Markdown editor to 3.5.1, for advisories GHSA-hrxw-jjj6-2g2j (high) and GHSA-qm7q-q8h9-jg8q (medium).
 - Fixed uploads, downloads and FTP overwrites of a file with a very long name failing because the temporary .part or .bak name went past 255 characters: past that length the temporary name is now shortened with a short fingerprint of the original, and the file still lands under its own name.
