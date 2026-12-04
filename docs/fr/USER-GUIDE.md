@@ -298,6 +298,10 @@ machine d'un côté, la machine distante de l'autre.
   les fichiers et dossiers sélectionnés dans un dossier de votre choix. Un dossier vient avec tout
   ce qu'il contient ; les liens, tubes et périphériques sont laissés de côté, et le panneau dit
   combien l'ont été.
+- **Supprimer** sur un dossier distant demande d'abord confirmation, et dit que le dossier est
+  supprimé sur le serveur avec tout ce qu'il contient, y compris les entrées que Heimdall
+  n'affiche pas, comme les fichiers cachés et les noms qu'il ne peut pas afficher. Cette action
+  est irréversible.
 - **Glissez des éléments distants sur la ligne d'un dossier** pour les y déplacer, sur le même
   serveur. Un nom déjà pris reçoit un nouveau nom ; rien n'est remplacé.
 - **Un seul transfert à la fois.** Un lot lancé pendant qu'un autre tourne attend dans la **File
