@@ -1856,15 +1856,15 @@ Quand le lanceur n'est pas identifié comme le build fourni et qu'un mot de pass
 fichier, la barre d'état le dit une fois la connexion établie : le mot de passe reste dans un
 fichier temporaire jusqu'à la fin de la session.
 
-Pour le build fourni, dans les sessions de terminal, le mot de passe ne passe plus du tout par un
+Pour le build fourni, dans les sessions de terminal et dans les tunnels, le mot de passe ne passe plus du tout par un
 fichier : il est remis par un tube nommé. Le tube porte un nom aléatoire, une seule instance créée de
 façon qu'un processus qui détient déjà le nom fasse échouer la création, et une liste d'accès qui
 n'autorise que l'utilisateur courant et refuse les ouvertures de session réseau. Heimdall
 n'écrit le mot de passe qu'après avoir lu l'identifiant du processus client connecté et constaté qu'il
 est égal à celui du lanceur démarré ; tout autre client, ou aucune connexion en 30 secondes, ne reçoit
 rien, et le tube n'est jamais proposé une seconde fois. Un échec de création du tube fait échouer la
-connexion : il ne bascule jamais vers le fichier. Tout lanceur qui n'est pas le build fourni, ainsi
-que les tunnels, gardent le fichier et la durée de vie décrite plus haut.
+connexion : il ne bascule jamais vers le fichier. Tout lanceur qui n'est pas le build fourni
+garde le fichier et la durée de vie décrite plus haut, pour les sessions de terminal comme pour les tunnels.
 
 Identifier les octets ne suffit pas à lui seul à décrire **l'image qui s'exécute**, pour deux
 raisons distinctes.
@@ -1934,8 +1934,8 @@ lu le fichier, et la preuve diffère selon le chemin :
   écrit par le lanceur. Entre l'écriture du fichier et cet octet, la fenêtre est normalement d'une
   fraction de seconde à deux secondes, et peut atteindre environ vingt secondes quand l'hôte tarde à
   répondre.
-- Un tunnel : le fichier est supprimé dès que le port local est lié, ce qui n'est **pas** conditionné
-  par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
+- Un tunnel avec un lanceur qui n'est pas le build fourni : le fichier est supprimé dès que le port local
+  est lié, ce qui n'est **pas** conditionné par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
   trente environ.
 - **Un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
   processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall ne

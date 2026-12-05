@@ -71,6 +71,9 @@ public static class TunnelMessageKeys
     /// <summary>The clean PuTTY session a Plink tunnel must load could not be prepared; no value is carried.</summary>
     public const string MessageKeyPlinkCleanSessionUnavailable = "ErrorPlinkCleanSessionUnavailable";
 
+    /// <summary>The plink launch could not be prepared safely (the password pipe could not be created); no value is carried.</summary>
+    public const string MessageKeyPlinkLaunchPreparationFailed = "ErrorSshLaunchPreparationFailed";
+
     /// <summary>A validation failure that matches no class above.</summary>
     public const string MessageKeyPlinkValidationFailed = "ErrorTunnelFailed";
 }

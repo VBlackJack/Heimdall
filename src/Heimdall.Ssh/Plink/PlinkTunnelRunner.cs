@@ -145,6 +145,7 @@ public sealed class PlinkTunnelRunner : IDisposable
 
     private IPlinkProcess? _process;
     private string? _pwFilePath;
+    private PlinkPasswordPipe? _passwordPipe;
     private Task? _drainTask;
 
     // The last lines plink wrote to stderr, sanitized; what it said before it exited is the
@@ -170,6 +171,11 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// listened on. Bounded all the same, for a pipe another process still holds open.
     /// </summary>
     internal static readonly TimeSpan ExitedDrainTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How long a password pipe waits for the launcher to connect before it closes unwritten.
+    /// </summary>
+    internal static readonly TimeSpan PasswordPipeServeTimeout = TimeSpan.FromSeconds(30);
 
     public PlinkTunnelRunner(
         int portCheckIntervalMs = AppSettings.DefaultPlinkPortCheckIntervalMs,
@@ -269,7 +275,10 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// <param name="gatewayPort">SSH gateway port.</param>
     /// <param name="username">SSH username.</param>
     /// <param name="keyPath">Path to private key file (PPK format). Optional.</param>
-    /// <param name="password">SSH password. Optional. Written to a temporary file for -pwfile.</param>
+    /// <param name="password">
+    /// SSH password. Optional. Handed over through a named pipe when <paramref name="usePasswordPipe"/>
+    /// is set, otherwise written to a temporary file for -pwfile.
+    /// </param>
     /// <param name="remoteHost">Target host on the remote network.</param>
     /// <param name="remotePort">Target port on the remote network.</param>
     /// <param name="localPort">Local port to bind for forwarding.</param>
@@ -282,6 +291,12 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// When true, the runner refuses to launch plink without <paramref name="puttySessionName"/>:
     /// a launch without <c>-load</c> would inherit the user's PuTTY "Default Settings". A real input
     /// validation failure is still reported first, under its own key.
+    /// </param>
+    /// <param name="usePasswordPipe">
+    /// When true, and a password is given on Windows, the password reaches plink through a named pipe
+    /// served only to the process that was started, so it never exists as a file. Only set for a
+    /// launcher whose <c>-pwfile</c> handling was measured. A pipe that cannot be created fails the
+    /// start and never falls back to the file. Default false keeps the temporary file.
     /// </param>
     /// <returns>Result indicating success or structured failure.</returns>
     public async Task<PlinkTunnelResult> StartAsync(
@@ -300,7 +315,8 @@ public sealed class PlinkTunnelRunner : IDisposable
         string? passphraseUnsupportedMessage = null,
         string localBindHost = LoopbackBinding.DefaultHost,
         string? puttySessionName = null,
-        bool requireCleanSession = false)
+        bool requireCleanSession = false,
+        bool usePasswordPipe = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
@@ -332,15 +348,43 @@ public sealed class PlinkTunnelRunner : IDisposable
         ProcessStartInfo startInfo;
         try
         {
+            // Validation first, so a rejected input never creates a pipe and keeps its own key.
+            ValidateConnectionInputs(gatewayHost, gatewayPort, username, keyPath, remoteHost, remotePort, localPort, localBindHost);
+
+            if (usePasswordPipe && OperatingSystem.IsWindows() && !string.IsNullOrEmpty(password))
+            {
+                try
+                {
+                    _passwordPipe = PlinkPasswordPipe.Create(password);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    // Fail closed: the password is never written to a file instead.
+                    Core.Logging.FileLogger.Error(
+                        $"[PlinkTunnelRunner] Password pipe could not be created: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
+                    return new PlinkTunnelResult(
+                        false,
+                        "Plink was not launched: the password could not be handed over through a pipe.",
+                        SshFailureCode.Unknown)
+                    {
+                        MessageKey = TunnelMessageKeys.MessageKeyPlinkLaunchPreparationFailed
+                    };
+                }
+
+                CleanupPasswordFile();
+            }
+
             // Build argument list
             args = BuildArguments(gatewayHost, gatewayPort, username, keyPath, password,
-                remoteHost, remotePort, localPort, hostKeyFingerprint, localBindHost, puttySessionName);
+                remoteHost, remotePort, localPort, hostKeyFingerprint, localBindHost, puttySessionName,
+                passwordPipePath: OperatingSystem.IsWindows() ? _passwordPipe?.PipePath : null);
             startInfo = CreateStartInfo(plinkPath, args);
         }
         catch (Exception ex) when (ex is ArgumentException or FileNotFoundException or ArgumentOutOfRangeException)
         {
             // The exception texts carry no value, and the key is chosen by the parameter that was
             // rejected, never by the text, so the application can localize the sentence.
+            ReleasePasswordPipe();
             return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown)
             {
                 MessageKey = ClassifyValidationFailure(ex),
@@ -354,6 +398,7 @@ public sealed class PlinkTunnelRunner : IDisposable
             // the loopback alias it had reserved was never released. A partly written file is
             // removed here, since nothing else will know it exists.
             CleanupPasswordFile();
+            ReleasePasswordPipe();
             return new PlinkTunnelResult(false, ex.Message, SshFailureCode.Unknown);
         }
 
@@ -361,8 +406,9 @@ public sealed class PlinkTunnelRunner : IDisposable
         {
             // The caller could not (or did not) prepare the clean session: launching now would run
             // plink on the user's saved settings. The password file BuildArguments wrote is not
-            // used by anything, so it goes.
+            // used by anything, so it goes, and so does a password pipe nobody will read.
             CleanupPasswordFile();
+            ReleasePasswordPipe();
             Core.Logging.FileLogger.Error("PlinkTunnelRunner: refusing to launch plink without a clean PuTTY session.");
             return new PlinkTunnelResult(
                 false,
@@ -387,12 +433,20 @@ public sealed class PlinkTunnelRunner : IDisposable
 
             _process = newProcess;
             expectedProcessId = newProcess.Id;
+
+            // Served only once the process exists: the pipe writes to the process whose id it
+            // compares, and to nobody else.
+            if (OperatingSystem.IsWindows())
+            {
+                _passwordPipe?.Serve(expectedProcessId, PasswordPipeServeTimeout);
+            }
         }
         catch (Exception ex)
         {
             process?.Dispose();
             _process = null;
             CleanupPasswordFile();
+            ReleasePasswordPipe();
             return new PlinkTunnelResult(false, $"Failed to start plink process: {ex.Message}", SshFailureCode.Unknown)
             {
                 MessageKey = TunnelMessageKeys.MessageKeyPlinkProcessStartFailed,
@@ -499,8 +553,10 @@ public sealed class PlinkTunnelRunner : IDisposable
             }
 
             // Plink consumes -pwfile during process startup. Once the local
-            // forwarding port is bound, the plaintext file is no longer needed.
+            // forwarding port is bound, the plaintext file is no longer needed, and a password
+            // pipe has been read or is not going to be.
             CleanupPasswordFile();
+            ReleasePasswordPipe();
             return new PlinkTunnelResult(true, null, null);
         }
         catch (OperationCanceledException)
@@ -624,6 +680,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         finally
         {
             CleanupPasswordFile();
+            ReleasePasswordPipe();
         }
 
         if (process is null)
@@ -736,8 +793,8 @@ public sealed class PlinkTunnelRunner : IDisposable
     /// <summary>
     /// Builds the plink command-line argument list for tunnel mode.
     /// Uses -N (no shell), -ssh (force SSH), -L (local forwarding).
-    /// Password is written to a temp file and passed via -pwfile to avoid
-    /// exposing it on the command line.
+    /// Password is passed via -pwfile to avoid exposing it on the command line: the path of a
+    /// named pipe when <c>passwordPipePath</c> is given, otherwise a temporary file written here.
     /// </summary>
     internal List<string> BuildArguments(
         string gatewayHost,
@@ -750,9 +807,20 @@ public sealed class PlinkTunnelRunner : IDisposable
         int localPort,
         string? hostKeyFingerprint = null,
         string localBindHost = LoopbackBinding.DefaultHost,
-        string? puttySessionName = null)
+        string? puttySessionName = null,
+        string? passwordPipePath = null)
     {
         ValidateConnectionInputs(gatewayHost, gatewayPort, username, keyPath, remoteHost, remotePort, localPort, localBindHost);
+        if (passwordPipePath is not null && !(OperatingSystem.IsWindows() && IsPasswordPipePath(passwordPipePath)))
+        {
+            throw new ArgumentException("The password pipe path is not a Heimdall pipe path.", nameof(passwordPipePath));
+        }
+
+        if (passwordPipePath is not null && _pwFilePath is not null)
+        {
+            throw new InvalidOperationException("A password file and a password pipe cannot both be used.");
+        }
+
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
 
         var args = new List<string>();
@@ -794,7 +862,14 @@ public sealed class PlinkTunnelRunner : IDisposable
             args.Add(keyPath);
         }
 
-        if (!string.IsNullOrEmpty(password))
+        if (passwordPipePath is not null)
+        {
+            // Emitted raw: the path is built from a fixed prefix and a lower-case hexadecimal name,
+            // checked above, so it holds nothing the command line could misread. No file is written.
+            args.Add("-pwfile");
+            args.Add(passwordPipePath);
+        }
+        else if (!string.IsNullOrEmpty(password))
         {
             // Write password to a temporary file and use -pwfile.
             // This avoids exposing the password on the command line.
@@ -832,6 +907,27 @@ public sealed class PlinkTunnelRunner : IDisposable
         args.Add($"{username}@{gatewayHost}");
 
         return args;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool IsPasswordPipePath(string path)
+    {
+        const string fullPrefix = PlinkPasswordPipe.PathPrefix + PlinkPasswordPipe.NamePrefix;
+        if (path.Length != fullPrefix.Length + PlinkPasswordPipe.NameHexLength
+            || !path.StartsWith(fullPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (char c in path.AsSpan(fullPrefix.Length))
+        {
+            if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string BuildLocalForwardArgument(
@@ -1138,6 +1234,20 @@ public sealed class PlinkTunnelRunner : IDisposable
                 SshFailureCode.TunnelPortOwnershipIndeterminate,
             _ => throw new ArgumentOutOfRangeException(nameof(ownership), ownership, null)
         };
+    }
+
+    /// <summary>
+    /// Closes the password pipe of this start, if one was created. Each start creates its own pipe
+    /// and a pipe is never served twice.
+    /// </summary>
+    private void ReleasePasswordPipe()
+    {
+        PlinkPasswordPipe? pipe = _passwordPipe;
+        _passwordPipe = null;
+        if (pipe is not null && OperatingSystem.IsWindows())
+        {
+            pipe.Dispose();
+        }
     }
 
     /// <summary>
