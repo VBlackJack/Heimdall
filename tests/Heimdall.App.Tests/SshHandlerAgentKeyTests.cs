@@ -288,7 +288,7 @@ public sealed class SshHandlerAgentKeyTests
     public async Task AgentPublicKeyFile_IsOneOpenSshLine_AndIsDeletedAfterUse()
     {
         string? keyFilePath = null;
-        string? passwordFilePath = null;
+        string? passwordPipeName = null;
         string? content = null;
         string? argsSeen = null;
         bool failTheLaunch = true;
@@ -299,7 +299,7 @@ public sealed class SshHandlerAgentKeyTests
             {
                 argsSeen = args;
                 keyFilePath = ExtractQuotedArgument(args, "-i");
-                passwordFilePath = ExtractQuotedArgument(args, "-pwfile");
+                passwordPipeName = ExtractPipeName(args);
                 content = File.ReadAllText(keyFilePath, Encoding.ASCII);
                 if (failTheLaunch)
                 {
@@ -320,7 +320,7 @@ public sealed class SshHandlerAgentKeyTests
 
         // A launch that fails leaves nothing behind, the password file included.
         Assert.False(File.Exists(keyFilePath));
-        Assert.False(File.Exists(passwordFilePath));
+        Assert.Throws<TimeoutException>(() => ConnectToPipe(passwordPipeName!));
 
         // A launch that succeeds keeps it for the session: the key is read when authentication
         // starts, so the first byte of output proves nothing. Closing the tab disposes the
@@ -347,18 +347,12 @@ public sealed class SshHandlerAgentKeyTests
             {
                 File.Delete(keyFilePath);
             }
-
-            if (passwordFilePath is not null)
-            {
-                File.Delete(passwordFilePath);
-            }
         }
     }
 
     [Fact]
     public async Task ChosenKey_PlinkPath_PromptsForAPasswordAsWithoutAChosenKey()
     {
-        string? passwordFilePath = null;
         string? argsSeen = null;
         using Harness harness = await Harness.CreateAsync(
             [new FakeAgent(PageantAgent.AgentName, [new FakeKey("a", BlobA)])],
@@ -366,7 +360,7 @@ public sealed class SshHandlerAgentKeyTests
             start: (_, args) =>
             {
                 argsSeen = args;
-                passwordFilePath = ExtractQuotedArgument(args, "-pwfile");
+                ExtractPipeName(args);
             },
             dialogAnswer: "typed-secret");
 
@@ -380,10 +374,6 @@ public sealed class SshHandlerAgentKeyTests
         finally
         {
             (result.Session as TerminalSessionResult)?.Session.Dispose();
-            if (passwordFilePath is not null)
-            {
-                File.Delete(passwordFilePath);
-            }
         }
     }
 
@@ -458,7 +448,7 @@ public sealed class SshHandlerAgentKeyTests
         Assert.False(result.Success);
         Assert.Equal(harness.Localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed], result.ErrorMessage);
         Assert.Equal(0, harness.Launches);
-        Assert.Contains(deleted, path => !path.Contains("agentkey_", StringComparison.Ordinal));
+        Assert.All(deleted, path => Assert.Contains("agentkey_", path, StringComparison.Ordinal));
         Assert.Contains(deleted, path => path.Contains("agentkey_", StringComparison.Ordinal));
         Assert.All(deleted, path => Assert.False(File.Exists(path), path));
         Assert.Null(passwordFilePath);
@@ -821,6 +811,19 @@ public sealed class SshHandlerAgentKeyTests
         Assert.Contains(fingerprint, message, StringComparison.Ordinal);
         Assert.DoesNotContain("{0}", message, StringComparison.Ordinal);
         Assert.DoesNotContain("reachable SSH agent", message, StringComparison.Ordinal);
+    }
+
+    private static string ExtractPipeName(string args)
+    {
+        Match match = Regex.Match(args, @"-pwfile \\\\\.\\pipe\\(heimdall-pw-[0-9a-f]{32})(?: |$)");
+        Assert.True(match.Success, args);
+        return match.Groups[1].Value;
+    }
+
+    private static void ConnectToPipe(string pipeName)
+    {
+        using System.IO.Pipes.NamedPipeClientStream client = new(".", pipeName, System.IO.Pipes.PipeDirection.In);
+        client.Connect(200);
     }
 
     private static string ExtractQuotedArgument(string args, string flag)

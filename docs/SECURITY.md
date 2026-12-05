@@ -1656,6 +1656,15 @@ When the launcher is not identified as the bundled build and a password goes thr
 status bar says so once the connection is up: the password stays in a temporary file until the
 session ends.
 
+For the bundled build, in terminal sessions, the password no longer goes through a file at all: it is
+handed over through a named pipe. The pipe has a random name, a single instance created so that a
+process already holding the name makes creation fail, and an access list that allows the current user
+only and denies network logons. Heimdall writes the password only after reading the process
+id of the client that connected and finding it equal to the launcher it started; any other client, or
+no connection within 30 seconds, gets nothing, and the pipe is never offered a second time. A
+failure to create the pipe fails the connection: it never falls back to the file. Any launcher that is
+not the bundled build, and tunnels, keep the file and the lifetime described above.
+
 Identifying the bytes is not by itself enough to describe **the image that runs**, for two separate
 reasons.
 

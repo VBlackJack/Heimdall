@@ -56,6 +56,9 @@ namespace Heimdall.App.Services.Handlers;
 /// <para>Failure is not an error. If the file cannot be opened, the digest does not match, or the
 /// final path cannot be resolved, the connection proceeds on the configured path; only the early
 /// deletion is withheld, and the password file is released at process exit as it always was.</para>
+/// <para>An attested lease is also what allows a terminal session to receive its password through a
+/// named pipe instead of a file: the pipe's one-shot, process-checked hand-over is only offered to the
+/// launcher whose behaviour was measured.</para>
 /// </remarks>
 internal static class PlinkCompatibilityAttestation
 {

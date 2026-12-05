@@ -1856,6 +1856,16 @@ Quand le lanceur n'est pas identifié comme le build fourni et qu'un mot de pass
 fichier, la barre d'état le dit une fois la connexion établie : le mot de passe reste dans un
 fichier temporaire jusqu'à la fin de la session.
 
+Pour le build fourni, dans les sessions de terminal, le mot de passe ne passe plus du tout par un
+fichier : il est remis par un tube nommé. Le tube porte un nom aléatoire, une seule instance créée de
+façon qu'un processus qui détient déjà le nom fasse échouer la création, et une liste d'accès qui
+n'autorise que l'utilisateur courant et refuse les ouvertures de session réseau. Heimdall
+n'écrit le mot de passe qu'après avoir lu l'identifiant du processus client connecté et constaté qu'il
+est égal à celui du lanceur démarré ; tout autre client, ou aucune connexion en 30 secondes, ne reçoit
+rien, et le tube n'est jamais proposé une seconde fois. Un échec de création du tube fait échouer la
+connexion : il ne bascule jamais vers le fichier. Tout lanceur qui n'est pas le build fourni, ainsi
+que les tunnels, gardent le fichier et la durée de vie décrite plus haut.
+
 Identifier les octets ne suffit pas à lui seul à décrire **l'image qui s'exécute**, pour deux
 raisons distinctes.
 
