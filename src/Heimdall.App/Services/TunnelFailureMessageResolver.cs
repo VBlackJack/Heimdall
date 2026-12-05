@@ -33,19 +33,38 @@ internal static class TunnelFailureMessageResolver
 {
     /// <summary>
     /// Returns the result with <see cref="TunnelResult.ErrorMessage"/> replaced by the
-    /// localized sentence when the result carries a locale key; unchanged otherwise.
+    /// localized sentence: the one its locale key names, or else, for a result flagged
+    /// <see cref="TunnelResult.DescribeByFailureCode"/>, the fixed sentence of its failure
+    /// code. The flag is cleared once it has been applied, so a second call, after the
+    /// caller has appended its own sentences to the message, cannot overwrite them.
+    /// Unchanged otherwise.
     /// </summary>
     public static TunnelResult Localize(TunnelResult result, LocalizationManager localizer)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(localizer);
 
-        if (result.Success || string.IsNullOrWhiteSpace(result.MessageKey))
+        if (result.Success)
         {
             return result;
         }
 
-        return result with { ErrorMessage = Format(localizer, result.MessageKey, result.MessageArguments) };
+        if (!string.IsNullOrWhiteSpace(result.MessageKey))
+        {
+            return result with { ErrorMessage = Format(localizer, result.MessageKey, result.MessageArguments) };
+        }
+
+        if (!result.DescribeByFailureCode)
+        {
+            return result;
+        }
+
+        return result with
+        {
+            ErrorMessage = DescribeTunnelFailure(result, localizer),
+            MessageArguments = [],
+            DescribeByFailureCode = false
+        };
     }
 
     /// <summary>
@@ -103,7 +122,28 @@ internal static class TunnelFailureMessageResolver
             _ when IsSshLayerFailure(exception) => FailureClassifier.Classify(exception).Code,
             _ => SshFailureCode.Unknown
         };
-        string key = SshSessionDiagnosticFactory.GetMessageKey(code, SshLocalizationKeys.ErrorConnectionFailed);
+        return DescribeFailureCode(code, localizer, hostlessNetworkSentences: false);
+    }
+
+    /// <summary>
+    /// Returns the fixed sentence of a failure code in the user's language. A code whose
+    /// catalogue sentence takes an argument is the generic connection sentence, because the
+    /// argument (a host) is not known here and an unformatted placeholder must never be shown.
+    /// </summary>
+    /// <param name="code">The failure code.</param>
+    /// <param name="localizer">The localizer.</param>
+    /// <param name="hostlessNetworkSentences">
+    /// Whether a refused, reset or timed out connection gets a sentence that names no host,
+    /// instead of the generic one. Only the tunnel result path asks for it.
+    /// </param>
+    private static string DescribeFailureCode(
+        SshFailureCode code,
+        LocalizationManager localizer,
+        bool hostlessNetworkSentences)
+    {
+        string? hostlessKey = hostlessNetworkSentences ? GetHostlessNetworkKey(code) : null;
+        string key = hostlessKey
+            ?? SshSessionDiagnosticFactory.GetMessageKey(code, SshLocalizationKeys.ErrorConnectionFailed);
         if (!localizer.HasKey(key))
         {
             return localizer[SshLocalizationKeys.ErrorConnectionFailed];
@@ -113,6 +153,31 @@ internal static class TunnelFailureMessageResolver
         return sentence.Contains('{', StringComparison.Ordinal)
             ? localizer[SshLocalizationKeys.ErrorConnectionFailed]
             : sentence;
+    }
+
+    private static string? GetHostlessNetworkKey(SshFailureCode code) => code switch
+    {
+        SshFailureCode.NetworkRefused => SshLocalizationKeys.ErrorSshNetworkRefusedNoHost,
+        SshFailureCode.NetworkReset => SshLocalizationKeys.ErrorSshNetworkResetNoHost,
+        SshFailureCode.NetworkTimedOut => SshLocalizationKeys.ErrorSshNetworkTimedOutNoHost,
+        _ => null
+    };
+
+    // A host key mismatch carries both fingerprints, read from the rejection's typed
+    // properties by the SSH layer; the sentence and the fingerprints come from the same
+    // builder the other host key surfaces use. Without both, the code's own sentence.
+    private static string DescribeTunnelFailure(TunnelResult result, LocalizationManager localizer)
+    {
+        SshFailureCode code = result.FailureCode ?? SshFailureCode.Unknown;
+        if (code == SshFailureCode.HostKeyMismatch
+            && result.MessageArguments is [string stored, string presented]
+            && !string.IsNullOrWhiteSpace(stored)
+            && !string.IsNullOrWhiteSpace(presented))
+        {
+            return SshFailureMessageBuilder.HostKeyMismatch(localizer, stored, presented);
+        }
+
+        return DescribeFailureCode(code, localizer, hostlessNetworkSentences: true);
     }
 
     // The classifier also reads the wording of a message ("refused", "protocol"), so an

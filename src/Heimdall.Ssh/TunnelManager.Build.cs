@@ -346,13 +346,21 @@ public sealed partial class TunnelManager
     {
         cleanup();
 
+        // Type and HResult only: an exception message can hold a host, a port, a path, a user
+        // name or a fingerprint, and none of them belongs in the log or in the user's text.
+        string failureLog = $"Tunnel opening failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}";
+        if (ex is OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Debug(failureLog);
+        }
+        else
+        {
+            Core.Logging.FileLogger.Warn(failureLog);
+        }
+
         if (HostKeyRejectionFinder.TryFind(ex, out HostKeyRejectedException? rejectedHostKey))
         {
-            return new TunnelResult(
-                false,
-                null,
-                rejectedHostKey.Message,
-                MapHostKeyRejectionCode(rejectedHostKey));
+            return BuildHostKeyRejectionResult(rejectedHostKey);
         }
 
         return ex switch
@@ -367,23 +375,65 @@ public sealed partial class TunnelManager
                     ? TunnelMessageKeys.MessageKeyChainedEstablishmentCancelled
                     : TunnelMessageKeys.MessageKeyEstablishmentCancelled
             },
-            HostKeyRejectedException directHostKeyRejected => new TunnelResult(
-                false,
-                null,
-                directHostKeyRejected.Message,
-                MapHostKeyRejectionCode(directHostKeyRejected)),
-            SshAuthenticationException authEx when connectionParams?.AgentSigning.AnyDeclined != true => new TunnelResult(
-                false,
-                null,
-                authEx.Message,
-                SshFailureCode.AuthRejected),
-            SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } socketEx => new TunnelResult(
-                false,
-                null,
-                socketEx.Message,
+            HostKeyRejectedException directHostKeyRejected => BuildHostKeyRejectionResult(directHostKeyRejected),
+            SshAuthenticationException authEx when connectionParams?.AgentSigning.AnyDeclined != true =>
+                BuildRefusedSignInResult(authEx),
+            SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => BuildDescribedByCodeResult(
                 SshFailureCode.PortInUse),
-            _ => new TunnelResult(false, null, ex.Message, FailureClassifier.Classify(ex, connectionParams).Code)
+            _ => BuildDescribedByCodeResult(FailureClassifier.Classify(ex, connectionParams).Code)
         };
+    }
+
+    /// <summary>
+    /// A failure whose sentence the application composes from the code alone. The exception
+    /// text is not copied: the library and the operating system word it in English, and it
+    /// can name the host, the port or a path. <see cref="TunnelResult.ErrorMessage"/> is null
+    /// rather than a placeholder, so a caller that skips the localizer falls back to its own
+    /// generic sentence instead of showing English.
+    /// </summary>
+    private static TunnelResult BuildDescribedByCodeResult(SshFailureCode code)
+    {
+        return new TunnelResult(false, null, null, code) { DescribeByFailureCode = true };
+    }
+
+    private static TunnelResult BuildHostKeyRejectionResult(HostKeyRejectedException rejection)
+    {
+        SshFailureCode code = MapHostKeyRejectionCode(rejection);
+        TunnelResult result = BuildDescribedByCodeResult(code);
+
+        // Both fingerprints or none, read from the typed properties: the message of the
+        // exception also carries the host and the port.
+        if (code == SshFailureCode.HostKeyMismatch
+            && !string.IsNullOrWhiteSpace(rejection.StoredFingerprint)
+            && !string.IsNullOrWhiteSpace(rejection.PresentedFingerprint))
+        {
+            return result with { MessageArguments = [rejection.StoredFingerprint, rejection.PresentedFingerprint] };
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// A refused sign-in keeps the sentence the gateway's authentication exchange produced.
+    /// </summary>
+    /// <remarks>
+    /// This is a deliberate exception to the rule that exception text never reaches the
+    /// user. The library composes it from the methods the server offered ("Permission denied
+    /// (publickey,password)."), the user cannot see which methods the gateway accepts
+    /// anywhere else, and a wrong stored password and an unloaded agent key both arrive as
+    /// the same refusal. It is passed through <see cref="ServerPromptText.Sanitize"/>
+    /// because the server chose those words. When nothing is left after sanitising, the
+    /// application describes the refusal from its code instead.
+    /// </remarks>
+    private static TunnelResult BuildRefusedSignInResult(SshAuthenticationException authEx)
+    {
+        string relayed = ServerPromptText.Sanitize(authEx.Message);
+        if (string.IsNullOrEmpty(relayed))
+        {
+            return BuildDescribedByCodeResult(SshFailureCode.AuthRejected);
+        }
+
+        return new TunnelResult(false, null, relayed, SshFailureCode.AuthRejected);
     }
 
     private static SshFailureCode MapHostKeyRejectionCode(HostKeyRejectedException ex)
