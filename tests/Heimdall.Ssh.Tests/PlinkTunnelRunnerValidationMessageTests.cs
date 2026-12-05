@@ -220,8 +220,8 @@ public sealed class PlinkTunnelRunnerStderrLogTests : IDisposable
             string log = File.ReadAllText(Assert.Single(Directory.GetFiles(_logDirectory, "heimdall_*.log")));
 
             Assert.False(result.Success);
-            Assert.Contains("Plink stderr", log, StringComparison.Ordinal);
-            Assert.Contains("Access denied", log, StringComparison.Ordinal);
+            Assert.Contains("Plink stderr line received (port ", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Access denied", log, StringComparison.Ordinal);
             Assert.DoesNotContain(Sentinel, log, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(Sentinel, result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
         }
