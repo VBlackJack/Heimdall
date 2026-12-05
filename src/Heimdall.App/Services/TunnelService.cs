@@ -912,6 +912,11 @@ public sealed class TunnelService : ITunnelService
             }
         }
 
+        // The image is identified at the lease that will be launched, after every prompt: an attested
+        // bundled build receives the password through a named pipe and is started from the pinned
+        // path, any other launcher keeps the temporary password file. Held until this method ends.
+        using PlinkAttestationLease attestation = PlinkCompatibilityAttestation.Acquire(plinkPath);
+
         PlinkTunnelRunner runner = new PlinkTunnelRunner(
             settings.PlinkPortCheckIntervalMs,
             settings.PlinkKillGracePeriodMs);
@@ -919,7 +924,7 @@ public sealed class TunnelService : ITunnelService
         try
         {
             result = await runner.StartAsync(
-                    plinkPath,
+                    attestation.LaunchPath ?? plinkPath,
                     gatewayParams.Host,
                     gatewayParams.Port,
                     gatewayParams.Username,
@@ -934,7 +939,8 @@ public sealed class TunnelService : ITunnelService
                     _localizer[SshLocalizationKeys.ErrorPlinkPassphraseUnsupported],
                     localBindHost,
                     cleanSessionName,
-                    requireCleanSession: true)
+                    requireCleanSession: true,
+                    usePasswordPipe: attestation.FirstByteProvesConsumption)
                 .ConfigureAwait(false);
         }
         catch
@@ -954,6 +960,13 @@ public sealed class TunnelService : ITunnelService
             {
                 PlinkCleanSession.Delete(_puttySessionRegistry, cleanSessionName);
             }
+        }
+
+        // The start-failure sentence takes the exception text, which now carries the resolved launch
+        // path of the pinned image: show the configured path, as the ownership failures below do.
+        if (result.MessageKey == TunnelMessageKeys.MessageKeyPlinkProcessStartFailed)
+        {
+            result = result with { MessageArguments = [plinkPath] };
         }
 
         result = TunnelFailureMessageResolver.Localize(result, _localizer);

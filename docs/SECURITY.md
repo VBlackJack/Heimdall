@@ -1644,6 +1644,10 @@ read. Measured on that binary: an unreadable `-pwfile` against an unreachable ho
 error immediately, where a readable one against the same host instead spends the full network
 timeout.
 
+That measured launcher no longer gets a file at all: its password now goes through a named pipe
+in terminal sessions and in tunnels, as described below. Any other launcher still gets the file,
+kept for the whole terminal session, or until the port is bound for a tunnel.
+
 That conclusion belongs to that build and to no other. Heimdall lets the user point `PlinkPath` at
 any executable, so the launcher is identified by the SHA-256 of its bytes and compared with the
 measured build shipped at `Assets/Tools/plink.exe`. A different build may well print something before
@@ -1656,14 +1660,14 @@ When the launcher is not identified as the bundled build and a password goes thr
 status bar says so once the connection is up: the password stays in a temporary file until the
 session ends.
 
-For the bundled build, in terminal sessions, the password no longer goes through a file at all: it is
+For the bundled build, in terminal sessions and in tunnels, the password no longer goes through a file at all: it is
 handed over through a named pipe. The pipe has a random name, a single instance created so that a
 process already holding the name makes creation fail, and an access list that allows the current user
 only and denies network logons. Heimdall writes the password only after reading the process
 id of the client that connected and finding it equal to the launcher it started; any other client, or
 no connection within 30 seconds, gets nothing, and the pipe is never offered a second time. A
 failure to create the pipe fails the connection: it never falls back to the file. Any launcher that is
-not the bundled build, and tunnels, keep the file and the lifetime described above.
+not the bundled build keeps the file and the lifetime described above, for terminal sessions and tunnels alike.
 
 Identifying the bytes is not by itself enough to describe **the image that runs**, for two separate
 reasons.
@@ -1723,12 +1727,12 @@ deletion runs exactly once, and a launch that fails or is cancelled releases on 
 **What remains, and for how long.** Deletion is tied to proof that the launcher has read the file, and
 the proof differs by path:
 
-- An interactive session with the attested bundled plink: the file is deleted at the first byte the
-  launcher writes. The window between writing the file and that byte is normally a fraction of a
-  second to two seconds, and can reach about twenty seconds when the host is slow to answer.
-- A tunnel: the file is deleted once the local port is bound, which is **not** gated on the attestation
-  above. The window is normally one to four seconds, and up to about thirty.
-- **A custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
+- An interactive session or a tunnel with the attested bundled plink: there is no file. The password
+  goes through the named pipe described above, which is closed as soon as the launcher has read it,
+  when no launcher connects within 30 seconds, or when the session ends.
+- A tunnel with a launcher that is not the bundled build: the file is deleted once the local port is bound,
+  which is **not** gated on the attestation above. The window is normally one to four seconds, and up to about thirty.
+- **In a terminal session, a custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
   `PlinkPath` at another executable accepts that exposure. Heimdall does not yet warn about it.
 
 If Heimdall is killed or crashes inside one of these windows, the file is left behind in the temporary
