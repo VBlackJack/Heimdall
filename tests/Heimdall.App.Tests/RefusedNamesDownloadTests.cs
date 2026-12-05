@@ -65,7 +65,7 @@ public sealed class RefusedNamesDownloadTests
         Assert.Equal(localizer.Format(key, refused), viewModel.StatusText);
         Assert.Contains(refused.ToString(CultureInfo.InvariantCulture), viewModel.StatusText);
         Assert.Single(browser.Inner.Downloads);
-        Assert.Empty(viewModel.TransferJobs);
+        Assert.Equal(SftpTransferJobStatus.CompletedWithSkips, Assert.Single(viewModel.TransferJobs).Status);
         Assert.False(viewModel.IsErrorStatus);
     }
 
