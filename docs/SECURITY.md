@@ -449,7 +449,7 @@ stored fingerprint immediately, otherwise asks an injectable
 before launching plink with `-hostkey`. If neither path can resolve a
 Heimdall-trusted fingerprint, the operation returns
 `SshFailureCode.HostKeyUnavailable` and refuses to fall back to PuTTY/Plink's
-own cache.
+own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check, but plink has no option to turn GSSAPI off: a GSSAPI key exchange sends no host key, so that manual key is not checked, and on a domain-joined machine talking to a server that enables it plink can still authenticate with Kerberos during the probe. This residual is not closed: closing it would need a dedicated probe session.
 
 Reusable tunnel identity includes the remote target, forwarding mode, and a
 versioned SHA-256 gateway chain key over length-prefixed IDs, endpoints,
@@ -1729,7 +1729,7 @@ without a key, or neither password nor key, since that path goes on to ask for o
 authenticates with a key and no password is untouched** - it never writes the file, so it has nothing
 to protect here, and nothing about key-only connections is claimed by this.
 
-**An empty password answer writes no file.** When a session has a user name but no stored password and no key, the password prompt can be answered with nothing, to sign in with Kerberos or a Pageant key. Heimdall then writes no password file and no password is sent. Plink always starts in batch mode (`-batch`), whatever the credentials: it runs on a console nobody can see, so a prompt it cannot answer (a refused key, a wrong stored password, a key passphrase, a second factor, a new password) would otherwise wait forever. In batch mode Plink exits at once and the terminal says why ("Authentication failed." with the reason). The stored password still reaches Plink through the password file, which Plink reads before the batch check.
+**An empty password answer writes no file.** When a session has a user name but no stored password and no key, the password prompt can be answered with nothing, to sign in with Kerberos or a Pageant key. Heimdall then writes no password file and no password is sent. Plink always starts in batch mode (`-batch`), whatever the credentials: it runs on a console nobody can see, so a prompt it cannot answer (a refused key, a wrong stored password, a key passphrase, a second factor, a new password) would otherwise wait forever. In batch mode Plink exits at once and the terminal says why ("Authentication failed." with the reason). The stored password reaches the attested bundled Plink through a named pipe, on Windows, when there is a password to send; the password file, which Plink reads before the batch check, is used only for a launcher that is not attested, such as a custom `PlinkPath`.
 
 Process exit remains the backstop, every path that frees the file goes through one gate so the
 deletion runs exactly once, and a launch that fails or is cancelled releases on the spot.
@@ -1743,7 +1743,7 @@ the proof differs by path:
 - A tunnel with a launcher that is not the bundled build: the file is deleted once the local port is bound,
   which is **not** gated on the attestation above. The window is normally one to four seconds, and up to about thirty.
 - **In a terminal session, a custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
-  `PlinkPath` at another executable accepts that exposure. Heimdall does not yet warn about it.
+  `PlinkPath` at another executable accepts that exposure. Heimdall warns about it once the session is open: "This Plink could not be verified as the bundled copy: the password stays in a temporary file until the session ends."
 
 If Heimdall is killed or crashes inside one of these windows, the file is left behind in the temporary
 folder, owner-only, with the `heimdall_ssh_pw_` prefix (or the legacy `heimdall_pw_` one). At start-up
