@@ -430,7 +430,7 @@ public sealed class PlinkTunnelRunner : IDisposable
                     if (!string.IsNullOrWhiteSpace(line))
                     {
                         string sanitized = SanitizeForLog(line);
-                        Core.Logging.FileLogger.Info($"Plink stderr (port {localPort}, untrusted): {sanitized}");
+                        Core.Logging.FileLogger.Info($"Plink stderr line received (port {localPort}, {sanitized.Length} chars)");
                         _recentStderr.Enqueue(sanitized);
                         while (_recentStderr.Count > RecentStderrCapacity && _recentStderr.TryDequeue(out _))
                         {
