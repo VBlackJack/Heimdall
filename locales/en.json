@@ -453,6 +453,7 @@
   "StatusSshDirectX11Unavailable": "The resolved direct SSH.NET path does not support X11 forwarding. The connection will continue without it.",
   "StatusSshPlinkStrictCryptoUnavailable": "StrictModern SSH crypto policy cannot be enforced by Plink/PuTTY. The connection will continue with Plink/PuTTY defaults.",
   "StatusSshPortForwardFailed": "One or more configured SSH port forwards failed to bind: {0}",
+  "StatusSshPasswordFileHeldForSession": "This Plink could not be verified as the bundled copy: the password stays in a temporary file until the session ends.",
   "StatusSshRetryingViaPlink": "SSH.NET authentication failed, retrying via Plink...",
   "StatusLaunchingSftp": "Launching SFTP session...",
   "ErrorSshUsernameEmpty": "SSH username is required for SSH/SFTP connections",

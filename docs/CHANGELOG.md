@@ -15,6 +15,7 @@ All notable changes to Heimdall are documented in this file.
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
 - FTP: when deleting a folder fails on a server without MLSD, Heimdall now retries once with a full listing (LIST -a), so hidden files no longer block the delete. Tested live on proftpd with MLSD disabled; IIS and vsftpd not tested live.
+- Added a status-bar notice when Plink is not the bundled verified build and a password is used: the password file stays in a temporary file until the session ends.
 - Fixed folders listed as root (sudo mode or the automatic sudo fallback) not saying how many entries with refused names are not shown: the "N entries not shown" count now appears for them like for ordinary listings.
 - Security: Plink's stderr lines are no longer copied to the log; only their length is recorded.
 - Fixed tunnel failures showing the text of the exception that ended the opening: a host key refusal (with the host, port and fingerprints), a refused or reset connection, a proxy error and any unclassified failure now show a fixed sentence in the user's language chosen from the failure, and a failed opening is now logged with only the exception type and HResult. A host key mismatch shows the usual sentence with the stored and presented fingerprints, and a refused, reset or timed out connection has a new sentence that names no host, in English, French and Spanish. A refused sign-in still shows the server's own refusal sentence, now with control characters removed.

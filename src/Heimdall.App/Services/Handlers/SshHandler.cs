@@ -1375,6 +1375,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 SetStatusText?.Invoke(_localizer[plinkNotice.StatusLocalizationKey]);
             }
 
+            bool passwordFileHeldForSession = false;
             using (PlinkAttestationLease attestation = _plinkAttestation(plinkPath))
             {
                 // The image is identified again at the lease that will be launched: the check
@@ -1412,6 +1413,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                         null,
                         SshSessionDiagnosticFactory.CreatePipeModeFailure(prepareFailure));
                 }
+
+                // A password file that the first byte of output cannot prove consumed stays on disk
+                // until the process ends: the user is told once the connection is up.
+                passwordFileHeldForSession = preparation.PasswordFileRelease is not null
+                    && !attestation.FirstByteProvesConsumption;
 
                 string args = preparation.Args;
                 PlinkPasswordFileReleaseHandle? passwordFileRelease = preparation.PasswordFileRelease;
@@ -1468,6 +1474,16 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             string? plinkCertWarning = SshCertificateWarningHelper
                 .EvaluateServerAndGateways(server, settings, _localizer)
                 .WarningMessage;
+            string? passwordFileWarning = passwordFileHeldForSession
+                ? _localizer[SshLocalizationKeys.StatusSshPasswordFileHeldForSession]
+                : null;
+            string? plinkWarning = (passwordFileWarning, plinkCertWarning) switch
+            {
+                (not null, not null) => $"{passwordFileWarning} {plinkCertWarning}",
+                (not null, null) => passwordFileWarning,
+                (null, not null) => plinkCertWarning,
+                _ => null
+            };
             return new ConnectionResult(true, null, new TerminalSessionResult(
                 terminalSession,
                 BuildDisplayEndpoint(server),
@@ -1475,7 +1491,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             {
                 CredentialFreeLaunch = credentialFree,
             },
-            Warning: plinkCertWarning);
+            Warning: plinkWarning);
         }
         finally
         {
