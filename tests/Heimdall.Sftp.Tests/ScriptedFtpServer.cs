@@ -1,0 +1,396 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+namespace Heimdall.Sftp.Tests;
+
+/// <summary>Behaviour switches of a <see cref="ScriptedFtpServer"/>.</summary>
+internal sealed record ScriptedFtpOptions
+{
+    /// <summary>Advertise MLSD in FEAT and answer it (a listing that includes dot-named entries).</summary>
+    public bool AdvertiseMlsd { get; init; }
+
+    /// <summary>Whether LIST -a also returns the "." and ".." entries, as many servers do.</summary>
+    public bool ListAllReturnsDotEntries { get; init; }
+
+    /// <summary>Folders whose RMD is always refused with 550, whatever they contain.</summary>
+    public IReadOnlySet<string> RefusedRmd { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>Files whose DELE is always refused with 550.</summary>
+    public IReadOnlySet<string> RefusedDele { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>Called with each command line right after it is logged and before it is answered.</summary>
+    public Action<string>? OnCommand { get; init; }
+}
+
+/// <summary>
+/// A loopback FTP server with an in-memory tree and a command log. A plain LIST hides the entries whose
+/// name starts with a dot, LIST -a shows them, RMD of a non-empty folder answers 550 and MLSD is only
+/// offered when asked for. Anything unknown gets 502.
+/// </summary>
+internal sealed class ScriptedFtpServer : IDisposable
+{
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly ScriptedFtpOptions _options;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, bool> _tree = new(StringComparer.Ordinal) { ["/"] = true };
+    private readonly List<string> _commands = [];
+
+    public ScriptedFtpServer(ScriptedFtpOptions options)
+    {
+        _options = options;
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _ = Task.Run(() => AcceptLoopAsync(_stop.Token));
+    }
+
+    public int Port { get; }
+
+    /// <summary>Every command line received, in order, across all connections.</summary>
+    public IReadOnlyList<string> Commands
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _commands];
+            }
+        }
+    }
+
+    public void AddDirectory(string path)
+    {
+        lock (_gate)
+        {
+            string current = "/";
+            foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = current == "/" ? "/" + part : current + "/" + part;
+                _tree[current] = true;
+            }
+        }
+    }
+
+    public void AddFile(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        AddDirectory(slash <= 0 ? "/" : path[..slash]);
+        lock (_gate)
+        {
+            _tree[path] = false;
+        }
+    }
+
+    public bool Exists(string path)
+    {
+        lock (_gate)
+        {
+            return _tree.ContainsKey(path);
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        _stop.Dispose();
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                TcpClient client = await _listener.AcceptTcpClientAsync(ct);
+                _ = Task.Run(() => ServeAsync(client, ct), ct);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            // The test ended.
+        }
+    }
+
+    private async Task ServeAsync(TcpClient client, CancellationToken ct)
+    {
+        TcpListener? data = null;
+        try
+        {
+            using (client)
+            {
+                await using NetworkStream stream = client.GetStream();
+                await WriteAsync(stream, "220 scripted ftp ready", ct);
+                using StreamReader reader = new(stream, Encoding.ASCII, leaveOpen: true);
+                string cwd = "/";
+                while (!ct.IsCancellationRequested && await reader.ReadLineAsync(ct) is { } line)
+                {
+                    lock (_gate)
+                    {
+                        _commands.Add(line);
+                    }
+
+                    _options.OnCommand?.Invoke(line);
+
+                    string[] parts = line.Split(' ', 2);
+                    string command = parts[0].ToUpperInvariant();
+                    string argument = parts.Length > 1 ? parts[1] : string.Empty;
+                    switch (command)
+                    {
+                        case "PASV":
+                        case "EPSV":
+                            data?.Stop();
+                            data = new TcpListener(IPAddress.Loopback, 0);
+                            data.Start();
+                            int dataPort = ((IPEndPoint)data.LocalEndpoint).Port;
+                            await WriteAsync(stream, command == "PASV"
+                                ? $"227 Entering Passive Mode (127,0,0,1,{dataPort / 256},{dataPort % 256})"
+                                : $"229 Entering Extended Passive Mode (|||{dataPort}|)", ct);
+                            break;
+                        case "LIST":
+                        case "MLSD":
+                            await ListAsync(stream, command, argument, cwd, data, ct);
+                            data = null;
+                            break;
+                        case "CWD":
+                            string target = Resolve(cwd, argument);
+                            if (IsDirectory(target))
+                            {
+                                cwd = target;
+                                await WriteAsync(stream, "250 ok", ct);
+                            }
+                            else
+                            {
+                                await WriteAsync(stream, "550 no such directory", ct);
+                            }
+
+                            break;
+                        case "QUIT":
+                            await WriteAsync(stream, "221 bye", ct);
+                            return;
+                        default:
+                            await WriteAsync(stream, Reply(command, argument, cwd), ct);
+                            break;
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or IOException or SocketException)
+        {
+            // The test ended or the client went away.
+        }
+        finally
+        {
+            data?.Stop();
+        }
+    }
+
+    private string Reply(string command, string argument, string cwd)
+    {
+        switch (command)
+        {
+            case "USER":
+                return "331 password required";
+            case "PASS":
+                return "230 logged in";
+            case "SYST":
+                return "215 UNIX Type: L8";
+            case "FEAT":
+                return _options.AdvertiseMlsd
+                    ? "211-Features:\r\n MLST type*;size*;modify*;\r\n MLSD\r\n UTF8\r\n211 End"
+                    : "211-Features:\r\n UTF8\r\n211 End";
+            case "PWD":
+                return $"257 \"{cwd}\" is current directory.";
+            case "OPTS":
+            case "TYPE":
+            case "NOOP":
+                return "200 ok";
+            case "SIZE":
+                return IsFile(Resolve(cwd, argument)) ? "213 3" : "550 not a file";
+            case "MDTM":
+                return IsFile(Resolve(cwd, argument)) ? "213 20260101000000" : "550 not a file";
+            case "MKD":
+                AddDirectory(Resolve(cwd, argument));
+                return $"257 \"{Resolve(cwd, argument)}\" created";
+            case "DELE":
+                return Delete(Resolve(cwd, argument));
+            case "RMD":
+                return RemoveDirectory(Resolve(cwd, argument));
+            default:
+                return "502 not implemented";
+        }
+    }
+
+    private string Delete(string path)
+    {
+        lock (_gate)
+        {
+            if (_options.RefusedDele.Contains(path) || !_tree.TryGetValue(path, out bool isDir) || isDir)
+            {
+                return "550 cannot delete";
+            }
+
+            _tree.Remove(path);
+            return "250 deleted";
+        }
+    }
+
+    private string RemoveDirectory(string path)
+    {
+        lock (_gate)
+        {
+            if (_options.RefusedRmd.Contains(path) || !_tree.TryGetValue(path, out bool isDir) || !isDir)
+            {
+                return "550 cannot remove";
+            }
+
+            string prefix = path.TrimEnd('/') + "/";
+            if (_tree.Keys.Any(key => key.StartsWith(prefix, StringComparison.Ordinal)))
+            {
+                return "550 directory not empty";
+            }
+
+            _tree.Remove(path);
+            return "250 removed";
+        }
+    }
+
+    private async Task ListAsync(NetworkStream control, string command, string argument, string cwd, TcpListener? data, CancellationToken ct)
+    {
+        if (data is null)
+        {
+            await WriteAsync(control, "425 use PASV first", ct);
+            return;
+        }
+
+        bool all = false;
+        string? pathArgument = null;
+        foreach (string token in argument.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith('-'))
+            {
+                all |= token.Contains('a');
+            }
+            else
+            {
+                pathArgument = token;
+            }
+        }
+
+        string folder = pathArgument is null ? cwd : Resolve(cwd, pathArgument);
+        if (!IsDirectory(folder))
+        {
+            data.Stop();
+            await WriteAsync(control, "550 no such directory", ct);
+            return;
+        }
+
+        await WriteAsync(control, "150 opening data connection", ct);
+        using (TcpClient dataClient = await data.AcceptTcpClientAsync(ct))
+        {
+            await using NetworkStream dataStream = dataClient.GetStream();
+            byte[] payload = Encoding.UTF8.GetBytes(BuildListing(command, folder, all));
+            await dataStream.WriteAsync(payload, ct);
+        }
+
+        data.Stop();
+        await WriteAsync(control, "226 transfer complete", ct);
+    }
+
+    private string BuildListing(string command, string folder, bool all)
+    {
+        StringBuilder text = new();
+        bool mlsd = command == "MLSD";
+        string prefix = folder.TrimEnd('/') + "/";
+        List<KeyValuePair<string, bool>> children;
+        lock (_gate)
+        {
+            children = [.. _tree.Where(pair => pair.Key.Length > prefix.Length
+                && pair.Key.StartsWith(prefix, StringComparison.Ordinal)
+                && pair.Key.IndexOf('/', prefix.Length) < 0)];
+        }
+
+        if (!mlsd && all && _options.ListAllReturnsDotEntries)
+        {
+            text.Append(UnixLine(true, ".")).Append("\r\n").Append(UnixLine(true, "..")).Append("\r\n");
+        }
+
+        foreach (KeyValuePair<string, bool> child in children)
+        {
+            string name = child.Key[prefix.Length..];
+            if (!mlsd && !all && name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            text.Append(mlsd
+                ? string.Create(CultureInfo.InvariantCulture, $"type={(child.Value ? "dir" : "file")};size=3;modify=20260101000000; {name}")
+                : UnixLine(child.Value, name)).Append("\r\n");
+        }
+
+        return text.ToString();
+    }
+
+    private static string UnixLine(bool isDirectory, string name)
+        => $"{(isDirectory ? "drwxr-xr-x" : "-rw-r--r--")}   1 owner group        3 Jan 01  2026 {name}";
+
+    private bool IsDirectory(string path)
+    {
+        lock (_gate)
+        {
+            return _tree.TryGetValue(path, out bool isDir) && isDir;
+        }
+    }
+
+    private bool IsFile(string path)
+    {
+        lock (_gate)
+        {
+            return _tree.TryGetValue(path, out bool isDir) && !isDir;
+        }
+    }
+
+    private static string Resolve(string cwd, string argument)
+    {
+        string combined = argument.StartsWith('/') ? argument : cwd.TrimEnd('/') + "/" + argument;
+        List<string> stack = [];
+        foreach (string part in combined.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == "..")
+            {
+                if (stack.Count > 0)
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                }
+            }
+            else if (part != ".")
+            {
+                stack.Add(part);
+            }
+        }
+
+        return "/" + string.Join('/', stack);
+    }
+
+    private static async Task WriteAsync(NetworkStream stream, string text, CancellationToken ct)
+        => await stream.WriteAsync(Encoding.UTF8.GetBytes(text + "\r\n"), ct);
+}

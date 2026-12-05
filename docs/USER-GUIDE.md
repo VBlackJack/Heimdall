@@ -279,7 +279,9 @@ remote machine on the other.
 - **Delete** on a remote folder asks first, and says that the folder is deleted on the server with
   everything inside it, including entries Heimdall does not show, such as hidden files and names it
   cannot show. It cannot be undone. On an FTP server without MLSD, hidden files are not listed, so
-  such a folder is not deleted and its hidden files remain.
+  the first attempt to delete such a folder can fail; Heimdall then retries once with a full
+  listing (LIST -a), which removes the hidden files too. This was tested live on proftpd with MLSD
+  disabled; IIS and vsftpd were not tested live.
 - **Entries not shown.** When a remote folder holds entries whose names Heimdall refuses to display (for example a name with a backslash or a control character), the status bar says how many, as "N entries not shown", with an explanation in the tooltip. A folder that holds only such entries says so instead of reading as empty. Deleting the folder still removes them.
 - **Warnings in the status bar.** When an operation finishes but leaves something out or keeps something back (for example names Heimdall refused and skipped during a paste, a transfer or a delete), the status bar shows the message with a warning icon and in the warning color, so it does not read as a success. Browsing to another folder or refreshing does not remove it; the next operation you start replaces it.
 - **Drag remote entries onto a folder row** to move them into that folder on the same server. A
