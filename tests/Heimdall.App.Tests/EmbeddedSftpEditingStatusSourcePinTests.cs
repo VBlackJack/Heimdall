@@ -32,7 +32,7 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     private const string LoadingInline = "UpdateStatus(L(\"SftpStatusLoading\"));";
     private const string PermissionDeniedCatch =
         "catch (Exception ex) when (_sshParams is not null && EmbeddedSftpViewModel.IsPermissionDenied(ex))";
-    private const string ReadyInline = "UpdateStatus(L(\"SftpStatusReady\"));";
+    private const string ReadyInline = "UpdateBackgroundStatus(L(\"SftpStatusReady\"));";
     private const string SudoEditRun =
         "await _privilegedActs.RunEditOpenAsync(file.FullPath, () => sudoEditor.EditFileSudoAsync("
         + "file.FullPath, sudoParams, CreateSudoSaveAuthorizer(file.FullPath, editScope)));";
