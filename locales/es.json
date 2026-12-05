@@ -136,6 +136,7 @@
   "ErrorSshUnknown": "Se produjo un error SSH inesperado: {0}",
   "ErrorSshUserPlaceholder": "Error: configura tu usuario SSH mediante el bot\u00f3n Ajustes SSH.",
   "ErrorSplitSessionFailed": "Fall\u00f3 la conexi\u00f3n de sesi\u00f3n dividida.",
+  "ErrorSplitSwapFailed": "No se pudieron intercambiar los paneles.",
   "ErrorInvalidDomain": "Nombre de dominio no v\u00e1lido. Usa un FQDN v\u00e1lido (por ejemplo, ejemplo.com).",
   "ErrorInvalidHost": "Nombre de host o direcci\u00f3n IP no v\u00e1lidos.",
   "ErrorInvalidSshUser": "Usuario SSH no v\u00e1lido. Usa caracteres alfanum\u00e9ricos (por ejemplo, admin, usuario01).",

@@ -1065,7 +1065,7 @@ public sealed class SplitService : ISplitService
         {
             TryRestoreDetachedHostControls(session, detachedHostControls);
             Core.Logging.FileLogger.Error($"Swap split panes error: {SshDialogFailureText.LogDetail(ex)}");
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSwapFailed"]);
         }
     }
 

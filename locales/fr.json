@@ -136,6 +136,7 @@
   "ErrorSshUnknown": "Une erreur SSH inattendue s'est produite : {0}",
   "ErrorSshUserPlaceholder": "Erreur : Configurez votre identifiant SSH via le bouton Config. SSH.",
   "ErrorSplitSessionFailed": "\u00c9chec de la connexion pour le panneau divis\u00e9.",
+  "ErrorSplitSwapFailed": "Impossible d'\u00e9changer les volets.",
   "ErrorInvalidDomain": "Nom de domaine invalide. Utilisez un FQDN valide (ex : example.com).",
   "ErrorInvalidHost": "Nom d'h\u00f4te ou adresse IP invalide.",
   "ErrorInvalidSshUser": "Nom d'utilisateur SSH invalide. Utilisez des caract\u00e8res alphanum\u00e9riques (ex : admin, user01).",
