@@ -121,7 +121,7 @@ internal static class SshAgentKeyPreflight
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent key lookup failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent key lookup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
             return null;
         }
     }

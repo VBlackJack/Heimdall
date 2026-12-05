@@ -98,7 +98,7 @@ public sealed class SshAgentRegistry
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 continue;
             }
 
@@ -143,7 +143,7 @@ public sealed class SshAgentRegistry
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 continue;
             }
 
@@ -187,7 +187,7 @@ public sealed class SshAgentRegistry
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH agent {agent.Name}: identity enumeration failed: {ex.Message}");
+                    $"SSH agent {agent.Name}: identity enumeration failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 continue;
             }
 
@@ -242,7 +242,7 @@ public sealed class SshAgentRegistry
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH agent {agent.Name}: identity enumeration failed: {ex.Message}");
+                    $"SSH agent {agent.Name}: identity enumeration failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 continue;
             }
 
@@ -302,7 +302,7 @@ public sealed class SshAgentRegistry
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: availability probe failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent {agent.Name}: availability probe failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return false;
         }
     }

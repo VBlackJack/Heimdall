@@ -103,17 +103,17 @@ public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: I/O error reading '{path}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: I/O error reading '{path}' ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return new KnownHostsImportReport(0, 0, []);
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: access denied to '{path}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: access denied to '{path}' ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return new KnownHostsImportReport(0, 0, []);
         }
         catch (DecoderFallbackException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: decoding error in '{path}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: decoding error in '{path}' ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return new KnownHostsImportReport(0, 0, []);
         }
 

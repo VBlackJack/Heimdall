@@ -183,7 +183,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession dynamic port stop suppressed", ex);
+            FileLogger.Debug($"TunnelSession dynamic port stop suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
 
         try
@@ -192,7 +192,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession dynamic port dispose suppressed", ex);
+            FileLogger.Debug($"TunnelSession dynamic port dispose suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
 
         // Stop and dispose the optional remote (reverse) port forward
@@ -205,7 +205,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession remote port stop suppressed", ex);
+            FileLogger.Debug($"TunnelSession remote port stop suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
 
         try
@@ -214,7 +214,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession remote port dispose suppressed", ex);
+            FileLogger.Debug($"TunnelSession remote port dispose suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
 
         // Disconnect and dispose the final client
@@ -249,7 +249,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession local port cleanup suppressed", ex);
+            FileLogger.Debug($"TunnelSession local port cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -270,7 +270,7 @@ public sealed class TunnelSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Debug("TunnelSession SSH client cleanup suppressed", ex);
+            FileLogger.Debug($"TunnelSession SSH client cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 }
