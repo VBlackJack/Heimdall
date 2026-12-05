@@ -20,6 +20,7 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using FluentFTP;
+using FluentFTP.Exceptions;
 using Heimdall.Core.Certificates;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
@@ -37,6 +38,12 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
 
     /// <summary>The directory used when the server's working directory cannot be used as a path.</summary>
     private const string FallbackInitialDirectory = "/";
+
+    /// <summary>
+    /// The listing option FluentFTP 55.1.0 uses for DeleteDirectory(path, token) (measured from its IL);
+    /// the retry adds AllFiles to exactly this value.
+    /// </summary>
+    private const FtpListOption RecursiveDeleteListOption = FtpListOption.Recursive;
 
     /// <summary>Length of a permission string that carries the entry type as its first character.</summary>
     private const int TypedPermissionsLength = 10;
@@ -555,7 +562,20 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
             AsyncFtpClient client = GetConnectedClient();
             if (await client.DirectoryExists(normalizedPath, ct).ConfigureAwait(false))
             {
-                await client.DeleteDirectory(normalizedPath, ct).ConfigureAwait(false);
+                try
+                {
+                    await client.DeleteDirectory(normalizedPath, ct).ConfigureAwait(false);
+                }
+                catch (FtpCommandException ex) when (!ct.IsCancellationRequested && !client.HasFeature(FtpCapability.MLST))
+                {
+                    // Without MLSD (FluentFTP gates it on the MLST capability) the listing is a
+                    // plain LIST, which many servers answer without dot entries, so the recursive
+                    // delete never sees a hidden file and the final RMD of the folder is refused.
+                    // Retry once with the full listing (LIST -a); the first attempt stays as it was
+                    // so servers that list everything are untouched.
+                    FileLogger.Warn($"FtpBrowser: recursive delete failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); retrying once with a full listing.");
+                    await client.DeleteDirectory(normalizedPath, RecursiveDeleteListOption | FtpListOption.AllFiles, ct).ConfigureAwait(false);
+                }
             }
             else
             {

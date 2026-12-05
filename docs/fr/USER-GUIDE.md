@@ -303,8 +303,10 @@ machine d'un côté, la machine distante de l'autre.
 - **Supprimer** sur un dossier distant demande d'abord confirmation, et dit que le dossier est
   supprimé sur le serveur avec tout ce qu'il contient, y compris les entrées que Heimdall
   n'affiche pas, comme les fichiers cachés et les noms qu'il ne peut pas afficher. Cette action
-  est irréversible. Sur un serveur FTP sans MLSD, les fichiers cachés ne sont pas listés : un tel
-  dossier n'est alors pas supprimé et ses fichiers cachés restent.
+  est irréversible. Sur un serveur FTP sans MLSD, les fichiers cachés ne sont pas listés : la
+  première tentative de suppression d'un tel dossier peut échouer ; Heimdall réessaie alors une
+  fois avec un listing complet (LIST -a), qui supprime aussi les fichiers cachés. Testé en réel sur
+  proftpd avec MLSD désactivé ; IIS et vsftpd n'ont pas été testés en réel.
 - **Entrées non affichées.** Quand un dossier distant contient des entrées dont Heimdall refuse d'afficher le nom (par exemple un nom avec une barre oblique inverse ou un caractère de contrôle), la barre d'état dit combien, sous la forme "N entrées non affichées", avec une explication dans l'infobulle. Un dossier qui ne contient que de telles entrées le dit au lieu de paraître vide. Supprimer le dossier les supprime quand même.
 - **Avertissements dans la barre d'état.** Quand une opération se termine mais laisse de côté ou garde quelque chose (par exemple des noms que Heimdall a refusés et ignorés pendant un collage, un transfert ou une suppression), la barre d'état affiche le message avec une icône d'avertissement et dans la couleur d'avertissement, pour qu'il ne passe pas pour un succès. Changer de dossier ou actualiser ne le retire pas ; la prochaine opération que vous lancez le remplace.
 - **Glissez des éléments distants sur la ligne d'un dossier** pour les y déplacer, sur le même
