@@ -2442,7 +2442,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (!sftpResult.Success || sftpResult.Session is null)
             {
                 FileLogger.Warn(
-                    $"SFTP auto-open failed for {serverId}: {sftpResult.ErrorMessage}");
+                    $"SFTP auto-open failed for {serverId}: {sftpResult.Failure?.Stage.ToString() ?? "unknown"} {sftpResult.Failure?.MessageKey ?? "no-diagnostic"}");
                 if (companionPrompts is not null
                     && BackgroundPrompts.DescribeNeed(
                         companionPrompts,
