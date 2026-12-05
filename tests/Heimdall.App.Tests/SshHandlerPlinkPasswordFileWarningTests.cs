@@ -43,13 +43,22 @@ namespace Heimdall.App.Tests;
 /// output proves nothing about the file having been read. The connect result says so once.
 /// </summary>
 [Collection(CredentialProtectorAppCollection.Name)]
-public sealed class SshHandlerPlinkPasswordFileWarningTests
+public sealed class SshHandlerPlinkPasswordFileWarningTests : IDisposable
 {
     private const string TrustedHost = "server01.contoso.local";
     private const string TrustedFingerprint = "SHA256:stored-test-fingerprint";
     private const int TunnelLocalPort = 49161;
 
     private static readonly string LocalesPath = Path.Combine(AppContext.BaseDirectory, "locales");
+
+    // Protects a stored password through the process-global protector: pinned to the no-vault
+    // baseline so a writer scheduled before this class cannot leave it locked.
+    private readonly CredentialProtectorStateScope _scope = new();
+
+    public void Dispose()
+    {
+        _scope.Dispose();
+    }
 
     private enum PasswordSource
     {
