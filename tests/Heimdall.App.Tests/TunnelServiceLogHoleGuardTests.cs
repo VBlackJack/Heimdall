@@ -33,12 +33,6 @@ public sealed class TunnelServiceLogHoleGuardTests
     // the 1 exempted call); the floor leaves slack for one refactor.
     private const int InterpolatingCallFloor = 10;
 
-    // The one call that is out of scope for this guard: the Plink fallback failure line. It still
-    // names the server, the gateway and the error text, and is pending an owner decision. Matched
-    // as the whole compacted call, never by a pattern, so it cannot cover any other call.
-    private const string ExemptPlinkFallbackFailureCall =
-        "FileLogger.Error( $\"Plink tunnel failed for {serverId} via {gatewayParams.Host}:{gatewayParams.Port}: {errorMsg}\")";
-
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
     private static readonly Regex InterpolationHole = new(@"\{[^{}]*\}", RegexOptions.Compiled);
 
@@ -56,6 +50,7 @@ public sealed class TunnelServiceLogHoleGuardTests
         "{existing.LocalPort}",
         "{localPort}",
         "{plinkLocalPort}",
+        "{plinkFailureCode}",
         "{runner.ProcessId?.ToString() ?? \"unknown\"}",
     };
 
@@ -64,19 +59,12 @@ public sealed class TunnelServiceLogHoleGuardTests
     {
         string source = ReadSource();
         int inspected = 0;
-        int exempted = 0;
         List<string> offenders = new();
 
         foreach (string call in LogCalls(source))
         {
             if (!call.Contains("$\"", StringComparison.Ordinal))
             {
-                continue;
-            }
-
-            if (string.Equals(Compact(call), ExemptPlinkFallbackFailureCall, StringComparison.Ordinal))
-            {
-                exempted++;
                 continue;
             }
 
@@ -93,9 +81,6 @@ public sealed class TunnelServiceLogHoleGuardTests
         Assert.True(
             inspected >= InterpolatingCallFloor,
             $"Only {inspected} interpolating log calls were found, the guard expects at least {InterpolatingCallFloor}.");
-        Assert.True(
-            exempted == 1,
-            $"The named exemption matched {exempted} calls, expected exactly 1: it has either gone stale or grown.");
         Assert.True(
             offenders.Count == 0,
             "A TunnelService log call interpolates a value outside the allowlist:"

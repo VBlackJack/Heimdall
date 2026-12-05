@@ -109,7 +109,7 @@ public sealed class PlinkTunnelValidationLogTests : IDisposable
             Assert.False(result.Success);
             Assert.Equal(localizer["ErrorInvalidSshUsername"], result.ErrorMessage);
             Assert.DoesNotContain(Sentinel, result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("Plink tunnel failed for server-1", log, StringComparison.Ordinal);
+            Assert.Contains("[DEBUG] Plink fallback tunnel not opened (", log, StringComparison.Ordinal);
             Assert.DoesNotContain(Sentinel, log, StringComparison.OrdinalIgnoreCase);
         }
         finally

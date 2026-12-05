@@ -973,8 +973,8 @@ public sealed class TunnelService : ITunnelService
                 ? _localizer[SshLocalizationKeys.ErrorSshTunnelPortOwnershipUnattested] +
                     $" ({plinkPath})"
                 : result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed];
-            Core.Logging.FileLogger.Error(
-                $"Plink tunnel failed for {serverId} via {gatewayParams.Host}:{gatewayParams.Port}: {errorMsg}");
+            string plinkFailureCode = result.FailureCode?.ToString() ?? "Unclassified";
+            Core.Logging.FileLogger.Debug($"Plink fallback tunnel not opened ({plinkFailureCode})");
             runner.Dispose();
             return Refuse(errorMsg, result.FailureCode);
         }
