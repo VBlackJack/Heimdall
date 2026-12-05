@@ -120,21 +120,14 @@ WinForms.Application.DoEvents();
 
 **Symptôme** : RDP se connecte puis se déconnecte au bout de quelques secondes avec le code de raison 4360.
 
-**Cause racine** : le code 4360 signifie "session disconnected" - il peut être provoqué par :
-1. `UpdateResolution()` appelé trop tôt après `Connect()`, ce qui fait planter l'objet COM
-2. des problèmes de licence ou de stratégie côté serveur
-3. un redimensionnement dynamique de la résolution pendant la négociation initiale de connexion
+**Signification** : le code 4360 signifie que la reconnexion à la session a échoué (3592 a le même sens). C'est un symptôme, pas une cause : le code ne dit pas pourquoi la reconnexion a échoué, et ce n'est pas une erreur de résolution d'affichage.
 
-**Solution** : bloquer les appels à `UpdateResolution` pendant 5 secondes après le déclenchement d'`OnConnected`. Ignorer les mises à jour de taille identique.
+**À vérifier** : le serveur est toujours joignable et la session existe encore, le réseau n'a pas coupé, et les identifiants et la stratégie du serveur autorisent toujours la connexion. La surimpression de reconnexion propose Éditer le profil et Reconnecter.
 
-```csharp
-_allowResolutionUpdates = false;
-// In OnConnected:
-_connectedAtUtc = DateTime.UtcNow;
-// Enable after 5 second delay:
-await Task.Delay(TimeSpan.FromSeconds(5));
-_allowResolutionUpdates = true;
-```
+**Délai de stabilisation du redimensionnement** : après `OnConnected`, Heimdall retient les mises à jour de résolution pendant un délai, pour qu'une session encore en train de négocier sa géométrie ne soit pas redimensionnée aussitôt. Le clavier et la souris ne sont pas bloqués pendant ce délai.
+- Valeur par défaut : 10000 ms (`AppSettings.RdpResizeEnableDelayMs`).
+- Modifiable globalement dans les paramètres ("Délai de stabilisation de la résolution après connexion") ou par serveur dans la boîte de dialogue du serveur ; la valeur par serveur remplace la valeur globale.
+- La valeur 0 désactive le délai.
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
@@ -587,7 +580,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Augmenter l'intervalle d'anti-rebond du redimensionnement (par défaut : 500 ms). Une valeur de 800 à 1000 ms réduit les reconnexions pendant un redimensionnement actif
 2. Augmenter le seuil minimal de delta de résolution - les petites variations (moins de 50 px dans l'une ou l'autre dimension) doivent être totalement ignorées
-3. Vérifier que `_allowResolutionUpdates` reste soumis à la garde de stabilisation de 5 secondes après connexion
+3. Vérifier que `_allowResolutionUpdates` reste soumis à le délai de stabilisation après connexion (`RdpResizeEnableDelayMs`, 10000 ms par défaut)
 4. Si le problème persiste, vérifier qu'`OnResizeTimerTick` compare bien avec la DERNIÈRE RÉSOLUTION APPLIQUÉE, et non avec la dernière demandée
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`

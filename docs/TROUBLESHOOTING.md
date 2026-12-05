@@ -120,21 +120,14 @@ WinForms.Application.DoEvents();
 
 **Symptom**: RDP connects then disconnects after a few seconds with reason code 4360.
 
-**Root Cause**: Code 4360 means "session disconnected" - can be caused by:
-1. `UpdateResolution()` called too early after `Connect()` crashes the COM object
-2. Server-side licensing or policy issues
-3. Dynamic resolution resize during the initial connection handshake
+**Meaning**: Code 4360 means that reconnecting to the session failed (3592 has the same meaning). It is a symptom, not a cause: the code does not say why the reconnect failed, and it is not a display resolution error.
 
-**Solution**: Block `UpdateResolution` calls for 5 seconds after `OnConnected` fires. Skip identical-size updates.
+**What to check**: the server is still reachable and the session still exists, the network did not drop, and the credentials and the server policy still allow the connection. The reconnect overlay offers Edit profile and Reconnect.
 
-```csharp
-_allowResolutionUpdates = false;
-// In OnConnected:
-_connectedAtUtc = DateTime.UtcNow;
-// Enable after 5 second delay:
-await Task.Delay(TimeSpan.FromSeconds(5));
-_allowResolutionUpdates = true;
-```
+**Resize stabilization delay**: after `OnConnected`, Heimdall holds back resolution updates for a delay, so a session that is still negotiating its geometry is not resized at once. Keyboard and mouse input are not blocked during this delay.
+- Default: 10000 ms (`AppSettings.RdpResizeEnableDelayMs`).
+- Change it globally in the settings ("Resolution stabilization delay after connect") or per server in the server dialog; a per-server value overrides the global one.
+- A value of 0 turns the delay off.
 
 **Files**: `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
@@ -587,7 +580,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution**:
 1. Increase the resize debounce interval (default: 500ms). A value of 800-1000ms reduces reconnects during active resizing
 2. Increase the minimum resolution delta threshold - small changes (under 50px in either dimension) should be skipped entirely
-3. Ensure `_allowResolutionUpdates` is still gated by the 5-second post-connect stabilization guard
+3. Ensure `_allowResolutionUpdates` is still gated by the post-connect stabilization delay (`RdpResizeEnableDelayMs`, default 10000 ms)
 4. If the issue persists, check that `OnResizeTimerTick` compares against the LAST APPLIED resolution, not the last requested one
 
 **Files**: `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`

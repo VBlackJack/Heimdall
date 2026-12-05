@@ -177,7 +177,7 @@ UpdateLayout() -> DoEvents() -> Dispatcher.Invoke(Render) -> EnsureHandle -> Con
 A Popup used over a session surface has three caveats. It is topmost by default, so it must be demoted (`SetWindowPos` with `HWND_NOTOPMOST`) or it floats over other applications. It must be click-through and non-activating (`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) when it is only informative, or it takes focus and clicks from the remote session. And it must be gated on visibility: open it only while the owner is loaded, visible and not minimized, and close it when the owner window deactivates, moves or changes state, because a popup does not follow a collapsed tab or a minimized window. The RDP transient toast follows these rules. Where a popup is overkill, move the visual out of the row that holds the surface (the VNC and web loading bars sit on the header row) or collapse the session host while the overlay is up (`MainViewModel.IsSessionHostVisible`, used by the onboarding and the .rdp drop overlays).
 
 Additional guards:
-- Resolution updates blocked after `OnConnected` (prevents disconnect code 4360). The delay is `AppSettings.RdpResizeEnableDelayMs`, default 10000 ms, and a per-profile value overrides it
+- Resolution updates are held back after `OnConnected` by a stabilization delay, so a session still negotiating its geometry is not resized at once. The delay is `AppSettings.RdpResizeEnableDelayMs`, default 10000 ms, and a per-profile value overrides it
 - COM dispose follows strict order: collapse visibility, detach from tree, disconnect, detach event sink, dispose - do NOT call `Marshal.ReleaseComObject` (let AxHost handle RCW cleanup)
 - Auto-reconnect with bounded retry (`MaxReconnectAttempts = 20`) and cancel support via COM event sink
 - Disconnect reason decoder: `GetDisconnectReasonKey()` maps 26 MsTscAx codes to i18n keys, and
@@ -749,7 +749,7 @@ Error state reachable from Ready or Busy.
 | Shell injection prevention | `InputValidator.EscapeShellArg()` applied on all SSH tunnel and tool `CreateCommand()` calls (16+ tool views) |
 | CSV formula injection | `InputValidator.SanitizeCsvCell()` in 10 exporters + generic `ToolContextMenuHelper` |
 | CRLF sanitization | Raw HTTP Host header construction sanitized against header injection |
-| Command construction | Structured argument lists for Plink/gsudo (no string concatenation of user input) |
+| Command construction | Plink tunnels use a structured argument list (`ArgumentList`); the Plink terminal path and the gsudo/sudo wrapper join already validated arguments into one command-line string (`InputValidator`, `SshLocalForwardSpec.TryParse` with `IsValidSshHost`) |
 | Placeholder sanitization | Context-aware: `InputValidator.IsShellTarget()` detects shell interpreters (cmd, powershell, bash, wsl, cscript, mshta + .bat/.cmd/.ps1/.vbs/.js/.wsf/.hta); shell targets get strict metacharacter stripping, regular .exe targets get relaxed stripping that preserves `()`, `'`, `%` in legitimate values |
 | HTTP/TFTP traversal | Trailing-separator + exact-root check in EphemeralFileServer; no symbolic link or junction is followed below the shared root, and the listing leaves them out |
 | Config concurrency | SemaphoreSlim write lock in ConfigManager prevents last-writer-wins |
