@@ -285,7 +285,8 @@ remote machine on the other.
 - **One transfer runs at a time.** A batch started while another one runs waits in the
   **Transfer queue** below the list. Each batch there can be stopped with **Cancel this
   transfer**; one that failed or was cancelled stays listed with its reason and runs again with
-  **Retry**, and **Clear finished** removes those. The bar measures the whole batch, and shows the
+  **Retry**. A download that left out entries with a refused name also stays listed, marked
+  completed with skips, without **Retry**. **Clear finished** removes those. The bar measures the whole batch, and shows the
   rate and the time left once there is enough to measure.
 - When a file is already there, the conflict dialog shows the size and date of both copies and
   which one is newer, and can replace only the newer ones. Cancel stops the whole batch.

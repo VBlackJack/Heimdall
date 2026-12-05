@@ -310,7 +310,8 @@ machine d'un côté, la machine distante de l'autre.
 - **Un seul transfert à la fois.** Un lot lancé pendant qu'un autre tourne attend dans la **File
   d'attente des transferts** sous la liste. Chaque lot peut y être arrêté avec **Annuler ce
   transfert** ; un lot en échec ou annulé reste listé avec sa raison et repart avec **Réessayer**,
-  et **Effacer les terminés** les retire. La barre mesure le lot entier, et affiche le débit et le
+  et un téléchargement qui a laissé de côté des entrées au nom refusé reste aussi listé, marqué
+  terminé avec omissions, sans **Réessayer**. **Effacer les terminés** les retire. La barre mesure le lot entier, et affiche le débit et le
   temps restant dès qu'il y a de quoi les mesurer.
 - Quand un fichier existe déjà, la fenêtre de conflit montre la taille et la date des deux copies
   et laquelle est la plus récente, et peut ne remplacer que les plus récentes. Annuler arrête le
