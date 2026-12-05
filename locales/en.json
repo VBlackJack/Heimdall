@@ -136,6 +136,7 @@
   "ErrorSshUnknown": "An unexpected SSH error occurred: {0}",
   "ErrorSshUserPlaceholder": "Error: Configure your SSH username via the SSH Settings button.",
   "ErrorSplitSessionFailed": "Split session connection failed.",
+  "ErrorSplitSwapFailed": "The panes could not be swapped.",
   "ErrorInvalidDomain": "Invalid domain name. Use a valid FQDN (e.g., example.com).",
   "ErrorInvalidHost": "Invalid hostname or IP address.",
   "ErrorInvalidSshUser": "Invalid SSH username. Use alphanumeric characters (e.g., admin, user01).",
