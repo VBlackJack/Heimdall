@@ -103,7 +103,9 @@ public sealed class PlinkPasswordPipe : IDisposable
     /// Waits in the background for the launcher to connect and hands the password to it, once.
     /// </summary>
     /// <param name="clientPid">The id of the launcher process, or <see langword="null"/> when unknown.</param>
-    /// <param name="connectTimeout">How long to wait for a client before closing the pipe unwritten.</param>
+    /// <param name="connectTimeout">How long the whole hand-over may take, from this call: waiting for a client
+    /// to connect and for it to read the password. When it passes, the pipe is disconnected and closed and
+    /// whatever was not read is discarded.</param>
     public void Serve(int? clientPid, TimeSpan connectTimeout)
     {
         lock (_gate)
@@ -204,11 +206,24 @@ public sealed class PlinkPasswordPipe : IDisposable
             }
 
             bytes = Utf8NoBom.GetBytes(password);
-            await _server.WriteAsync(bytes).ConfigureAwait(false);
-            await _server.FlushAsync().ConfigureAwait(false);
-            // Blocking is fine here: the launcher reads at once, and this runs on a pool thread.
-            _server.WaitForPipeDrain();
-            _server.Disconnect();
+
+            // The same deadline bounds the hand-over: a client that connected and does not read
+            // gets its pipe disconnected, which discards the unread bytes and ends a pending write
+            // or drain.
+            using CancellationTokenRegistration release = deadline.Token.Register(DisconnectQuietly);
+            try
+            {
+                await _server.WriteAsync(bytes, deadline.Token).ConfigureAwait(false);
+                // Blocking is fine here: the launcher reads at once, and this runs on a pool thread.
+                // The deadline registration above disconnects the pipe if the launcher does not.
+                _server.WaitForPipeDrain();
+                _server.Disconnect();
+            }
+            catch (Exception ex) when (deadline.IsCancellationRequested
+                && ex is OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                FileLogger.Warn("[PlinkPasswordPipe] Client did not read within the timeout: pipe closed.");
+            }
         }
         catch (Exception ex)
         {

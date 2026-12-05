@@ -81,6 +81,18 @@ internal interface IOpenSshProcessRunner
 /// <summary>Real runner: no shell, no window, redirected streams, kill on timeout.</summary>
 internal sealed class OpenSshProcessRunner : IOpenSshProcessRunner
 {
+    private static readonly TimeSpan StreamDrainFloor = TimeSpan.FromSeconds(2);
+
+    // A read that is given up on may still fault later: observe it so it never surfaces unobserved.
+    private static void ObserveAbandoned(Task<string> read)
+    {
+        _ = read.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
     public OpenSshProcessResult? Run(string executablePath, IReadOnlyList<string> arguments, TimeSpan timeout)
     {
         var info = new ProcessStartInfo(executablePath)
@@ -104,6 +116,7 @@ internal sealed class OpenSshProcessRunner : IOpenSshProcessRunner
                 return null;
             }
 
+            Stopwatch budget = Stopwatch.StartNew();
             process.StandardInput.Close();
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
@@ -121,10 +134,24 @@ internal sealed class OpenSshProcessRunner : IOpenSshProcessRunner
                 return null;
             }
 
-            process.WaitForExit();
-            return new OpenSshProcessResult(process.ExitCode, stdout.GetAwaiter().GetResult(), stderr.GetAwaiter().GetResult());
+            // A grandchild that inherited the redirected streams keeps them open after the child
+            // exited, so the reads are bounded by what is left of the budget (with a small floor).
+            TimeSpan remaining = timeout - budget.Elapsed;
+            if (remaining < StreamDrainFloor)
+            {
+                remaining = StreamDrainFloor;
+            }
+
+            if (!Task.WaitAll([stdout, stderr], remaining))
+            {
+                ObserveAbandoned(stdout);
+                ObserveAbandoned(stderr);
+                return null;
+            }
+
+            return new OpenSshProcessResult(process.ExitCode, stdout.Result, stderr.Result);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or AggregateException)
         {
             return null;
         }
