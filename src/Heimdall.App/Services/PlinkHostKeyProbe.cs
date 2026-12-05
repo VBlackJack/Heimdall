@@ -68,7 +68,7 @@ internal static class PlinkHostKeyProbe
             var probeTarget = $"{userPrefix}{host}";
             var probeParts = BuildProbeArguments(port, probeTarget);
 
-            Core.Logging.FileLogger.Info($"Host key probe: {plinkPath} for {host}:{port}");
+            Core.Logging.FileLogger.Info("Host key probe started.");
 
             var psi = new ProcessStartInfo
             {
@@ -116,7 +116,7 @@ internal static class PlinkHostKeyProbe
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe kill: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe kill: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
 
                 stderr = string.Empty;
@@ -141,7 +141,7 @@ internal static class PlinkHostKeyProbe
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
 
         return null;
@@ -324,8 +324,7 @@ internal static class PlinkHostKeyProbe
         {
             string algorithm = fullMatch.Groups[1].Value;
             string fingerprint = fullMatch.Groups[2].Value;
-            Core.Logging.FileLogger.Info(
-                $"Extracted host key presentation: algorithm={algorithm} fingerprint={fingerprint}");
+            Core.Logging.FileLogger.Info("Extracted a host key presentation from the probe transcript.");
             return new PlinkHostKeyPresentation(algorithm, fingerprint);
         }
 
@@ -334,8 +333,7 @@ internal static class PlinkHostKeyProbe
         if (sha256Match.Success)
         {
             string fingerprint = $"SHA256:{sha256Match.Groups[1].Value}";
-            Core.Logging.FileLogger.Info(
-                $"Extracted host key fingerprint (fallback): {fingerprint}");
+            Core.Logging.FileLogger.Info("Extracted a host key fingerprint from the probe transcript (fallback).");
             return new PlinkHostKeyPresentation(UnknownAlgorithm, fingerprint);
         }
 

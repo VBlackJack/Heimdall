@@ -44,6 +44,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     /// timeout (see <see cref="SshConnectionParams.AuthenticationTimeout"/>).
     /// </summary>
     private static readonly TimeSpan InteractiveAuthenticationTimeout = TimeSpan.FromMinutes(2);
+
     /// <summary>
     /// Opens the embedded shell session. Replaced in tests so the refusal
     /// branches below can be reached without a live SSH server: everything the
@@ -232,7 +233,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         _connectionSm.TryTransition(server.Id, ConnectionState.LaunchingSsh);
 
         var sshMode = server.SshMode ?? "Embedded";
-        Core.Logging.FileLogger.Info($"SSH mode: {sshMode}");
+        // SshMode is free text from the profile: only one of the modes the schema accepts (or a fixed word) is logged.
+        string sshModeName = SchemaValidator.TryGetCanonicalSshMode(sshMode, out string canonicalSshMode)
+            ? canonicalSshMode
+            : "unrecognized";
+        Core.Logging.FileLogger.Info($"SSH mode: {sshModeName}");
 
         if (string.Equals(sshMode, "External", StringComparison.OrdinalIgnoreCase))
         {
@@ -1142,8 +1147,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     : originalFailure is not null
                         ? _localizer.Format(SshLocalizationKeys.ErrorPlinkNotConfiguredWithReason, originalFailure)
                         : _localizer[SshLocalizationKeys.ErrorPlinkNotConfigured];
+                bool hasCustomPlink = !string.IsNullOrWhiteSpace(settings.PlinkPath);
                 Core.Logging.FileLogger.Info(
-                    $"Plink fallback unavailable (path '{settings.PlinkPath}' unresolved); "
+                    $"Plink fallback unavailable: no plink was found (custom location set: {hasCustomPlink}); "
                     + $"reporting the original failure {originalFailure} instead.");
                 _connectionSm.SetError(server.Id, msg);
                 return new ConnectionResult(
@@ -1668,7 +1674,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         }
 
         string sshExePath = sshCapabilities.ExecutablePath;
-        Core.Logging.FileLogger.Info($"Native OpenSSH client: {sshExePath} version {sshCapabilities.Version}");
+        string sshOrigin = string.IsNullOrWhiteSpace(configuredOpenSshPath) ? "system" : "configured";
+        Core.Logging.FileLogger.Info($"Native OpenSSH client resolved ({sshOrigin}), version {sshCapabilities.Version}");
 
         if (!Heimdall.Terminal.ConPty.ConPtySession.IsAvailable)
         {

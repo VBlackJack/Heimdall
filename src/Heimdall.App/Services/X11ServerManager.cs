@@ -258,14 +258,14 @@ public sealed class X11ServerManager : IX11ServerManager, IDisposable
 
                 if (_managedProcess is not null)
                 {
-                    FileLogger.Info(_localizer.Format("X11ServerStarted", serverPath));
+                    FileLogger.Info("X11 server started.");
                     SetDisplay();
                     return true;
                 }
             }
             catch (Exception ex)
             {
-                FileLogger.Error($"Failed to start X11 server at {serverPath}", ex);
+                FileLogger.Error($"Failed to start X11 server: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             }
 
             return false;

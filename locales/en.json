@@ -3356,7 +3356,6 @@
   "FileServerNotFound": "404 - Not Found",
   "FileServerUnauthorized": "Unauthorized",
   "X11ServerNotFound": "No X11 server found. Install VcXsrv or Xming for X11 forwarding support.",
-  "X11ServerStarted": "X11 server started: {0}",
   "X11ServerDetected": "X11 server detected: {0}",
   "SettingsX11AutoStart": "Auto-start X11 server",
   "ConnectionTypeFtp": "FTP",

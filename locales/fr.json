@@ -3354,7 +3354,6 @@
   "FileServerNotFound": "404 - Introuvable",
   "FileServerUnauthorized": "Non autoris\u00e9",
   "X11ServerNotFound": "Aucun serveur X11 trouv\u00e9. Installez VcXsrv ou Xming pour le transfert X11.",
-  "X11ServerStarted": "Serveur X11 d\u00e9marr\u00e9 : {0}",
   "X11ServerDetected": "Serveur X11 d\u00e9tect\u00e9 : {0}",
   "SettingsX11AutoStart": "D\u00e9marrer automatiquement le serveur X11",
   "ConnectionTypeFtp": "FTP",

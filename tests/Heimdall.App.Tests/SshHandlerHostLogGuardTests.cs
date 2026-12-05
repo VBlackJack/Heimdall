@@ -89,17 +89,17 @@ public sealed class SshHandlerHostLogGuardTests
     // and a listed hole that no call uses fails it too, so the list stays honest.
     private static readonly string[] AllowedHoles = AllowedTargetHoles.Concat(new[]
     {
-        "{sshMode}",
+        "{sshModeName}",
         "{capabilityNotice.LogDescription}",
         "{failure.Code}",
         "{relayFailure.GetType().Name}",
         "{externalNotice.LogDescription}",
-        "{settings.PlinkPath}",
+        "{hasCustomPlink}",
         "{originalFailure}",
         "{terminalSession.GetType().Name}",
         "{plinkNotice.LogDescription}",
         "{terminalSession.ProcessId}",
-        "{sshExePath}",
+        "{sshOrigin}",
         "{sshCapabilities.Version}",
         "{ex.Reason}",
         "{context}",
@@ -122,6 +122,58 @@ public sealed class SshHandlerHostLogGuardTests
             "An SSH handler log call writes an identity or an exception message:"
                 + Environment.NewLine
                 + string.Join(Environment.NewLine, offenders));
+    }
+
+    // A tool path is not an identity, but it carries the Windows account name and the install
+    // layout, so no log call may write one. Matched against the holes and against the code outside
+    // the literals, so a concatenated path is caught as well as an interpolated one.
+    private static readonly Regex ForbiddenPathHole = new(
+        @"(?i)\b\w*(path|filename|exe|executable|launcher)\b",
+        RegexOptions.Compiled);
+
+    [Fact]
+    public void NoLogCallWritesAToolPath()
+    {
+        List<string> offenders = PathOffenders(AllCalls());
+
+        Assert.True(
+            offenders.Count == 0,
+            "An SSH handler log call writes a tool path:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void NoReviewedHoleIsAPathHole()
+    {
+        List<string> pathHoles = AllowedHoles.Where(hole => ForbiddenPathHole.IsMatch(hole)).ToList();
+
+        Assert.True(
+            pathHoles.Count == 0,
+            "The reviewed hole list carries a path hole:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, pathHoles));
+    }
+
+    [Fact]
+    public void AToolPathHoleIsCaught()
+    {
+        string[] fixtures =
+        {
+            """FileLogger.Info($"Plink {settings.PlinkPath}");""",
+            """FileLogger.Info($"ssh {sshExePath}");""",
+            """FileLogger.Info($"pin {attestation.LaunchPath}");""",
+            """FileLogger.Info($"start {psi.FileName}");""",
+            """FileLogger.Info("start " + psi.FileName);""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => PathOffenders(CallsIn("fixture.cs", fixture)).Count == 0)
+            .ToList();
+
+        Assert.True(
+            missed.Count == 0,
+            "A tool path went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
     }
 
     [Fact]
@@ -411,6 +463,28 @@ public sealed class SshHandlerHostLogGuardTests
             }
 
             foreach (Match found in ForbiddenHole.Matches(call.Code))
+            {
+                offenders.Add($"{found.Value} (outside any literal) in: {Compact(call.Raw)}");
+            }
+        }
+
+        return offenders;
+    }
+
+    private static List<string> PathOffenders(IEnumerable<LogCall> calls)
+    {
+        List<string> offenders = new();
+        foreach (LogCall call in calls)
+        {
+            foreach (string hole in call.Holes)
+            {
+                if (ForbiddenPathHole.IsMatch(hole))
+                {
+                    offenders.Add($"{hole} in: {Compact(call.Raw)}");
+                }
+            }
+
+            foreach (Match found in ForbiddenPathHole.Matches(call.Code))
             {
                 offenders.Add($"{found.Value} (outside any literal) in: {Compact(call.Raw)}");
             }

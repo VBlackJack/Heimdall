@@ -157,10 +157,10 @@ internal static class PlinkCompatibilityAttestation
         {
             // Deliberately broad and deliberately fail-closed: an identity that could not be read,
             // an image that could not be pinned, or a path that could not be resolved, is not
-            // attested. The path is safe to log - it is a user-chosen executable location, never the
-            // file holding the secret.
+            // attested. Only the exception type and HResult are logged: the message can carry the
+            // launcher path, which is a user-chosen location.
             Core.Logging.FileLogger.Warn(
-                $"[PlinkCompatibilityAttestation] Could not pin the launcher: {ex.Message}");
+                $"[PlinkCompatibilityAttestation] Could not pin the launcher: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             pin?.Dispose();
             return PlinkAttestationLease.NotAttested;
         }

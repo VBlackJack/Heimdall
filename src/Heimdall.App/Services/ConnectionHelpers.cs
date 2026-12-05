@@ -73,7 +73,7 @@ internal static class ConnectionHelpers
             "plink.exe");
         if (File.Exists(embeddedPath))
         {
-            Core.Logging.FileLogger.Debug($"Using embedded plink: {embeddedPath}");
+            Core.Logging.FileLogger.Debug("Using the bundled plink.");
             return embeddedPath;
         }
 
@@ -123,7 +123,7 @@ internal static class ConnectionHelpers
                 var candidate = Path.Combine(plinkDir, "putty.exe");
                 if (File.Exists(candidate))
                 {
-                    Core.Logging.FileLogger.Info($"Using PuTTY found next to Plink: {candidate}");
+                    Core.Logging.FileLogger.Info("Using the PuTTY found beside the custom Plink.");
                     return candidate;
                 }
             }
@@ -135,7 +135,7 @@ internal static class ConnectionHelpers
             "putty.exe");
         if (File.Exists(embeddedPath))
         {
-            Core.Logging.FileLogger.Info($"Using embedded PuTTY: {embeddedPath}");
+            Core.Logging.FileLogger.Info("Using the bundled PuTTY.");
             return embeddedPath;
         }
 
