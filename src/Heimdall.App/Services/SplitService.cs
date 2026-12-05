@@ -1064,7 +1064,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             TryRestoreDetachedHostControls(session, detachedHostControls);
-            Core.Logging.FileLogger.Error($"Swap split panes error: {ex.Message}", ex);
+            Core.Logging.FileLogger.Error($"Swap split panes error: {SshDialogFailureText.LogDetail(ex)}");
             SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
         }
     }
@@ -1453,7 +1453,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Failed to restore detached split pane hosts after swap error: {ex.Message}");
+                $"Failed to restore detached split pane hosts after swap error: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1559,9 +1559,10 @@ public sealed class SplitService : ISplitService
         }
         catch (Exception ex)
         {
-            // Type and HResult only: the message and stack can carry the profile name or host.
+            // Type, HResult and stack, not the message: the message can carry the profile name or host;
+            // the stack is kept because this catch is the only record of an RDP teardown fault (f83249fa).
             Core.Logging.FileLogger.Warn(
-                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}: {SshDialogFailureText.LogDetail(ex)}");
+                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
         }
     }
 

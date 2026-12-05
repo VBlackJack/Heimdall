@@ -266,12 +266,15 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
         PaneCloseResult result = _sut.CloseAllPanes(session, CloseRequest.Silent(DisconnectReason.UserAction));
 
         Assert.True(result.IsClosed);
-        string line = AssertLine(
+        AssertLine(
             "DisconnectSession failed",
             "throwing-pane",
             "UserAction",
             SshDialogFailureText.LogDetail(thrown));
-        Assert.DoesNotContain("   at ", line);
+        string log = ReadLog();
+        string afterMarker = log[log.IndexOf("DisconnectSession failed", StringComparison.Ordinal)..];
+        Assert.Contains("ThrowingHost.Dispose", afterMarker);
+        Assert.DoesNotContain(SecretText, log);
     }
 
     private string AssertLine(string marker, params string[] expected)
