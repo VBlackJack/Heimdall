@@ -1723,12 +1723,12 @@ deletion runs exactly once, and a launch that fails or is cancelled releases on 
 **What remains, and for how long.** Deletion is tied to proof that the launcher has read the file, and
 the proof differs by path:
 
-- An interactive session with the attested bundled plink: the file is deleted at the first byte the
-  launcher writes. The window between writing the file and that byte is normally a fraction of a
-  second to two seconds, and can reach about twenty seconds when the host is slow to answer.
+- An interactive session or a tunnel with the attested bundled plink: there is no file. The password
+  goes through the named pipe described above, which is closed as soon as the launcher has read it,
+  when no launcher connects within 30 seconds, or when the session ends.
 - A tunnel with a launcher that is not the bundled build: the file is deleted once the local port is bound,
   which is **not** gated on the attestation above. The window is normally one to four seconds, and up to about thirty.
-- **A custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
+- **In a terminal session, a custom, unattested plink keeps the file for the whole session**, until the process exits. Pointing
   `PlinkPath` at another executable accepts that exposure. Heimdall does not yet warn about it.
 
 If Heimdall is killed or crashes inside one of these windows, the file is left behind in the temporary

@@ -1930,14 +1930,13 @@ une barrière unique afin que la suppression s'exécute exactement une fois, et 
 **Ce qui subsiste, et pour combien de temps.** La suppression est liée à la preuve que le lanceur a
 lu le fichier, et la preuve diffère selon le chemin :
 
-- Une session interactive avec le plink fourni et attesté : le fichier est supprimé au premier octet
-  écrit par le lanceur. Entre l'écriture du fichier et cet octet, la fenêtre est normalement d'une
-  fraction de seconde à deux secondes, et peut atteindre environ vingt secondes quand l'hôte tarde à
-  répondre.
+- Une session interactive ou un tunnel avec le plink fourni et attesté : il n'y a pas de fichier. Le
+  mot de passe passe par le tube nommé décrit plus haut, fermé dès que le lanceur l'a lu, quand aucun
+  lanceur ne se connecte en 30 secondes, ou quand la session se termine.
 - Un tunnel avec un lanceur qui n'est pas le build fourni : le fichier est supprimé dès que le port local
   est lié, ce qui n'est **pas** conditionné par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
   trente environ.
-- **Un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
+- **Dans une session de terminal, un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
   processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall ne
   le signale pas encore.
 

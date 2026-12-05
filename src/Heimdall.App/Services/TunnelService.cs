@@ -962,6 +962,13 @@ public sealed class TunnelService : ITunnelService
             }
         }
 
+        // The start-failure sentence takes the exception text, which now carries the resolved launch
+        // path of the pinned image: show the configured path, as the ownership failures below do.
+        if (result.MessageKey == TunnelMessageKeys.MessageKeyPlinkProcessStartFailed)
+        {
+            result = result with { MessageArguments = [plinkPath] };
+        }
+
         result = TunnelFailureMessageResolver.Localize(result, _localizer);
 
         if (!result.Success)

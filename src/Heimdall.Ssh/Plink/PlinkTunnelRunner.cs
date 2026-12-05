@@ -371,7 +371,10 @@ public sealed class PlinkTunnelRunner : IDisposable
                     };
                 }
 
+                // A leftover file of an earlier start that could not be deleted keeps its reference;
+                // the pipe path never uses it, and the janitor sweeps the file.
                 CleanupPasswordFile();
+                _pwFilePath = null;
             }
 
             // Build argument list
