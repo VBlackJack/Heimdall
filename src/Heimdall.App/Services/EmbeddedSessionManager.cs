@@ -685,7 +685,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 // Free-form on purpose, as on the other failure paths: the pane shows the reason,
                 // and the display converter passes it through unchanged.
                 WriteHostStatus(sessionTab, view.OwningPane, localizedMsg);
-                Core.Logging.FileLogger.Error($"VNC error for {serverId}: {errorMsg}");
+                Core.Logging.FileLogger.Error($"VNC error for {serverId}: length={errorMsg?.Length ?? 0}");
             };
             WireVncSplitRequested(view, sessionTab);
             WireVncReconnectRequested(view, sessionTab);
@@ -694,8 +694,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 {
                     if (t.Exception is not null)
                     {
+                        // The message can name a host: log type and HResult, keep the stack for diagnosis.
+                        var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"VNC init failed for {sessionTab.ServerId}: {t.Exception.GetBaseException()}");
+                            $"VNC init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -720,7 +722,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             {
                 _connectionSm.SetError(serverId, errorMsg);
                 WriteHostStatus(sessionTab, view.OwningPane, errorMsg);
-                Core.Logging.FileLogger.Warn($"Web console error for {serverId}: {errorMsg}");
+                Core.Logging.FileLogger.Warn($"Web console error for {serverId}: length={errorMsg?.Length ?? 0}");
             };
             view.SessionRetrying += (serverId) =>
             {
@@ -736,8 +738,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 {
                     if (t.Exception is not null)
                     {
+                        // The message can name a host: log type and HResult, keep the stack for diagnosis.
+                        var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"Web console init failed for {sessionTab.ServerId}: {t.Exception.GetBaseException()}");
+                            $"Web console init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
