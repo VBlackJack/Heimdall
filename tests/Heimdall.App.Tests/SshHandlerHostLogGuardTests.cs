@@ -20,25 +20,40 @@ using System.Text.RegularExpressions;
 namespace Heimdall.App.Tests;
 
 /// <summary>
-/// Source guard over <c>SshHandler.cs</c> and <c>SshHandler.PlinkHelpers.cs</c>: no log call
-/// writes the profile name, host, port, user name, gateway id, key fingerprint or exception
-/// message, whether through an explicit hole or through a two-argument logger overload that
-/// appends the exception message.
+/// Source guard over every <c>SshHandler*.cs</c> file and <c>PlinkHostKeyDecider.cs</c>: no log
+/// call writes the profile name, host, port, user name, gateway id, key fingerprint or exception
+/// message, whether through a hole, through a concatenation, or through a two-argument logger
+/// overload that appends the exception message. Every hole of every log call must be on a
+/// reviewed list.
 /// </summary>
+/// <remarks>
+/// The scanner is a small lexer of its own: the shared source helpers blank interpolation holes,
+/// and a guard that must read holes cannot use them. It understands comments, character literals,
+/// regular, verbatim and raw strings (interpolated or not) and nested holes, so a quote, a
+/// parenthesis or a brace inside a literal never moves the end of a call.
+/// </remarks>
 public sealed class SshHandlerHostLogGuardTests
 {
-    private static readonly string[] SourcePaths =
-    {
-        @"src\Heimdall.App\Services\Handlers\SshHandler.cs",
-        @"src\Heimdall.App\Services\Handlers\SshHandler.PlinkHelpers.cs",
-    };
+    private const string HandlersDirectory = @"src\Heimdall.App\Services\Handlers";
+    private const string HandlerSourcePattern = "SshHandler*.cs";
+    private const string HandlerSourcePrefix = "SshHandler";
+    private const string CSharpExtension = ".cs";
+    private const string DeciderSourcePath = @"src\Heimdall.App\Services\PlinkHostKeyDecider.cs";
 
-    // Floor: the total of log calls measured when the guard was written is recorded in the
-    // commit that added it; the floor leaves slack for a few refactors.
+    // Floor: measured on 2026-12-05 at dae23958, 32 log calls in total: 26 in SshHandler.cs,
+    // 5 in SshHandler.PlinkHelpers.cs and 1 in PlinkHostKeyDecider.cs. The floor leaves slack
+    // for a few refactors; each expected file must still carry at least one call.
     private const int LogCallFloor = 30;
 
     private const int TerminalSizeLogCallCount = 3;
     private const string PtyMarker = "SSH opening the PTY at the ";
+
+    private static readonly string[] ExpectedFiles =
+    {
+        "SshHandler.cs",
+        "SshHandler.PlinkHelpers.cs",
+        "PlinkHostKeyDecider.cs",
+    };
 
     private static readonly string[] TargetMarkers =
     {
@@ -69,33 +84,42 @@ public sealed class SshHandlerHostLogGuardTests
         "{refusal}",
     };
 
+    // Every hole any scanned log call may carry: the rewritten lines' holes plus the other
+    // reviewed ones, measured on 2026-12-05 at dae23958. A hole outside the list fails the guard,
+    // and a listed hole that no call uses fails it too, so the list stays honest.
+    private static readonly string[] AllowedHoles = AllowedTargetHoles.Concat(new[]
+    {
+        "{sshMode}",
+        "{capabilityNotice.LogDescription}",
+        "{failure.Code}",
+        "{relayFailure.GetType().Name}",
+        "{externalNotice.LogDescription}",
+        "{settings.PlinkPath}",
+        "{originalFailure}",
+        "{terminalSession.GetType().Name}",
+        "{plinkNotice.LogDescription}",
+        "{terminalSession.ProcessId}",
+        "{sshExePath}",
+        "{sshCapabilities.Version}",
+        "{ex.Reason}",
+        "{context}",
+    }).ToArray();
+
     private static readonly Regex LogCallStart = new(
         @"(?:FileLogger\s*\.\s*\w+|\bTerminalSizeLog)\s*\(",
         RegexOptions.Compiled);
-    private static readonly Regex InterpolationHole = new(@"\{[^{}]*\}", RegexOptions.Compiled);
     private static readonly Regex ForbiddenHole = new(
-        @"server\s*\.\s*(DisplayName|RemoteServer|SshPort|SshUsername|SshGatewayId)|\btargetHost\b|\btargetPort\b|[Ff]ingerprint|\.Message\b",
+        @"server\s*[?!]?\s*\.\s*(DisplayName|RemoteServer|SshPort|SshUsername|SshGatewayId)|\btargetHost\b|\btargetPort\b|[Ff]ingerprint|\.Message\b",
         RegexOptions.Compiled);
 
     [Fact]
     public void NoLogCallInterpolatesAnIdentityOrAnExceptionMessage()
     {
-        List<string> offenders = new();
-
-        foreach (string call in AllCalls())
-        {
-            foreach (Match hole in InterpolationHole.Matches(call))
-            {
-                if (ForbiddenHole.IsMatch(hole.Value))
-                {
-                    offenders.Add($"{hole.Value} in: {Compact(call)}");
-                }
-            }
-        }
+        List<string> offenders = ForbiddenOffenders(AllCalls());
 
         Assert.True(
             offenders.Count == 0,
-            "An SSH handler log call interpolates an identity or an exception message:"
+            "An SSH handler log call writes an identity or an exception message:"
                 + Environment.NewLine
                 + string.Join(Environment.NewLine, offenders));
     }
@@ -103,12 +127,7 @@ public sealed class SshHandlerHostLogGuardTests
     [Fact]
     public void NoFileLoggerCallPassesAnExceptionAsASecondArgument()
     {
-        List<string> offenders = AllCalls()
-            .Where(call => call.StartsWith("Core.Logging.FileLogger", StringComparison.Ordinal)
-                || call.StartsWith("FileLogger", StringComparison.Ordinal))
-            .Where(HasTopLevelComma)
-            .Select(Compact)
-            .ToList();
+        List<string> offenders = SecondArgumentOffenders(AllCalls());
 
         Assert.True(
             offenders.Count == 0,
@@ -120,22 +139,7 @@ public sealed class SshHandlerHostLogGuardTests
     [Fact]
     public void TheRewrittenLinesCarryOnlyTheApprovedHoles()
     {
-        List<string> calls = AllCalls();
-        List<string> offenders = new();
-
-        foreach (string marker in TargetMarkers.Append(PtyMarker))
-        {
-            foreach (string call in calls.Where(call => call.Contains(marker, StringComparison.Ordinal)))
-            {
-                foreach (Match hole in InterpolationHole.Matches(call))
-                {
-                    if (!AllowedTargetHoles.Contains(hole.Value))
-                    {
-                        offenders.Add($"{hole.Value} in: {Compact(call)}");
-                    }
-                }
-            }
-        }
+        List<string> offenders = TargetHoleOffenders(AllCalls());
 
         Assert.True(
             offenders.Count == 0,
@@ -145,9 +149,33 @@ public sealed class SshHandlerHostLogGuardTests
     }
 
     [Fact]
+    public void EveryHoleOfEveryLogCallIsOnTheReviewedList()
+    {
+        List<string> offenders = UnlistedHoleOffenders(AllCalls());
+
+        Assert.True(
+            offenders.Count == 0,
+            "An SSH handler log call carries a hole that is not on the reviewed list:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void EveryReviewedHoleIsUsedByAtLeastOneLogCall()
+    {
+        List<string> unused = UnusedAllowedHoles(AllCalls());
+
+        Assert.True(
+            unused.Count == 0,
+            "The reviewed hole list carries entries that no log call uses; remove them:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, unused));
+    }
+
+    [Fact]
     public void TheGuardFoundTheLogCallsAndEachTargetLine()
     {
-        List<string> calls = AllCalls();
+        List<LogCall> calls = AllCalls();
 
         Assert.True(
             calls.Count >= LogCallFloor,
@@ -155,68 +183,325 @@ public sealed class SshHandlerHostLogGuardTests
 
         foreach (string marker in TargetMarkers)
         {
-            int located = calls.Count(call => call.Contains(marker, StringComparison.Ordinal));
+            int located = calls.Count(call => call.Raw.Contains(marker, StringComparison.Ordinal));
             Assert.True(located == 1, $"The target log line '{marker}' was located {located} times, expected exactly 1.");
         }
 
-        int ptyLines = calls.Count(call => call.Contains(PtyMarker, StringComparison.Ordinal));
+        int ptyLines = calls.Count(call => call.Raw.Contains(PtyMarker, StringComparison.Ordinal));
         Assert.True(ptyLines == 2, $"The PTY size line was located {ptyLines} times, expected exactly 2.");
 
-        List<string> sizeCalls = calls
-            .Where(call => call.StartsWith("TerminalSizeLog", StringComparison.Ordinal))
+        List<LogCall> sizeCalls = calls
+            .Where(call => call.Raw.StartsWith("TerminalSizeLog", StringComparison.Ordinal))
             .ToList();
         Assert.True(
             sizeCalls.Count == TerminalSizeLogCallCount,
             $"{sizeCalls.Count} TerminalSizeLog calls were found, expected exactly {TerminalSizeLogCallCount}.");
 
-        int ptyAmongSize = sizeCalls.Count(call => call.Contains(PtyMarker, StringComparison.Ordinal));
+        int ptyAmongSize = sizeCalls.Count(call => call.Raw.Contains(PtyMarker, StringComparison.Ordinal));
         Assert.True(ptyAmongSize == 2, $"{ptyAmongSize} PTY lines go through TerminalSizeLog, expected both.");
     }
 
-    private static List<string> AllCalls()
+    [Fact]
+    public void EveryExpectedSourceFileWasReachedAndCarriesALogCall()
     {
-        List<string> calls = new();
-        foreach (string relative in SourcePaths)
+        Dictionary<string, List<LogCall>> byFile = CallsByFile();
+
+        List<string> unreached = UnreachedFiles(byFile.Keys);
+        Assert.True(
+            unreached.Count == 0,
+            "The guard never reached these expected source files:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, unreached));
+
+        List<string> withoutCalls = ExpectedFiles
+            .Where(name => !byFile.ContainsKey(name) || byFile[name].Count < 1)
+            .ToList();
+        Assert.True(
+            withoutCalls.Count == 0,
+            "These expected source files were reached but no log call was found in them:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, withoutCalls));
+    }
+
+    [Fact]
+    public void TheSourceSelectionKeepsOnlyTheSshHandlerPartials()
+    {
+        string[] listing =
         {
-            calls.AddRange(LogCalls(ReadSource(relative)));
+            "SshHandler.cs",
+            "SshHandler.PlinkHelpers.cs",
+            "SshHandler.NewPart.cs",
+            "SshAgentKeyPreflight.cs",
+            "SshHandler.csx",
+        };
+        string[] expected = { "SshHandler.cs", "SshHandler.PlinkHelpers.cs", "SshHandler.NewPart.cs" };
+
+        List<string> kept = SelectHandlerSources(listing);
+
+        List<string> missing = expected.Except(kept, StringComparer.Ordinal).ToList();
+        List<string> extra = kept.Except(expected, StringComparer.Ordinal).ToList();
+        Assert.True(
+            missing.Count == 0 && extra.Count == 0,
+            $"Missing: [{string.Join(", ", missing)}] Extra: [{string.Join(", ", extra)}]");
+    }
+
+    [Fact]
+    public void AnEmptyListingReportsEveryExpectedFileAsUnreached()
+    {
+        List<string> unreached = UnreachedFiles(Array.Empty<string>());
+
+        Assert.True(
+            unreached.Count == ExpectedFiles.Length && ExpectedFiles.Except(unreached, StringComparer.Ordinal).Count() == 0,
+            $"An empty listing reported {unreached.Count} unreached files, expected {ExpectedFiles.Length}.");
+    }
+
+    [Fact]
+    public void AConcatenatedIdentityIsCaught()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Info("Connecting to " + server.DisplayName);""");
+
+        Assert.True(ForbiddenOffenders(calls).Count > 0, "A concatenated identity went unnoticed.");
+    }
+
+    [Fact]
+    public void AnIdentityReachedThroughANullConditionalOrANullForgivingAccessIsCaught()
+    {
+        List<LogCall> conditional = CallsIn("fixture.cs", """FileLogger.Info("Host " + server?.RemoteServer);""");
+        List<LogCall> forgiving = CallsIn("fixture.cs", """FileLogger.Info("Host " + server!.SshUsername);""");
+
+        Assert.True(ForbiddenOffenders(conditional).Count > 0, "A null-conditional identity access went unnoticed.");
+        Assert.True(ForbiddenOffenders(forgiving).Count > 0, "A null-forgiving identity access went unnoticed.");
+    }
+
+    [Fact]
+    public void AnExceptionMessageInsideAHelperCallIsCaught()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Warn(Describe(ex.Message));""");
+
+        Assert.True(ForbiddenOffenders(calls).Count > 0, "An exception message passed to a helper went unnoticed.");
+    }
+
+    [Fact]
+    public void AnUnlistedHoleIsCaught()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Info($"SSH alias: {alias}");""");
+
+        Assert.True(UnlistedHoleOffenders(calls).Count > 0, "A hole outside the reviewed list went unnoticed.");
+    }
+
+    [Fact]
+    public void ASecondArgumentIsCaughtAfterACharacterLiteralHoldingAQuote()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Warn('"' + "SSH failed", ex);""");
+
+        Assert.True(SecondArgumentOffenders(calls).Count > 0, "A second argument went unnoticed after a quote character literal.");
+    }
+
+    [Fact]
+    public void ASecondArgumentIsCaughtAfterAVerbatimStringEndingInABackslash()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Warn(@"say ""hi"" at C:\", ex);""");
+
+        Assert.True(SecondArgumentOffenders(calls).Count > 0, "A second argument went unnoticed after a verbatim string.");
+    }
+
+    [Fact]
+    public void ASecondArgumentIsCaughtAfterARawStringHoldingAParenthesis()
+    {
+        List<LogCall> calls = CallsIn("fixture.cs", """"FileLogger.Warn("""a ")" b""", ex);"""");
+
+        Assert.True(
+            calls.Count == 1 && SecondArgumentOffenders(calls).Count > 0,
+            "A raw string holding a parenthesis cut the call short and hid its second argument.");
+    }
+
+    [Fact]
+    public void AForbiddenHoleIsCaughtInsideInterpolatedRawStrings()
+    {
+        List<LogCall> single = CallsIn("fixture.cs", """"FileLogger.Info($"""at ")" {server.SshPort}""");"""");
+        List<LogCall> doubled = CallsIn("fixture.cs", """"FileLogger.Info($$"""{"x":")"} {{server.SshUsername}}""");"""");
+
+        Assert.True(ForbiddenOffenders(single).Count > 0, "A forbidden hole went unnoticed in a $\"\"\" raw string.");
+        Assert.True(ForbiddenOffenders(doubled).Count > 0, "A forbidden hole went unnoticed in a $$\"\"\" raw string.");
+
+        List<string> holes = doubled.SelectMany(call => call.Holes).ToList();
+        Assert.True(
+            holes.Count == 1 && holes[0] == "{server.SshUsername}",
+            $"The literal braces of a $$ raw string were reported as holes: [{string.Join(", ", holes)}]");
+    }
+
+    [Fact]
+    public void AnInterpolatedHoleKeepsItsFormatAndNestedLiterals()
+    {
+        List<LogCall> calls = CallsIn(
+            "fixture.cs",
+            """FileLogger.Info($"a {ex.HResult:X8} b {size.Columns,5} c {(flag ? "x" : "y")}");""");
+
+        List<string> holes = calls.SelectMany(call => call.Holes).ToList();
+        string[] expected = { "{ex.HResult:X8}", "{size.Columns,5}", "{(flag ? \"x\" : \"y\")}" };
+        Assert.True(
+            calls.Count == 1 && holes.SequenceEqual(expected, StringComparer.Ordinal),
+            $"Unexpected holes: [{string.Join(", ", holes)}]");
+        Assert.True(
+            SecondArgumentOffenders(calls).Count == 0,
+            "An alignment or a nested literal was read as a second argument.");
+    }
+
+    [Fact]
+    public void AnIdentityWordInsideALiteralIsNotAnOffence()
+    {
+        List<LogCall> calls = CallsIn(
+            "fixture.cs",
+            """FileLogger.Warn($"Host-key probe returned no presentation; proceeding with stored Heimdall fingerprint.");""");
+
+        Assert.True(
+            calls.Count == 1 && ForbiddenOffenders(calls).Count == 0,
+            "A literal word 'fingerprint' without a hole was flagged.");
+    }
+
+    private static List<LogCall> AllCalls() => CallsByFile().Values.SelectMany(calls => calls).ToList();
+
+    // The scope is the pattern, not a fixed list, so a new SshHandler partial is scanned without
+    // anyone remembering to add it; the decider is outside the pattern and listed once.
+    private static Dictionary<string, List<LogCall>> CallsByFile()
+    {
+        string root = FindRepoRoot();
+        string handlers = Path.Combine(root, HandlersDirectory);
+        Assert.True(Directory.Exists(handlers), $"Source directory not found: {handlers}");
+
+        List<string> paths = SelectHandlerSources(Directory.GetFiles(handlers, HandlerSourcePattern));
+        paths.Add(Path.Combine(root, DeciderSourcePath));
+
+        Dictionary<string, List<LogCall>> byFile = new(StringComparer.Ordinal);
+        foreach (string path in paths)
+        {
+            string name = Path.GetFileName(path);
+            byFile[name] = CallsIn(name, ReadSource(path));
+        }
+
+        return byFile;
+    }
+
+    // The directory pattern alone is not trusted: a three-letter extension pattern can also match
+    // longer extensions, so the name is checked again against the real extension.
+    private static List<string> SelectHandlerSources(IEnumerable<string> paths) =>
+        paths
+            .Where(path =>
+            {
+                string name = Path.GetFileName(path);
+                return name.StartsWith(HandlerSourcePrefix, StringComparison.Ordinal)
+                    && name.EndsWith(CSharpExtension, StringComparison.Ordinal);
+            })
+            .ToList();
+
+    private static List<string> UnreachedFiles(IEnumerable<string> reached) =>
+        ExpectedFiles.Except(reached, StringComparer.Ordinal).ToList();
+
+    private static List<string> ForbiddenOffenders(IEnumerable<LogCall> calls)
+    {
+        List<string> offenders = new();
+        foreach (LogCall call in calls)
+        {
+            foreach (string hole in call.Holes)
+            {
+                if (ForbiddenHole.IsMatch(hole))
+                {
+                    offenders.Add($"{hole} in: {Compact(call.Raw)}");
+                }
+            }
+
+            foreach (Match found in ForbiddenHole.Matches(call.Code))
+            {
+                offenders.Add($"{found.Value} (outside any literal) in: {Compact(call.Raw)}");
+            }
+        }
+
+        return offenders;
+    }
+
+    private static List<string> SecondArgumentOffenders(IEnumerable<LogCall> calls) =>
+        calls
+            .Where(call => call.Code.StartsWith("FileLogger", StringComparison.Ordinal))
+            .Where(call => HasTopLevelComma(call.Code))
+            .Select(call => Compact(call.Raw))
+            .ToList();
+
+    private static List<string> TargetHoleOffenders(IReadOnlyList<LogCall> calls)
+    {
+        List<string> offenders = new();
+        foreach (string marker in TargetMarkers.Append(PtyMarker))
+        {
+            foreach (LogCall call in calls.Where(call => call.Raw.Contains(marker, StringComparison.Ordinal)))
+            {
+                foreach (string hole in call.Holes)
+                {
+                    if (!AllowedTargetHoles.Contains(hole))
+                    {
+                        offenders.Add($"{hole} in: {Compact(call.Raw)}");
+                    }
+                }
+            }
+        }
+
+        return offenders;
+    }
+
+    private static List<string> UnlistedHoleOffenders(IEnumerable<LogCall> calls)
+    {
+        List<string> offenders = new();
+        foreach (LogCall call in calls)
+        {
+            foreach (string hole in call.Holes)
+            {
+                if (!AllowedHoles.Contains(hole))
+                {
+                    offenders.Add($"{hole} in: {Compact(call.Raw)}");
+                }
+            }
+        }
+
+        return offenders;
+    }
+
+    private static List<string> UnusedAllowedHoles(IEnumerable<LogCall> calls)
+    {
+        HashSet<string> used = new(calls.SelectMany(call => call.Holes), StringComparer.Ordinal);
+        return AllowedHoles.Where(hole => !used.Contains(hole)).ToList();
+    }
+
+    private static List<LogCall> CallsIn(string file, string source)
+    {
+        LexedSource lexed = Lex(source);
+        List<LogCall> calls = new();
+        foreach (Match start in LogCallStart.Matches(lexed.Code))
+        {
+            int end = ArgumentsEnd(lexed.Code, start.Index + start.Length);
+            List<string> holes = lexed.Holes
+                .Where(hole => hole.Offset >= start.Index && hole.Offset < end)
+                .Select(hole => hole.Text)
+                .ToList();
+            calls.Add(new LogCall(
+                file,
+                source.Substring(start.Index, end - start.Index),
+                lexed.Code.Substring(start.Index, end - start.Index),
+                holes));
         }
 
         return calls;
     }
 
-    private static List<string> LogCalls(string source)
-    {
-        var calls = new List<string>();
-        foreach (Match start in LogCallStart.Matches(source))
-        {
-            int end = ArgumentsEnd(source, start.Index + start.Length);
-            calls.Add(source.Substring(start.Index, end - start.Index));
-        }
-
-        return calls;
-    }
-
-    private static int ArgumentsEnd(string source, int from)
+    // Literals are blanked out of the code text, so only real parentheses are counted here.
+    private static int ArgumentsEnd(string code, int from)
     {
         int depth = 1;
         int index = from;
-        bool inString = false;
-        for (; index < source.Length && depth > 0; index++)
+        for (; index < code.Length && depth > 0; index++)
         {
-            char c = source[index];
-            if (c == '\\' && inString)
-            {
-                index++;
-            }
-            else if (c == '"')
-            {
-                inString = !inString;
-            }
-            else if (!inString && c == '(')
+            if (code[index] == '(')
             {
                 depth++;
             }
-            else if (!inString && c == ')')
+            else if (code[index] == ')')
             {
                 depth--;
             }
@@ -225,32 +510,25 @@ public sealed class SshHandlerHostLogGuardTests
         return index;
     }
 
-    // A comma at the first nesting level of the call, outside any string, separates arguments.
-    private static bool HasTopLevelComma(string call)
+    // A comma at the first nesting level of the call, outside any literal and any hole, separates
+    // arguments. Literal text is already blank and a hole's alignment or format is blank too;
+    // brackets and braces nest like parentheses, so a comma inside a hole never counts.
+    private static bool HasTopLevelComma(string code)
     {
-        int open = call.IndexOf('(', StringComparison.Ordinal);
+        int open = code.IndexOf('(', StringComparison.Ordinal);
         int depth = 0;
-        bool inString = false;
-        for (int index = open; index < call.Length; index++)
+        for (int index = open; index >= 0 && index < code.Length; index++)
         {
-            char c = call[index];
-            if (c == '\\' && inString)
-            {
-                index++;
-            }
-            else if (c == '"')
-            {
-                inString = !inString;
-            }
-            else if (!inString && c == '(')
+            char c = code[index];
+            if (c is '(' or '[' or '{')
             {
                 depth++;
             }
-            else if (!inString && c == ')')
+            else if (c is ')' or ']' or '}')
             {
                 depth--;
             }
-            else if (!inString && depth == 1 && c == ',')
+            else if (depth == 1 && c == ',')
             {
                 return true;
             }
@@ -261,9 +539,14 @@ public sealed class SshHandlerHostLogGuardTests
 
     private static string Compact(string call) => Regex.Replace(call, @"\s+", " ");
 
-    private static string ReadSource(string relative)
+    private static LexedSource Lex(string source)
     {
-        string path = Path.Combine(FindRepoRoot(), relative);
+        SourceLexer lexer = new(source);
+        return lexer.Run();
+    }
+
+    private static string ReadSource(string path)
+    {
         Assert.True(File.Exists(path), $"Source file not found: {path}");
         return File.ReadAllText(path);
     }
@@ -283,5 +566,330 @@ public sealed class SshHandlerHostLogGuardTests
 
         throw new DirectoryNotFoundException(
             $"Cannot find repository root containing Heimdall.slnx from test binary directory: {AppContext.BaseDirectory}");
+    }
+
+    private sealed record LogCall(string File, string Raw, string Code, IReadOnlyList<string> Holes);
+
+    private sealed record LexedHole(int Offset, string Text);
+
+    private sealed record LexedSource(string Code, IReadOnlyList<LexedHole> Holes);
+
+    /// <summary>
+    /// One pass over a C# source: comments and literal text are blanked to spaces (offsets and line
+    /// breaks are kept), interpolation holes stay as code, and each hole's text is recorded.
+    /// </summary>
+    private sealed class SourceLexer
+    {
+        private readonly string _text;
+        private readonly char[] _code;
+        private readonly List<LexedHole> _holes = new();
+
+        public SourceLexer(string text)
+        {
+            _text = text;
+            _code = text.ToCharArray();
+        }
+
+        public LexedSource Run()
+        {
+            _ = ScanCode(0, inHole: false);
+            return new LexedSource(new string(_code), _holes);
+        }
+
+        // Scans code; in a hole it stops at the hole's closing brace, or at the first top-level
+        // comma or colon, which starts an alignment or a format. Returns the index it stopped at.
+        private int ScanCode(int index, bool inHole)
+        {
+            int depth = 0;
+            while (index < _text.Length)
+            {
+                char c = _text[index];
+                if (c == '/' && Peek(index + 1) == '/')
+                {
+                    int end = LineEnd(index);
+                    Blank(index, end);
+                    index = end;
+                    continue;
+                }
+
+                if (c == '/' && Peek(index + 1) == '*')
+                {
+                    int close = _text.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                    int end = close < 0 ? _text.Length : close + 2;
+                    Blank(index, end);
+                    index = end;
+                    continue;
+                }
+
+                if (c == '\'')
+                {
+                    index = ScanCharacter(index);
+                    continue;
+                }
+
+                if (c is '"' or '$' or '@')
+                {
+                    int next = ScanString(index);
+                    if (next > index)
+                    {
+                        index = next;
+                        continue;
+                    }
+                }
+
+                if (inHole)
+                {
+                    if (c == ':' && Peek(index + 1) == ':')
+                    {
+                        index += 2;
+                        continue;
+                    }
+
+                    if (c is '(' or '[' or '{')
+                    {
+                        depth++;
+                    }
+                    else if (c is ')' or ']')
+                    {
+                        depth--;
+                    }
+                    else if (c == '}')
+                    {
+                        if (depth == 0)
+                        {
+                            return index;
+                        }
+
+                        depth--;
+                    }
+                    else if (depth == 0 && c is ',' or ':')
+                    {
+                        return index;
+                    }
+                }
+
+                index++;
+            }
+
+            return index;
+        }
+
+        private int ScanCharacter(int start)
+        {
+            int index = start + 1;
+            while (index < _text.Length && _text[index] != '\'' && _text[index] != '\n')
+            {
+                index += _text[index] == '\\' ? 2 : 1;
+            }
+
+            index = Math.Min(index + 1, _text.Length);
+            Blank(start, index);
+            return index;
+        }
+
+        // Returns the index after the string that starts at the offset, or the offset itself when
+        // the dollars and at-signs there are not the prefix of a string (a verbatim identifier).
+        private int ScanString(int start)
+        {
+            int quote = start;
+            int dollars = 0;
+            bool verbatim = false;
+            while (quote < _text.Length && _text[quote] is '$' or '@')
+            {
+                if (_text[quote] == '$')
+                {
+                    dollars++;
+                }
+                else
+                {
+                    verbatim = true;
+                }
+
+                quote++;
+            }
+
+            if (quote >= _text.Length || _text[quote] != '"')
+            {
+                return start;
+            }
+
+            int quotes = RunLength(quote, '"');
+            if (!verbatim && quotes >= 3)
+            {
+                return ScanRawString(start, quote, quotes, dollars);
+            }
+
+            if (!verbatim && quotes == 2)
+            {
+                Blank(start, quote + 2);
+                return quote + 2;
+            }
+
+            return ScanRegularString(start, quote + 1, verbatim, dollars > 0);
+        }
+
+        private int ScanRegularString(int start, int contentStart, bool verbatim, bool interpolated)
+        {
+            Blank(start, contentStart);
+            int index = contentStart;
+            while (index < _text.Length)
+            {
+                char c = _text[index];
+                if (!verbatim && c == '\\')
+                {
+                    int end = Math.Min(index + 2, _text.Length);
+                    Blank(index, end);
+                    index = end;
+                }
+                else if (c == '"')
+                {
+                    if (verbatim && Peek(index + 1) == '"')
+                    {
+                        Blank(index, index + 2);
+                        index += 2;
+                        continue;
+                    }
+
+                    Blank(index, index + 1);
+                    return index + 1;
+                }
+                else if (interpolated && c == '{')
+                {
+                    if (Peek(index + 1) == '{')
+                    {
+                        Blank(index, index + 2);
+                        index += 2;
+                    }
+                    else
+                    {
+                        index = ScanHole(index, 1);
+                    }
+                }
+                else if (interpolated && c == '}' && Peek(index + 1) == '}')
+                {
+                    Blank(index, index + 2);
+                    index += 2;
+                }
+                else
+                {
+                    Blank(index, index + 1);
+                    index++;
+                }
+            }
+
+            return index;
+        }
+
+        // A raw string of N quotes closes only on a run of at least N quotes. With D dollars, a run
+        // of k >= D braces opens a hole after its first k - D braces, which are literal text; a
+        // shorter run is literal text. There is no brace escape.
+        private int ScanRawString(int start, int quote, int delimiter, int dollars)
+        {
+            int index = quote + delimiter;
+            Blank(start, index);
+            while (index < _text.Length)
+            {
+                char c = _text[index];
+                if (c == '"')
+                {
+                    int run = RunLength(index, '"');
+                    Blank(index, index + run);
+                    index += run;
+                    if (run >= delimiter)
+                    {
+                        return index;
+                    }
+                }
+                else if (dollars > 0 && c == '{')
+                {
+                    int run = RunLength(index, '{');
+                    if (run < dollars)
+                    {
+                        Blank(index, index + run);
+                        index += run;
+                    }
+                    else
+                    {
+                        int literal = run - dollars;
+                        Blank(index, index + literal);
+                        index = ScanHole(index + literal, dollars);
+                    }
+                }
+                else
+                {
+                    Blank(index, index + 1);
+                    index++;
+                }
+            }
+
+            return index;
+        }
+
+        // The offset is the first brace of the hole's opening run; the run is braceCount long. The
+        // format or alignment is blanked from the code text and kept in the recorded hole text.
+        private int ScanHole(int open, int braceCount)
+        {
+            int expressionStart = open + braceCount;
+            int stop = ScanCode(expressionStart, inHole: true);
+            int close = stop;
+            if (close < _text.Length && _text[close] != '}')
+            {
+                close = _text.IndexOf('}', stop);
+                if (close < 0)
+                {
+                    close = _text.Length;
+                }
+
+                Blank(stop, close);
+            }
+
+            string inner = Regex.Replace(_text.Substring(expressionStart, close - expressionStart), @"\s+", " ").Trim();
+            _holes.Add(new LexedHole(expressionStart, "{" + inner + "}"));
+
+            int after = close;
+            int taken = 0;
+            while (after < _text.Length && _text[after] == '}' && taken < braceCount)
+            {
+                after++;
+                taken++;
+            }
+
+            return after;
+        }
+
+        private char Peek(int index) => index < _text.Length ? _text[index] : '\0';
+
+        private int RunLength(int index, char c)
+        {
+            int end = index;
+            while (end < _text.Length && _text[end] == c)
+            {
+                end++;
+            }
+
+            return end - index;
+        }
+
+        private int LineEnd(int index)
+        {
+            int end = index;
+            while (end < _text.Length && _text[end] != '\n' && _text[end] != '\r')
+            {
+                end++;
+            }
+
+            return end;
+        }
+
+        private void Blank(int from, int to)
+        {
+            for (int index = from; index < to && index < _code.Length; index++)
+            {
+                if (_code[index] is not ('\r' or '\n'))
+                {
+                    _code[index] = ' ';
+                }
+            }
+        }
     }
 }
