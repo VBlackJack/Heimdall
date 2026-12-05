@@ -937,7 +937,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             if (!_disposed)
             {
-                UpdateBackgroundStatus(notice);
+                UpdateStatus(notice);
             }
         });
     }
