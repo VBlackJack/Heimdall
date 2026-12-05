@@ -34,6 +34,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 {
     private static readonly TimeSpan Debounce = TimeSpan.FromSeconds(2);
 
+    private static readonly TimeSpan SlowMachineCeiling = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan AdvanceWindow = TimeSpan.FromMilliseconds(250);
+
     private static readonly ExternalKeeperContext Origin =
         new("profile-watch", "host-watch.example.test", "pane watch");
 
@@ -250,17 +254,60 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
     {
         string path = _rig.NewCopy("baseline");
         _rig.Watcher.Watch(_rig.Copy(path), Origin);
-        await _rig.SettleBaselineAsync();
+        await WaitWithinCeilingAsync(() => _rig.Watcher.CompletedChecks >= 1, "the baseline of the copy to settle");
         _rig.BlockTheStore();
 
-        await _rig.SaveAndSettleAsync(path, "saved while the store cannot be written");
+        long armed = _rig.Watcher.ArmedCount;
+        _rig.Save(path, "saved while the store cannot be written");
+        await WaitWithinCeilingAsync(() => _rig.Watcher.ArmedCount > armed, "the change to be seen");
+        await AdvanceUntilACheckEndsAsync();
         Assert.Empty(_rig.Notices());
         _rig.UnblockTheStore();
-        await _rig.AdvanceAndSettleAsync();
+        await AdvanceUntilACheckEndsAsync();
 
         RecoveredEditEntry entry = Assert.Single(_rig.Store.List(DateTimeOffset.UtcNow));
         Assert.Equal("saved while the store cannot be written", _rig.Store.TryReadText(entry.Id));
         Assert.Equal([("a.conf", true)], _rig.Notices());
+    }
+
+    /// <summary>
+    /// Polls a condition with a ceiling generous enough that a slow machine only takes longer.
+    /// </summary>
+    private static async Task WaitWithinCeilingAsync(Func<bool> condition, string what)
+    {
+        DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+
+        Assert.True(condition(), "timed out waiting for " + what);
+    }
+
+    /// <summary>
+    /// Advances the debounce until a check has ended. A file event that arrives after the first
+    /// advance moves the timer out by one more debounce, so a single advance may fire nothing.
+    /// </summary>
+    private async Task AdvanceUntilACheckEndsAsync()
+    {
+        long done = _rig.Watcher.CompletedChecks;
+        DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
+        while (DateTime.UtcNow < deadline)
+        {
+            _rig.Time.Advance(Debounce);
+            DateTime window = DateTime.UtcNow + AdvanceWindow;
+            while (_rig.Watcher.CompletedChecks <= done && DateTime.UtcNow < window)
+            {
+                await Task.Delay(5);
+            }
+
+            if (_rig.Watcher.CompletedChecks > done)
+            {
+                return;
+            }
+        }
+
+        Assert.Fail("timed out waiting for the check to end");
     }
 
     [Fact]
