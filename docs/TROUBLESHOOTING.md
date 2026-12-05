@@ -118,16 +118,17 @@ WinForms.Application.DoEvents();
 <a id="rdp-embedded-disconnect-code-4360"></a>
 ## RDP Embedded - Disconnect Code 4360
 
-**Symptom**: RDP connects then disconnects after a few seconds with reason code 4360.
+**Symptom**: after a reconnect attempt, the RDP session disconnects with reason code 4360.
 
 **Meaning**: Code 4360 means that reconnecting to the session failed (3592 has the same meaning). It is a symptom, not a cause: the code does not say why the reconnect failed, and it is not a display resolution error.
 
-**What to check**: the server is still reachable and the session still exists, the network did not drop, and the credentials and the server policy still allow the connection. The reconnect overlay offers Edit profile and Reconnect.
+**What to check**: the server is still reachable and the session still exists, the network did not drop, and the credentials and the server policy still allow the connection. The reconnect overlay offers, in this order, Reconnect, Copy error, Copy anonymized report, Edit profile and Close.
 
 **Resize stabilization delay**: after `OnConnected`, Heimdall holds back resolution updates for a delay, so a session that is still negotiating its geometry is not resized at once. Keyboard and mouse input are not blocked during this delay.
 - Default: 10000 ms (`AppSettings.RdpResizeEnableDelayMs`).
 - Change it globally in the settings ("Resolution stabilization delay after connect") or per server in the server dialog; a per-server value overrides the global one.
 - A value of 0 turns the delay off.
+- The delay applies only when dynamic resolution updates are on for the server. The per-server field is shown for the "Fit window" and "Fixed" resolution modes.
 
 **Files**: `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
