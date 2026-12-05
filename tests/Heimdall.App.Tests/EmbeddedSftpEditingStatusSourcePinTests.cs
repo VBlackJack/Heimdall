@@ -91,7 +91,7 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     [Fact]
     public void DismissingTheInlineEditor_RestoresTheReadyStatusUnlessTheViewIsDisposed()
     {
-        SourceStatements.AssertStatementChain(Dismiss(), Flatten("if (!_disposed)"), Flatten(ReadyInline));
+        SourceStatements.AssertStatementChain(Dismiss(), Flatten("if (!_disposed)"), Flatten("UpdateBackgroundStatus(L(\"SftpStatusReady\"));"));
     }
 
     private static string ViewPath()

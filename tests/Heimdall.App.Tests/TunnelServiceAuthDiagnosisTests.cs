@@ -359,7 +359,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
     }
 
     [Fact]
-    public async Task TheFullReport_QuotesTheServerWordingExactlyOnce()
+    public async Task TheFullReport_CarriesTheAgentObservationButNeverTheServerWording()
     {
         Harness harness = await HarnessRefusingAsync(
             new SshAuthenticationException(RelayedServerRefusal),
@@ -393,7 +393,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
     // A held-back repeat that only asserts sameness cannot answer "why did
     // attempt N fail" for a reader who has nothing but the log file.
     [Fact]
-    public async Task AHeldBackRepeat_CarriesTheFailureTextItIsHoldingBack()
+    public async Task AHeldBackRepeat_CarriesTheCodeAndTheObservationButNeverTheServerWording()
     {
         Harness harness = await HarnessRefusingAsync(
             new SshAuthenticationException(RelayedServerRefusal),
