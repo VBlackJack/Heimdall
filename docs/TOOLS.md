@@ -915,7 +915,7 @@ A row never claims more than was tested:
   success. The success is a `Default!` row only when that request is refused (`401`, `403` or `407`). If
   the port answers a success there too, the row says that the port answers without authentication and
   that the credentials were not tested, and the remaining pairs of the port are skipped. Any other answer
-  (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line) is `Error` (the detail says the service did not answer as the service does):
+  (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line) is `Error` (the detail says the service did not answer as HTTP does):
   the port is not stopped, since a credential was sent. The answer is kept per host and port for the
   duration of the scan; a request that could not be made is not kept, and the next pair asks again. That request is sent only after a credential was accepted, so a port that
   refuses every credential stays `Changed`.

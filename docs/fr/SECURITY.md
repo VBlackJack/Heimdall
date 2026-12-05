@@ -500,7 +500,9 @@ accepte immédiatement une empreinte stockée ; sinon il demande la clé présen
 avant de lancer plink avec `-hostkey`. Si aucun de ces chemins ne parvient à
 résoudre une empreinte de confiance pour Heimdall, l'opération retourne
 `SshFailureCode.HostKeyUnavailable` et refuse de se rabattre sur le cache
-propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé, mais plink n'a aucune option pour désactiver GSSAPI : un échange de clés GSSAPI n'envoie aucune clé d'hôte, donc cette clé manuelle n'est pas vérifiée, et sur une machine jointe à un domaine face à un serveur qui l'active, plink peut encore s'authentifier avec Kerberos pendant la sonde. Ce résidu n'est pas fermé : le fermer demanderait une session de sonde dédiée. d'un tunnel réutilisable inclut la cible distante, le mode de
+propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé, mais plink n'a aucune option pour désactiver GSSAPI : un échange de clés GSSAPI n'envoie aucune clé d'hôte, donc cette clé manuelle n'est pas vérifiée, et sur une machine jointe à un domaine face à un serveur qui l'active, plink peut encore s'authentifier avec Kerberos pendant la sonde. Ce résidu n'est pas fermé : le fermer demanderait une session de sonde dédiée.
+
+L'identité d'un tunnel réutilisable inclut la cible distante, le mode de
 transfert et un hachage SHA-256 versionné des identifiants, adresses, comptes,
 chemins de clés, secrets chiffrés, mode de compatibilité et préférence d'agent.
 Les segments sont préfixés par leur longueur. Une modification de connexion

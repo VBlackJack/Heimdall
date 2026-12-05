@@ -42,8 +42,7 @@ tout le projet, donc une compilation qui affiche un avertissement ne passe pas. 
 `[5/5] Published`, la CI sera d'accord avec vous.
 
 `Build.ps1 -Mode Debug` ne modifie pas `src/Heimdall.App/Heimdall.App.csproj` : le numéro de build
-atteint les assemblies par des propriétés MSBuild. Seule une vraie exécution Release (`-Mode
-Release` sans `-DryRun`) écrit la version dans ce fichier.
+atteint les assemblies par des propriétés MSBuild. Seule une vraie exécution Release (`-Mode Release` sans `-DryRun`) écrit la version dans ce fichier.
 
 ## Ce que regarde la relecture
 

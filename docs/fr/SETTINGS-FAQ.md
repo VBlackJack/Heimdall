@@ -468,10 +468,13 @@ dialogue Importer les hôtes SSH de confiance, où elles sont décochées par d�
 dans l'éditeur des clés d'hôtes, qui demande confirmation. Pour lever une règle `@revoked` venue du
 fichier, supprimez-la du fichier et de la liste des clés d'hôtes de confiance.
 
-**Importer known_hosts**, sous la liste des clés d'hôtes approuvées, demande d'abord quel fichier
-lire : la fenêtre d'ouverture part de votre `known_hosts` d'OpenSSH quand il existe, et Annuler
-n'importe rien. Le fichier choisi passe par la boîte de dialogue Importer les hôtes SSH de
-confiance. Une ligne dont l'étiquette de type de clé ne correspond pas à sa clé, et une clé
+**Importer known_hosts**, en haut de la carte **Clés d'hôtes approuvées** (SSH & SFTP > Clés
+d'hôtes), demande d'abord quel fichier lire : la fenêtre d'ouverture part de votre `known_hosts`
+d'OpenSSH quand il existe, et Annuler n'importe rien. Les clés d'hôte et les règles `@revoked` du
+fichier choisi sont importées sans étape de revue. Une clé qui diffère d'une clé déjà approuvée
+ouvre **Résoudre les conflits known_hosts**, où vous choisissez laquelle garder, et les règles
+`@cert-authority` sont laissées de côté (examinez-les dans la boîte de dialogue Importer les hôtes
+SSH de confiance). Une ligne dont l'étiquette de type de clé ne correspond pas à sa clé, et une clé
 révoquée, sont refusées et comptées dans l'état de l'import.
 
 **Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Connexion) affiche l'hôte cible,

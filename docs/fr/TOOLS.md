@@ -984,7 +984,7 @@ Une ligne n'affirme jamais plus que ce qui a été testé :
   S'il répond aussi par un succès, la ligne dit que le port répond sans authentification et que les
   identifiants n'ont pas été testés, et les autres paires du port sont ignorées. Toute autre réponse
   (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP) donne `Erreur`
-  (le détail dit que le service n'a pas répondu comme le fait ce service) : le port n'est pas arrêté, puisqu'un identifiant a été envoyé. La réponse est conservée
+  (le détail dit que le service n'a pas répondu comme le fait HTTP) : le port n'est pas arrêté, puisqu'un identifiant a été envoyé. La réponse est conservée
   par hôte et par port pour la durée de l'analyse ; une requête qui n'a pas pu être faite n'est pas conservée, et la paire suivante la pose à nouveau. Cette requête n'est envoyée qu'après qu'un identifiant a
   été accepté : un port qui refuse tous les identifiants reste `Modifié`.
 - Avec la détection automatique, SNMP est sondé en UDP et non en TCP : une requête avec une communauté
