@@ -439,7 +439,7 @@ public sealed class PlinkTunnelRunner : IDisposable
                 }
             }
             catch (OperationCanceledException) { /* Clean shutdown */ }
-            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] stderr drain: {ex.Message}"); }
+            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] stderr drain: {ex.GetType().Name} HResult 0x{ex.HResult:X8}"); }
         }, drainToken);
 
         try
@@ -456,7 +456,7 @@ public sealed class PlinkTunnelRunner : IDisposable
             {
                 if (ownership == TcpListenerOwnership.ListeningBeyondBindAddress)
                 {
-                    // Host and port only: the tunnel answers on every interface, so it must not
+                    // No host or port: the tunnel answers on every interface, so it must not
                     // register as healthy.
                     Core.Logging.FileLogger.Error(
                         "Plink listener is bound to every interface instead of the loopback address; refusing the tunnel.");

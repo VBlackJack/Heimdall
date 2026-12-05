@@ -21,6 +21,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
+using Heimdall.Core.SessionDiagnostics;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
@@ -140,6 +141,46 @@ public sealed class LogHygieneSweepTests : IDisposable
     [Fact]
     public async Task SftpAutoOpenFailure_LogsNoServerErrorText()
     {
+        string line = await FailSftpAutoOpenAsync(
+            sftp => sftp.Result.SetResult(
+                new ConnectionResult(false, $"Denied for user {Sentinel} on {SentinelHost}", null)),
+            "SFTP auto-open failed");
+
+        Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SftpAutoOpenFailure_WithADiagnostic_LogsStageAndKey_NotTheDetail()
+    {
+        string line = await FailSftpAutoOpenAsync(
+            sftp => sftp.Result.SetResult(new ConnectionResult(
+                false,
+                $"Denied for user {Sentinel}",
+                null,
+                new SessionDiagnostic(SessionFailureStage.SshAuth, "HygieneDiagnosticKey", 7, $"detail {Sentinel}"))),
+            "SFTP auto-open failed");
+
+        Assert.Contains(nameof(SessionFailureStage.SshAuth), line, StringComparison.Ordinal);
+        Assert.Contains("HygieneDiagnosticKey", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SftpAutoOpenException_LogsTheExceptionTypeAndHResult_NotItsMessage()
+    {
+        string line = await FailSftpAutoOpenAsync(
+            sftp => sftp.Result.SetException(new IOException($"cannot reach {SentinelHost} as {Sentinel}")),
+            "SFTP auto-open error");
+
+        Assert.Contains("IOException", line, StringComparison.Ordinal);
+        Assert.Contains("HResult 0x", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<string> FailSftpAutoOpenAsync(
+        Action<SessionCoordinatorPreMountTests.ControlledProtocolHandler> failSftp,
+        string marker)
+    {
         using SessionCoordinatorPreMountTests.TestHarness harness = SessionCoordinatorPreMountTests.TestHarness.Create();
         ServerProfileDto server = harness.CreateServer("SSH");
         await harness.PersistServerAsync(server);
@@ -156,10 +197,9 @@ public sealed class LogHygieneSweepTests : IDisposable
 
         await sftp.Started.Task.WaitAsync(SessionCoordinatorPreMountTests.TestTimeout);
         Walk(harness, sftp.LastServer!.Id, ConnectionState.LaunchingSftp);
-        sftp.Result.SetResult(new ConnectionResult(false, $"Denied for user {Sentinel} on {SentinelHost}", null));
+        failSftp(sftp);
 
-        string line = await WaitForLineContainingAsync("SFTP auto-open failed");
-        Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
+        return await WaitForLineContainingAsync(marker);
     }
 
     private static void Walk(

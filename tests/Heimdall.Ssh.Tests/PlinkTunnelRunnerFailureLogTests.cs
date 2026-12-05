@@ -103,6 +103,26 @@ public sealed class PlinkTunnelRunnerFailureLogTests : IDisposable
         AssertNoIdentifyingValue(line, port);
     }
 
+    [Fact]
+    public async Task StderrDrainFault_LogsTheExceptionTypeAndHResult_NotItsMessage()
+    {
+        int port = GetAvailableLoopbackPort();
+        using PlinkTunnelRunner runner = new(
+            new PlinkTunnelRunnerOptions(PortCheckIntervalMs: 1000, KillGracePeriodMs: 100),
+            new FixedOwnershipProbe(TcpListenerOwnership.NothingListening),
+            _ => new ExitedPlinkProcess(new StreamReader(new FaultingStream($"read failed for {Sentinel}"))));
+
+        await runner.StartAsync(
+            _plinkStandIn,
+            "gw.test", 22, "ops", null, null,
+            SentinelHost, 22, port, "SHA256:test");
+
+        string line = SingleLineContaining("stderr drain:");
+        Assert.Contains("IOException", line, StringComparison.Ordinal);
+        Assert.Contains("HResult 0x", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void AssertNoIdentifyingValue(string line, int port)
     {
         Assert.DoesNotContain(Sentinel, line, StringComparison.OrdinalIgnoreCase);
@@ -150,10 +170,47 @@ public sealed class PlinkTunnelRunnerFailureLogTests : IDisposable
         public TcpListenerOwnership Probe(string bindHost, int port, int expectedProcessId) => ownership;
     }
 
-    private sealed class ExitedPlinkProcess(string stderr) : IPlinkProcess
+    private sealed class FaultingStream(string message) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException(message);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => throw new IOException(message);
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class ExitedPlinkProcess(StreamReader standardError) : IPlinkProcess
     {
         private static int _nextProcessId = 40000;
-        private readonly StreamReader _standardError = new(new MemoryStream(Encoding.UTF8.GetBytes(stderr)));
+        private readonly StreamReader _standardError = standardError;
+
+        public ExitedPlinkProcess(string stderr)
+            : this(new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(stderr))))
+        {
+        }
 
         public event EventHandler? Exited;
 

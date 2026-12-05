@@ -2545,7 +2545,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SFTP auto-open error for {serverId}: {ex.Message}");
+            FileLogger.Warn($"SFTP auto-open error for {serverId}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         finally
         {
