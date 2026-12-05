@@ -124,7 +124,11 @@ public sealed class PlinkPasswordPipe : IDisposable
         }
 
         int expectedPid = clientPid.Value;
-        _ = Task.Run(() => ServeCoreAsync(expectedPid, connectTimeout));
+
+        // The deadline starts here, not when the pool gets to the task: a starved thread pool must
+        // not push it back.
+        CancellationTokenSource timeout = new(connectTimeout);
+        _ = Task.Run(() => ServeCoreAsync(expectedPid, timeout));
     }
 
     /// <summary>Closes the pipe and forgets the password. Safe to call more than once.</summary>
@@ -164,15 +168,15 @@ public sealed class PlinkPasswordPipe : IDisposable
         return security;
     }
 
-    private async Task ServeCoreAsync(int expectedPid, TimeSpan connectTimeout)
+    private async Task ServeCoreAsync(int expectedPid, CancellationTokenSource timeout)
     {
         byte[]? bytes = null;
         try
         {
-            using CancellationTokenSource timeout = new(connectTimeout);
+            using CancellationTokenSource deadline = timeout;
             try
             {
-                await _server.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+                await _server.WaitForConnectionAsync(deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -202,11 +206,13 @@ public sealed class PlinkPasswordPipe : IDisposable
             bytes = Utf8NoBom.GetBytes(password);
             await _server.WriteAsync(bytes).ConfigureAwait(false);
             await _server.FlushAsync().ConfigureAwait(false);
+            // Blocking is fine here: the launcher reads at once, and this runs on a pool thread.
             _server.WaitForPipeDrain();
             _server.Disconnect();
         }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex)
         {
+            // Nothing may escape this fire-and-forget body as an unobserved task exception.
             FileLogger.Warn($"[PlinkPasswordPipe] Hand-over failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally

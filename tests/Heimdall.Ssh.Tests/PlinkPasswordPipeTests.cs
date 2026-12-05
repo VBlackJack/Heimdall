@@ -30,6 +30,7 @@ namespace Heimdall.Ssh.Tests;
 public sealed class PlinkPasswordPipeTests
 {
     private const string Password = "p\u00e4ss w\u00f6rd:1";
+    private const string PipeNamespace = @"\\.\pipe\";
     private static readonly TimeSpan LongTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -102,8 +103,9 @@ public sealed class PlinkPasswordPipeTests
 
         pipe.Serve(Environment.ProcessId, TimeSpan.FromMilliseconds(150));
 
-        // Waited out before the first attempt: connecting earlier would be served, not refused.
-        await Task.Delay(TimeSpan.FromMilliseconds(1000));
+        // Waited out well past the timeout before looking, so a pipe that only closes on a later
+        // path cannot pass.
+        await Task.Delay(TimeSpan.FromMilliseconds(2000));
         await AssertNotConnectableAsync(pipe.Name);
     }
 
@@ -222,20 +224,14 @@ public sealed class PlinkPasswordPipeTests
 
     private static async Task AssertNotConnectableAsync(string name)
     {
-        // The close happens on a background task: poll until the name is gone, bounded.
+        // Never connects: a successful connect would itself occupy the single instance and make
+        // every later attempt time out whatever the code under test does. The pipe namespace is
+        // listed instead, so the name is only absent once the server end is really closed. The
+        // close happens on a background task, hence the bounded poll.
         DateTime deadline = DateTime.UtcNow + Patience;
         while (DateTime.UtcNow < deadline)
         {
-            try
-            {
-                using NamedPipeClientStream client = new(".", name, PipeDirection.In);
-                client.Connect(100);
-            }
-            catch (TimeoutException)
-            {
-                return;
-            }
-            catch (IOException)
+            if (!Directory.GetFiles(PipeNamespace).Any(path => path.EndsWith(name, StringComparison.Ordinal)))
             {
                 return;
             }
@@ -243,6 +239,6 @@ public sealed class PlinkPasswordPipeTests
             await Task.Delay(50);
         }
 
-        Assert.Fail("The pipe stayed connectable.");
+        Assert.Fail("The pipe stayed open.");
     }
 }

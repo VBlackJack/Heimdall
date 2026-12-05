@@ -227,6 +227,10 @@ public sealed class SshHandlerPlinkPasswordPipeTests : IDisposable
     [InlineData(@"\\.\pipe\Heimdall-PW")]
     [InlineData(@"\\.\pipe\a b")]
     [InlineData("\\\\.\\pipe\\a\"b")]
+    [InlineData(@"\\.\pipe\heimdall-pw-0123456789ABCDEF0123456789abcdef")]
+    [InlineData(@"\\.\pipe\heimdall-pw-0123456789abcdef0123456789abcde")]
+    [InlineData(@"\\.\pipe\heimdall-pw-0123456789abcdef0123456789abcdef0")]
+    [InlineData(@"\\.\pipe\0123456789abcdef0123456789abcdef")]
     public void TheBuilderRefusesAPathThatIsNotAHeimdallPipePath(string path)
     {
         Assert.Throws<ArgumentException>(() => SshHandler.BuildPipeModeArguments(

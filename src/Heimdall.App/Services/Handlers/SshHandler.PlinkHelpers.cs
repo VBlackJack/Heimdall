@@ -616,20 +616,16 @@ internal sealed partial class SshHandler
 
     private static bool IsPlinkPasswordPipePath(string path)
     {
-        if (!path.StartsWith(PlinkPasswordPipe.PathPrefix, StringComparison.Ordinal))
+        const string fullPrefix = PlinkPasswordPipe.PathPrefix + PlinkPasswordPipe.NamePrefix;
+        if (path.Length != fullPrefix.Length + PlinkPasswordPipe.NameHexLength
+            || !path.StartsWith(fullPrefix, StringComparison.Ordinal))
         {
             return false;
         }
 
-        ReadOnlySpan<char> name = path.AsSpan(PlinkPasswordPipe.PathPrefix.Length);
-        if (name.IsEmpty)
+        foreach (char c in path.AsSpan(fullPrefix.Length))
         {
-            return false;
-        }
-
-        foreach (char c in name)
-        {
-            if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '-'))
+            if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
             {
                 return false;
             }
