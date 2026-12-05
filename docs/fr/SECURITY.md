@@ -1843,6 +1843,11 @@ moindre sortie intervient donc après la lecture du mot de passe. Mesuré sur ce
 `-pwfile` illisible vers un hôte injoignable signale immédiatement l'erreur de fichier, là où un
 fichier lisible vers le même hôte consomme au contraire l'intégralité du délai réseau.
 
+Ce lanceur mesuré ne reçoit plus du tout de fichier : son mot de passe passe désormais par un tube
+nommé, en session terminal comme en tunnel, comme décrit plus bas. Tout autre lanceur reçoit
+encore le fichier, conservé toute la session terminal, ou jusqu'à ce que le port soit lié pour un
+tunnel.
+
 Cette conclusion vaut pour ce build et pour aucun autre. Heimdall laisse l'utilisateur pointer
 `PlinkPath` vers n'importe quel exécutable : le lanceur est donc identifié par le SHA-256 de ses
 octets, comparé au build mesuré livré dans `Assets/Tools/plink.exe`. Un autre build peut très bien

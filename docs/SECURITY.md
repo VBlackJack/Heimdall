@@ -1644,6 +1644,10 @@ read. Measured on that binary: an unreadable `-pwfile` against an unreachable ho
 error immediately, where a readable one against the same host instead spends the full network
 timeout.
 
+That measured launcher no longer gets a file at all: its password now goes through a named pipe
+in terminal sessions and in tunnels, as described below. Any other launcher still gets the file,
+kept for the whole terminal session, or until the port is bound for a tunnel.
+
 That conclusion belongs to that build and to no other. Heimdall lets the user point `PlinkPath` at
 any executable, so the launcher is identified by the SHA-256 of its bytes and compared with the
 measured build shipped at `Assets/Tools/plink.exe`. A different build may well print something before
