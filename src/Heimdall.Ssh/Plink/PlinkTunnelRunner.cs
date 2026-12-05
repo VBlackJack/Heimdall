@@ -371,8 +371,10 @@ public sealed class PlinkTunnelRunner : IDisposable
                     };
                 }
 
-                // A leftover file of an earlier start that could not be deleted keeps its reference;
-                // the pipe path never uses it, and the janitor sweeps the file.
+                // A leftover file of an earlier start is deleted if possible and its reference is
+                // dropped: the pipe path never uses it, and BuildArguments refuses a file and a pipe
+                // together. A file that could not be deleted is swept by PlinkPasswordFileJanitor
+                // while the app runs, once it is older than ten minutes.
                 CleanupPasswordFile();
                 _pwFilePath = null;
             }
