@@ -851,7 +851,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager.RdpMultimonFallback monitor enumeration failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager.RdpMultimonFallback monitor enumeration failed: {SshDialogFailureText.LogDetail(ex)}");
             return RdpDisplayCapabilities.FromMonitorBounds([]);
         }
     }
@@ -905,7 +905,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         ArgumentNullException.ThrowIfNull(pane);
 
         Core.Logging.FileLogger.Info(
-            $"EmbeddedSessionManager.DisconnectSession started paneId={pane.PaneId} title='{pane.Title}' connectionType={pane.ConnectionType} reason={reason}");
+            $"EmbeddedSessionManager.DisconnectSession started paneId={pane.PaneId} connectionType={pane.ConnectionType} reason={reason}");
 
         switch (pane.HostControl)
         {
@@ -927,9 +927,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.WarnDetailed(
-                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}",
-                        ex);
+                    // The stack is kept: this catch is the only record of a host teardown fault. The message is left
+                    // out because it can name a host or profile.
+                    Core.Logging.FileLogger.Warn(
+                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
                 }
                 break;
 
@@ -1200,7 +1201,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager could not open the library with a capture: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager could not open the library with a capture: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
