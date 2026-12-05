@@ -93,7 +93,7 @@ internal static class PlinkProcessReaper
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[PlinkProcessReaper] Exit observation failed for pid={TryGetProcessId(process)}: {ex.Message}");
+                $"[PlinkProcessReaper] Exit observation failed for pid={TryGetProcessId(process)}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -105,7 +105,7 @@ internal static class PlinkProcessReaper
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[PlinkProcessReaper] Process disposal failed: {ex.Message}");
+                    $"[PlinkProcessReaper] Process disposal failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             }
         }
     }
@@ -542,7 +542,7 @@ public sealed class PlinkTunnelRunner : IDisposable
             // Exited callback ran on its thread-pool thread. The exit
             // notification is diagnostics-only; never let it escape.
             Core.Logging.FileLogger.Debug(
-                $"[PlinkTunnelRunner] exit-log suppressed (port={localPort}): {ex.Message}");
+                $"[PlinkTunnelRunner] exit-log suppressed (port={localPort}): {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
     }
 
@@ -556,7 +556,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Debug(
-                $"[PlinkTunnelRunner] exit-log suppressed (port={localPort}): {ex.Message}");
+                $"[PlinkTunnelRunner] exit-log suppressed (port={localPort}): {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
     }
 
@@ -615,11 +615,11 @@ public sealed class PlinkTunnelRunner : IDisposable
         }
         catch (InvalidOperationException ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] Stop: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] Stop: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         catch (Win32Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] Stop: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] Stop: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -784,7 +784,7 @@ public sealed class PlinkTunnelRunner : IDisposable
         else
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"PlinkTunnelRunner: launching without -hostkey for {gatewayHost}:{gatewayPort}. " +
+                "PlinkTunnelRunner: launching without -hostkey. " +
                 "This should never happen in production paths after the fail-closed refactor.");
         }
 
@@ -821,7 +821,7 @@ public sealed class PlinkTunnelRunner : IDisposable
                 catch (Exception ex)
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"[PlinkTunnelRunner] Unix file mode restriction failed: {ex.Message}");
+                        $"[PlinkTunnelRunner] Unix file mode restriction failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
             }
 
@@ -1158,11 +1158,11 @@ public sealed class PlinkTunnelRunner : IDisposable
         }
         catch (IOException ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] CleanupPasswordFile: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] CleanupPasswordFile: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] CleanupPasswordFile: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] CleanupPasswordFile: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
     }
 }
