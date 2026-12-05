@@ -467,7 +467,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         if (!_disposed)
         {
-            UpdateStatus(L("SftpStatusReady"));
+            UpdateBackgroundStatus(L("SftpStatusReady"));
             FileListView.Focus();
         }
     }
