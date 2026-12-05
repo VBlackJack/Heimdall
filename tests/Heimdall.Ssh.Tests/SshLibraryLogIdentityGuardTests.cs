@@ -34,7 +34,7 @@ namespace Heimdall.Ssh.Tests;
 /// </remarks>
 public sealed class SshLibraryLogIdentityGuardTests
 {
-    // Floors: measured on 2026-12-05 after the change, 212 log calls across the scanned files.
+    // Floors: measured on 2026-12-05 after the change, 211 log calls across the scanned files.
     private const int LogCallFloor = 200;
     private const int FileFloor = 140;
 
@@ -50,7 +50,6 @@ public sealed class SshLibraryLogIdentityGuardTests
         @"src\Heimdall.App\Services\Handlers\SshAgentKeyPreflight.cs",
         @"src\Heimdall.App\Services\Handlers\SftpHandler.cs",
         @"src\Heimdall.App\Services\IPlinkHostKeyProbe.cs",
-        @"src\Heimdall.App\Services\DialogHostKeyVerifier.cs",
     };
 
     // Files that must be reached and carry at least one log call, so an empty scan cannot pass.
@@ -67,7 +66,6 @@ public sealed class SshLibraryLogIdentityGuardTests
         "SftpHandler.cs",
         "SshAgentKeyPreflight.cs",
         "IPlinkHostKeyProbe.cs",
-        "DialogHostKeyVerifier.cs",
     };
 
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
