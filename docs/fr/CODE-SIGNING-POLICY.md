@@ -66,8 +66,10 @@ Standard et SelfContained, génère les installeurs Inno Setup et le MSI WiX, ca
 `SHA256SUMS.txt` à partir des sorties de construction réelles, puis crée la version
 GitHub.
 
-L'intégration continue compile et teste chaque poussée et chaque pull request, mais
-ne produit aucun artefact publié et ne détient aucun identifiant de signature.
+L'intégration continue compile et teste chaque pull request et chaque poussée sur
+`master`, et un workflow de packaging construit les installeurs en mode simulation
+à chaque poussée sur `master`. Aucun des deux ne produit d'artefact publié ni ne
+détient d'identifiant de signature.
 
 ## Approbation
 

@@ -11,10 +11,6 @@
 > capture propre de `FileLogger` couvrant **toute** la séquence, avec **l'heure
 > exacte de la coupure** notée à la main, suffit à les départager. Cette
 > procédure fait en sorte qu'une seule capture suffise.
->
-> ⚠️ La formulation exacte de l'option de journalisation dans les paramètres
-> peut varier légèrement selon la version : les étapes ci-dessous décrivent ce
-> qu'il faut chercher.
 
 ### 📋 Ce qu'il faut avoir avant de commencer
 
@@ -36,7 +32,7 @@
 |---|---|
 | ☐ 1 | Ouvrir **Heimdall** |
 | ☐ 2 | Aller dans **Paramètres** |
-| ☐ 3 | Trouver l'option de journalisation (libellée à peu près **Activer la journalisation** / **Journalisation de diagnostic**) → s'assurer qu'elle est **ACTIVÉE** |
+| ☐ 3 | Ouvrir **Avancé** > **Diagnostics** et s'assurer que **Écrire le journal de diagnostic de l'application (événements et erreurs de Heimdall)** est coché (activé par défaut) |
 | ☐ 4 | Enregistrer ou fermer les paramètres pour que le changement s'applique |
 
 ### ✅ ÉTAPE 2 - Partir d'un journal propre
@@ -49,7 +45,7 @@
 | # | Action |
 |---|---|
 | ☐ 1 | Fermer **Heimdall** complètement |
-| ☐ 2 | Ouvrir le dossier des journaux : c'est le sous-dossier **`logs`** à côté de l'exécutable Heimdall (clic droit sur le raccourci de l'application → **Ouvrir l'emplacement du fichier** en cas de doute) |
+| ☐ 2 | Ouvrir le dossier des journaux : coller `%LOCALAPPDATA%\Heimdall\logs` dans la barre d'adresse de l'Explorateur de fichiers (quand Heimdall tourne, le bouton **Ouvrir le dossier logs** de l'onglet **À propos** ouvre le même dossier) |
 | ☐ 3 | *(Facultatif)* Mettre de côté le fichier **`heimdall_<date>.log`** du jour s'il existe (un nouveau est créé au prochain lancement) |
 | ☐ 4 | Relancer **Heimdall** |
 | ☐ 5 | Vérifier qu'un fichier nommé **`heimdall_<date du jour>.log`** existe et se termine par une ligne **`Heimdall starting`** récente |
@@ -101,6 +97,6 @@
 |---|---|
 | Aucun fichier `heimdall_<date>.log` n'apparaît | La journalisation est encore désactivée : revérifier l'option des paramètres à l'étape 1, puis relancer |
 | Le fichier de journal existe mais s'arrête avant la coupure | L'application a été fermée trop vite : attendre environ 30 s après la coupure avant de fermer |
-| Impossible de trouver le dossier `logs` | Il se trouve à côté de l'exécutable Heimdall : clic droit sur le raccourci → **Ouvrir l'emplacement du fichier** |
+| Impossible de trouver le dossier `logs` | Coller `%LOCALAPPDATA%\Heimdall\logs` dans la barre d'adresse de l'Explorateur, ou, Heimdall ouvert, utiliser **Ouvrir le dossier logs** dans l'onglet **À propos** |
 | Le serveur s'est connecté sans problème, aucune coupure | Le défaut est intermittent : réessayer, et ne garder que les journaux où la coupure a réellement eu lieu |
 | Incertain sur Embarqué ou Externe | Externe ouvre une fenêtre **mstsc** séparée ; Embarqué affiche la session dans un onglet Heimdall |

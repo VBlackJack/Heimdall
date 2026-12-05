@@ -817,7 +817,7 @@ Par ailleurs, `/dev/tcp` est une fonctionnalité propre à bash. Si le shell de 
 
 **Cause racine** : `servers.testenv.json` contient des profils de serveur, pas des entrées `SshGatewayDto`. Heimdall stocke les passerelles SSH dans le `config\settings.json` de la build d'exécution, sous `AppSettings.SshGateways`, tandis que les profils de serveur dans `servers.json` ne contiennent que des références aux identifiants de ces passerelles. Si la configuration de build active n'a pas de passerelle correspondante dans `settings.json`, la boîte de dialogue d'édition n'a rien à lister et la résolution de la chaîne de passerelles ne peut pas lier l'identifiant référencé.
 
-Ce point passe facilement inaperçu car la racine du dépôt possède elle aussi un `config\settings.json`, mais un lancement en Debug lit `src\Heimdall.App\bin\Debug\net10.0-windows\config\settings.json`.
+Ce point passe facilement inaperçu car la sortie de build contient elle aussi un dossier `config`, mais un lancement en Debug n'y lit pas les paramètres : l'application lit `settings.json` dans sa racine de données, `%LOCALAPPDATA%\Heimdall\` par défaut, ou le dossier `--data-dir` quand Heimdall est démarré avec cette option.
 
 **Solution** : injecter la passerelle TestEnv dans le fichier de paramètres d'exécution exact utilisé par l'exécutable, puis redémarrer Heimdall :
 

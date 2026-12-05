@@ -14,8 +14,8 @@
 
 A small set of tests that are stable on developer machines turn red
 intermittently on the GitHub Actions Windows runner. They are tagged
-`[Trait("Category", "CIUnstable")]` and excluded from the bloquant CI
-test pass via `dotnet test --filter "Category!=CIUnstable"`.
+`[Trait("Category", "CIUnstable")]` and excluded from the blocking CI
+test pass via `dotnet test --filter "Category!=CIUnstable&Category!=RequiresDesktop"`.
 
 A second non-blocking step in `.github/workflows/ci.yml` runs the same
 tests with `continue-on-error: true` so the lane keeps running without
@@ -50,8 +50,8 @@ visible in some GitHub views: the run carries one annotation at
 But that annotation reads only `Process completed with exit code 1.`, is
 attributed to the job rather than to the step, and carries an empty `title`
 and `raw_details`. It names neither the lane, nor the failing test, nor the
-counts. With three `continue-on-error` steps in the workflow, it does not say
-which one failed.
+counts. With several `continue-on-error` steps in the workflow (five today), it does not
+say which one failed.
 
 So the verdict for an informational lane has to be derived from the raw log,
 its test totals and the process exit marker:
@@ -209,7 +209,7 @@ only `RequiresDesktop` and are not part of this inventory.
 
 `UpdateRelaunchScriptExecutionTests` (8 theories, one case per PowerShell host)
 and `WinRmLaunchExitGuardExecutionTests` (2 theories) spawn a real PowerShell
-child and wait for it with a 60-second bound. See root cause 5 below.
+child and wait for it with a 60-second bound. See root cause 5 above.
 
 `CiUnstableInventoryGuardTests` keeps this table honest: it scans the test
 sources for every `[Trait("Category", "CIUnstable")]` and fails when a tagged
@@ -365,9 +365,10 @@ dotnet test Heimdall.slnx --filter "Category=CIUnstable"
 dotnet test Heimdall.slnx --filter "Category=RequiresDesktop"
 ```
 
-Tests that launch the real `Heimdall.exe` (`[ProductLaunchFact]`, today
-`E2E/ShellLaunchTests`) are skipped unless `HEIMDALL_UITESTS_LAUNCH_PRODUCT`
-is `1`. The executable has no way to use another data directory, so on a
+Tests that launch the real `Heimdall.exe` (`[ProductLaunchFact]`, today the
+three classes under `E2E/`) are skipped unless `HEIMDALL_UITESTS_LAUNCH_PRODUCT`
+is `1`. `MaskedCopyTests` and `SharedSessionsDayOneTests` start it with
+`--data-dir` on a throwaway folder; `ShellLaunchTests` does not, so on a
 developer machine it runs against the developer's own profile: it writes its
 log there and starts the scheduled task engine, which runs any overdue task on
 its first tick. The CI `RequiresDesktop` step sets the variable, the runner's
