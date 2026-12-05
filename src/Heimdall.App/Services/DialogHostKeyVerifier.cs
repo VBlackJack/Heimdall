@@ -108,7 +108,7 @@ internal sealed class DialogHostKeyVerifier(
         if (app is null)
         {
             FileLogger.Warn(
-                $"DialogHostKeyVerifier invoked without Application.Current; rejecting host key.");
+                "DialogHostKeyVerifier invoked without Application.Current; rejecting host key.");
             return HostKeyDecision.Reject;
         }
 

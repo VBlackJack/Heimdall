@@ -184,7 +184,7 @@ internal sealed class OpenSshHostKeyResolver
             if (presentedBlob is null || !FingerprintMatches(presentedBlob, presentation.Fingerprint))
             {
                 FileLogger.Warn(
-                    $"Native OpenSSH host key probe returned a blob that does not match its fingerprint; refusing.");
+                    "Native OpenSSH host key probe returned a blob that does not match its fingerprint; refusing.");
                 return OpenSshHostKeyResolution.Rejected(OpenSshHostKeyFailure.Unavailable);
             }
 
@@ -314,7 +314,7 @@ internal sealed class OpenSshHostKeyResolver
             byte[]? blob = DecodeBlob(entry.PublicKeyBase64);
             if (blob is null)
             {
-                FileLogger.Warn($"A pinned host key blob is not valid base64; refusing.");
+                FileLogger.Warn("A pinned host key blob is not valid base64; refusing.");
                 return OpenSshHostKeyResolution.Rejected(OpenSshHostKeyFailure.Unavailable);
             }
 
@@ -356,7 +356,7 @@ internal sealed class OpenSshHostKeyResolver
         {
             // A legacy pin that never stored its blob: nothing to give ssh, so nothing to launch.
             FileLogger.Warn(
-                $"No stored host key blob; refusing to launch native OpenSSH on a fingerprint alone.");
+                "No stored host key blob; refusing to launch native OpenSSH on a fingerprint alone.");
             return OpenSshHostKeyResolution.Rejected(OpenSshHostKeyFailure.Unavailable);
         }
 

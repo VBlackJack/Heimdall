@@ -892,7 +892,7 @@ public sealed class SshShellSession : IDisposable
             return new SshSessionForwardResult(false, ErrorMessage: "SSH session is not connected.");
         }
 
-        if (!TryBuildSessionForward(request, _sessionForwardServerLabel, out var port, out var info, out var description, out var validationError))
+        if (!TryBuildSessionForward(request, _sessionForwardServerLabel, out var port, out var info, out _, out var validationError))
         {
             return new SshSessionForwardResult(false, ErrorMessage: validationError);
         }
@@ -1401,7 +1401,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (AggregateException ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop ({ex.GetBaseException().GetType().Name} HResult=0x{ex.GetBaseException().HResult:X8})");
         }
 
         return true;

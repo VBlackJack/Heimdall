@@ -75,8 +75,8 @@ internal sealed class SshAgentAuthenticationMethod : PrivateKeyAuthenticationMet
     /// <param name="attemptsLeft">Whether any attempt is still offered.</param>
     /// <param name="ledger">The declines of this connection.</param>
     /// <param name="recorder">What the connection's other methods have done.</param>
-    /// <param name="host">The host named in the log, with <paramref name="port"/>.</param>
-    /// <param name="port">The port named in the log.</param>
+    /// <param name="host">Kept for callers; not logged.</param>
+    /// <param name="port">Kept for callers; not logged.</param>
     /// <returns>The result of the last pass, or a failure when nothing could be offered.</returns>
     /// <remarks>
     /// Never calls <paramref name="signIn"/> with nothing left to offer: the library would
@@ -104,7 +104,7 @@ internal sealed class SshAgentAuthenticationMethod : PrivateKeyAuthenticationMet
         {
             if (!attemptsLeft())
             {
-                return Exhausted(ledger, recorder, host, port);
+                return Exhausted(ledger, recorder);
             }
 
             // The server has said it will not take a public key: signing would ask the user
@@ -150,9 +150,7 @@ internal sealed class SshAgentAuthenticationMethod : PrivateKeyAuthenticationMet
 
     private static AuthenticationResult Exhausted(
         SshAgentDeclineLedger ledger,
-        SshAuthenticationRecorder recorder,
-        string host,
-        int port)
+        SshAuthenticationRecorder recorder)
     {
         SshAgentSigningDeclinedException? declined = ledger.LastDecline;
         if (declined is not null && !recorder.HasUntriedMethod)
