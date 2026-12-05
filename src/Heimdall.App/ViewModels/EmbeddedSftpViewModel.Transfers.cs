@@ -121,7 +121,7 @@ public sealed partial class EmbeddedSftpViewModel
         }
 
         HasTransferJobs = TransferJobs.Count > 0;
-        HasFinishedTransferJobs = TransferJobs.Any(job => job.CanRetry);
+        HasFinishedTransferJobs = TransferJobs.Any(job => job.IsFinished);
     }
 
     private void OnTransferJobPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -129,7 +129,7 @@ public sealed partial class EmbeddedSftpViewModel
         if (string.Equals(e.PropertyName, nameof(SftpTransferJob.Status), StringComparison.Ordinal))
         {
             // Read on the UI thread: the list is only ever changed there.
-            _ = RunOnUiAsync(() => HasFinishedTransferJobs = TransferJobs.Any(job => job.CanRetry));
+            _ = RunOnUiAsync(() => HasFinishedTransferJobs = TransferJobs.Any(job => job.IsFinished));
         }
     }
 
@@ -471,11 +471,11 @@ public sealed partial class EmbeddedSftpViewModel
         await SubmitTransferJobAsync(job, addToList: false);
     }
 
-    /// <summary>Removes the failed and cancelled batches from the list.</summary>
+    /// <summary>Removes the failed, cancelled and completed-with-skips batches from the list.</summary>
     [RelayCommand]
     private void ClearFinishedJobs()
     {
-        foreach (SftpTransferJob job in TransferJobs.Where(job => job.CanRetry).ToList())
+        foreach (SftpTransferJob job in TransferJobs.Where(job => job.IsFinished).ToList())
         {
             TransferJobs.Remove(job);
         }
@@ -884,6 +884,7 @@ public sealed partial class EmbeddedSftpViewModel
 
             UpdateStatus(L10n("SftpStatusTransferComplete"));
             List<string> warnings = [];
+            string? refusedWarning = null;
             if (plan.SkippedUnsupportedPaths.Count > 0)
             {
                 Core.Logging.FileLogger.Warn(
@@ -908,11 +909,12 @@ public sealed partial class EmbeddedSftpViewModel
             {
                 Core.Logging.FileLogger.Warn(
                     $"EmbeddedSFTP left out {plan.RefusedRemoteNameCount} remote entries with a refused name during download.");
-                warnings.Add(LFC(
+                refusedWarning = LFC(
                     plan.RefusedRemoteNameCount,
                     "WarnRemoteNamesRefusedOne",
                     "WarnRemoteNamesRefused",
-                    plan.RefusedRemoteNameCount));
+                    plan.RefusedRemoteNameCount);
+                warnings.Add(refusedWarning);
             }
 
             if (warnings.Count > 0)
@@ -920,7 +922,9 @@ public sealed partial class EmbeddedSftpViewModel
                 ShowOperationWarning(string.Join(Environment.NewLine, warnings));
             }
 
-            return (SftpTransferJobStatus.Completed, L10n("SftpTransferJobCompleted"));
+            return refusedWarning is null
+                ? (SftpTransferJobStatus.Completed, L10n("SftpTransferJobCompleted"))
+                : (SftpTransferJobStatus.CompletedWithSkips, refusedWarning);
         }
         catch (OperationCanceledException)
         {

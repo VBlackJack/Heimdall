@@ -948,8 +948,9 @@
                                      AutomationProperties.Name="{loc:Translate A11yPrgTransfer}"/>
                     </StackPanel>
                 </DockPanel>
-                <!-- The queue: batches waiting, running, failed or cancelled. A finished batch leaves
-                     by itself; one that did not complete stays until it is retried or cleared. -->
+                <!-- The queue: batches waiting, running, failed, cancelled or completed with skips. A
+                     finished batch leaves by itself; one that did not complete, or that left out refused
+                     names, stays until it is retried or cleared. -->
                 <ScrollViewer x:Name="TransferJobScroll"
                               MaxHeight="{StaticResource SftpJobListMaxHeight}"
                               VerticalScrollBarVisibility="Auto"
@@ -1034,6 +1035,10 @@
                                     <DataTrigger Binding="{Binding Status}" Value="Completed">
                                         <Setter TargetName="JobGlyph" Property="Text" Value="&#xE73E;"/>
                                         <Setter TargetName="JobGlyph" Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Status}" Value="CompletedWithSkips">
+                                        <Setter TargetName="JobGlyph" Property="Text" Value="&#xE7BA;"/>
+                                        <Setter TargetName="JobGlyph" Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
                                     </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
