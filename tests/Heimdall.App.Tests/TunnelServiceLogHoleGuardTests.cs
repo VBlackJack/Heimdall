@@ -29,8 +29,8 @@ public sealed class TunnelServiceLogHoleGuardTests
 {
     private const string TunnelServicePath = @"src\Heimdall.App\Services\TunnelService.cs";
 
-    // Floor: 13 interpolating log calls were measured when the guard was written (12 inspected plus
-    // the 1 exempted call); the floor leaves slack for one refactor.
+    // Floor: 13 interpolating log calls counted by this guard in TunnelService.cs on 2026-12-05;
+    // the floor of 10 leaves slack for a refactor.
     private const int InterpolatingCallFloor = 10;
 
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);

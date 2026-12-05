@@ -444,7 +444,8 @@ public sealed class SshHandlerAgentKeyTests
 
         ConnectionResult result = await harness.ConnectViaPlinkAsync(harness.Server(FingerprintOf(BlobA)));
 
-        // The writer fails after the password file exists: both are freed, and nothing launched.
+        // Attested launcher: the password pipe (no password file) is disposed and the agent key
+        // file is freed when the writer fails, and nothing launched.
         Assert.False(result.Success);
         Assert.Equal(harness.Localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed], result.ErrorMessage);
         Assert.Equal(0, harness.Launches);
