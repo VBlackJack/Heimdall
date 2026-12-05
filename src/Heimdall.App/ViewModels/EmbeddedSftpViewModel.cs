@@ -217,6 +217,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     [ObservableProperty]
     private bool _isErrorStatus;
 
+    /// <summary>
+    /// Whether the current status is an operation warning (for example names refused and skipped).
+    /// It stays until a user operation sets a new status; background updates leave it in place.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isWarningStatus;
+
     /// <summary>Whether the active session has a persistent security notice.</summary>
     [ObservableProperty]
     private bool _isSecurityNoticeVisible;
@@ -503,7 +510,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         IsConnected = true;
-        UpdateStatus(_localizer["SftpStatusConnected"]);
+        UpdateBackgroundStatus(_localizer["SftpStatusConnected"]);
     }
 
     /// <summary>
@@ -1179,17 +1186,38 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     {
         StatusText = text;
         IsErrorStatus = false;
+        IsWarningStatus = false;
         IsConnected = _browser?.IsConnected == true;
 
         PublishConnectionStatus();
     }
 
     /// <summary>
+    /// Updates the status from a refresh, a listing load or another background event. A pending
+    /// operation warning stays on screen until the next user operation replaces it: such an update
+    /// only refreshes the connection state, so a warning is never wiped by a reload the user did not
+    /// ask for. Without a pending warning it behaves exactly like <see cref="UpdateStatus"/>.
+    /// </summary>
+    public void UpdateBackgroundStatus(string text)
+    {
+        if (!IsWarningStatus)
+        {
+            UpdateStatus(text);
+            return;
+        }
+
+        IsConnected = _browser?.IsConnected == true;
+        PublishConnectionStatus();
+    }
+
+    /// <summary>
     /// Shows an already-localized non-blocking operation warning without marking the operation as failed.
+    /// The warning is shown as a warning, not as a plain status.
     /// </summary>
     public void ShowOperationWarning(string message)
     {
         UpdateStatus(message);
+        IsWarningStatus = true;
     }
 
     /// <summary>
@@ -1242,6 +1270,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     {
         StatusText = message;
         IsErrorStatus = true;
+        IsWarningStatus = false;
         IsConnected = _browser?.IsConnected == true;
 
         PublishConnectionStatus();
@@ -3959,7 +3988,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         try
         {
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusLoading")));
+            await RunOnUiAsync(() => UpdateBackgroundStatus(L10n("SftpStatusLoading")));
 
             IReadOnlyList<SftpFileInfo> entries;
 
@@ -4044,7 +4073,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 _listingRefusedCount = refusedCount;
                 ApplyFilterAndSort();
                 CanGoBack = _navigationHistory.Count > 0;
-                UpdateStatus(L10n("SftpStatusReady"));
+                UpdateBackgroundStatus(L10n("SftpStatusReady"));
             });
             outcome = LoadDirectoryOutcome.Listed;
         }
@@ -4056,7 +4085,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 // The path bar keeps what the user typed; the list is still the previous folder.
                 PathBarText = CurrentPath;
-                UpdateStatus(L10n("SftpStatusReady"));
+                UpdateBackgroundStatus(L10n("SftpStatusReady"));
             });
         }
         catch (Exception ex)

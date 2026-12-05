@@ -1107,6 +1107,15 @@
                            VerticalAlignment="Center"
                            Margin="0,0,4,0"
                            Visibility="{Binding IsErrorStatus, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <TextBlock x:Name="StatusWarningIcon"
+                           Text="&#xE7BA;"
+                           FontFamily="{StaticResource FontFamilyIcons}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource WarningTextBrush}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,4,0"
+                           AutomationProperties.Name="{loc:Translate A11ySftpStatusWarning}"
+                           Visibility="{Binding IsWarningStatus, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <TextBlock x:Name="StatusBarText"
                            Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
                            ToolTip="{Binding StatusText}"
@@ -1118,6 +1127,9 @@
                         <Style TargetType="TextBlock">
                             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsWarningStatus}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsErrorStatus}" Value="True">
                                     <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                     <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
