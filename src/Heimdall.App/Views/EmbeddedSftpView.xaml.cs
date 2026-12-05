@@ -602,7 +602,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         ApplyTransportSecurityNotice(_viewModel, _browser);
 
-        UpdateStatus(_localizer["SftpStatusConnected"]);
+        UpdateBackgroundStatus(_localizer["SftpStatusConnected"]);
         StartHealthTimer();
 
         _initialNavigation = NavigateInitialAsync(initialRemotePath);
@@ -937,7 +937,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             if (!_disposed)
             {
-                UpdateStatus(notice);
+                UpdateBackgroundStatus(notice);
             }
         });
     }
@@ -3760,6 +3760,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     private void UpdateStatus(string text)
     {
         _viewModel.UpdateStatus(text);
+    }
+
+    private void UpdateBackgroundStatus(string text)
+    {
+        _viewModel.UpdateBackgroundStatus(text);
     }
 
     private void ShowError(string message)

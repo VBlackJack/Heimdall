@@ -3521,6 +3521,7 @@
   "SftpRootActLine": "{0} ({1})",
   "A11ySftpRootActRow": "{0}, {1}, {2}",
   "A11ySftpRootActivityMenu": "Actions root r\u00e9centes",
+  "A11ySftpStatusWarning": "Avertissement",
   "ValidationHostRequired": "L'adresse de l'h\u00f4te est requise.",
   "LocalFileBrowserColName": "Nom",
   "LocalFileBrowserColSize": "Taille",

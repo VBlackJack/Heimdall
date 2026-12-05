@@ -3521,6 +3521,7 @@
   "SftpRootActLine": "{0} ({1})",
   "A11ySftpRootActRow": "{0}, {1}, {2}",
   "A11ySftpRootActivityMenu": "Acciones recientes como root",
+  "A11ySftpStatusWarning": "Advertencia",
   "ValidationHostRequired": "La direcci\u00f3n del host es obligatoria.",
   "LocalFileBrowserColName": "Nombre",
   "LocalFileBrowserColSize": "Tama\u00f1o",

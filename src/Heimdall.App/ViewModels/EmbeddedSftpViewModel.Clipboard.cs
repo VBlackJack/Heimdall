@@ -473,8 +473,17 @@ public sealed partial class EmbeddedSftpViewModel
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() =>
-                UpdateStatus(WithRefusedNames(L10n("SftpStatusTransferCancelled"), refusedTotal)))
-                .ConfigureAwait(false);
+            {
+                string cancelled = WithRefusedNames(L10n("SftpStatusTransferCancelled"), refusedTotal);
+                if (refusedTotal > 0)
+                {
+                    ShowOperationWarning(cancelled);
+                }
+                else
+                {
+                    UpdateStatus(cancelled);
+                }
+            }).ConfigureAwait(false);
         }
         catch (SourceSessionUnavailableException)
         {
