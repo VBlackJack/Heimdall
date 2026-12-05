@@ -271,7 +271,7 @@ public sealed class CommandCredentialProvider : ICredentialProvider
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
             {
                 Logging.FileLogger.Warn(
-                    $"CommandCredentialProvider: failed to start '{executable}': {ex.Message}");
+                    $"CommandCredentialProvider: the provider command could not be started: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 throw new CredentialProviderLaunchException(executable, ex);
             }
 

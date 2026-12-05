@@ -3356,7 +3356,6 @@
   "FileServerNotFound": "404 - No encontrado",
   "FileServerUnauthorized": "No autorizado",
   "X11ServerNotFound": "No se encontr\u00f3 ning\u00fan servidor X11. Instala VcXsrv o Xming para el reenv\u00edo X11.",
-  "X11ServerStarted": "Servidor X11 iniciado: {0}",
   "X11ServerDetected": "Servidor X11 detectado: {0}",
   "SettingsX11AutoStart": "Iniciar autom\u00e1ticamente el servidor X11",
   "ConnectionTypeFtp": "FTP",

@@ -46,6 +46,22 @@ public static partial class SchemaValidator
         "External", "Embedded", "OpenSsh"
     };
 
+    /// <summary>
+    /// Maps a profile's SSH mode text to the canonical spelling of an accepted mode, so a caller can
+    /// name the mode without carrying free text.
+    /// </summary>
+    public static bool TryGetCanonicalSshMode(string? mode, out string canonical)
+    {
+        if (mode is not null && ValidSshModes.TryGetValue(mode, out string? found))
+        {
+            canonical = found;
+            return true;
+        }
+
+        canonical = string.Empty;
+        return false;
+    }
+
     private static readonly HashSet<string> ValidAspectRatios = new(StringComparer.OrdinalIgnoreCase)
     {
         "Stretch", "Auto", "16:9", "4:3", "21:9"
