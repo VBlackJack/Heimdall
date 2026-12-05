@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: "nuget"
     directory: "/"
+    # Work lands on dev and reaches master at release: a pull request against master
+    # is checked against code that dev may already have fixed (PR #1048, npm audit).
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -60,6 +63,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "monthly"
     labels:
