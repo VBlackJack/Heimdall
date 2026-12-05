@@ -81,6 +81,9 @@ internal static class SshLocalizationKeys
     public const string ErrorSshAgentKeyPlinkNotBundled = "ErrorSshAgentKeyPlinkNotBundled";
     public const string ErrorPuttyNotConfigured = "ErrorPuttyNotConfigured";
     public const string ErrorSshCancelled = "ErrorSshCancelled";
+    public const string ErrorSshNetworkRefusedNoHost = "ErrorSshNetworkRefusedNoHost";
+    public const string ErrorSshNetworkResetNoHost = "ErrorSshNetworkResetNoHost";
+    public const string ErrorSshNetworkTimedOutNoHost = "ErrorSshNetworkTimedOutNoHost";
 
     /// <summary>A connection started without a password (Kerberos or a Pageant key) did not sign in.</summary>
     public const string ErrorSshPasswordlessSignInFailed = "ErrorSshPasswordlessSignInFailed";

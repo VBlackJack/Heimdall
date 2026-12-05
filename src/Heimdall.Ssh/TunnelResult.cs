@@ -53,4 +53,14 @@ public sealed record TunnelResult(
 
     /// <summary>Format arguments for <see cref="MessageKey"/>.</summary>
     public IReadOnlyList<object?> MessageArguments { get; init; } = [];
+
+    /// <summary>
+    /// Whether the application must describe this failure from <see cref="FailureCode"/>
+    /// alone, because the exception text was deliberately not copied into this result.
+    /// <see cref="ErrorMessage"/> is then null and the caller shows a fixed sentence in
+    /// the user's language. For a host key mismatch, <see cref="MessageArguments"/> holds
+    /// the stored and the presented fingerprint, in that order, taken from the typed
+    /// properties of the rejection and never from its message.
+    /// </summary>
+    public bool DescribeByFailureCode { get; init; }
 }
