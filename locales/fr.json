@@ -453,6 +453,7 @@
   "StatusSshDirectX11Unavailable": "Le chemin SSH.NET direct choisi ne prend pas en charge le transfert X11. La connexion continue sans cette fonction.",
   "StatusSshPlinkStrictCryptoUnavailable": "La politique cryptographique SSH StrictModern ne peut pas \u00eatre appliqu\u00e9e par Plink/PuTTY. La connexion continue avec les r\u00e9glages par d\u00e9faut de Plink/PuTTY.",
   "StatusSshPortForwardFailed": "Un ou plusieurs transferts de port SSH configur\u00e9s n'ont pas pu d\u00e9marrer : {0}",
+  "StatusSshPasswordFileHeldForSession": "Ce Plink n'a pas pu \u00eatre v\u00e9rifi\u00e9 comme la copie fournie : le mot de passe reste dans un fichier temporaire jusqu'\u00e0 la fin de la session.",
   "StatusSshRetryingViaPlink": "Authentification SSH.NET \u00e9chou\u00e9e, nouvelle tentative via Plink...",
   "StatusLaunchingSftp": "Lancement de la session SFTP...",
   "ErrorSshUsernameEmpty": "Le nom d'utilisateur SSH est requis pour les connexions SSH/SFTP",

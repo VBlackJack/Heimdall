@@ -129,6 +129,7 @@ internal static class SshLocalizationKeys
     public const string StatusSshPlinkStartupCommandUnavailable = "StatusSshPlinkStartupCommandUnavailable";
     public const string StatusSshPlinkStrictCryptoAndStartupUnavailable = "StatusSshPlinkStrictCryptoAndStartupUnavailable";
     public const string StatusSshPortForwardFailed = "StatusSshPortForwardFailed";
+    public const string StatusSshPasswordFileHeldForSession = "StatusSshPasswordFileHeldForSession";
     public const string SshErrorProxyUnsupportedOnPlink = "SshErrorProxyUnsupportedOnPlink";
     public const string SshErrorProxyUnsupportedOnPutty = "SshErrorProxyUnsupportedOnPutty";
     public const string SshErrorProxyUnsupportedOnOpenSsh = "SshErrorProxyUnsupportedOnOpenSsh";

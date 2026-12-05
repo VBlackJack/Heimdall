@@ -1852,6 +1852,10 @@ la fin du processus, comme auparavant. Rien n'est accordé sur la foi d'un nom d
 répertoire, d'une ressource de version ou d'une chaîne affichée par `-V` : aucun de ces éléments ne
 dit quoi que ce soit du moment où le fichier est lu.
 
+Quand le lanceur n'est pas identifié comme le build fourni et qu'un mot de passe passe par le
+fichier, la barre d'état le dit une fois la connexion établie : le mot de passe reste dans un
+fichier temporaire jusqu'à la fin de la session.
+
 Identifier les octets ne suffit pas à lui seul à décrire **l'image qui s'exécute**, pour deux
 raisons distinctes.
 

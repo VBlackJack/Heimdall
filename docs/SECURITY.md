@@ -1652,6 +1652,10 @@ all - the early deletion is withheld and the file is released at process exit, a
 trusted on a file name, a directory, a version resource or a string printed by `-V`: none of those
 says anything about when the file is read.
 
+When the launcher is not identified as the bundled build and a password goes through the file, the
+status bar says so once the connection is up: the password stays in a temporary file until the
+session ends.
+
 Identifying the bytes is not by itself enough to describe **the image that runs**, for two separate
 reasons.
 
