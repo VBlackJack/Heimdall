@@ -439,7 +439,7 @@ public sealed class PlinkTunnelRunner : IDisposable
                 }
             }
             catch (OperationCanceledException) { /* Clean shutdown */ }
-            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] stderr drain: {ex.Message}"); }
+            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PlinkTunnelRunner] stderr drain: {ex.GetType().Name} HResult 0x{ex.HResult:X8}"); }
         }, drainToken);
 
         try
@@ -456,10 +456,10 @@ public sealed class PlinkTunnelRunner : IDisposable
             {
                 if (ownership == TcpListenerOwnership.ListeningBeyondBindAddress)
                 {
-                    // Host and port only: the tunnel answers on every interface, so it must not
+                    // No host or port: the tunnel answers on every interface, so it must not
                     // register as healthy.
                     Core.Logging.FileLogger.Error(
-                        $"Plink listener for {localBindHost}:{localPort} is bound to every interface instead of the loopback address; refusing the tunnel.");
+                        "Plink listener is bound to every interface instead of the loopback address; refusing the tunnel.");
                 }
 
                 // Process may have already exited with an error
@@ -493,7 +493,8 @@ public sealed class PlinkTunnelRunner : IDisposable
                       $"{localPort}, but it is listening on every interface instead of {localBindHost} {exitInfo}."
                     : $"Configured Plink executable '{plinkPath}' did not open forwarded port " +
                       $"{localBindHost}:{localPort} itself within the startup timeout {exitInfo}.";
-                Core.Logging.FileLogger.Error(message);
+                Core.Logging.FileLogger.Error(
+                    $"Plink did not open its forwarded port as the expected process: failure code {failureCode} {exitInfo}.");
                 return new PlinkTunnelResult(false, message, failureCode);
             }
 
@@ -1116,7 +1117,8 @@ public sealed class PlinkTunnelRunner : IDisposable
 
         string lastLine = stderr.Count > 0 ? stderr[^1] : string.Empty;
         string message = $"Plink exited with code {exitCode} before opening the tunnel: {lastLine}";
-        Core.Logging.FileLogger.Error(message);
+        Core.Logging.FileLogger.Error(
+            $"Plink exited with code {exitCode} before opening the tunnel: failure code {code}.");
         return new PlinkTunnelResult(false, message, code)
         {
             MessageKey = TunnelMessageKeys.MessageKeyPlinkExitedEarly,

@@ -201,7 +201,7 @@ internal static class ToolGatewayConnector
             await connectClient(client, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Heimdall.Core.Logging.FileLogger.Info(
-                $"Tool gateway connected through {chain.Count} hop(s): {target.Host}:{target.Port}");
+                $"Tool gateway connected through {chain.Count} hop(s).");
             return client;
         }
         catch

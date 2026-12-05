@@ -2133,7 +2133,7 @@ public partial class App : System.Windows.Application
         {
             _serviceProvider?.GetService<TunnelManager>()?.Dispose();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] tunnel cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] tunnel cleanup: {ex.GetType().Name} HResult 0x{ex.HResult:X8}"); }
     }
 
     /// <summary>Stops the scheduled task engine.</summary>

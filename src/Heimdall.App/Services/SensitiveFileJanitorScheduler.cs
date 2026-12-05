@@ -93,7 +93,7 @@ internal sealed class SensitiveFileJanitorScheduler : IDisposable
             catch (Exception ex)
             {
                 FileLogger.Warn(
-                    $"[SensitiveFileJanitorScheduler] {_janitorName} sweep loop failed: {ex.Message}");
+                    $"[SensitiveFileJanitorScheduler] {_janitorName} sweep loop failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 return;
             }
         }

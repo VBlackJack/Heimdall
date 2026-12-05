@@ -1586,7 +1586,7 @@ public partial class ServerListViewModel
                             // made, so it is a failure of this server.
                             failedCount++;
                             Core.Logging.FileLogger.Warn(
-                                $"ConnectServersBulkCoreAsync refused '{candidate.Server.DisplayName}': external command too long.");
+                                "ConnectServersBulkCoreAsync refused a server: external command too long.");
                             break;
                         }
 
