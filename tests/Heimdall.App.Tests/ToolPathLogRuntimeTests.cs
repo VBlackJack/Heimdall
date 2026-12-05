@@ -49,7 +49,7 @@ public sealed class ToolPathLogRuntimeTests : IDisposable
         {
             Directory.Delete(_sandbox, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A leftover temp directory is not worth failing a test over.
         }
@@ -77,6 +77,27 @@ public sealed class ToolPathLogRuntimeTests : IDisposable
         Assert.DoesNotContain("no-plink-here", log, StringComparison.Ordinal);
         Assert.DoesNotContain("plink.exe", log, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(Path.GetFileName(_sandbox), log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReadingAKeyFromAProbeTranscript_LogsNeitherTheFingerprintNorTheAlgorithm()
+    {
+        const string fingerprint = "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+        string transcript = "Server's host key fingerprint:" + Environment.NewLine
+            + "ssh-ed25519-sentinel 255 " + fingerprint + Environment.NewLine;
+
+        PlinkHostKeyPresentation? full = PlinkHostKeyProbe.TryParsePresentation(transcript);
+        PlinkHostKeyPresentation? fallback = PlinkHostKeyProbe.TryParsePresentation("key is " + fingerprint);
+
+        string log = ReadLog();
+
+        Assert.NotNull(full);
+        Assert.NotNull(fallback);
+        Assert.Contains("Extracted a host key presentation", log, StringComparison.Ordinal);
+        Assert.Contains("Extracted a host key fingerprint", log, StringComparison.Ordinal);
+        Assert.DoesNotContain(fingerprint, log, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdefghij", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("ed25519-sentinel", log, StringComparison.Ordinal);
     }
 
     [Fact]

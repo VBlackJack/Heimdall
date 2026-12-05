@@ -61,6 +61,105 @@ public sealed class ToolPathLogGuardTests
         @"(?i)\b\w*(path|filename|exe|executable|launcher)\b|\bcandidate\b",
         RegexOptions.Compiled);
 
+    // An exception message can carry a path, a host or a user name. These calls still write one and
+    // are parked for an owner decision: each entry is a file plus a fragment of the call's literal
+    // text, never a line number. An entry that matches no call fails the guard, so the list only
+    // shrinks.
+    private static readonly (string File, string Fragment)[] ParkedMessageCalls =
+    {
+        ("LocalShellHandler.cs", "] gsudo PATH lookup"),
+        ("LocalShellHandler.cs", "] sudo PATH lookup"),
+        ("LocalShellHandler.cs", "] Shell PATH lookup"),
+        ("X11ServerManager.cs", "Failed to stop X11 server"),
+        ("CommandCredentialProvider.cs", "failed to execute command"),
+    };
+
+    private static readonly Regex ExceptionMessage = new(@"(?i)\.Message\b", RegexOptions.Compiled);
+
+    // The probe sees the host, the port and the fingerprint of the server it questions; none of
+    // them may reach its log.
+    private const string ProbeSourceName = "PlinkHostKeyProbe.cs";
+
+    private static readonly Regex ProbeIdentityHole = new(
+        @"(?i)\b(host|port|fingerprint)\b",
+        RegexOptions.Compiled);
+
+    [Fact]
+    public void NoUnparkedLogCallWritesAnExceptionMessage()
+    {
+        List<string> offenders = MessageOffenders(AllCalls(), ParkedMessageCalls);
+
+        Assert.True(
+            offenders.Count == 0,
+            "A log call writes an exception message:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void EveryParkedMessageCallStillExists()
+    {
+        List<string> stale = StaleParkedEntries(AllCalls(), ParkedMessageCalls);
+
+        Assert.True(
+            stale.Count == 0,
+            "These parked entries match no call that writes an exception message; remove them:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, stale));
+    }
+
+    [Fact]
+    public void NoProbeLogCallWritesTheHostThePortOrAFingerprint()
+    {
+        List<string> offenders = ProbeIdentityOffenders(AllCalls());
+
+        Assert.True(
+            offenders.Count == 0,
+            "A host key probe log call writes the host, the port or a fingerprint:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void AnUnparkedExceptionMessageIsCaught()
+    {
+        List<LogCall> calls = CallsIn("Other.cs", """FileLogger.Warn($"lookup: {ex.Message}");""");
+
+        Assert.True(MessageOffenders(calls, ParkedMessageCalls).Count > 0, "An exception message went unnoticed.");
+    }
+
+    [Fact]
+    public void AParkedExceptionMessageIsAllowedAndAStaleEntryIsReported()
+    {
+        List<LogCall> calls = CallsIn("Shell.cs", """FileLogger.Warn($"[Shell] lookup: {ex.Message}");""");
+        (string File, string Fragment)[] matching = { ("Shell.cs", "] lookup") };
+        (string File, string Fragment)[] stale = { ("Shell.cs", "] no such call") };
+
+        Assert.True(
+            MessageOffenders(calls, matching).Count == 0 && StaleParkedEntries(calls, matching).Count == 0,
+            "A parked call was refused or reported stale.");
+        Assert.True(StaleParkedEntries(calls, stale).Count == 1, "A stale parked entry went unnoticed.");
+        Assert.True(MessageOffenders(calls, stale).Count > 0, "An unmatched entry parked a call.");
+    }
+
+    [Fact]
+    public void AProbeHostPortOrFingerprintHoleIsCaught()
+    {
+        string[] fixtures =
+        {
+            """FileLogger.Info($"Host key probe: {host}:{port}");""",
+            """FileLogger.Info($"Extracted {fingerprint}");""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => ProbeIdentityOffenders(CallsIn(ProbeSourceName, fixture)).Count == 0)
+            .ToList();
+
+        Assert.True(
+            missed.Count == 0,
+            "A probe identity hole went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+    }
+
     [Fact]
     public void NoLogCallWritesAToolPath()
     {
@@ -197,6 +296,37 @@ public sealed class ToolPathLogGuardTests
 
         return offenders;
     }
+
+    private static bool IsParked(LogCall call, (string File, string Fragment)[] parked) =>
+        parked.Any(entry => entry.File == call.File
+            && call.Raw.Contains(entry.Fragment, StringComparison.Ordinal));
+
+    private static bool WritesAMessage(LogCall call) =>
+        call.Holes.Any(hole => ExceptionMessage.IsMatch(hole)) || ExceptionMessage.IsMatch(call.Code);
+
+    private static List<string> MessageOffenders(IEnumerable<LogCall> calls, (string File, string Fragment)[] parked) =>
+        calls
+            .Where(call => WritesAMessage(call) && !IsParked(call, parked))
+            .Select(call => $"{call.File}: {Compact(call.Raw)}")
+            .ToList();
+
+    private static List<string> StaleParkedEntries(IEnumerable<LogCall> calls, (string File, string Fragment)[] parked)
+    {
+        List<LogCall> messageCalls = calls.Where(WritesAMessage).ToList();
+        return parked
+            .Where(entry => !messageCalls.Any(call => call.File == entry.File
+                && call.Raw.Contains(entry.Fragment, StringComparison.Ordinal)))
+            .Select(entry => $"{entry.File}: {entry.Fragment}")
+            .ToList();
+    }
+
+    private static List<string> ProbeIdentityOffenders(IEnumerable<LogCall> calls) =>
+        calls
+            .Where(call => call.File == ProbeSourceName)
+            .SelectMany(call => call.Holes
+                .Where(hole => ProbeIdentityHole.IsMatch(hole))
+                .Select(hole => $"{hole} in: {Compact(call.Raw)}"))
+            .ToList();
 
     private static List<string> SecondArgumentOffenders(IEnumerable<LogCall> calls) =>
         calls

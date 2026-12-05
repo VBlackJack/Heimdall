@@ -60,9 +60,7 @@ internal static class ConnectionHelpers
         string baseDirectory,
         string legacyDefault = AppSettings.LegacyPlinkPath)
     {
-        bool userChosen = !string.IsNullOrWhiteSpace(settingsPath)
-            && !IsSamePath(settingsPath, legacyDefault);
-        if (userChosen && File.Exists(settingsPath))
+        if (IsUserChosenPlinkPath(settingsPath, legacyDefault) && File.Exists(settingsPath))
         {
             return settingsPath;
         }
@@ -84,6 +82,14 @@ internal static class ConnectionHelpers
 
         return null;
     }
+
+    /// <summary>
+    /// True when the setting names a Plink the user picked: not blank and not the legacy default.
+    /// </summary>
+    internal static bool IsUserChosenPlinkPath(
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? settingsPath,
+        string legacyDefault = AppSettings.LegacyPlinkPath)
+        => !string.IsNullOrWhiteSpace(settingsPath) && !IsSamePath(settingsPath, legacyDefault);
 
     internal static bool IsSamePath(string path, string other)
     {

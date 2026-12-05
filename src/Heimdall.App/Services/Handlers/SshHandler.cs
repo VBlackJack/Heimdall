@@ -1147,7 +1147,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     : originalFailure is not null
                         ? _localizer.Format(SshLocalizationKeys.ErrorPlinkNotConfiguredWithReason, originalFailure)
                         : _localizer[SshLocalizationKeys.ErrorPlinkNotConfigured];
-                bool hasCustomPlink = !string.IsNullOrWhiteSpace(settings.PlinkPath);
+                bool hasCustomPlink = ConnectionHelpers.IsUserChosenPlinkPath(settings.PlinkPath);
                 Core.Logging.FileLogger.Info(
                     $"Plink fallback unavailable: no plink was found (custom location set: {hasCustomPlink}); "
                     + $"reporting the original failure {originalFailure} instead.");
@@ -1674,7 +1674,12 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         }
 
         string sshExePath = sshCapabilities.ExecutablePath;
-        string sshOrigin = string.IsNullOrWhiteSpace(configuredOpenSshPath) ? "system" : "configured";
+        string sshOrigin = !string.IsNullOrWhiteSpace(configuredOpenSshPath)
+            && ConnectionHelpers.IsSamePath(
+                sshCapabilities.ExecutablePath,
+                Environment.ExpandEnvironmentVariables(configuredOpenSshPath.Trim()))
+            ? "configured"
+            : "system";
         Core.Logging.FileLogger.Info($"Native OpenSSH client resolved ({sshOrigin}), version {sshCapabilities.Version}");
 
         if (!Heimdall.Terminal.ConPty.ConPtySession.IsAvailable)
