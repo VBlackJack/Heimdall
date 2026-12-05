@@ -124,7 +124,7 @@ public sealed class RemoteFileEditorWatchHandOffTests
             rig.Editor.CloseEdit(RemotePath);
             DeleteDirectoryOf(oldCopy);
             DeleteDirectoryOf(newCopy);
-            Directory.Delete(launcherDirectory, recursive: true);
+            await DeleteLauncherDirectoryAsync(launcherDirectory);
         }
     }
 
@@ -141,6 +141,32 @@ public sealed class RemoteFileEditorWatchHandOffTests
 
         Assert.True(File.Exists(session.LocalPath));
         Assert.True(EditorTempPaths.IsMarkedKept(directory));
+    }
+
+    /// <summary>
+    /// Removes the directory of the launcher script. The launcher process may still be running the
+    /// script on a slow machine, which keeps the file open, so the removal is retried until it ends.
+    /// </summary>
+    private static async Task DeleteLauncherDirectoryAsync(string directory)
+    {
+        DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (true)
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw;
+                }
+
+                await Task.Delay(50);
+            }
+        }
     }
 
     private static void DeleteDirectoryOf(string? path)
