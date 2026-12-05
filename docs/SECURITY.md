@@ -100,6 +100,13 @@ credential edit-field contents. Connect log lines may identify the target host
 and protocol only. On the SSH side, a dedicated static logging guard test
 enforces that SSH connection paths never interpolate or log usernames.
 
+SSH, SFTP and tunnel log lines never write the host, the remote port, the user name, a key
+fingerprint or the text of an exception: a failure is logged as fixed text with the exception type
+and HResult. Two lines are known exceptions: the SFTP browser host-key refusal line writes
+host:port, and the legacy credential mapping line writes the credential name, which is the host
+and port when none is set. A static guard over the SSH and SFTP libraries enforces the rest; the
+only identifiers it lets through are the local loopback bind and port of a tunnel.
+
 Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and exception messages and stack traces are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
 
 `CredentialAutofill.cs` is the canonical RDP example. Since `1d7c78c`, broker

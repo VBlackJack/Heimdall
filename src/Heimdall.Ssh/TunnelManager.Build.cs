@@ -149,7 +149,7 @@ public sealed partial class TunnelManager
             finalClient.AddForwardedPort(context.RemotePortForward);
             context.RemotePortForward.Start();
             Core.Logging.FileLogger.Info(
-                $"Remote forward started: server:{remoteBindPort} \u2192 local:{localFwd}{logSuffix}");
+                $"Remote forward started{logSuffix}");
         }
 
         return boundLocalPort;

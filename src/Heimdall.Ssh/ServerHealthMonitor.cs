@@ -341,7 +341,7 @@ public sealed class ServerHealthMonitor : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"ServerHealthMonitor poll error: {ex.Message}");
+                FileLogger.Warn($"ServerHealthMonitor poll error ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
 
             try
@@ -618,7 +618,7 @@ public sealed class ServerHealthMonitor : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"ServerHealthMonitor {metricName} command failed: {ex.Message}");
+            FileLogger.Warn($"ServerHealthMonitor {metricName} command failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return string.Empty;
         }
     }

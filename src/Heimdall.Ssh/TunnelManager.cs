@@ -1411,7 +1411,7 @@ public sealed partial class TunnelManager : IDisposable
                 ? lostTunnel.Info.RemoteBindPort
                 : localPort;
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Tunnel on port {reportedPort} lost its connection and was closed.");
+                "[TunnelManager] A tunnel lost its connection and was closed.");
             DisposeAndNotifyClosed(localPort, detached);
             RaiseTunnelLost(reportedPort);
             RaiseTunnelLossNoticed(new TunnelLossNotice(localPort, reportedPort));

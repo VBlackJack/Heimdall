@@ -109,6 +109,14 @@ peuvent identifier uniquement l'hôte cible et le protocole. Côté SSH, un test
 de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
 ni ne journalisent jamais de nom d'utilisateur.
 
+Les lignes de journal SSH, SFTP et de tunnel n'écrivent jamais l'hôte,
+le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception : un
+échec est journalisé en texte fixe avec le type de l'exception et son HResult. Deux lignes
+font exception : celle du refus de clé d'hôte du navigateur SFTP écrit hôte:port, et celle du
+mappage d'identifiant hérité écrit le nom de l'identifiant, qui est l'hôte et le port quand aucun
+n'est défini. Une garde statique sur les bibliothèques SSH et SFTP applique le reste ; les seuls
+identifiants qu'elle laisse passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel.
+
 Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 
 `CredentialAutofill.cs` est l'exemple RDP canonique. Depuis `1d7c78c`, les
