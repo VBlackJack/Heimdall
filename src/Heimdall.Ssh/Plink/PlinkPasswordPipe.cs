@@ -217,10 +217,14 @@ public sealed class PlinkPasswordPipe : IDisposable
                 // Blocking is fine here: the launcher reads at once, and this runs on a pool thread.
                 // The deadline registration above disconnects the pipe if the launcher does not.
                 _server.WaitForPipeDrain();
+                // Stop the deadline callback first (this waits for one that is running), so it
+                // cannot disconnect a pipe the success path is about to disconnect itself.
+                release.Dispose();
                 _server.Disconnect();
             }
             catch (Exception ex) when (deadline.IsCancellationRequested
-                && ex is OperationCanceledException or IOException or ObjectDisposedException)
+                && ex is OperationCanceledException or IOException or ObjectDisposedException
+                    or InvalidOperationException)
             {
                 FileLogger.Warn("[PlinkPasswordPipe] Client did not read within the timeout: pipe closed.");
             }

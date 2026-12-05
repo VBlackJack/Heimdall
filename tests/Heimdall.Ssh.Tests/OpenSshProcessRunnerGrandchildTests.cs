@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 
@@ -59,39 +60,63 @@ public sealed class OpenSshProcessRunnerGrandchildTests
 
     private static void KillGrandchild(string pidFile)
     {
-        DateTime limit = DateTime.UtcNow + PidFileWait;
-        while (DateTime.UtcNow < limit)
+        try
         {
-            try
+            DateTime limit = DateTime.UtcNow + PidFileWait;
+            while (DateTime.UtcNow < limit)
             {
-                string text = File.ReadAllText(pidFile).Trim();
-                if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int pid))
+                if (TryReadPid(pidFile, out int pid))
                 {
-                    try
-                    {
-                        using Process process = Process.GetProcessById(pid);
-                        process.Kill();
-                        process.WaitForExit(5000);
-                    }
-                    catch (ArgumentException)
-                    {
-                        // Already gone.
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // Already gone.
-                    }
-
-                    File.Delete(pidFile);
+                    KillByPid(pid);
                     return;
                 }
-            }
-            catch (IOException)
-            {
-                // Not written yet.
-            }
 
-            Thread.Sleep(100);
+                Thread.Sleep(100);
+            }
+        }
+        finally
+        {
+            DeleteQuietly(pidFile);
+        }
+    }
+
+    private static bool TryReadPid(string pidFile, out int pid)
+    {
+        pid = 0;
+        try
+        {
+            return int.TryParse(File.ReadAllText(pidFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pid);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not written yet.
+            return false;
+        }
+    }
+
+    private static void KillByPid(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            process.Kill();
+            process.WaitForExit(5000);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+        {
+            // Already gone, or not ours to kill: cleanup never masks the test result.
+        }
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left in the temp folder.
         }
     }
 }

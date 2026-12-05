@@ -14,7 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
 
-- Fixed the Plink password pipe and the OpenSSH version probe waiting without a limit: a Plink launcher that connects and does not read now loses the pipe when the timeout ends (the unread password is discarded), and the ssh.exe probe now gives up at its timeout when a child process keeps its output open.
+- Fixed the Plink password pipe and the OpenSSH version probe waiting without a limit: a Plink launcher that connects and does not read now loses the pipe when the timeout ends (the unread password is discarded), and the ssh.exe probe now gives up shortly after its timeout when a child process keeps its output open.
 - Security: terminal sessions and tunnels that use the bundled verified Plink now pass the SSH password through a named pipe readable by the current user only and served to the launcher process alone, instead of a temporary file; other Plink builds still use the password file.
 - FTP: when deleting a folder fails on a server without MLSD, Heimdall now retries once with a full listing (LIST -a), so hidden files no longer block the delete. Tested live on proftpd with MLSD disabled; IIS and vsftpd not tested live.
 - Added a status-bar notice when Plink is not the bundled verified build and a password is used: the password file stays in a temporary file until the session ends.

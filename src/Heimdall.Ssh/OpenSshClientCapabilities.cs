@@ -136,6 +136,8 @@ internal sealed class OpenSshProcessRunner : IOpenSshProcessRunner
 
             // A grandchild that inherited the redirected streams keeps them open after the child
             // exited, so the reads are bounded by what is left of the budget (with a small floor).
+            // An abandoned read keeps a pool thread and the pipe handle until the grandchild closes
+            // its end, which is bounded by the grandchild's lifetime.
             TimeSpan remaining = timeout - budget.Elapsed;
             if (remaining < StreamDrainFloor)
             {

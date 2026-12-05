@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Diagnostics;
 using System.IO.Pipes;
 using Heimdall.Ssh.Plink;
 
@@ -27,8 +28,8 @@ public sealed class PlinkPasswordPipeDeadlineTests
 {
     private const string Password = "deadline-secret";
     private const string PipeNamespace = @"\\.\pipe\";
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan ClientPause = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan Deadline = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan ClientPause = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     [Fact]
@@ -38,7 +39,11 @@ public sealed class PlinkPasswordPipeDeadlineTests
         pipe.Serve(Environment.ProcessId, Deadline);
 
         using NamedPipeClientStream client = new(".", pipe.Name, PipeDirection.In, PipeOptions.Asynchronous);
+        Stopwatch sinceServe = Stopwatch.StartNew();
         await client.ConnectAsync((int)Patience.TotalMilliseconds);
+        Assert.True(
+            client.IsConnected && sinceServe.Elapsed < Deadline,
+            "The client must connect before the deadline, otherwise the test proves nothing.");
 
         await Task.Delay(ClientPause);
 
