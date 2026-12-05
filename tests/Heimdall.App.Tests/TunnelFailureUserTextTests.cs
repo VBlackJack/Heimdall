@@ -323,6 +323,21 @@ public sealed class TunnelFailureUserTextTests
     }
 
     [Fact]
+    public async Task AResultWithAMessageKeyAndTheFlag_GetsTheMessageKeySentence()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync("en");
+        TunnelResult both = new(false, null, null, SshFailureCode.NetworkRefused)
+        {
+            MessageKey = SshLocalizationKeys.ErrorSshCancelled,
+            DescribeByFailureCode = true
+        };
+
+        TunnelResult result = TunnelFailureMessageResolver.Localize(both, localizer);
+
+        Assert.Equal(localizer[SshLocalizationKeys.ErrorSshCancelled], result.ErrorMessage);
+    }
+
+    [Fact]
     public async Task ASuccessfulResult_IsLeftUntouched()
     {
         LocalizationManager localizer = await CreateLocalizerAsync("en");
@@ -333,7 +348,7 @@ public sealed class TunnelFailureUserTextTests
 
     // The manual tunnel and tool paths still compose over the localized sentence the same way.
     [Fact]
-    public async Task AManualTunnelFailure_IsLocalizedBeforeTheAgentObservationIsAppended()
+    public async Task ARefusedSignInRelay_StaysFirstWhenTheAgentObservationIsAppended()
     {
         LocalizationManager localizer = await CreateLocalizerAsync("en");
         TunnelResult result = BuildAndLocalize(
@@ -356,11 +371,11 @@ public sealed class TunnelFailureUserTextTests
     public async Task AToolGatewayParentThatRefusesTheConnection_ThrowsTheHostlessSentence()
     {
         LocalizationManager localizer = await CreateLocalizerAsync("en");
-        int closedPort = ReserveClosedLoopbackPort();
+        using ClosedLoopbackPort closed = new();
         SshConnectionParams parent = new()
         {
             Host = "127.0.0.1",
-            Port = closedPort,
+            Port = closed.Port,
             Username = "audit",
             Password = "synthetic"
         };
@@ -395,15 +410,6 @@ public sealed class TunnelFailureUserTextTests
 
     private static HostKeyRejectedException Rejection(string stored, string presented) =>
         new(LeakedHost, 2222, "ssh-ed25519", presented, stored);
-
-    private static int ReserveClosedLoopbackPort()
-    {
-        TcpListener listener = new(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 
     private static async Task<LocalizationManager> CreateLocalizerAsync(string language)
     {
