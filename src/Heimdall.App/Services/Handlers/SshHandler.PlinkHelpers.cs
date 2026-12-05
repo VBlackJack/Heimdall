@@ -320,8 +320,7 @@ internal sealed partial class SshHandler
             : SshAuthFailureMessageComposer.AppendSentence(originalFailureMessage, refusalMessage, key)
                 ?? refusalMessage;
 
-        Core.Logging.FileLogger.Warn(
-            $"SSH connection of {server.DisplayName} refused: agent key {fingerprint}: {refusal}");
+        Core.Logging.FileLogger.Warn($"SSH connection refused: agent key {refusal}");
         _connectionSm.SetError(server.Id, message);
         return new ConnectionResult(
             false,
@@ -410,7 +409,7 @@ internal sealed partial class SshHandler
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"[SshHandler] Unix file mode restriction failed for Plink password file: {ex.Message}");
+                    $"[SshHandler] Unix file mode restriction failed for Plink password file: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             }
         }
 
@@ -430,11 +429,11 @@ internal sealed partial class SshHandler
         }
         catch (IOException ex)
         {
-            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 

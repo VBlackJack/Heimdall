@@ -230,7 +230,7 @@ internal static class PlinkHostKeyDecider
             }
 
             Core.Logging.FileLogger.Warn(
-                $"Host-key probe returned no presentation for {host}:{port}; proceeding with stored Heimdall fingerprint.");
+                $"Host-key probe returned no presentation; proceeding with stored Heimdall fingerprint.");
             return Proceed(storedFingerprint);
         }
 

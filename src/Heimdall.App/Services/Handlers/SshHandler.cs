@@ -193,8 +193,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(settings);
 
+        string viaGateway = string.IsNullOrWhiteSpace(server.SshGatewayId) ? "no" : "yes";
         Core.Logging.FileLogger.Info(
-            $"ConnectSshAsync: {server.DisplayName} ({server.RemoteServer}:{server.SshPort}) Gateway={server.SshGatewayId ?? "none"}");
+            $"ConnectSshAsync: SSH connect requested, gateway={viaGateway}");
         _connectionSm.TryTransition(server.Id, ConnectionState.ValidatingConfig);
 
         // Before the tunnel, the host key resolution and the dial: a session that names an agent
@@ -379,8 +380,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 
         if (SshConnectionFactory.RequiresPlinkFallback(sshParams))
         {
-            Core.Logging.FileLogger.Info(
-                $"SSH using Plink fallback for {server.DisplayName}");
+            Core.Logging.FileLogger.Info("SSH using Plink fallback");
 
             return await ConnectSshViaPlinkAsync(
                     server,
@@ -439,7 +439,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         catch (Exception ex)
         {
             // The count only refines a failure message: the connection proceeds without it.
-            Core.Logging.FileLogger.Debug("SSH agent key count unavailable at dial", ex);
+            Core.Logging.FileLogger.Debug(
+                $"SSH agent key count unavailable at dial: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         var session = new SshShellSession();
@@ -623,7 +624,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 }
 
                 Core.Logging.FileLogger.Info(
-                    $"SSH.NET auth failed ({failure.Code}), falling back to Plink: {failure.Message}");
+                    $"SSH.NET auth failed ({failure.Code}), falling back to Plink");
                 SetStatusText?.Invoke(_localizer[SshLocalizationKeys.StatusSshRetryingViaPlink]);
 
                 try
@@ -762,7 +763,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolve = ResolveInitialTerminalSize;
         if (resolve is null)
         {
-            LogDefaultTerminalSize(server, "no size resolver is wired");
+            LogDefaultTerminalSize("no size resolver is wired");
             return TerminalSize.Default;
         }
 
@@ -773,26 +774,25 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            TerminalSizeLog(
-                $"SSH initial terminal size wait for {server.DisplayName} cancelled; nothing was launched");
+            TerminalSizeLog("SSH initial terminal size wait cancelled; nothing was launched");
             throw;
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"SSH initial terminal size lookup failed for {server.DisplayName}, using the default: {ex.Message}");
+                $"SSH initial terminal size lookup failed, using the default: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return TerminalSize.Default;
         }
 
         if (lookup.Size is { } size)
         {
             TerminalSizeLog(
-                $"SSH opening the PTY for {server.DisplayName} at the {DescribeSizeSource(lookup.Source)} "
+                $"SSH opening the PTY at the {DescribeSizeSource(lookup.Source)} "
                 + $"{size.Columns}x{size.Rows}");
             return size;
         }
 
-        LogDefaultTerminalSize(server, DescribeMissingSize(lookup));
+        LogDefaultTerminalSize(DescribeMissingSize(lookup));
         return TerminalSize.Default;
     }
 
@@ -812,10 +812,10 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         _ => "the terminal page has not reported its size yet and this transport does not wait",
     };
 
-    private void LogDefaultTerminalSize(ServerProfileDto server, string reason)
+    private void LogDefaultTerminalSize(string reason)
     {
         TerminalSizeLog(
-            $"SSH opening the PTY for {server.DisplayName} at the default "
+            $"SSH opening the PTY at the default "
             + $"{TerminalSize.DefaultColumns}x{TerminalSize.DefaultRows}: {reason}");
     }
 
@@ -846,7 +846,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"X11 server check failed for {server.DisplayName}: {ex.Message}");
+                $"X11 server check failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             available = false;
         }
 
@@ -856,7 +856,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         }
 
         Core.Logging.FileLogger.Warn(
-            $"X11 forwarding requested for {server.DisplayName} but no X11 server is available; launching without it.");
+            "X11 forwarding requested but no X11 server is available; launching without it.");
         SetStatusText?.Invoke(_localizer[SshLocalizationKeys.X11ServerNotFound]);
         return false;
     }
@@ -992,7 +992,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 socksProxyPort: usesTunnel ? 0 : server.SocksProxyPort,
                 remoteBindPort: usesTunnel ? 0 : server.RemoteBindPort,
                 remoteLocalPort: usesTunnel ? 0 : server.RemoteLocalPort);
-            Core.Logging.FileLogger.Info($"Launching PuTTY for {targetHost}:{targetPort}");
+            Core.Logging.FileLogger.Info("Launching PuTTY");
 
             System.Diagnostics.Process startedProcess = new()
             {
@@ -1016,7 +1016,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 catch (Exception ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"Tunnel release on putty.exe exit failed: {ex.Message}");
+                        $"Tunnel release on putty.exe exit failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 }
                 finally
                 {
@@ -1028,7 +1028,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"putty.exe Process.Dispose failed: {ex.Message}");
+                            $"putty.exe Process.Dispose failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                     }
                 }
             }
@@ -1040,8 +1040,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             }
 
             int processId = startedProcess.Id;
-            Core.Logging.FileLogger.Info(
-                $"Launched putty.exe PID={processId} for {server.DisplayName} ({targetHost}:{targetPort})");
+            Core.Logging.FileLogger.Info($"Launched putty.exe PID={processId}");
             _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
             lease.Transfer();
 
@@ -1354,7 +1353,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 
             Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession { KillWithHeimdall = true };
             Core.Logging.FileLogger.Info(
-                $"SSH via Plink ({terminalSession.GetType().Name}) using {plinkPath} for {targetHost}:{targetPort}");
+                $"SSH via Plink ({terminalSession.GetType().Name}) using the configured Plink");
 
             // The dialog is over, so the gap between identifying the image and launching it is now
             // bounded by this block alone. The lease pins that exact image; the block closes as soon
@@ -1853,7 +1852,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         {
             terminalSession.Dispose();
             knownHosts?.Dispose();
-            Core.Logging.FileLogger.Error("Native OpenSSH ConPTY launch failed", ex);
+            Core.Logging.FileLogger.Error(
+                $"Native OpenSSH ConPTY launch failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             string failureMessage = _localizer[SshLocalizationKeys.ErrorConnectionFailed];
             _connectionSm.SetError(server.Id, failureMessage);
             return new ConnectionResult(

@@ -66,7 +66,7 @@ public sealed class SshHandlerPuttyLaunchLogTests : IDisposable
     }
 
     [Fact]
-    public async Task LaunchingPutty_LogsTheHostAndPort_NotTheExecutablePath()
+    public async Task LaunchingPutty_LogsTheLaunchWithoutTheHost_NotTheExecutablePath()
     {
         string puttyPath = Path.GetTempFileName();
         string keyPath = Path.GetTempFileName();
@@ -87,7 +87,9 @@ public sealed class SshHandlerPuttyLaunchLogTests : IDisposable
             FileLogger.Flush();
             string log = File.ReadAllText(Assert.Single(Directory.GetFiles(_logDirectory, "heimdall_*.log")));
 
-            Assert.Contains($"Launching PuTTY for {TrustedHost}:{DefaultPorts.Ssh}", log, StringComparison.Ordinal);
+            Assert.Contains("Launching PuTTY", log, StringComparison.Ordinal);
+            Assert.DoesNotContain(TrustedHost, log, StringComparison.Ordinal);
+            Assert.DoesNotContain("putty launch log", log, StringComparison.Ordinal);
             // The writer masks full paths, so the file name is what would survive in the log.
             Assert.DoesNotContain(Path.GetFileName(puttyPath), log, StringComparison.OrdinalIgnoreCase);
         }
