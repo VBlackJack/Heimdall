@@ -421,7 +421,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         InlineEditorHost.Content = editorView;
         InlineEditorHost.Visibility = Visibility.Visible;
         AllowDrop = false;
-        UpdateStatus(L("SftpStatusReady"));
+        UpdateBackgroundStatus(L("SftpStatusReady"));
         editorView.FocusEditor();
         return true;
     }
