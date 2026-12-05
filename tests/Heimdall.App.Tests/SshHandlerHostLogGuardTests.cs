@@ -109,7 +109,7 @@ public sealed class SshHandlerHostLogGuardTests
         @"(?:FileLogger\s*\.\s*\w+|\bTerminalSizeLog)\s*\(",
         RegexOptions.Compiled);
     private static readonly Regex ForbiddenHole = new(
-        @"server\s*\.\s*(DisplayName|RemoteServer|SshPort|SshUsername|SshGatewayId)|\btargetHost\b|\btargetPort\b|[Ff]ingerprint|\.Message\b",
+        @"server\s*[?!]?\s*\.\s*(DisplayName|RemoteServer|SshPort|SshUsername|SshGatewayId)|\btargetHost\b|\btargetPort\b|[Ff]ingerprint|\.Message\b",
         RegexOptions.Compiled);
 
     [Fact]
@@ -261,6 +261,16 @@ public sealed class SshHandlerHostLogGuardTests
         List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Info("Connecting to " + server.DisplayName);""");
 
         Assert.True(ForbiddenOffenders(calls).Count > 0, "A concatenated identity went unnoticed.");
+    }
+
+    [Fact]
+    public void AnIdentityReachedThroughANullConditionalOrANullForgivingAccessIsCaught()
+    {
+        List<LogCall> conditional = CallsIn("fixture.cs", """FileLogger.Info("Host " + server?.RemoteServer);""");
+        List<LogCall> forgiving = CallsIn("fixture.cs", """FileLogger.Info("Host " + server!.SshUsername);""");
+
+        Assert.True(ForbiddenOffenders(conditional).Count > 0, "A null-conditional identity access went unnoticed.");
+        Assert.True(ForbiddenOffenders(forgiving).Count > 0, "A null-forgiving identity access went unnoticed.");
     }
 
     [Fact]
