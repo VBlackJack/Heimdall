@@ -82,12 +82,12 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         }
         catch (InvalidOperationException ex)
         {
-            Core.Logging.FileLogger.Warn($"OpenSSH agent protocol/parse error: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"OpenSSH agent protocol/parse error ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return [];
         }
         catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"OpenSSH agent identity request failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"OpenSSH agent identity request failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return [];
         }
     }

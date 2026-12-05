@@ -1252,8 +1252,7 @@ public sealed class RemoteFileEditor : IDisposable
             // A host key change between the open-edit step and the upload step
             // is a security event, not a benign upload failure.
             Heimdall.Core.Logging.FileLogger.Error(
-                $"RemoteFileEditor: host key rejected during upload "
-                + $"({ex.Host}:{ex.Port}, presented={ex.PresentedFingerprint}, stored={ex.StoredFingerprint ?? "<none>"}). Upload aborted.");
+                "RemoteFileEditor: host key rejected during upload. Upload aborted.");
             HostKeyRotatedDuringUpload?.Invoke(new HostKeyRotationEvent(
                 session.RemotePath,
                 ex.PresentedFingerprint,

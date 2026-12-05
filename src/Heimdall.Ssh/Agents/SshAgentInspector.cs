@@ -51,7 +51,7 @@ public static class SshAgentInspector
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"SSH agent inspector: {agent.Name} failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"SSH agent inspector: {agent.Name} failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 continue;
             }
 

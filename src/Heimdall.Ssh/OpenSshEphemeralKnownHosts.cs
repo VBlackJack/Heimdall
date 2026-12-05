@@ -173,7 +173,7 @@ public sealed class OpenSshEphemeralKnownHosts : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"[OpenSshEphemeralKnownHosts] Cleanup failed: {ex.Message}");
+            FileLogger.Warn($"[OpenSshEphemeralKnownHosts] Cleanup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 }
@@ -247,13 +247,13 @@ public sealed class OpenSshKnownHostsJanitor
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    FileLogger.Warn($"[OpenSshKnownHostsJanitor] Delete skipped: {ex.Message}");
+                    FileLogger.Warn($"[OpenSshKnownHostsJanitor] Delete skipped ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"[OpenSshKnownHostsJanitor] Enumerate failed: {ex.Message}");
+            FileLogger.Warn($"[OpenSshKnownHostsJanitor] Enumerate failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
 
         return deleted;

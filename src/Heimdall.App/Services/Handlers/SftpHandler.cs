@@ -391,7 +391,7 @@ internal sealed class SftpHandler : IProtocolHandler
                 {
                     browser.Dispose();
                     failure = FailureClassifier.Classify(ex, sshParams);
-                    Core.Logging.FileLogger.Warn($"SFTP connect failed: {failure.Code} - {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"SFTP connect failed: {failure.Code} ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
 
                 bool mayRetype = attempt < SftpPasswordPromptPolicy.MaxConnectAttempts

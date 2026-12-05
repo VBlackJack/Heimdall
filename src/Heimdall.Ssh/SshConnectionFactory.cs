@@ -544,7 +544,7 @@ public static class SshConnectionFactory
             if (client.IsConnected)
             {
                 try { client.Disconnect(); }
-                catch (Exception ex) { Core.Logging.FileLogger.Debug("SSH host key probe cleanup suppressed", ex); }
+                catch (Exception ex) { Core.Logging.FileLogger.Debug($"SSH host key probe cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})"); }
             }
         }
 
@@ -1036,11 +1036,11 @@ public static class SshConnectionFactory
         if (match is null)
         {
             Core.Logging.FileLogger.Warn(
-                $"SSH agent key {fingerprint} chosen for {connectionParams.Host}:{connectionParams.Port} is not loaded; connection refused.");
+                "The chosen SSH agent key is not loaded; connection refused.");
             throw new SshAgentKeyNotLoadedException(fingerprint);
         }
 
-        Core.Logging.FileLogger.Info($"SSH agent {match.AgentName}: offering only the chosen key {fingerprint}");
+        Core.Logging.FileLogger.Info($"SSH agent {match.AgentName}: offering only the chosen key");
         return match.Key;
     }
 
@@ -1104,7 +1104,7 @@ public static class SshConnectionFactory
             {
                 keyFile = new PrivateKeyFile(keyPath, keyPassphrase, certPath);
                 Core.Logging.FileLogger.Info(
-                    $"SSH user certificate attached for {connectionParams.Host}:{connectionParams.Port}");
+                    "SSH user certificate attached");
             }
             else
             {
@@ -1121,7 +1121,7 @@ public static class SshConnectionFactory
         {
             keyFile?.Dispose();
             Core.Logging.FileLogger.Warn(
-                $"SSH key file could not be loaded for {connectionParams.Host}:{connectionParams.Port}; trying password fallback. {ex.GetType().Name}: {ex.Message}");
+                $"SSH key file could not be loaded; trying password fallback ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
         }
         catch
         {
@@ -1475,7 +1475,7 @@ public static class SshConnectionFactory
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"SSH agent {agent.Name}: auth setup failed: {ex.Message}");
+                    $"SSH agent {agent.Name}: auth setup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -1492,7 +1492,7 @@ public static class SshConnectionFactory
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Debug("SSH authentication resource cleanup suppressed", ex);
+                Core.Logging.FileLogger.Debug($"SSH authentication resource cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }

@@ -217,7 +217,7 @@ public sealed class SshShellSession : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Error("[SshShellSession] A late Disconnected subscriber threw", ex);
+                    FileLogger.Error($"[SshShellSession] A late Disconnected subscriber threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
             }
         }
@@ -401,7 +401,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"[SshShellSession] initial startup command/env write failed: {ex.Message}");
+                FileLogger.Warn($"[SshShellSession] initial startup command/env write failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }
@@ -480,12 +480,12 @@ public sealed class SshShellSession : IDisposable
             catch (ObjectDisposedException ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH window-change request skipped because the shell stream is disposed: {ex.Message}");
+                    $"SSH window-change request skipped because the shell stream is disposed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
             catch (InvalidOperationException ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH window-change request failed for {columns}x{rows}: {ex.Message}");
+                    $"SSH window-change request failed for {columns}x{rows} ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }
@@ -540,7 +540,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell client cleanup after a disposed connect suppressed", ex);
+                FileLogger.Debug($"SSH shell client cleanup after a disposed connect suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -789,7 +789,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Debug("SSH shell background teardown suppressed", ex);
+                Core.Logging.FileLogger.Debug($"SSH shell background teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
             finally
             {
@@ -812,7 +812,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -835,7 +835,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -892,7 +892,7 @@ public sealed class SshShellSession : IDisposable
             return new SshSessionForwardResult(false, ErrorMessage: "SSH session is not connected.");
         }
 
-        if (!TryBuildSessionForward(request, _sessionForwardServerLabel, out var port, out var info, out var description, out var validationError))
+        if (!TryBuildSessionForward(request, _sessionForwardServerLabel, out var port, out var info, out _, out var validationError))
         {
             return new SshSessionForwardResult(false, ErrorMessage: validationError);
         }
@@ -901,13 +901,13 @@ public sealed class SshShellSession : IDisposable
         try
         {
             port!.Exception += (_, args) =>
-                FileLogger.Warn($"SshShellSession port forward ({description}) runtime error: {args.Exception.Message}");
+                FileLogger.Warn($"SshShellSession port forward runtime error ({args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8})");
             client.AddForwardedPort(port);
             port.Start();
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SshShellSession hot port forward ({description}) failed: {ex.Message}");
+            FileLogger.Warn($"SshShellSession hot port forward failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             DisposeForwardedPortSafely(client, port!);
             return new SshSessionForwardResult(false, ErrorMessage: ex.Message);
         }
@@ -978,7 +978,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell session hot port forward teardown suppressed", ex);
+                FileLogger.Debug($"SSH shell session hot port forward teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -1114,7 +1114,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshShellSession] SessionForwardsChanged subscriber failed: {ex.Message}");
+            FileLogger.Warn($"[SshShellSession] SessionForwardsChanged subscriber failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -1252,14 +1252,14 @@ public sealed class SshShellSession : IDisposable
         try
         {
             port.Exception += (_, args) =>
-                FileLogger.Warn($"SshShellSession port forward ({description}) runtime error: {args.Exception.Message}");
+                FileLogger.Warn($"SshShellSession port forward runtime error ({args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8})");
             client.AddForwardedPort(port);
             port.Start();
             started.Add((port, info));
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SshShellSession direct port forward ({description}) setup failed: {ex.Message}");
+            FileLogger.Warn($"SshShellSession direct port forward setup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             failed.Add($"{description} ({ex.Message})");
             DisposeForwardedPortSafely(client, port);
         }
@@ -1326,7 +1326,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell session port forward teardown suppressed", ex);
+                FileLogger.Debug($"SSH shell session port forward teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -1401,7 +1401,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (AggregateException ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop: {ex.InnerException?.Message ?? ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop ({ex.GetBaseException().GetType().Name} HResult=0x{ex.GetBaseException().HResult:X8})");
         }
 
         return true;
@@ -1473,7 +1473,7 @@ public sealed class SshShellSession : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Debug("SSH shell stream cleanup suppressed", ex);
+                    FileLogger.Debug($"SSH shell stream cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
             }
         }
@@ -1572,7 +1572,7 @@ public sealed class SshShellSession : IDisposable
             {
                 // This runs on the SSH library's listener thread, or on the subscriber's: an
                 // exception leaving it would end the process or skip the library's own cleanup.
-                FileLogger.Error("[SshShellSession] A transport failure subscriber threw", ex);
+                FileLogger.Error($"[SshShellSession] A transport failure subscriber threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -1599,7 +1599,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Error("[SshShellSession] Forwarding a transport failure failed", ex);
+                FileLogger.Error($"[SshShellSession] Forwarding a transport failure failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }
@@ -1638,7 +1638,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error("[SshShellSession] Checking for a lost transport failed", ex);
+            FileLogger.Error($"[SshShellSession] Checking for a lost transport failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return false;
         }
     }
@@ -1718,7 +1718,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error("[SshShellSession] Handling a transport loss failed", ex);
+            FileLogger.Error($"[SshShellSession] Handling a transport loss failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             return false;
         }
     }
@@ -1743,7 +1743,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error("[SshShellSession] Ending the session after a transport loss failed", ex);
+            FileLogger.Error($"[SshShellSession] Ending the session after a transport loss failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
 
             // Nothing was torn down: let a later write or keepalive claim the loss again.
             Interlocked.CompareExchange(ref _transportLossState, TransportLossNone, TransportLossRequested);
@@ -1800,7 +1800,7 @@ public sealed class SshShellSession : IDisposable
         {
             // A subscriber's failure must not leave the teardown unfinished: the session could
             // never connect again while it believed a teardown was still running.
-            FileLogger.Error("[SshShellSession] A subscriber to the lost transport announcement threw", ex);
+            FileLogger.Error($"[SshShellSession] A subscriber to the lost transport announcement threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -1825,7 +1825,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell client cleanup suppressed", ex);
+                FileLogger.Debug($"SSH shell client cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }

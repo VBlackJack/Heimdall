@@ -70,7 +70,7 @@ internal sealed class DefaultPlinkHostKeyProbe : IPlinkHostKeyProbe
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Debug(
-                $"SSH.NET host key probe fell back to Plink for {host}:{port}: {ex.Message}");
+                $"SSH.NET host key probe fell back to Plink ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
         }
 
         return await PlinkHostKeyProbe.ProbeAsync(
