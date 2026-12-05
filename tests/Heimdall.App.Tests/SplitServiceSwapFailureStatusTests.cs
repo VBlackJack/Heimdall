@@ -35,6 +35,7 @@ namespace Heimdall.App.Tests;
 [Collection(CredentialDialogPasswordDirtyCollection.Name)]
 public sealed class SplitServiceSwapFailureStatusTests
 {
+    private static readonly TimeSpan StaThreadTimeout = TimeSpan.FromSeconds(30);
     private const string ExceptionDetail = "swap-failure-detail-that-must-not-reach-the-status-bar";
 
     /// <summary>
@@ -153,7 +154,7 @@ public sealed class SplitServiceSwapFailureStatusTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.True(thread.Join(StaThreadTimeout), $"The STA dispatcher thread did not finish within {StaThreadTimeout.TotalSeconds} seconds.");
 
         if (captured is not null)
         {
