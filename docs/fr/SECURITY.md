@@ -109,11 +109,12 @@ peuvent identifier uniquement l'hôte cible et le protocole. Côté SSH, un test
 de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
 ni ne journalisent jamais de nom d'utilisateur.
 
-Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du vérificateur de clé d'hôte
+Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
 SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais
 l'hôte, le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception :
 un échec est journalisé en texte fixe avec le type de l'exception et son HResult. Exceptions
-connues : les deux lignes de refus de clé d'hôte du navigateur SFTP écrivent hôte:port, et la ligne
+connues : les deux lignes de refus de clé d'hôte du navigateur SFTP et la ligne de rejet de la
+boîte de dialogue de clé d'hôte quand aucune fenêtre n'est disponible écrivent hôte:port, et la ligne
 de mappage d'identifiant hérité écrit le nom affiché du serveur, ou hôte:port s'il n'en a pas. Les
 autres lignes de journal SSH et SFTP de l'application (vue terminal, navigateur SFTP, liste des
 serveurs, import known_hosts) peuvent encore écrire le texte d'une exception. Une garde statique sur
