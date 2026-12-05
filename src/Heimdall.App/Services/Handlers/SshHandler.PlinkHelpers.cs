@@ -119,6 +119,7 @@ internal sealed partial class SshHandler
         PlinkPasswordFileReleaseHandle? PasswordFileRelease,
         PlinkSizeSessionReleaseHandle? SizeSessionRelease,
         PlinkPasswordFileReleaseHandle? AgentKeyFileRelease,
+        PlinkPasswordPipe? PasswordPipe,
         Exception? Error);
 
     /// <summary>
@@ -145,6 +146,7 @@ internal sealed partial class SshHandler
         bool usesTunnel = false)
     {
         string? passwordFilePath = null;
+        PlinkPasswordPipe? passwordPipe = null;
         string? sizeSessionName = null;
         string? agentKeyFilePath = null;
         PlinkPasswordFileReleaseHandle? passwordFileRelease = null;
@@ -152,7 +154,17 @@ internal sealed partial class SshHandler
         PlinkPasswordFileReleaseHandle? agentKeyFileRelease = null;
         try
         {
-            passwordFilePath = CreatePlinkPasswordFile(password);
+            // An attested launcher reads the password from a named pipe, so the secret never
+            // exists as a file. Fail closed: a pipe that cannot be created fails the launch and
+            // never falls back to the file. Any other launcher keeps the file and its janitor.
+            if (firstByteProvesConsumption && OperatingSystem.IsWindows() && !string.IsNullOrEmpty(password))
+            {
+                passwordPipe = PlinkPasswordPipe.Create(password);
+            }
+            else
+            {
+                passwordFilePath = CreatePlinkPasswordFile(password);
+            }
 
             // A temporary saved session is the only way the size reaches Plink. A null name
             // means the registry refused and the launch goes ahead at Plink's default size.
@@ -174,6 +186,7 @@ internal sealed partial class SshHandler
                 passwordFilePath,
                 sizeSessionName,
                 agentKeyFilePath,
+                passwordPipePath: passwordPipe?.PipePath,
                 localForwards: server.SshLocalForwards,
                 socksProxyPort: usesTunnel ? 0 : server.SocksProxyPort,
                 remoteBindPort: usesTunnel ? 0 : server.RemoteBindPort,
@@ -196,6 +209,15 @@ internal sealed partial class SshHandler
                 // the janitor. The handle deletes once whichever signal arrives first.
                 PlinkPasswordFileReleaseHandle passwordHandle = passwordFileRelease;
                 terminalSession.Disposed += passwordHandle.Release;
+            }
+
+            if (passwordPipe is not null)
+            {
+                // The pipe holds the secret in memory until served: it is closed when the session
+                // ends either way, and an unserved pipe must not outlive a tab closed before launch.
+                PlinkPasswordPipe pipeToDispose = passwordPipe;
+                terminalSession.Disposed += pipeToDispose.Dispose;
+                terminalSession.ProcessExited += _ => pipeToDispose.Dispose();
             }
 
             // Same single release path and the same proof as the password file: -load is read
@@ -229,11 +251,18 @@ internal sealed partial class SshHandler
                 _writeAgentKeyFile(agentKeyFilePath, chosenAgentKey.Key);
             }
 
-            return new PlinkLaunchPreparation(args, passwordFileRelease, sizeSessionRelease, agentKeyFileRelease, null);
+            return new PlinkLaunchPreparation(
+                args,
+                passwordFileRelease,
+                sizeSessionRelease,
+                agentKeyFileRelease,
+                passwordPipe,
+                null);
         }
         catch (Exception ex)
         {
             terminalSession.Dispose();
+            passwordPipe?.Dispose();
 
             // A file created but not yet armed has no handle: freed directly. An armed one is freed
             // through its handle, which deletes at most once.
@@ -264,7 +293,7 @@ internal sealed partial class SshHandler
                 _deletePlinkPasswordFile(agentKeyFilePath);
             }
 
-            return new PlinkLaunchPreparation(string.Empty, null, null, null, ex);
+            return new PlinkLaunchPreparation(string.Empty, null, null, null, null, ex);
         }
     }
 
@@ -480,8 +509,16 @@ internal sealed partial class SshHandler
         IReadOnlyList<string>? localForwards = null,
         int socksProxyPort = 0,
         int remoteBindPort = 0,
-        int remoteLocalPort = 0)
+        int remoteLocalPort = 0,
+        string? passwordPipePath = null)
     {
+        if (!string.IsNullOrWhiteSpace(passwordFilePath) && !string.IsNullOrWhiteSpace(passwordPipePath))
+        {
+            throw new ArgumentException(
+                "A password file and a password pipe cannot both carry the password.",
+                nameof(passwordPipePath));
+        }
+
         // Plink takes one identity file. Both set means two things asked for the same slot, which
         // the handler refuses before building: reaching here is a programming error.
         if (!string.IsNullOrWhiteSpace(keyPath) && !string.IsNullOrWhiteSpace(agentPublicKeyFilePath))
@@ -559,9 +596,42 @@ internal sealed partial class SshHandler
             argParts.Add("-pwfile");
             argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(passwordFilePath)}\"");
         }
+        else if (!string.IsNullOrWhiteSpace(passwordPipePath))
+        {
+            // Emitted raw: the path is built from a fixed prefix and a lower-case hexadecimal name,
+            // checked here, so it holds nothing the command line could misread. Quoting it would
+            // only give the launcher a path that starts with a quote.
+            if (!IsPlinkPasswordPipePath(passwordPipePath))
+            {
+                throw new ArgumentException("The password pipe path is not a Heimdall pipe path.", nameof(passwordPipePath));
+            }
+
+            argParts.Add("-pwfile");
+            argParts.Add(passwordPipePath);
+        }
 
         argParts.Add(target);
         return string.Join(' ', argParts);
+    }
+
+    private static bool IsPlinkPasswordPipePath(string path)
+    {
+        const string fullPrefix = PlinkPasswordPipe.PathPrefix + PlinkPasswordPipe.NamePrefix;
+        if (path.Length != fullPrefix.Length + PlinkPasswordPipe.NameHexLength
+            || !path.StartsWith(fullPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (char c in path.AsSpan(fullPrefix.Length))
+        {
+            if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void AppendPuttyForwardArguments(

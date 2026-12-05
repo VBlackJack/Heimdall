@@ -35,6 +35,9 @@ namespace Heimdall.App.Services.Handlers;
 /// </summary>
 internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 {
+    /// <summary>How long the password pipe waits for the launcher to open it before closing unwritten.</summary>
+    private const int PlinkPasswordPipeConnectTimeoutSeconds = 30;
+
     /// <summary>
     /// Bound on each authentication wait of the embedded client, long enough for a person to
     /// answer a keyboard-interactive question. Reaching the server keeps the normal connect
@@ -1443,10 +1446,20 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                             ct)
                         .ConfigureAwait(false);
                     Core.Logging.FileLogger.Info($"Plink SSH session started: PID={terminalSession.ProcessId}");
+
+                    // Served only once the process exists: the pipe writes to the launcher whose
+                    // id it compares, and to nobody else.
+                    if (OperatingSystem.IsWindows())
+                    {
+                        preparation.PasswordPipe?.Serve(
+                            terminalSession.ProcessId,
+                            TimeSpan.FromSeconds(PlinkPasswordPipeConnectTimeoutSeconds));
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     terminalSession.Dispose();
+                    preparation.PasswordPipe?.Dispose();
                     passwordFileRelease?.Release();
                     sizeSessionRelease?.Release();
                     agentKeyFileRelease?.Release();
@@ -1455,6 +1468,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 catch (Exception ex)
                 {
                     terminalSession.Dispose();
+                    preparation.PasswordPipe?.Dispose();
                     passwordFileRelease?.Release();
                     sizeSessionRelease?.Release();
                     agentKeyFileRelease?.Release();
