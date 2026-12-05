@@ -3992,8 +3992,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             IReadOnlyList<SftpFileInfo> entries;
 
-            // Entries the listing refused for their names. A privileged listing does not report them
-            // here yet: that path stays at zero.
+            // Entries the listing refused for their names, from either kind of listing.
             int refusedCount = 0;
 
             // One scope per listing: whatever this load asks, it asks once.
@@ -4008,7 +4007,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     initiator,
                     paneArmed: true).ConfigureAwait(false)).IsAllowed())
             {
-                entries = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                RemoteListing rootListing = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                entries = rootListing.Entries;
+                refusedCount = rootListing.RefusedNameCount;
             }
             else
             {
@@ -4049,7 +4050,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                         await RunOnUiAsync(() => SudoMode = true).ConfigureAwait(false);
                     }
 
-                    entries = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                    RemoteListing rootListing = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                    entries = rootListing.Entries;
+                    refusedCount = rootListing.RefusedNameCount;
                 }
             }
 
@@ -4139,11 +4142,10 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     // Every privileged listing goes through here: the toggle, the automatic fallback and the
     // download walk. The indicator counts it apart from the operations.
-    private async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoAsync(
+    private Task<RemoteListing> ListDirectoryViaSudoAsync(
         string path,
         CancellationToken ct)
-        => (await _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct))
-            .ConfigureAwait(false)).Entries;
+        => _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct));
 
     private async Task<RemoteListing> ListDirectoryViaSudoCoreAsync(
         string path,
