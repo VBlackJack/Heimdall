@@ -523,6 +523,8 @@ says so at the next start and the relauncher's log is in the log folder shown in
 ## Choosing which tools appear
 
 Heimdall's built-in tools are grouped into packs, and you can add tools of your own as recipes.
+The steps are below; why each pack and default is the way it is, and what an administrator can
+set, is in [Tool packs and recipes](TOOL-PACKS.md).
 
 **Turning a pack on or off.** Open **Settings** -> **Advanced** -> **Tools & integrations** ->
 **Tool packs**. Each switch shows the pack, a one-line description and how many tools it holds.
