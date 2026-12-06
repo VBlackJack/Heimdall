@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Fixed a settings notification race: `SettingsChanged` is now delivered in the order the saves reached disk, one at a time, so two quick saves (for example two tab grouping toggles) can no longer leave a subscriber on the older snapshot.
 - Hardened the recipe work folder cleanup: folder deletions are now serialized, so a tab close from another thread can no longer return before the run's folder is gone.
 
 ## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)

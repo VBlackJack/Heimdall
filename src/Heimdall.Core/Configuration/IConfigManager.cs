@@ -41,6 +41,12 @@ public interface IConfigManager
     /// snapshot so subscribers can react to configuration changes at runtime
     /// without requiring an application restart.
     /// </summary>
+    /// <remarks>
+    /// Handlers are raised in write order, one writer's event at a time, and the writer's own
+    /// await returns only after its event was delivered. A handler must therefore not block on a
+    /// settings save (it would wait for its own turn) nor on the UI thread; starting a save
+    /// without waiting for it is fine, its event is delivered after the current one.
+    /// </remarks>
     event Action<AppSettings>? SettingsChanged;
 
     /// <summary>
