@@ -6958,7 +6958,7 @@
   "RecipeImportDoneTitle": "Recipe imported",
   "RecipeImportDone": "The recipe \"{0}\" was imported.",
   "RecipeImportDoneReplaced": "The recipe \"{0}\" was replaced.",
-  "RecipeImportDonePackOff": "The Recipes pack is turned off, so the recipe is stored but does not appear in the Tools tab. Turn the pack on in Settings, under Advanced, Tools.",
+  "RecipeImportDonePackOff": "The Recipes pack is turned off, so the recipe is stored but does not appear in the Tools tab. Turn the pack on in Settings > Advanced > Tools & integrations > Tool packs.",
   "RecipeExportTitle": "Export recipe",
   "RecipeExportUnavailable": "The stored file no longer matches what was imported, so it cannot be exported. Remove the recipe and import it again.",
   "RecipeExportFailed": "The file could not be written.",
