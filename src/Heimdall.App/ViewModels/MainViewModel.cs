@@ -1575,6 +1575,14 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         return _configManager.CurrentSettings ?? loaded;
     }
 
+    /// <summary>Reloads the whole configuration from the settings and servers given.</summary>
+    /// <remarks>
+    /// <c>_currentSettings</c>, the session list, the settings panel and the scheduled tasks take
+    /// <paramref name="settings"/> as given. The tab grouping choice does not: it follows the
+    /// manager's published snapshot when one exists (see <see cref="ApplyTabGroupingPreference"/>),
+    /// and takes the argument only from a manager that keeps none. The reload after a settings
+    /// save goes through <see cref="ReloadConfigurationFromStoreAsync"/>.
+    /// </remarks>
     internal async Task ReloadConfigurationAsync(AppSettings settings, List<ServerProfileDto>? servers = null)
     {
         _currentSettings = settings;

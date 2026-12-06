@@ -163,6 +163,13 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     /// load. Lets composition-root factories read the current configuration synchronously without
     /// re-reading the settings file or blocking on the async load path.
     /// </summary>
+    /// <remarks>
+    /// Publication is revision-ordered: a load or a write that finishes after a newer one never
+    /// replaces it. Each read returns a fresh clone, so a caller may keep or change what it gets
+    /// without touching the published copy. Read by the composition root and by
+    /// <c>MainViewModel</c>, which prefers it to a <see cref="SettingsChanged"/> argument or a
+    /// load result that may be older.
+    /// </remarks>
     public AppSettings? CurrentSettings
     {
         get
