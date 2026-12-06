@@ -114,6 +114,14 @@ public interface IConfigManager
     /// such copies.
     /// </summary>
     Task RefreshLastGoodCopiesAsync() => Task.CompletedTask;
+
+    /// <summary>
+    /// The newest settings snapshot this manager has loaded or written, or <c>null</c> when it
+    /// keeps none. A <see cref="SettingsChanged"/> argument or a <see cref="LoadSettingsAsync"/>
+    /// result describes the moment it was produced and can be older by the time it is used; this
+    /// snapshot cannot. The default keeps none, for implementations that do not track it.
+    /// </summary>
+    AppSettings? CurrentSettings => null;
 }
 /// <summary>
 /// Commits a settings change and a server-inventory change as one logical unit.

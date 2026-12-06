@@ -375,6 +375,105 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
         Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
     }
 
+    /// <summary>
+    /// The echo of an earlier save lands after a newer one has been published: what is applied is
+    /// the published snapshot, not the stale argument, so the tabs never regroup in between.
+    /// </summary>
+    [Fact]
+    public async Task GroupTabsByFolder_StaleEchoWhileTheCurrentSnapshotIsNewer_KeepsTheCurrentValue()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        harness.Config.Current = new AppSettings { GroupSessionTabsByFolder = false };
+
+        harness.Config.RaiseEcho(new AppSettings { GroupSessionTabsByFolder = true });
+
+        Assert.False(harness.Main.Connection.GroupTabsByFolder);
+        Assert.False(harness.Main.CurrentSettings?.GroupSessionTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// The echo's post is queued and runs later: by then a newer snapshot is published, and the
+    /// post reads it when it runs, not when it was queued.
+    /// </summary>
+    [Fact]
+    public async Task GroupTabsByFolder_QueuedEchoRunsAfterANewerSnapshot_AppliesTheSnapshotAtRunTime()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        List<Action> queuedActions = [];
+        harness.Dispatcher.InvokeAsyncActionHandler = queuedActions.Add;
+        harness.Config.Current = null;
+
+        harness.Config.RaiseEcho(new AppSettings { GroupSessionTabsByFolder = true });
+        harness.Config.Current = new AppSettings { GroupSessionTabsByFolder = false };
+        Assert.NotEmpty(queuedActions);
+        foreach (Action queuedAction in queuedActions.ToList())
+        {
+            queuedAction();
+        }
+
+        Assert.False(harness.Main.Connection.GroupTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// The startup load takes the newest published snapshot over the document it read.
+    /// </summary>
+    [Fact]
+    public async Task Load_CurrentSnapshotDiffersFromTheStoredSettings_FollowsTheCurrentSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.False((await harness.Config.LoadSettingsAsync()).GroupSessionTabsByFolder);
+        AppSettings current = new() { GroupSessionTabsByFolder = true, SessionTabGroupsOnOwnRow = true };
+        harness.Config.Current = current;
+
+        await harness.Main.LoadCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+
+        Assert.Same(current, harness.Main.CurrentSettings);
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.True(harness.Main.Connection.TabGroupsOnOwnRow);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// A reload after a settings save reads the store, and that read can predate an echo already
+    /// published: the published snapshot wins over the older load.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_LoadOlderThanTheCurrentSnapshot_AppliesTheCurrentSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.False((await harness.Config.LoadSettingsAsync()).GroupSessionTabsByFolder);
+        harness.Config.Current = new AppSettings
+        {
+            GroupSessionTabsByFolder = true,
+            SessionTabGroupsOnOwnRow = true
+        };
+
+        await harness.Main.ReloadConfigurationFromStoreAsync();
+
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.True(harness.Main.Connection.TabGroupsOnOwnRow);
+        Assert.True(harness.Main.CurrentSettings?.GroupSessionTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// A manager that tracks no snapshot keeps the former behavior: the load is what is applied.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_NoCurrentSnapshot_AppliesTheLoad()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        AppSettings stored = await harness.Config.LoadSettingsAsync();
+        stored.GroupSessionTabsByFolder = true;
+
+        await harness.Main.ReloadConfigurationFromStoreAsync();
+
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.Same(stored, harness.Main.CurrentSettings);
+    }
+
     private enum MergeBehavior
     {
         ImmediateSuccess,
@@ -996,7 +1095,18 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
 
         public Task InitializeAsync() => Task.CompletedTask;
 
+        /// <summary>
+        /// The snapshot <see cref="IConfigManager.CurrentSettings"/> reports; <c>null</c> keeps
+        /// the interface default, a manager that tracks none.
+        /// </summary>
+        public AppSettings? Current { get; set; }
+
+        AppSettings? IConfigManager.CurrentSettings => Current;
+
         public Task<AppSettings> LoadSettingsAsync() => Task.FromResult(_settings);
+
+        /// <summary>Raises the echo of a save that completed earlier, carrying its snapshot.</summary>
+        public void RaiseEcho(AppSettings snapshot) => SettingsChanged?.Invoke(snapshot);
 
         public Task SaveSettingsAsync(AppSettings settings)
         {
