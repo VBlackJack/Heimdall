@@ -79,12 +79,16 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     /// reachable deterministically from a test, which would leave the server rollback unprovable.
     /// </remarks>
     internal Func<Task>? AfterTransactionalServerWriteAsync { get; set; }
+
+    /// <summary>
+    /// Test seam raised when a writer has to wait for an earlier writer's notification. Null in
+    /// production.
+    /// </summary>
+    internal Action? NotificationTurnAwaited { get; set; }
     private readonly object _settingsPublicationLock = new();
     private readonly Func<Task> _beforeSettingsLoadPublishAsync;
     private long _nextSettingsRevision;
-    private readonly object _pendingNotificationsLock = new();
-    private readonly Queue<AppSettings> _pendingNotifications = new();
-    private bool _deliveringNotifications;
+    private Task _lastNotification = Task.CompletedTask; // guarded by _writeLock
     private PublishedSettingsSnapshot? _publishedSettings;
 
     /// <summary>
@@ -361,6 +365,9 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     {
         ArgumentNullException.ThrowIfNull(settings);
 
+        AppSettings? settingsToPublish = null;
+        Task previousNotification = Task.CompletedTask;
+        TaskCompletionSource? notificationTurn = null;
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -380,14 +387,16 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             var json = JsonSerializer.Serialize(settingsToSave, JsonOptions);
             await WriteTextAsync(_settingsPath, json).ConfigureAwait(false);
             TryPublishSettingsSnapshot(ReserveSettingsRevision(), settingsToSave);
-            QueueSettingsChanged(CloneSettings(settingsToSave));
+            settingsToPublish = CloneSettings(settingsToSave);
+            (previousNotification, notificationTurn) = ReserveNotificationTurn();
         }
         finally
         {
             _writeLock.Release();
         }
 
-        DeliverQueuedSettingsChanged();
+        await RaiseSettingsChangedInTurnAsync(previousNotification, notificationTurn, settingsToPublish)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -485,10 +494,13 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     {
         ArgumentNullException.ThrowIfNull(mutate);
 
+        AppSettings settings;
+        Task previousNotification = Task.CompletedTask;
+        TaskCompletionSource? notificationTurn = null;
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            AppSettings settings = await LoadSettingsInternalAsync(
+            settings = await LoadSettingsInternalAsync(
                 requireSupportedSchemaForWrite: true).ConfigureAwait(false);
             List<string> originalGatewayIds = settings.SshGateways.Select(gateway => gateway.Id).ToList();
             mutate(settings);
@@ -504,14 +516,16 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             var json = JsonSerializer.Serialize(settings, JsonOptions);
             await WriteTextAsync(_settingsPath, json).ConfigureAwait(false);
             TryPublishSettingsSnapshot(ReserveSettingsRevision(), settings);
-            QueueSettingsChanged(CloneSettings(settings));
+            settings = CloneSettings(settings);
+            (previousNotification, notificationTurn) = ReserveNotificationTurn();
         }
         finally
         {
             _writeLock.Release();
         }
 
-        DeliverQueuedSettingsChanged();
+        await RaiseSettingsChangedInTurnAsync(previousNotification, notificationTurn, settings)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -574,6 +588,9 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         ArgumentNullException.ThrowIfNull(applySettingsMutation);
         ArgumentNullException.ThrowIfNull(applyServersMutation);
 
+        AppSettings? settingsToNotify = null;
+        Task previousNotification = Task.CompletedTask;
+        TaskCompletionSource? notificationTurn = null;
         byte[]? settingsBaseline = null;
         byte[]? serversBaseline = null;
 
@@ -659,7 +676,8 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
                         "Migration could not be committed: a newer settings revision is already published.");
                 }
 
-                QueueSettingsChanged(candidate);
+                settingsToNotify = candidate;
+                (previousNotification, notificationTurn) = ReserveNotificationTurn();
             }
             catch (Exception commitFailure)
             {
@@ -697,7 +715,8 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             _writeLock.Release();
         }
 
-        DeliverQueuedSettingsChanged();
+        await RaiseSettingsChangedInTurnAsync(previousNotification, notificationTurn, settingsToNotify)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -757,67 +776,6 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     /// failure never turns an already-durable write into a failure for everyone downstream.
     /// </para>
     /// </remarks>
-    /// <summary>
-    /// Queues a notification while the write lock is still held, so the queue order is the order
-    /// in which the saves reached disk.
-    /// </summary>
-    private void QueueSettingsChanged(AppSettings settings)
-    {
-        lock (_pendingNotificationsLock)
-        {
-            _pendingNotifications.Enqueue(settings);
-        }
-    }
-
-    /// <summary>
-    /// Delivers queued notifications in write order. Raising straight after releasing the write
-    /// lock let the thread that finished the second save notify before the one that finished the
-    /// first, so a subscriber ended on the older snapshot. A single drainer at a time keeps the
-    /// order; a caller that finds a drain running returns at once, because that drainer picks up
-    /// its entry, so no writer ever waits on another writer's subscribers.
-    /// </summary>
-    private void DeliverQueuedSettingsChanged()
-    {
-        lock (_pendingNotificationsLock)
-        {
-            if (_deliveringNotifications)
-            {
-                return;
-            }
-
-            _deliveringNotifications = true;
-        }
-
-        try
-        {
-            while (true)
-            {
-                AppSettings next;
-                lock (_pendingNotificationsLock)
-                {
-                    if (!_pendingNotifications.TryDequeue(out AppSettings? queued))
-                    {
-                        _deliveringNotifications = false;
-                        return;
-                    }
-
-                    next = queued;
-                }
-
-                RaiseSettingsChanged(next);
-            }
-        }
-        catch
-        {
-            lock (_pendingNotificationsLock)
-            {
-                _deliveringNotifications = false;
-            }
-
-            throw;
-        }
-    }
-
     private void RaiseSettingsChanged(AppSettings settings)
     {
         Delegate[]? subscribers = SettingsChanged?.GetInvocationList();
@@ -836,6 +794,50 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             {
                 Heimdall.Core.Logging.FileLogger.Error("Settings change subscriber failed", ex);
             }
+        }
+    }
+
+    /// <summary>
+    /// Reserves this writer's place in the notification order. Called under the write lock as the
+    /// last statement of a successful write, so the order of turns is the order of the writes.
+    /// </summary>
+    private (Task Previous, TaskCompletionSource Turn) ReserveNotificationTurn()
+    {
+        Task previous = _lastNotification;
+        var turn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _lastNotification = turn.Task;
+        return (previous, turn);
+    }
+
+    /// <summary>
+    /// Waits for the previous writer's notification, raises this one, and hands the turn on. The
+    /// raise happens before the returned task completes, so a writer still sees its own event
+    /// delivered before its await returns. The turn is always completed, or every later writer
+    /// would wait forever.
+    /// </summary>
+    private async Task RaiseSettingsChangedInTurnAsync(
+        Task previous,
+        TaskCompletionSource? turn,
+        AppSettings? settings)
+    {
+        if (turn is null || settings is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!previous.IsCompleted)
+            {
+                NotificationTurnAwaited?.Invoke();
+            }
+
+            await previous.ConfigureAwait(false);
+            RaiseSettingsChanged(settings);
+        }
+        finally
+        {
+            turn.SetResult();
         }
     }
 

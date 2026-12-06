@@ -50,56 +50,134 @@ public sealed class ConfigManagerNotificationOrderTests : IDisposable
     }
 
     [Fact]
-    public async Task SecondSaveFinishingWhileTheFirstIsBeingNotified_IsDeliveredAfterIt_NeverConcurrently()
+    public async Task SecondSaveFinishingWhileTheFirstEventIsBlocked_IsDeliveredAfterIt()
+    {
+        ConfigManager manager = await CreateManagerAsync();
+        var aBlocking = NewSignal();
+        var releaseA = NewSignal();
+        var turnAwaited = NewSignal();
+        var seenByB = new List<bool>();
+        var firstCall = true;
+        manager.NotificationTurnAwaited = () => turnAwaited.TrySetResult();
+
+        // Subscriber A holds the first event until released; B, registered after it, records.
+        manager.SettingsChanged += _ =>
+        {
+            if (Interlocked.Exchange(ref firstCall, false))
+            {
+                aBlocking.TrySetResult();
+                releaseA.Task.Wait(TestTimeout);
+            }
+        };
+        manager.SettingsChanged += settings =>
+        {
+            lock (seenByB)
+            {
+                seenByB.Add(settings.GroupSessionTabsByFolder);
+            }
+        };
+
+        Task save1 = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = true));
+        await aBlocking.Task.WaitAsync(TestTimeout);
+
+        Task save2 = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = false));
+        await Task.WhenAny(save2, turnAwaited.Task).WaitAsync(TestTimeout);
+
+        releaseA.TrySetResult();
+        await Task.WhenAll(save1, save2).WaitAsync(TestTimeout);
+
+        lock (seenByB)
+        {
+            Assert.Equal(new[] { true, false }, seenByB);
+        }
+    }
+
+    [Fact]
+    public async Task ASaveReturnsOnlyAfterItsOwnEventWasDelivered()
+    {
+        ConfigManager manager = await CreateManagerAsync();
+        var aBlocking = NewSignal();
+        var releaseA = NewSignal();
+        var turnAwaited = NewSignal();
+        var seenByB = new List<bool>();
+        var firstCall = true;
+        manager.NotificationTurnAwaited = () => turnAwaited.TrySetResult();
+        manager.SettingsChanged += _ =>
+        {
+            if (Interlocked.Exchange(ref firstCall, false))
+            {
+                aBlocking.TrySetResult();
+                releaseA.Task.Wait(TestTimeout);
+            }
+        };
+        manager.SettingsChanged += settings =>
+        {
+            lock (seenByB)
+            {
+                seenByB.Add(settings.GroupSessionTabsByFolder);
+            }
+        };
+
+        Task save1 = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = true));
+        await aBlocking.Task.WaitAsync(TestTimeout);
+        Task save2 = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = false));
+        await turnAwaited.Task.WaitAsync(TestTimeout);
+
+        // The second writer is waiting for its turn: it has not returned.
+        Assert.False(save2.IsCompleted);
+
+        releaseA.TrySetResult();
+        await save2.WaitAsync(TestTimeout);
+
+        lock (seenByB)
+        {
+            Assert.False(seenByB[^1]);
+            Assert.Equal(2, seenByB.Count);
+        }
+
+        await save1.WaitAsync(TestTimeout);
+    }
+
+    [Fact]
+    public async Task AFireAndForgetSaveStartedFromAHandler_IsDeliveredAfterTheCurrentEvent()
+    {
+        ConfigManager manager = await CreateManagerAsync();
+        var seen = new List<bool>();
+        Task? inner = null;
+
+        manager.SettingsChanged += settings =>
+        {
+            lock (seen)
+            {
+                seen.Add(settings.GroupSessionTabsByFolder);
+            }
+
+            if (settings.GroupSessionTabsByFolder)
+            {
+                inner = manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = false);
+            }
+        };
+
+        await manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = true).WaitAsync(TestTimeout);
+        Assert.NotNull(inner);
+        await inner!.WaitAsync(TestTimeout);
+
+        lock (seen)
+        {
+            Assert.Equal(new[] { true, false }, seen);
+        }
+    }
+
+    private async Task<ConfigManager> CreateManagerAsync()
     {
         var manager = new ConfigManager(
             _tempDirectory,
             Path.Combine(_tempDirectory, "config"),
             () => Task.CompletedTask);
         await manager.SaveSettingsAsync(new AppSettings());
-
-        var firstInside = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var delivered = new List<bool>();
-        var inside = 0;
-        var overlapped = false;
-        object gate = new();
-
-        manager.SettingsChanged += settings =>
-        {
-            if (Interlocked.Increment(ref inside) > 1)
-            {
-                overlapped = true;
-            }
-
-            bool value = settings.GroupSessionTabsByFolder;
-            lock (gate)
-            {
-                delivered.Add(value);
-            }
-
-            if (value)
-            {
-                firstInside.TrySetResult();
-                releaseFirst.Task.Wait(TestTimeout);
-            }
-
-            Interlocked.Decrement(ref inside);
-        };
-
-        Task first = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = true));
-        await firstInside.Task.WaitAsync(TestTimeout);
-
-        // The second save completes while the first is still inside its subscriber.
-        Task second = Task.Run(() => manager.MergeSettingAsync(s => s.GroupSessionTabsByFolder = false));
-        await Task.Delay(200);
-        releaseFirst.TrySetResult();
-        await Task.WhenAll(first, second).WaitAsync(TestTimeout);
-
-        Assert.False(overlapped);
-        lock (gate)
-        {
-            Assert.Equal(new[] { true, false }, delivered);
-        }
+        return manager;
     }
+
+    private static TaskCompletionSource NewSignal()
+        => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
