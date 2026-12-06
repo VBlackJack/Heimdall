@@ -82,6 +82,9 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     private readonly object _settingsPublicationLock = new();
     private readonly Func<Task> _beforeSettingsLoadPublishAsync;
     private long _nextSettingsRevision;
+    private readonly object _pendingNotificationsLock = new();
+    private readonly Queue<AppSettings> _pendingNotifications = new();
+    private bool _deliveringNotifications;
     private PublishedSettingsSnapshot? _publishedSettings;
 
     /// <summary>
@@ -358,7 +361,6 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        AppSettings settingsToPublish;
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -378,14 +380,14 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             var json = JsonSerializer.Serialize(settingsToSave, JsonOptions);
             await WriteTextAsync(_settingsPath, json).ConfigureAwait(false);
             TryPublishSettingsSnapshot(ReserveSettingsRevision(), settingsToSave);
-            settingsToPublish = CloneSettings(settingsToSave);
+            QueueSettingsChanged(CloneSettings(settingsToSave));
         }
         finally
         {
             _writeLock.Release();
         }
 
-        RaiseSettingsChanged(settingsToPublish);
+        DeliverQueuedSettingsChanged();
     }
 
     /// <summary>
@@ -483,11 +485,10 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     {
         ArgumentNullException.ThrowIfNull(mutate);
 
-        AppSettings settings;
         await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            settings = await LoadSettingsInternalAsync(
+            AppSettings settings = await LoadSettingsInternalAsync(
                 requireSupportedSchemaForWrite: true).ConfigureAwait(false);
             List<string> originalGatewayIds = settings.SshGateways.Select(gateway => gateway.Id).ToList();
             mutate(settings);
@@ -503,14 +504,14 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             var json = JsonSerializer.Serialize(settings, JsonOptions);
             await WriteTextAsync(_settingsPath, json).ConfigureAwait(false);
             TryPublishSettingsSnapshot(ReserveSettingsRevision(), settings);
-            settings = CloneSettings(settings);
+            QueueSettingsChanged(CloneSettings(settings));
         }
         finally
         {
             _writeLock.Release();
         }
 
-        RaiseSettingsChanged(settings);
+        DeliverQueuedSettingsChanged();
     }
 
     /// <summary>
@@ -573,7 +574,6 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         ArgumentNullException.ThrowIfNull(applySettingsMutation);
         ArgumentNullException.ThrowIfNull(applyServersMutation);
 
-        AppSettings? settingsToNotify = null;
         byte[]? settingsBaseline = null;
         byte[]? serversBaseline = null;
 
@@ -659,7 +659,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
                         "Migration could not be committed: a newer settings revision is already published.");
                 }
 
-                settingsToNotify = candidate;
+                QueueSettingsChanged(candidate);
             }
             catch (Exception commitFailure)
             {
@@ -697,7 +697,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             _writeLock.Release();
         }
 
-        RaiseSettingsChanged(settingsToNotify);
+        DeliverQueuedSettingsChanged();
     }
 
     /// <summary>
@@ -757,6 +757,67 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     /// failure never turns an already-durable write into a failure for everyone downstream.
     /// </para>
     /// </remarks>
+    /// <summary>
+    /// Queues a notification while the write lock is still held, so the queue order is the order
+    /// in which the saves reached disk.
+    /// </summary>
+    private void QueueSettingsChanged(AppSettings settings)
+    {
+        lock (_pendingNotificationsLock)
+        {
+            _pendingNotifications.Enqueue(settings);
+        }
+    }
+
+    /// <summary>
+    /// Delivers queued notifications in write order. Raising straight after releasing the write
+    /// lock let the thread that finished the second save notify before the one that finished the
+    /// first, so a subscriber ended on the older snapshot. A single drainer at a time keeps the
+    /// order; a caller that finds a drain running returns at once, because that drainer picks up
+    /// its entry, so no writer ever waits on another writer's subscribers.
+    /// </summary>
+    private void DeliverQueuedSettingsChanged()
+    {
+        lock (_pendingNotificationsLock)
+        {
+            if (_deliveringNotifications)
+            {
+                return;
+            }
+
+            _deliveringNotifications = true;
+        }
+
+        try
+        {
+            while (true)
+            {
+                AppSettings next;
+                lock (_pendingNotificationsLock)
+                {
+                    if (!_pendingNotifications.TryDequeue(out AppSettings? queued))
+                    {
+                        _deliveringNotifications = false;
+                        return;
+                    }
+
+                    next = queued;
+                }
+
+                RaiseSettingsChanged(next);
+            }
+        }
+        catch
+        {
+            lock (_pendingNotificationsLock)
+            {
+                _deliveringNotifications = false;
+            }
+
+            throw;
+        }
+    }
+
     private void RaiseSettingsChanged(AppSettings settings)
     {
         Delegate[]? subscribers = SettingsChanged?.GetInvocationList();

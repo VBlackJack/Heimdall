@@ -12,6 +12,10 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+- Fixed a settings notification race: `SettingsChanged` is now delivered in the order the saves reached disk, one at a time, so two quick saves (for example two tab grouping toggles) can no longer leave a subscriber on the older snapshot.
+
 ## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)
 
 - Fixed the Plink password pipe and the OpenSSH version probe waiting without a limit: a Plink launcher that connects and does not read now loses the pipe when the timeout ends (the unread password is discarded), and the ssh.exe probe now gives up shortly after its timeout when a child process keeps its output open.
