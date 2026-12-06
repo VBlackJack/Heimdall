@@ -12,7 +12,7 @@
 
 All notable changes to Heimdall are documented in this file.
 
-## Unreleased (branch dev): SSH subsystem audit, certificates, active agent management, diagnostics, and hardening
+## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)
 
 - Fixed the Plink password pipe and the OpenSSH version probe waiting without a limit: a Plink launcher that connects and does not read now loses the pipe when the timeout ends (the unread password is discarded), and the ssh.exe probe now gives up shortly after its timeout when a child process keeps its output open.
 - Documentation: corrected the RDP disconnect code 4360 text (it means a failed reconnect, and the resize stabilization delay neither causes nor prevents it; default 10000 ms, configurable, 0 turns it off) and the Plink/gsudo command-construction claim (only Plink tunnels use an argument list; the Plink terminal path joins validated arguments into one string, and the gsudo wrapper joins the profile's own shell arguments, which are not validated and need the execution confirmation).
