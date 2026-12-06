@@ -12,6 +12,10 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+- Fixed the message shown after importing a recipe while the Recipes pack is off: it now names the real settings path (Settings > Advanced > Tools & integrations > Tool packs) in English, French and Spanish, instead of a tab that does not exist.
+
 ## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)
 
 - Fixed the Plink password pipe and the OpenSSH version probe waiting without a limit: a Plink launcher that connects and does not read now loses the pipe when the timeout ends (the unread password is discarded), and the ssh.exe probe now gives up shortly after its timeout when a child process keeps its output open.

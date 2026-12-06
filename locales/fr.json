@@ -6958,7 +6958,7 @@
   "RecipeImportDoneTitle": "Recette import\u00e9e",
   "RecipeImportDone": "La recette \"{0}\" a \u00e9t\u00e9 import\u00e9e.",
   "RecipeImportDoneReplaced": "La recette \"{0}\" a \u00e9t\u00e9 remplac\u00e9e.",
-  "RecipeImportDonePackOff": "Le pack Recettes est d\u00e9sactiv\u00e9 : la recette est enregistr\u00e9e mais n'appara\u00eet pas dans l'onglet Outils. Activez le pack dans les param\u00e8tres, sous Avanc\u00e9, Outils.",
+  "RecipeImportDonePackOff": "Le pack Recettes est d\u00e9sactiv\u00e9 : la recette est enregistr\u00e9e mais n'appara\u00eet pas dans l'onglet Outils. Activez le pack dans Param\u00e8tres > Avanc\u00e9 > Outils et int\u00e9grations > Packs d'outils.",
   "RecipeExportTitle": "Exporter la recette",
   "RecipeExportUnavailable": "Le fichier enregistr\u00e9 ne correspond plus \u00e0 ce qui a \u00e9t\u00e9 import\u00e9 : il ne peut pas \u00eatre export\u00e9. Supprimez la recette puis importez-la \u00e0 nouveau.",
   "RecipeExportFailed": "Le fichier n'a pas pu \u00eatre \u00e9crit.",
