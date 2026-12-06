@@ -517,8 +517,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _configManager.SettingsChanged += OnSettingsChanged;
 
         // A settings save: nothing is pending any more, so the panel reloads with everything else.
-        _onConfigurationChanged = async () =>
-            await ReloadConfigurationAsync(await _configManager.LoadSettingsAsync());
+        _onConfigurationChanged = async () => await ReloadConfigurationFromStoreAsync();
         Settings.ConfigurationChanged += _onConfigurationChanged;
 
         // Saved sessions rewritten or imported from the settings panel: the list follows, the panel
@@ -815,7 +814,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
         try
         {
-            var settings = await _configManager.LoadSettingsAsync();
+            var settings = await LoadNewestSettingsAsync();
             var servers = await _configManager.LoadServersAsync();
 
             // Started now and awaited just before the session restore below, which may reconnect a
@@ -862,8 +861,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     public IReadOnlyList<SessionSnapshotEntry> GetSessionSnapshotEntries()
         => SessionSnapshotProjection.FromSessions(Connection.ActiveSessions);
 
-    private void OnSettingsChanged(AppSettings settings)
+    private void OnSettingsChanged(AppSettings echo)
     {
+        // The event describes the moment of its own write, and the echo of an earlier save can
+        // still be on its way after a newer one was published: the published snapshot is the
+        // truth, and the argument stands in only for a manager that keeps none.
+        AppSettings settings = _configManager.CurrentSettings ?? echo;
         _currentSettings = settings;
         _ = _uiDispatcher.InvokeAsync(() => ApplyTabGroupingPreference(settings));
         SleepPrevention.Enabled = settings.PreventSleepDuringSession;
@@ -880,9 +883,15 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _ = _uiDispatcher.InvokeAsync(() => Settings.AbsorbExternallyCreatedGateways(settings));
     }
 
-    /// <summary>Takes the tab grouping choice a settings object carries without writing it back.</summary>
-    private void ApplyTabGroupingPreference(AppSettings settings)
+    /// <summary>Takes the tab grouping choice without writing it back.</summary>
+    /// <remarks>
+    /// Reads the published snapshot when it runs rather than the one it was handed: a post queued
+    /// by an earlier echo would otherwise regroup the tabs with an old choice until the next echo
+    /// lands. The argument stands in only for a manager that keeps no snapshot.
+    /// </remarks>
+    private void ApplyTabGroupingPreference(AppSettings fallback)
     {
+        AppSettings settings = _configManager.CurrentSettings ?? fallback;
         _applyingTabGroupingPreference = true;
         try
         {
@@ -1547,6 +1556,23 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         {
             OnPropertyChanged(nameof(ServerCountText));
         }
+    }
+
+    /// <summary>Reloads the whole configuration from the store after a settings save.</summary>
+    internal async Task ReloadConfigurationFromStoreAsync()
+        => await ReloadConfigurationAsync(await LoadNewestSettingsAsync());
+
+    /// <summary>
+    /// Loads the settings and returns the newest snapshot the manager has published since.
+    /// </summary>
+    /// <remarks>
+    /// A load can return a document older than an echo already raised, when a save completes while
+    /// it reads. The snapshot read after the load is never older than the load itself.
+    /// </remarks>
+    private async Task<AppSettings> LoadNewestSettingsAsync()
+    {
+        AppSettings loaded = await _configManager.LoadSettingsAsync();
+        return _configManager.CurrentSettings ?? loaded;
     }
 
     internal async Task ReloadConfigurationAsync(AppSettings settings, List<ServerProfileDto>? servers = null)
