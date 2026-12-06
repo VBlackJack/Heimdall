@@ -573,7 +573,9 @@ relanceur se trouve dans le dossier de journaux indiqué dans le panneau À prop
 ## Choisir les outils qui apparaissent
 
 Les outils intégrés de Heimdall sont regroupés en packs, et vous pouvez ajouter les vôtres sous
-forme de recettes.
+forme de recettes. Les étapes sont ci-dessous ; pourquoi chaque pack et chaque valeur par défaut
+sont ainsi, et ce qu'un administrateur peut régler, se trouve dans
+[Packs d'outils et recettes](TOOL-PACKS.md).
 
 **Activer ou désactiver un pack.** Ouvrez **Paramètres** -> **Avancé** -> **Outils et
 intégrations** -> **Packs d'outils**. Chaque interrupteur montre le pack, une description d'une
