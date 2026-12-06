@@ -15,6 +15,7 @@ All notable changes to Heimdall are documented in this file.
 ## Unreleased
 
 - Fixed the message shown after importing a recipe while the Recipes pack is off: it now names the real settings path (Settings > Advanced > Tools & integrations > Tool packs) in English, French and Spanish, instead of a tab that does not exist.
+- Fixed a settings notification race: `SettingsChanged` is now delivered in the order the saves reached disk, one at a time, so two quick saves (for example two tab grouping toggles) can no longer leave a subscriber on the older snapshot.
 
 ## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)
 
