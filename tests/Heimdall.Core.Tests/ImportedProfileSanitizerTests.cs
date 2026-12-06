@@ -267,4 +267,59 @@ public sealed class ImportedProfileSanitizerTests
         Assert.Null(profiles[1].CitrixLaunchCommandLine);
         Assert.Equal("profile-3", profiles[1].Id);
     }
+
+    [Fact]
+    public void Sanitize_ResetsNonStrictModernSshCryptoPolicies_AndKeepsStrictModern()
+    {
+        var profiles = new List<ServerProfileDto>
+        {
+            new()
+            {
+                Id = "legacy-1",
+                DisplayName = "Legacy SSH",
+                ConnectionType = "SSH",
+                SshCryptoPolicy = Heimdall.Core.Ssh.SshCryptoPolicy.LegacyCompatible
+            },
+            new()
+            {
+                Id = "standard-1",
+                DisplayName = "Standard SSH",
+                ConnectionType = "SSH",
+                SshCryptoPolicy = Heimdall.Core.Ssh.SshCryptoPolicy.Standard
+            },
+            new()
+            {
+                Id = "strict-1",
+                DisplayName = "Strict SSH",
+                ConnectionType = "SSH",
+                SshCryptoPolicy = Heimdall.Core.Ssh.SshCryptoPolicy.StrictModern
+            }
+        };
+
+        ImportedProfileSanitizer.Sanitize(profiles);
+
+        Assert.Null(profiles[0].SshCryptoPolicy);
+        Assert.Null(profiles[1].SshCryptoPolicy);
+        Assert.Equal(Heimdall.Core.Ssh.SshCryptoPolicy.StrictModern, profiles[2].SshCryptoPolicy);
+    }
+
+    [Fact]
+    public void SanitizeGatewayPaths_ClearsNetworkCertificatePathAndNonStrictModernCryptoPolicy()
+    {
+        var gw = new SshGatewayDto
+        {
+            Name = "CorpBastion",
+            KeyPath = @"C:\keys\bastion",
+            SshCertificatePath = @"\\share\certs\bastion-cert.pub",
+            SshCryptoPolicy = Heimdall.Core.Ssh.SshCryptoPolicy.Standard
+        };
+
+        ImportedItemSanitization? item = ImportedProfileSanitizer.SanitizeGatewayPaths(gw);
+
+        Assert.NotNull(item);
+        Assert.Equal(@"C:\keys\bastion", gw.KeyPath);
+        Assert.Null(gw.SshCertificatePath);
+        Assert.Null(gw.SshCryptoPolicy);
+        Assert.Contains(item.ClearedPaths, p => p.Value == @"\\share\certs\bastion-cert.pub");
+    }
 }

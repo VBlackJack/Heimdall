@@ -18,6 +18,7 @@ using System.IO;
 using System.Text.Json;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
+using Heimdall.Core.Security;
 
 namespace Heimdall.App.Services;
 
@@ -41,18 +42,38 @@ public static class MacroService
         PropertyNameCaseInsensitive = true
     };
 
-    /// <summary>Saves a macro to a JSON file named after its ID.</summary>
+    /// <summary>
+    /// Saves a macro to a JSON file named after its ID. A macro can hold typed commands, so the
+    /// directory and the file are readable only by the current user, Administrators and SYSTEM.
+    /// </summary>
     public static async Task SaveMacroAsync(TerminalMacro macro)
     {
         ArgumentNullException.ThrowIfNull(macro);
 
-        Directory.CreateDirectory(MacroDirectory);
+        EnsureMacroDirectory();
 
         var filePath = Path.Combine(MacroDirectory, $"{macro.Id}.json");
         var json = JsonSerializer.Serialize(macro, JsonOptions);
-        await File.WriteAllTextAsync(filePath, json, System.Text.Encoding.UTF8).ConfigureAwait(false);
+        await SecureFileWriter.WriteAllTextAtomicAsync(filePath, json).ConfigureAwait(false);
 
-        Core.Logging.FileLogger.Info($"Macro saved: {macro.Name} ({macro.Id})");
+        Core.Logging.FileLogger.Info($"Macro saved: {Path.GetFileName(filePath)}");
+    }
+
+    private static void EnsureMacroDirectory()
+    {
+        if (Directory.Exists(MacroDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            SecureFileWriter.CreateRestrictedDirectory(MacroDirectory);
+        }
+        catch (IOException) when (Directory.Exists(MacroDirectory))
+        {
+            // Created by another writer between the check and the call: nothing to do.
+        }
     }
 
     /// <summary>Loads all saved macros from the macros directory.</summary>
@@ -78,7 +99,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {file}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}: {ex.Message}");
             }
         }
 
@@ -108,7 +129,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {file}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}: {ex.Message}");
             }
         }
 
@@ -124,7 +145,7 @@ public static class MacroService
         if (File.Exists(filePath))
         {
             File.Delete(filePath);
-            Core.Logging.FileLogger.Info($"Macro deleted: {id}");
+            Core.Logging.FileLogger.Info($"Macro deleted: {Path.GetFileName(filePath)}");
         }
     }
 }

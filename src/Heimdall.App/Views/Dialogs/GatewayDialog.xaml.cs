@@ -21,6 +21,7 @@ using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
+using Heimdall.Ssh.Agents;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
@@ -57,6 +58,8 @@ public partial class GatewayDialog : Window
                 LblPort.Text = vm.Localizer["GatewayDialogLabelPort"];
                 LblUsername.Text = vm.Localizer["GatewayDialogLabelUsername"];
                 LblKeyPath.Text = vm.Localizer["GatewayDialogLabelKeyPath"];
+                LblAgentKey.Text = vm.Localizer["GatewayDialogLabelAgentKey"];
+                vm.RebuildSshAgentKeyChoices();
                 // LblPassword is bound to GatewayPasswordLabel on the ViewModel.
                 LblKeyPassphrase.Text = vm.Localizer["GatewayDialogLabelPassphrase"];
                 LblParentGateway.Text = vm.Localizer["GatewayDialogLabelParentGateway"];
@@ -72,6 +75,7 @@ public partial class GatewayDialog : Window
                 System.Windows.Automation.AutomationProperties.SetName(TxtPort, vm.Localizer["GatewayDialogLabelPort"]);
                 System.Windows.Automation.AutomationProperties.SetName(TxtUsername, vm.Localizer["GatewayDialogLabelUsername"]);
                 System.Windows.Automation.AutomationProperties.SetName(TxtKeyPath, vm.Localizer["GatewayDialogLabelKeyPath"]);
+                System.Windows.Automation.AutomationProperties.SetName(CmbAgentKey, vm.Localizer["GatewayDialogLabelAgentKey"]);
                 System.Windows.Automation.AutomationProperties.SetName(PasswordBox, vm.GatewayPasswordLabel);
                 System.Windows.Automation.AutomationProperties.SetName(KeyPassphraseBox, vm.Localizer["GatewayDialogLabelPassphrase"]);
                 System.Windows.Automation.AutomationProperties.SetName(CmbParentGateway, vm.Localizer["GatewayDialogLabelParentGateway"]);
@@ -99,7 +103,12 @@ public partial class GatewayDialog : Window
             if (services is null) return;
             IConfigManager config = services.GetRequiredService<IConfigManager>();
             AppSettings settings = await config.LoadSettingsAsync();
-            GatewayDiagnosticService.Configure(vm, settings, services.GetRequiredService<IHostKeyTrustService>());
+            GatewayDiagnosticService.Configure(
+                vm,
+                settings,
+                services.GetRequiredService<IHostKeyTrustService>(),
+                services.GetService<Heimdall.Core.Localization.LocalizationManager>());
+            await LoadAgentKeysAsync(vm, settings.SshAgentPreference).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -108,11 +117,40 @@ public partial class GatewayDialog : Window
         }
     }
 
+    private async void OnRefreshAgentKeysClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not GatewayDialogViewModel vm) return;
+        var preference = SshAgentPreference.AutoOpenSshFirst;
+        try
+        {
+            var config = (Application.Current as App)?.Services?.GetService<IConfigManager>();
+            if (config is not null)
+            {
+                var settings = await config.LoadSettingsAsync().ConfigureAwait(true);
+                preference = settings.SshAgentPreference;
+            }
+
+            await LoadAgentKeysAsync(vm, preference).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Gateway agent key refresh failed: {ex.GetType().Name}");
+        }
+    }
+
+    private static async Task LoadAgentKeysAsync(GatewayDialogViewModel vm, SshAgentPreference preference)
+    {
+        var keys = await Task.Run(() =>
+            SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(preference))).ConfigureAwait(true);
+        vm.SetLoadedAgentKeys(keys);
+    }
+
     private void OnTestRouteClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not GatewayDialogViewModel vm || !vm.TestGatewayRouteCommand.CanExecute(null)) return;
         vm.Password = PasswordBox.Password;
         vm.KeyPassphrase = vm.HasKeyPath ? KeyPassphraseBox.Password : "";
+        vm.SshProxyPassword = vm.HasSshProxy ? ProxyPasswordBox.Password : "";
         vm.TestGatewayRouteCommand.Execute(null);
     }
 
@@ -137,6 +175,7 @@ public partial class GatewayDialog : Window
         {
             PasswordBox.Clear();
             KeyPassphraseBox.Clear();
+            ProxyPasswordBox.Clear();
         });
     }
 
@@ -176,6 +215,7 @@ public partial class GatewayDialog : Window
         // Transfer PasswordBox value (WPF PasswordBox cannot be databound)
         vm.Password = PasswordBox.Password;
         vm.KeyPassphrase = vm.HasKeyPath ? KeyPassphraseBox.Password : "";
+        vm.SshProxyPassword = vm.HasSshProxy ? ProxyPasswordBox.Password : "";
 
         // Save is the default button, so Enter reaches here with the focus still in a box. The
         // port is pushed again here, and text it could not convert blocks the save instead of
@@ -244,6 +284,22 @@ public partial class GatewayDialog : Window
         if (dialog.ShowDialog(this) == true && DataContext is GatewayDialogViewModel vm)
         {
             vm.KeyPath = dialog.FileName;
+        }
+    }
+
+    private void OnBrowseCertificateClick(object sender, RoutedEventArgs e)
+    {
+        var localizer = (DataContext as GatewayDialogViewModel)?.Localizer;
+        var dialog = new OpenFileDialog
+        {
+            Title = localizer?["GatewayDialogSelectSshCertificate"] ?? "Select SSH User Certificate",
+            Filter = localizer?["TreeCtxDeploySshKeyPubFilter"] ?? "SSH Public Keys (*.pub)|*.pub|All Files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog(this) == true && DataContext is GatewayDialogViewModel vm)
+        {
+            vm.SshCertificatePath = dialog.FileName;
         }
     }
 }

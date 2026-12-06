@@ -21,6 +21,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Extensions;
 using Heimdall.App.Services;
+using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.PostConnect;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.App.Views;
@@ -250,6 +251,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (_embeddedSessionManager is EmbeddedSessionManager concreteSessionManager)
         {
             concreteSessionManager.SizeHints = _sizeHints;
+
+            // The notice that an unsaved edit was kept goes to the main status line. The service
+            // itself comes from the container, which filled it into the manager.
+            if (concreteSessionManager.EditRecovery is { } editRecovery)
+            {
+                editRecovery.SetStatusText = text => _main.StatusText = text;
+                editRecovery.KeptCountChanged = _main.RefreshRecoveredEditsAvailability;
+            }
         }
 
         // Wire the PTY-size relay: the SSH handler asks, just before it creates the PTY, what
@@ -262,6 +271,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         // Wire connect-time execution-trust confirmation relay
         _main.ServerList.ConnectionService.ConfirmExecution = ConfirmExecutionWithTitlesAsync;
+        _main.ServerList.ConnectionService.ConfirmSshStartupTrust = ConfirmSshStartupTrustAsync;
+        _main.ServerList.ConnectionService.ConfirmRemoteForwardTrust = AuthorizeRemoteForwardAsync;
 
         // Wire broadcast relay so terminal views can fan out input
         _embeddedSessionManager.BroadcastCallback = BroadcastToAllTerminals;
@@ -276,6 +287,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _embeddedSessionManager.CloseRequestedCallback = OnCloseRequested;
         _embeddedSessionManager.HostReconnectRequestedCallback = OnHostReconnectRequested;
         _embeddedSessionManager.HostCloseRequestedCallback = OnHostCloseRequested;
+        _embeddedSessionManager.TerminalFilesDroppedCallback = OnTerminalFilesDropped;
 
         // Subscribe to ServerList session lifecycle events to materialize session tabs.
         _main.ServerList.SessionStarting += OnSessionStarting;
@@ -912,7 +924,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
 
             reconnectChain.CurrentSessionId = sessionId;
-            EmbeddedSessionManager.QueueReconnectAttempt(tab, reconnectChain.Attempt);
+            EmbeddedSessionManager.TryQueueReconnectSeed(tab, reconnectChain.Attempt, session: null);
+
+            // The tab of the attempt before leaves only now that this one is in the strip, so the
+            // strip never shows a gap between two attempts of the chain.
+            ReleaseRetainedTab(reconnectChain);
         }
 
         EmbeddedSshView connectingView = _embeddedSessionManager.CreateConnectingSshHostControl(
@@ -939,6 +955,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 {
                     // The attempt already finished and released its token.
                 }
+
+                // A tab the chain kept between two attempts has no attempt to cancel: the chain
+                // itself is what Cancel ends.
+                CancelReconnectChain(reconnectChain);
             };
         }
     }
@@ -991,6 +1011,19 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             RemoveCompanionPlaceholder(tab, failedPlaceholder);
         }
 
+        // An automatic reconnect keeps the tab of a failed attempt in the strip: the next attempt
+        // (or the failed tab of the last one) replaces it, so the tab never vanishes for the
+        // length of the delay between two attempts.
+        if (reconnectChain is not null
+            && !cancellationRequested
+            && !reconnectChain.IsCompleted
+            && !reconnectChain.CancellationSource.IsCancellationRequested)
+        {
+            RetainFailedAttemptTab(reconnectChain, tab);
+            reconnectChain.FailureCleanupTask = Task.CompletedTask;
+            return;
+        }
+
         // Silent: this is the placeholder tab of a session that never materialized. There is no
         // host, therefore no work to protect and nobody to ask - and a guard withholding it would
         // strand a dead placeholder in the tab strip.
@@ -1026,19 +1059,44 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         RdpModeOverride rdpModeOverride,
         Task? externalClientExited)
     {
+        // Read here, as OnSessionStarting does: the chain flows with the calling async context,
+        // which the hop to the dispatcher below does not carry.
+        ReconnectChainState? reconnectChain = _currentReconnectChain.Value;
         if (!_uiDispatcher.CheckAccess())
         {
-            InvokeOnUi(() => OnSessionReady(
+            InvokeOnUi(() => OnSessionReadyCore(
                 sessionId,
                 originalServerId,
                 displayName,
                 connectionType,
                 session,
                 rdpModeOverride,
-                externalClientExited));
+                externalClientExited,
+                reconnectChain));
             return;
         }
 
+        OnSessionReadyCore(
+            sessionId,
+            originalServerId,
+            displayName,
+            connectionType,
+            session,
+            rdpModeOverride,
+            externalClientExited,
+            reconnectChain);
+    }
+
+    private void OnSessionReadyCore(
+        string sessionId,
+        string originalServerId,
+        string displayName,
+        string connectionType,
+        ISessionResult? session,
+        RdpModeOverride rdpModeOverride,
+        Task? externalClientExited,
+        ReconnectChainState? reconnectChain)
+    {
         ConnectionHistory.RecordConnect(originalServerId, displayName, connectionType);
         _main.ServerList.NoteOpened(originalServerId, DateTime.UtcNow);
 
@@ -1065,7 +1123,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
             else
             {
-                _main.StatusText = _localizer.Format("StatusConnected", displayName);
+                _main.StatusText = ComposeConnectedStatus(sessionId, originalServerId, displayName, paneWillSayKeptNotice: false);
             }
 
             return;
@@ -1136,12 +1194,30 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         bool hostOwnsSession = false;
         try
         {
-            object hostControl = _embeddedSessionManager.CreateHostControl(
-                tab,
-                displayName,
-                connectionType,
-                session,
-                _main.CurrentSettings);
+            // An automatic reconnect that lands here (a Telnet session, or an SSH one with no
+            // pre-mounted tab) hands its attempt to the new view, which counts on from it. The
+            // chain is not registered by session id: that would change what completes it.
+            if (reconnectChain is not null)
+            {
+                EmbeddedSessionManager.TryQueueReconnectSeed(tab, reconnectChain.Attempt, session);
+            }
+
+            object hostControl;
+            try
+            {
+                hostControl = _embeddedSessionManager.CreateHostControl(
+                    tab,
+                    displayName,
+                    connectionType,
+                    session,
+                    _main.CurrentSettings);
+            }
+            finally
+            {
+                // Applied by the view or not, nothing stays queued for a later host.
+                EmbeddedSessionManager.ClearQueuedReconnectAttempt(tab);
+            }
+
             tab.HostControl = hostControl;
             hostOwnsSession = true;
 
@@ -1167,6 +1243,56 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// The connected status with the warning the connection ended on (certificate, port forward,
+    /// agent confirmation not applied), which a plain status would overwrite.
+    /// </summary>
+    private string ComposeConnectedStatus(string sessionId, string profileId, string displayName, bool paneWillSayKeptNotice)
+    {
+        string connected = _localizer.Format("StatusConnected", displayName);
+        string? warning = _main.ServerList.ConnectionService.TakeConnectWarning(sessionId);
+
+        // A file open in an external editor is said by the SFTP pane this session hosts, not here.
+        if (paneWillSayKeptNotice)
+        {
+            (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.LeaveKeptNoticeToPane(profileId);
+        }
+
+        // The notice that an edit was kept for this reconnect, which the status would overwrite.
+        string? keptNotice = (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeReconnectNoticeSuffix(profileId);
+        return ComposeConnectedText(connected, warning, keptNotice);
+    }
+
+    /// <summary>
+    /// Adds to the main status the kept-copy sentence held for a profile, when the SFTP pane that
+    /// was to say it did not open. Nothing is added when none is held or a pane took it.
+    /// </summary>
+    private void AppendHeldKeptNoticeToStatus(string profileId)
+    {
+        InlineEditPaneNotice? notice =
+            (_embeddedSessionManager as EmbeddedSessionManager)?.EditRecovery?.TakeNoticeOfProfile(profileId);
+        if (notice is not null)
+        {
+            _main.StatusText = ComposeConnectedText(_main.StatusText, null, notice.Value.Text);
+        }
+    }
+
+    /// <summary>
+    /// The connected status, then the connect warning, then the kept-edit notice, each when present.
+    /// The warning follows after a space; the notice follows after ". " unless the text before it
+    /// already ends with a period, so it reads as its own sentence without a doubled period.
+    /// </summary>
+    internal static string ComposeConnectedText(string connected, string? warning, string? suffix)
+    {
+        string text = string.IsNullOrEmpty(warning) ? connected : connected + " " + warning;
+        if (string.IsNullOrEmpty(suffix))
+        {
+            return text;
+        }
+
+        return text.EndsWith('.') ? text + " " + suffix : text + ". " + suffix;
+    }
+
     private void CompleteReadySession(
         SessionTabViewModel tab,
         string sessionId,
@@ -1179,9 +1305,20 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // (uses sessionId - correct for state machine lookup; the profile names a shared gateway)
         tab.TunnelRoute = _main.Tunnels.ResolveRoute(sessionId, originalServerId);
 
+        // A kept-copy sentence is left to the SFTP pane this session is planned to host.
+        bool paneWillSayKeptNotice = string.Equals(connectionType, "SFTP", StringComparison.OrdinalIgnoreCase)
+            || WillOpenSftpCompanion(connectionType, _main.CurrentSettings);
         _main.StatusText = string.Equals(connectionType, "RDP", StringComparison.OrdinalIgnoreCase)
             ? _localizer.Format("StatusEmbeddedRdpOpening", displayName)
-            : _localizer.Format("StatusConnected", displayName);
+            : ComposeConnectedStatus(sessionId, originalServerId, displayName, paneWillSayKeptNotice);
+
+        // Read once, before the chain is completed by the caller: a session that an automatic
+        // reconnect produced opens its companion and runs its steps without asking anything.
+        bool automaticReconnect;
+        lock (_reconnectChainGate)
+        {
+            automaticReconnect = _reconnectChainsBySessionId.ContainsKey(sessionId);
+        }
 
         // Taken whether or not a pane opens: the passwords are not kept past this session's start.
         _sharedSshConnectionInputs.TryRemove(sessionId, out SshConnectionInputs? sharedConnection);
@@ -1196,6 +1333,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             // The embedded client could not sign in and Plink did: a companion built on that client
             // would fail the same way, and opening it now would split the terminal again.
             _main.StatusText = _localizer.Format("StatusSftpCompanionNotOpenedAfterPlinkRetry", displayName);
+            AppendHeldKeptNoticeToStatus(originalServerId);
         }
         else if (WillOpenSftpCompanion(connectionType, _main.CurrentSettings))
         {
@@ -1205,7 +1343,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     sharedConnection,
                     companionPlaceholder,
                     plannedProfile,
-                    _main.Split.GetSessionToken(tab))
+                    session as SshSessionResult,
+                    _main.Split.GetSessionToken(tab),
+                    automaticReconnect)
                 .SafeFireAndForget();
         }
         else if (companionPlaceholder is not null)
@@ -1216,7 +1356,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (string.Equals(connectionType, "SSH", StringComparison.OrdinalIgnoreCase)
             && session is SshSessionResult sshSession)
         {
-            RunPostConnectSequenceAsync(tab, originalServerId, displayName, sshSession, _main.Split.GetSessionToken(tab))
+            RunPostConnectSequenceAsync(
+                    tab,
+                    originalServerId,
+                    displayName,
+                    sshSession,
+                    _main.Split.GetSessionToken(tab),
+                    automaticReconnect)
                 .SafeFireAndForget();
         }
     }
@@ -1255,16 +1401,47 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string statusText,
         SessionDiagnostic diagnostic)
     {
+        // Read here, as OnSessionStarting does: the chain flows with the calling async context,
+        // which the hop to the dispatcher below does not carry.
+        ReconnectChainState? reconnectChain = _currentReconnectChain.Value;
         if (!_uiDispatcher.CheckAccess())
         {
-            InvokeOnUi(() => OnSessionFailed(
+            InvokeOnUi(() => OnSessionFailedCore(
                 sessionId,
                 originalServerId,
                 displayName,
                 connectionType,
                 statusText,
-                diagnostic));
+                diagnostic,
+                reconnectChain));
             return;
+        }
+
+        OnSessionFailedCore(
+            sessionId,
+            originalServerId,
+            displayName,
+            connectionType,
+            statusText,
+            diagnostic,
+            reconnectChain);
+    }
+
+    private void OnSessionFailedCore(
+        string sessionId,
+        string originalServerId,
+        string displayName,
+        string connectionType,
+        string statusText,
+        SessionDiagnostic diagnostic,
+        ReconnectChainState? reconnectChain)
+    {
+        // The kept tab of this very attempt shares the failed tab's session id: it goes first, in
+        // the same dispatcher frame, so its teardown of that id cannot run over the failed tab.
+        if (reconnectChain?.RetainedTab is { } kept
+            && string.Equals(kept.ServerId, sessionId, StringComparison.Ordinal))
+        {
+            ReleaseRetainedTab(reconnectChain);
         }
 
         var tab = _main.Connection.AddSession(sessionId, displayName, connectionType);
@@ -1276,6 +1453,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         tab.FailureDetails = diagnostic;
         tab.TunnelRoute = _main.Tunnels.ResolveRoute(sessionId, originalServerId);
         _main.StatusText = statusText;
+
+        // The failed tab takes the place of the one the chain kept: one tab, never two and never
+        // a moment with none.
+        if (reconnectChain is not null)
+        {
+            ReleaseRetainedTab(reconnectChain);
+        }
     }
 
     /// <summary>
@@ -1293,7 +1477,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string ServerId,
         string ConnectionType,
         ReconnectRequestContext Context)> _deferredReconnects = new();
-    private readonly List<(SessionTabViewModel Tab, string PaneId)> _deferredPaneReconnects = new();
+    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic, int Attempt)> _deferredPaneReconnects = new();
 
     private void OnReconnectRequested(SessionTabViewModel tab, string serverId, string connectionType)
     {
@@ -1349,9 +1533,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ResolveHostOwner(_main.Connection.AllOpenSessions, createdFor, pane);
         if (oneOfSeveral)
         {
-            // The tab-level request recorded for an SSH host is not used by a pane reconnect.
-            _ = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
-            OnReconnectPaneRequested(owner, pane!);
+            // The tab-level request recorded for an SSH host says whether the application asked for
+            // this reconnect itself; the pane reconnect keeps that, so it asks nothing either.
+            ReconnectRequestContext paneContext = EmbeddedSessionManager.TakeReconnectRequest(createdFor);
+            OnReconnectPaneRequested(
+                owner,
+                pane!,
+                paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null,
+                paneContext.IsAutomatic ? paneContext.Attempt : 0);
             return;
         }
 
@@ -1380,6 +1569,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     }
 
     private void OnReconnectPaneRequested(SessionTabViewModel tab, SessionPaneModel pane)
+        => OnReconnectPaneRequested(tab, pane, backgroundPrompts: null);
+
+    private void OnReconnectPaneRequested(
+        SessionTabViewModel tab,
+        SessionPaneModel pane,
+        BackgroundPromptRecorder? backgroundPrompts,
+        int seedAttempt = 0)
     {
         if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
         {
@@ -1387,14 +1583,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     ReferenceEquals(d.Tab, tab)
                     && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
             {
-                _deferredPaneReconnects.Add((tab, pane.PaneId));
+                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null, seedAttempt));
                 FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
             }
 
             return;
         }
 
-        _main.Split.ReconnectPaneAsync(tab, pane.PaneId).SafeFireAndForget();
+        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts, seedAttempt).SafeFireAndForget();
     }
 
     /// <summary>
@@ -1428,9 +1624,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectRequestedAsync(tab, serverId, connectionType, context).SafeFireAndForget();
         }
 
-        foreach (var (tab, paneId) in pendingPanes)
+        foreach ((SessionTabViewModel tab, string paneId, bool automatic, int attempt) in pendingPanes)
         {
-            _main.Split.ReconnectPaneAsync(tab, paneId).SafeFireAndForget();
+            // An automatic request stays automatic after the unlock: a new recorder per attempt.
+            _main.Split.ReconnectPaneAsync(
+                    tab,
+                    paneId,
+                    automatic ? new BackgroundPromptRecorder() : null,
+                    attempt)
+                .SafeFireAndForget();
         }
     }
 
@@ -1634,7 +1836,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // close the tab and report "not found".
         if (tab.IsAdHoc && tab.AdHocProfileSnapshot is ServerProfileDto snapshot)
         {
-            await OnReconnectAdHocRequestedAsync(tab, snapshot, CloneAdHocProfileForConnection(snapshot));
+            await OnReconnectAdHocRequestedAsync(
+                tab,
+                snapshot,
+                CloneAdHocProfileForConnection(snapshot),
+                automatic: context.IsAutomatic,
+                seedAttempt: context.IsAutomatic ? context.Attempt : 0);
             return;
         }
 
@@ -1740,8 +1947,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Reconnect failed for {serverId}", ex);
-            _main.StatusText = _localizer.Format("StatusReconnectFailed", ex.Message);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn($"Reconnect failed for {serverId}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            _main.StatusText = _localizer[ReconnectFailureKey(ex)];
             if (reconnectChain is not null)
             {
                 reconnectChain.FailureObserved = true;
@@ -1760,13 +1968,21 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         if (reconnectChain.UserCancelled || reconnectChain.CancellationSource.IsCancellationRequested)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
 
         reconnectChain.FailureObserved = false;
         reconnectChain.FailureCleanupTask = Task.CompletedTask;
         _currentReconnectChain.Value = reconnectChain;
+
+        // One per attempt: what this attempt was not allowed to ask. An automatic attempt never
+        // opens a sign-in, agent or host key prompt; it notes the question and fails.
+        BackgroundPromptRecorder backgroundPrompts = new();
+        await NoteUnconfirmedPostConnectStepsAsync(reconnectChain, backgroundPrompts);
+        FileLogger.Info(
+            $"Auto-reconnect chain {reconnectChain.LineageId} attempt " +
+            $"{reconnectChain.Attempt}/{reconnectChain.MaxAttempts} starting");
         bool restored;
         try
         {
@@ -1774,19 +1990,21 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 reconnectChain.ServerId,
                 reconnectChain.CancellationSource.Token,
                 reconnectChain.SourceTab.RdpModeOverride,
-                ReportFor(reconnectChain));
+                ReportFor(reconnectChain),
+                backgroundPrompts);
         }
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {
             reconnectChain.UserCancelled = true;
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
         catch (Exception ex)
         {
-            FileLogger.Error(
-                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {reconnectChain.ServerId}",
-                ex);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn(
+                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {reconnectChain.ServerId}: " +
+                $"{ex.GetType().Name} 0x{ex.HResult:X8}");
             reconnectChain.FailureObserved = true;
             restored = false;
         }
@@ -1797,11 +2015,24 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         if (restored)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Restored);
             return;
         }
 
         await reconnectChain.FailureCleanupTask;
+
+        // The attempt reached a question only the user can answer. Another attempt would reach it
+        // again: the chain ends here, the failed tab it left says what is waiting, and its
+        // Reconnect (an interactive one) is the one moment the question may open.
+        if (backgroundPrompts.AnyNeeded)
+        {
+            FileLogger.Info(
+                $"Auto-reconnect chain {reconnectChain.LineageId} stopped at attempt {reconnectChain.Attempt}: " +
+                "the connection needs a sign-in, agent confirmation, host key decision or confirmation of " +
+                "post-connect commands from the user.");
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.NeedsUserPrompt);
+            return;
+        }
 
         // Not every failure goes through a placeholder (a preflight refusal, a Telnet session):
         // the attempt itself said it did not restore, and a silent attempt must not end the
@@ -1809,6 +2040,48 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         reconnectChain.FailureObserved = true;
 
         await ContinueReconnectChainAfterFailureAsync(reconnectChain);
+    }
+
+    /// <summary>
+    /// Sets the hint on <paramref name="backgroundPrompts"/> when the profile's post-connect steps
+    /// are not confirmed, so the attempt stops before it connects instead of asking afterwards.
+    /// The inventory profile is read: the approval of a shared profile is bound to fields that the
+    /// group defaults rewrite on the copy a connection uses. No ConfigureAwait(false): the caller
+    /// continues on the UI context.
+    /// </summary>
+    private async Task NoteUnconfirmedPostConnectStepsAsync(
+        ReconnectChainState reconnectChain,
+        BackgroundPromptRecorder backgroundPrompts)
+    {
+        ServerProfileDto? inventory = null;
+        try
+        {
+            inventory = await _main.ServerList.ProfileLookup.FindAsync(reconnectChain.ServerId);
+            if (inventory is null
+                || !string.Equals(inventory.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            int runnableSteps = inventory.PostConnectSteps.Count(step =>
+                step.Enabled
+                && (!string.IsNullOrWhiteSpace(step.Input) || !string.IsNullOrWhiteSpace(step.CommandLibraryId)));
+            if (runnableSteps == 0)
+            {
+                return;
+            }
+
+            bool authorized = await AuthorizePostConnectAsync(
+                inventory,
+                ProfileExecutionTrust.CountPostConnectPayloads(inventory),
+                askInstead: () => Task.FromResult(false));
+            backgroundPrompts.PostConnectStepsPending = !authorized;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn(
+                $"Auto-reconnect could not check the post-connect approval of {inventory?.RemoteServer} ({ex.GetType().Name}).");
+        }
     }
 
     /// <summary>
@@ -1827,7 +2100,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             || reconnectChain.CancellationSource.IsCancellationRequested
             || reconnectChain.Attempt >= reconnectChain.MaxAttempts)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(
+                reconnectChain,
+                reconnectChain.UserCancelled || reconnectChain.CancellationSource.IsCancellationRequested
+                    ? ReconnectChainEnd.Cancelled
+                    : ReconnectChainEnd.MaxAttemptsReached);
             return;
         }
 
@@ -1844,7 +2121,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {
             reconnectChain.UserCancelled = true;
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Cancelled);
             return;
         }
         catch (Exception ex)
@@ -1852,7 +2129,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             FileLogger.Error(
                 $"Auto-reconnect scheduler failed for chain {reconnectChain.LineageId}",
                 ex);
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.SchedulerFailed);
             return;
         }
 
@@ -1862,7 +2139,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task OnReconnectAdHocRequestedAsync(
         SessionTabViewModel tab,
         ServerProfileDto snapshot,
-        ServerProfileDto runtimeProfile)
+        ServerProfileDto runtimeProfile,
+        bool automatic = false,
+        int seedAttempt = 0)
     {
         try
         {
@@ -1876,12 +2155,18 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 confirm: false,
                 CloseIntent.Silent);
 
-            await ConnectAdHocProfileAsync(snapshot, runtimeProfile, settings);
+            await ConnectAdHocProfileAsync(
+                snapshot,
+                runtimeProfile,
+                settings,
+                automatic ? new BackgroundPromptRecorder() : null,
+                seedAttempt);
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Ad-hoc reconnect failed for {snapshot.Id}", ex);
-            _main.StatusText = _localizer.Format("StatusReconnectFailed", ex.Message);
+            // Never the exception text: it can carry a host name, a path or a server message.
+            FileLogger.Warn($"Ad-hoc reconnect failed for {snapshot.Id}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            _main.StatusText = _localizer[ReconnectFailureKey(ex)];
         }
     }
 
@@ -1904,9 +2189,16 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task ConnectAdHocProfileAsync(
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
-        AppSettings settings)
+        AppSettings settings,
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        int seedAttempt = 0)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
+        if (backgroundPrompts is not null)
+        {
+            BackgroundConnectGate.Set(runtimeProfile, backgroundPrompts);
+        }
+
         ConnectionResult result = connectionType switch
         {
             "RDP" => await _main.ServerList.ConnectionService.ConnectRdpAsync(runtimeProfile, settings),
@@ -1916,6 +2208,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             "TELNET" => await _main.ServerList.ConnectionService.ConnectTelnetAsync(runtimeProfile, settings),
             _ => await _main.ServerList.ConnectionService.ConnectSshAsync(runtimeProfile, settings),
         };
+
+        string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(runtimeProfile.Id);
 
         if (result.Success && result.Session is not null)
         {
@@ -1928,12 +2222,22 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.MarkAsAdHoc(snapshot);
             try
             {
-                tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                    tab,
-                    runtimeProfile.DisplayName,
-                    connectionType,
-                    result.Session,
-                    settings);
+                // An automatic reconnect of a quick-connect terminal carries its attempt, so the
+                // new view counts on from it instead of from zero.
+                EmbeddedSessionManager.TryQueueReconnectSeed(tab, seedAttempt, result.Session);
+                try
+                {
+                    tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                        tab,
+                        runtimeProfile.DisplayName,
+                        connectionType,
+                        result.Session,
+                        settings);
+                }
+                finally
+                {
+                    EmbeddedSessionManager.ClearQueuedReconnectAttempt(tab);
+                }
             }
             catch
             {
@@ -1945,11 +2249,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
 
             tab.Status = SessionStatusTokens.Connected;
-            _main.StatusText = _localizer.Format(
-                "StatusConnected",
-                !string.IsNullOrWhiteSpace(runtimeProfile.DisplayName)
-                    ? runtimeProfile.DisplayName
-                    : runtimeProfile.RemoteServer);
+            _main.StatusText = ConnectionService.WithConnectWarning(
+                _localizer.Format(
+                    "StatusConnected",
+                    !string.IsNullOrWhiteSpace(runtimeProfile.DisplayName)
+                        ? runtimeProfile.DisplayName
+                        : runtimeProfile.RemoteServer),
+                connectWarning);
             return;
         }
 
@@ -1963,6 +2269,26 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
             _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+            return;
+        }
+
+        // An automatic reconnect that reached a question only the user can answer leaves its tab
+        // in place with the reason and a Reconnect, which is interactive: a quick-connect session
+        // has no inventory row to retry from, so a status line alone would lose it.
+        if (backgroundPrompts is not null
+            && BackgroundPrompts.DescribeNeed(
+                backgroundPrompts,
+                _localizer,
+                BackgroundPrompts.NameFor(runtimeProfile)) is { } needMessage)
+        {
+            SessionTabViewModel failedTab = _main.Connection.AddSession(
+                runtimeProfile.Id,
+                runtimeProfile.DisplayName,
+                connectionType);
+            failedTab.MarkAsAdHoc(snapshot);
+            failedTab.Status = needMessage;
+            failedTab.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
+            _main.StatusText = needMessage;
             return;
         }
 
@@ -2065,9 +2391,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SshConnectionInputs? sharedConnection,
         SessionPaneModel? placeholder,
         ServerProfileDto? plannedProfile,
-        CancellationToken ct = default)
+        SshSessionResult? parentSshSession = null,
+        CancellationToken ct = default,
+        bool automaticReconnect = false)
     {
         var attached = false;
+        var keptAsFailed = false;
         try
         {
             // The pane that was to receive the companion is gone (closed, or the tab laid out
@@ -2091,6 +2420,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
             var sftpSessionId = placeholder?.ServerId ?? BuildCompanionSftpSessionId(tab.ServerId);
             var sftpProfile = CreateCompanionSftpProfile(server, sftpSessionId);
+
+            // The SSH session came from an automatic reconnect: its companion asks nothing either.
+            BackgroundPromptRecorder? companionPrompts = automaticReconnect ? new BackgroundPromptRecorder() : null;
+            if (companionPrompts is not null)
+            {
+                BackgroundConnectGate.Set(sftpProfile, companionPrompts);
+            }
+
             AppSettings settings = sharedConnection?.Settings
                 ?? lookup.EffectiveSettingsFor(server, _main.CurrentSettings!);
 
@@ -2099,13 +2436,36 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             _main.ServerList.BeginAttributedSession(sftpSessionId, serverId);
 
             var sftpResult = await _main.ServerList.ConnectionService
-                .ConnectSftpAsync(sftpProfile, settings, ct)
+                .ConnectSftpAsync(sftpProfile, settings, parentSshSession?.Session.ResolvedHostKeyVerifier, ct)
                 .ConfigureAwait(false);
 
             if (!sftpResult.Success || sftpResult.Session is null)
             {
                 FileLogger.Warn(
-                    $"SFTP auto-open failed for {serverId}: {sftpResult.ErrorMessage}");
+                    $"SFTP auto-open failed for {serverId}: {sftpResult.Failure?.Stage.ToString() ?? "unknown"} {sftpResult.Failure?.MessageKey ?? "no-diagnostic"}");
+                if (companionPrompts is not null
+                    && BackgroundPrompts.DescribeNeed(
+                        companionPrompts,
+                        _localizer,
+                        BackgroundPrompts.NameFor(server)) is { } needMessage)
+                {
+                    // The pane stays, failed, with the reason and its own Reconnect: that one is
+                    // interactive and is the moment the question may open.
+                    InvokeOnUi(() =>
+                    {
+                        if (placeholder is not null)
+                        {
+                            placeholder.IsPendingCompanion = false;
+                            placeholder.Status = needMessage;
+                            placeholder.FailureDetails = BackgroundPrompts.Diagnose(companionPrompts, needMessage);
+                            keptAsFailed = true;
+                        }
+
+                        _main.StatusText = needMessage;
+                    });
+                    return;
+                }
+
                 InvokeOnUi(() =>
                     _main.StatusText = _localizer.Format("StatusSftpAutoOpenFailed", sftpResult.ErrorMessage ?? ""));
                 return;
@@ -2116,6 +2476,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 SafeDisposeSessionResult(sftpResult.Session);
                 _main.Split.CleanupOrphanedPane(sftpSessionId);
                 return;
+            }
+
+            if (parentSshSession is not null && sftpResult.Session is SftpSessionBundle sftpBundle)
+            {
+                sftpBundle.Browser.AttachSharedSshClient(() => parentSshSession.Session.Client);
             }
 
             // Create the SFTP host control on the UI thread. The pane that was standing in for it
@@ -2180,14 +2545,20 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SFTP auto-open error for {serverId}: {ex.Message}");
+            FileLogger.Warn($"SFTP auto-open error for {serverId}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         finally
         {
             // Skipped, failed, cancelled or the tab gone: the terminal takes the full width back.
-            if (!attached && placeholder is not null)
+            if (!attached && !keptAsFailed && placeholder is not null)
             {
                 RemoveCompanionPlaceholder(tab, placeholder);
+            }
+
+            // The pane that was to say the kept-copy sentence never opened: the status says it.
+            if (!attached)
+            {
+                InvokeOnUi(() => AppendHeldKeptNoticeToStatus(serverId));
             }
         }
     }
@@ -2267,8 +2638,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             SshAgentForwarding = server.SshAgentForwarding,
             SshAgentKeyFingerprint = server.SshAgentKeyFingerprint,
             SshKeyPath = server.SshKeyPath,
+            SshCertificatePath = server.SshCertificatePath,
             SshPasswordEncrypted = server.SshPasswordEncrypted,
             SshCompression = server.SshCompression,
+            SshCryptoPolicy = server.SshCryptoPolicy,
+            SshProxyType = server.SshProxyType,
+            SshProxyHost = server.SshProxyHost,
+            SshProxyPort = server.SshProxyPort,
+            SshProxyUsername = server.SshProxyUsername,
+            SshProxyPasswordEncrypted = server.SshProxyPasswordEncrypted,
             SshX11Forwarding = server.SshX11Forwarding,
             SocksProxyPort = server.SocksProxyPort,
             RemoteBindPort = server.RemoteBindPort,
@@ -2339,7 +2717,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string serverId,
         string displayName,
         SshSessionResult sshSession,
-        CancellationToken sessionToken)
+        CancellationToken sessionToken,
+        bool automaticReconnect = false)
     {
         try
         {
@@ -2371,9 +2750,22 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 return;
             }
 
-            if (!await AuthorizePostConnectAsync(server, runnableSteps).ConfigureAwait(false))
+            if (sshSession.StartupTrustDeclined)
             {
-                FileLogger.Info($"Post-connect skipped for {displayName}: commands not approved.");
+                FileLogger.Info($"Post-connect skipped for {displayName}: declined at connect.");
+                return;
+            }
+
+            // An automatic reconnect never asks, not even once it has connected: unconfirmed steps
+            // are skipped here and the user is told, as for a declined question.
+            Func<Task<bool>>? askInstead = automaticReconnect ? () => Task.FromResult(false) : null;
+            if (!await AuthorizePostConnectAsync(
+                        server,
+                        ProfileExecutionTrust.CountPostConnectPayloads(server),
+                        askInstead)
+                    .ConfigureAwait(false))
+            {
+                FileLogger.Info($"Post-connect skipped for {server.RemoteServer}: commands not approved.");
                 InvokeOnUi(() => _main.StatusText = _localizer.Format(
                     "StatusPostConnectDeclined",
                     ExecutionTrustDescriber.Visible(displayName)));
@@ -2420,7 +2812,18 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// the first time, and again whenever the shared file changes them. A local profile keeps the
     /// confirmation imported commands have always had.
     /// </remarks>
-    internal async Task<bool> AuthorizePostConnectAsync(ServerProfileDto server, int runnableSteps)
+    internal Task<bool> AuthorizePostConnectAsync(ServerProfileDto server, int runnableSteps)
+        => AuthorizePostConnectAsync(server, runnableSteps, askInstead: null);
+
+    /// <summary>
+    /// The same decision, with the question replaced by <paramref name="askInstead"/> when one is
+    /// given: an approved profile still returns true first, and an answer given instead is never
+    /// stored.
+    /// </summary>
+    private async Task<bool> AuthorizePostConnectAsync(
+        ServerProfileDto server,
+        int runnableSteps,
+        Func<Task<bool>>? askInstead)
     {
         ArgumentNullException.ThrowIfNull(server);
 
@@ -2429,7 +2832,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return _sharedPostConnectTrust is not null
                 && await _sharedPostConnectTrust.AuthorizeAsync(
                         server,
-                        async () =>
+                        askInstead ?? (async () =>
                         {
                             // Read only when the question is asked: an approved profile never needs them.
                             IReadOnlyDictionary<string, string> titles =
@@ -2437,7 +2840,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                             return await ConfirmOnUiThreadAsync(
                                     () => _main.ServerList.ConfirmSharedPostConnectAsync(server, runnableSteps, titles))
                                 .ConfigureAwait(false);
-                        })
+                        }))
                     .ConfigureAwait(false);
         }
 
@@ -2446,10 +2849,42 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return true;
         }
 
+        if (askInstead is not null)
+        {
+            return await askInstead().ConfigureAwait(false);
+        }
+
         IReadOnlyDictionary<string, string> linkedTitles = await LoadLinkedTitlesAsync(server).ConfigureAwait(false);
         return await ConfirmOnUiThreadAsync(
                 () => _main.ServerList.ConfirmAndTrustPostConnectAsync(server, runnableSteps, linkedTitles))
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the remote forward of <paramref name="server"/> may open. Asked on the UI thread;
+    /// the caller has already established that the profile carries an unconfirmed forward, so
+    /// unlike <see cref="AuthorizePostConnectAsync"/> there is no early approval for a profile
+    /// without commands: a profile that only carries a forward must still be asked.
+    /// </summary>
+    internal async Task<bool> AuthorizeRemoteForwardAsync(ServerProfileDto server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        IReadOnlyDictionary<string, string> linkedTitles = await LoadLinkedTitlesAsync(server).ConfigureAwait(false);
+        return await ConfirmOnUiThreadAsync(
+                () => _main.ServerList.ConfirmAndTrustRemoteForwardAsync(server, linkedTitles))
+            .ConfigureAwait(false);
+    }
+
+    private async Task<bool> ConfirmSshStartupTrustAsync(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        int payloadCount = Math.Max(1, ProfileExecutionTrust.CountPostConnectPayloads(profile));
+
+        // A background attempt refuses the question and records it; an interactive one asks.
+        BackgroundPromptRecorder? recorder = BackgroundConnectGate.Peek(profile);
+        Func<Task<bool>>? askInstead = recorder is null ? null : BackgroundPrompts.PostConnectConsent(recorder);
+        return await AuthorizePostConnectAsync(profile, payloadCount, askInstead).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -2714,11 +3149,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         ReconnectChainState? reconnectChain = RemoveReconnectChainSession(sessionId);
         if (reconnectChain is not null)
         {
-            CompleteReconnectChain(reconnectChain);
+            CompleteReconnectChain(reconnectChain, ReconnectChainEnd.Restored);
         }
     }
 
-    private void CompleteReconnectChain(ReconnectChainState reconnectChain)
+    private void CompleteReconnectChain(ReconnectChainState reconnectChain, ReconnectChainEnd endReason)
     {
         bool disposeCancellationSource = false;
         lock (_reconnectChainGate)
@@ -2745,6 +3180,90 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (disposeCancellationSource)
         {
             reconnectChain.CancellationSource.Dispose();
+        }
+
+        FileLogger.Info(
+            $"Auto-reconnect chain {reconnectChain.LineageId} ended at attempt " +
+            $"{reconnectChain.Attempt}/{reconnectChain.MaxAttempts}: {endReason}");
+
+        // Whatever ended the chain, the tab it kept for the last failed attempt goes with it
+        // unless a failed tab already took its place.
+        ReleaseRetainedTab(reconnectChain);
+    }
+
+    /// <summary>
+    /// Keeps the tab of a failed attempt in the strip until the next attempt's tab (or the failed
+    /// tab of the last attempt) replaces it. Closing the kept tab, or pressing Cancel on it, ends
+    /// the chain: the user walked away from the reconnect.
+    /// </summary>
+    private void RetainFailedAttemptTab(ReconnectChainState reconnectChain, SessionTabViewModel tab)
+    {
+        ReleaseRetainedTab(reconnectChain);
+        reconnectChain.RetainedTab = tab;
+        CancellationToken tabCloseToken = _main.Split.GetSessionToken(tab);
+        reconnectChain.RetainedTabCloseRegistration = tabCloseToken.CanBeCanceled
+            ? tabCloseToken.Register(
+                static state => ((ReconnectChainState)state!).OnRetainedTabClosing(),
+                reconnectChain)
+            : default;
+    }
+
+    /// <summary>
+    /// Closes the tab the chain kept, silently: it is a placeholder of an attempt that never
+    /// materialized. The close registration goes first, or this close would cancel the chain.
+    /// </summary>
+    private void ReleaseRetainedTab(ReconnectChainState reconnectChain)
+    {
+        if (!_uiDispatcher.CheckAccess())
+        {
+            InvokeOnUi(() => ReleaseRetainedTab(reconnectChain));
+            return;
+        }
+
+        SessionTabViewModel? retained = reconnectChain.RetainedTab;
+        if (retained is null)
+        {
+            return;
+        }
+
+        reconnectChain.RetainedTab = null;
+        reconnectChain.RetainedTabCloseRegistration.Dispose();
+        reconnectChain.RetainedTabCloseRegistration = default;
+
+        // Detached to a floating window during the delay: still open, still ours to close. A tab
+        // whose session token is gone is already being closed (the user's close cancels it first):
+        // closing it again would dispose its host twice.
+        if (!_main.Connection.AllOpenSessions.Contains(retained)
+            || !_main.Split.GetSessionToken(retained).CanBeCanceled)
+        {
+            return;
+        }
+
+        _main.Connection.CloseSessionAsync(
+                retained,
+                DisconnectReason.FailedSession,
+                confirm: false,
+                CloseIntent.Silent)
+            .SafeFireAndForget();
+    }
+
+    private static void CancelReconnectChain(ReconnectChainState? reconnectChain)
+    {
+        if (reconnectChain is not null)
+        {
+            CancelReconnectChainSource(reconnectChain.CancellationSource);
+        }
+    }
+
+    private static void CancelReconnectChainSource(CancellationTokenSource source)
+    {
+        try
+        {
+            source.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The chain already ended and released its token.
         }
     }
 
@@ -2777,16 +3296,21 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _withdrawnCompanions.Clear();
         _pendingRelayouts.Clear();
 
+        List<ReconnectChainState> endedChains;
         lock (_reconnectChainGate)
         {
-            foreach (ReconnectChainState reconnectChain in _activeReconnectChains)
-            {
-                reconnectChain.CancellationSource.Cancel();
-                reconnectChain.CancellationSource.Dispose();
-            }
-
+            endedChains = [.. _activeReconnectChains];
             _activeReconnectChains.Clear();
             _reconnectChainsBySessionId.Clear();
+        }
+
+        foreach (ReconnectChainState reconnectChain in endedChains)
+        {
+            // The kept tab and its close registration first: cancelling the chain below must not
+            // find a tab to close a second time.
+            ReleaseRetainedTab(reconnectChain);
+            CancelReconnectChain(reconnectChain);
+            reconnectChain.CancellationSource.Dispose();
         }
 
         // The 8 provider/callback wire-ups on Split + EmbeddedSessionManager
@@ -2794,6 +3318,206 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // in place on shutdown - clearing them could break other teardown
         // paths that still reference them. No harm in leaving the delegate
         // references since the owning services are themselves disposed.
+    }
+
+    private void OnTerminalFilesDropped(
+        SessionTabViewModel tab,
+        EmbeddedSshView sshView,
+        IReadOnlyList<string> localPaths,
+        string? remoteCwd)
+    {
+        if (localPaths.Count == 0 || sshView.ActiveSshSession is not { IsConnected: true })
+        {
+            return;
+        }
+
+        _ = UploadDroppedFilesToTerminalAsync(tab, sshView, localPaths, remoteCwd);
+    }
+
+    private async Task UploadDroppedFilesToTerminalAsync(
+        SessionTabViewModel tab,
+        EmbeddedSshView sshView,
+        IReadOnlyList<string> localPaths,
+        string? remoteCwd)
+    {
+        try
+        {
+            var profileId = sshView.OwningPane?.ProfileLookupServerId ?? tab.ProfileLookupServerId;
+            var companionView = SplitTreeHelper.EnumerateLeaves(tab.RootContent)
+                .Where(p => string.Equals(p.ConnectionType, "SFTP", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(p.ProfileLookupServerId, profileId, StringComparison.Ordinal))
+                .Select(p => p.HostControl as EmbeddedSftpView)
+                .FirstOrDefault(v => v?.ActiveBrowser is not null);
+
+            string sanitizedDir = Heimdall.Core.Ssh.TerminalDropPathValidator.SanitizeRemoteDirectory(remoteCwd);
+            if (string.Equals(sanitizedDir, Heimdall.Core.Ssh.TerminalDropPathValidator.DefaultRemoteDirectory, StringComparison.Ordinal)
+                && companionView is not null
+                && !string.IsNullOrWhiteSpace(companionView.CurrentPath))
+            {
+                sanitizedDir = Heimdall.Core.Ssh.TerminalDropPathValidator.SanitizeRemoteDirectory(companionView.CurrentPath);
+            }
+
+            string previewNames = string.Join(
+                ", ",
+                localPaths.Take(3).Select(System.IO.Path.GetFileName));
+            if (localPaths.Count > 3)
+            {
+                previewNames += $" (+{localPaths.Count - 3})";
+            }
+
+            string targetLabel = string.Equals(sanitizedDir, Heimdall.Core.Ssh.TerminalDropPathValidator.DefaultRemoteDirectory, StringComparison.Ordinal)
+                ? "~"
+                : sanitizedDir;
+
+            bool confirmed = await _main.DialogService.ShowConfirmAsync(
+                _localizer["TerminalDropUploadTitle"],
+                _localizer.FormatCount(
+                    localPaths.Count,
+                    "TerminalDropUploadConfirmMessageOne",
+                    "TerminalDropUploadConfirmMessage",
+                    localPaths.Count,
+                    previewNames,
+                    targetLabel));
+            if (!confirmed)
+            {
+                return;
+            }
+
+            Heimdall.Sftp.IRemoteBrowser? browser = companionView?.ActiveBrowser;
+            ISessionResult? transientSession = null;
+            using var uploadCts = new CancellationTokenSource();
+            void OnViewUnloaded(object? _, System.Windows.RoutedEventArgs __) => uploadCts.Cancel();
+            sshView.Unloaded += OnViewUnloaded;
+            try
+            {
+                CancellationToken uploadCt = uploadCts.Token;
+                if (browser is null)
+                {
+                    IProfileLookup lookup = _main.ServerList.ProfileLookup;
+                    var server = await lookup.FindAsync(profileId);
+                    if (server is null || string.IsNullOrWhiteSpace(server.SshUsername))
+                    {
+                        InvokeOnUi(() => _main.StatusText = _localizer["TerminalDropUploadNoProfile"]);
+                        return;
+                    }
+
+                    var sftpProfile = CreateCompanionSftpProfile(server, $"drop-sftp-{Guid.NewGuid():N}");
+                    AppSettings settings = lookup.EffectiveSettingsFor(server, _main.CurrentSettings!);
+
+                    InvokeOnUi(() => _main.StatusText = _localizer["TerminalDropUploadConnecting"]);
+                    var connectResult = await _main.ServerList.ConnectionService
+                        .ConnectSftpAsync(sftpProfile, settings, sshView.ActiveSshSession?.ResolvedHostKeyVerifier, uploadCt)
+                        .ConfigureAwait(true);
+
+                    if (!connectResult.Success || connectResult.Session is not SftpSessionBundle bundle)
+                    {
+                        InvokeOnUi(() => _main.StatusText = _localizer.Format(
+                            "TerminalDropUploadFailed",
+                            connectResult.ErrorMessage ?? string.Empty));
+                        return;
+                    }
+
+                    transientSession = bundle;
+                    browser = bundle.Browser;
+                }
+
+                int uploaded = 0;
+                foreach (string localPath in localPaths)
+                {
+                    uploadCt.ThrowIfCancellationRequested();
+                    string fileName = System.IO.Path.GetFileName(localPath);
+                    if (!Heimdall.Core.Ssh.TerminalDropPathValidator.TryCombineRemoteFilePath(
+                            sanitizedDir,
+                            fileName,
+                            out string remotePath))
+                    {
+                        continue;
+                    }
+
+                    InvokeOnUi(() => _main.StatusText = _localizer.Format("TerminalDropUploadProgress", fileName));
+                    try
+                    {
+                        await browser.UploadFileAsync(localPath, remotePath, overwrite: false, uploadCt)
+                            .ConfigureAwait(true);
+                        uploaded++;
+                    }
+                    catch (Heimdall.Sftp.RemoteDestinationExistsException)
+                    {
+                        bool overwrite = await _main.DialogService.ShowConfirmAsync(
+                            _localizer["TerminalDropUploadOverwriteTitle"],
+                            _localizer.Format("TerminalDropUploadOverwriteMessage", remotePath));
+                        if (!overwrite)
+                        {
+                            continue;
+                        }
+
+                        await browser.UploadFileAsync(localPath, remotePath, overwrite: true, uploadCt)
+                            .ConfigureAwait(true);
+                        uploaded++;
+                    }
+                }
+
+                if (companionView is not null && uploaded > 0)
+                {
+                    InvokeOnUi(() => _ = companionView.RefreshCurrentDirectoryAsync());
+                }
+
+                InvokeOnUi(() => _main.StatusText = _localizer.FormatCount(
+                    uploaded,
+                    "TerminalDropUploadDoneOne",
+                    "TerminalDropUploadDone",
+                    uploaded,
+                    targetLabel));
+            }
+            catch (OperationCanceledException)
+            {
+                // Tab closed mid-upload; transient session is cleaned up in finally.
+            }
+            finally
+            {
+                sshView.Unloaded -= OnViewUnloaded;
+                SafeDisposeSessionResult(transientSession);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Never the exception text: it can carry a remote path or a server message.
+            FileLogger.Warn($"[SessionCoordinator] Terminal drag-drop upload failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string failureKey = DropUploadFailureKey(ex);
+            InvokeOnUi(() => _main.StatusText = _localizer[failureKey]);
+        }
+    }
+
+    /// <summary>Locale key of the fixed sentence for a drag-drop upload that failed with this exception.</summary>
+    internal static string DropUploadFailureKey(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return ex switch
+        {
+            TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "TerminalDropUploadFailedTimeout",
+            UnauthorizedAccessException or Renci.SshNet.Common.SftpPermissionDeniedException => "TerminalDropUploadFailedPermission",
+            // A local file problem (missing, path too long, in use by another process) is not a lost connection.
+            System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException or System.IO.PathTooLongException
+                or System.IO.IOException { HResult: unchecked((int)0x80070020) } => "TerminalDropUploadFailedOther",
+            Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
+                => "TerminalDropUploadFailedConnection",
+            _ => "TerminalDropUploadFailedOther",
+        };
+    }
+
+    /// <summary>Locale key of the fixed sentence for a reconnect that failed with this exception.</summary>
+    internal static string ReconnectFailureKey(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return ex switch
+        {
+            TimeoutException or Renci.SshNet.Common.SshOperationTimeoutException => "StatusReconnectFailedTimeout",
+            // A local file problem (a missing key file, for instance) is not a lost connection.
+            System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException => "StatusReconnectFailed",
+            Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException or System.IO.IOException
+                => "StatusReconnectFailedConnection",
+            _ => "StatusReconnectFailed",
+        };
     }
 
     private sealed class ConnectingSessionCancellation(
@@ -2807,6 +3531,16 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tabCloseRegistration.Dispose();
             source.Dispose();
         }
+    }
+
+    /// <summary>Why an automatic reconnect chain ended; written to the log, never shown to the user.</summary>
+    private enum ReconnectChainEnd
+    {
+        Restored,
+        Cancelled,
+        MaxAttemptsReached,
+        NeedsUserPrompt,
+        SchedulerFailed,
     }
 
     private sealed class ReconnectChainState(
@@ -2837,6 +3571,30 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         internal bool IsCompleted { get; set; }
 
         internal Task FailureCleanupTask { get; set; } = Task.CompletedTask;
+
+        /// <summary>The tab of the last failed attempt, kept in the strip until it is replaced.</summary>
+        internal SessionTabViewModel? RetainedTab { get; set; }
+
+        internal CancellationTokenRegistration RetainedTabCloseRegistration { get; set; }
+
+        /// <summary>
+        /// The user closed the kept tab: it is already closing, so it is forgotten first (a second
+        /// close would dispose its host twice), then the chain it belonged to ends.
+        /// </summary>
+        internal void OnRetainedTabClosing()
+        {
+            RetainedTab = null;
+            RetainedTabCloseRegistration.Dispose();
+            RetainedTabCloseRegistration = default;
+            try
+            {
+                CancellationSource.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The chain already ended and released its token.
+            }
+        }
 
         internal CancellationTokenSource CancellationSource { get; } = new CancellationTokenSource();
     }

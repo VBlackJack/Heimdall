@@ -118,23 +118,17 @@ WinForms.Application.DoEvents();
 <a id="rdp-embedded-disconnect-code-4360"></a>
 ## RDP embarqué - code de déconnexion 4360
 
-**Symptôme** : RDP se connecte puis se déconnecte au bout de quelques secondes avec le code de raison 4360.
+**Symptôme** : après une tentative de reconnexion, la session RDP se déconnecte avec le code de raison 4360.
 
-**Cause racine** : le code 4360 signifie "session disconnected" - il peut être provoqué par :
-1. `UpdateResolution()` appelé trop tôt après `Connect()`, ce qui fait planter l'objet COM
-2. des problèmes de licence ou de stratégie côté serveur
-3. un redimensionnement dynamique de la résolution pendant la négociation initiale de connexion
+**Signification** : le code 4360 signifie que la reconnexion à la session a échoué (3592 a le même sens). C'est un symptôme, pas une cause : le code ne dit pas pourquoi la reconnexion a échoué, et ce n'est pas une erreur de résolution d'affichage.
 
-**Solution** : bloquer les appels à `UpdateResolution` pendant 5 secondes après le déclenchement d'`OnConnected`. Ignorer les mises à jour de taille identique.
+**À vérifier** : le serveur est toujours joignable et la session existe encore, le réseau n'a pas coupé, et les identifiants et la stratégie du serveur autorisent toujours la connexion. La surimpression de reconnexion propose, dans cet ordre, Reconnecter, Copier l'erreur, Copier le rapport anonymisé, Modifier le profil et Fermer.
 
-```csharp
-_allowResolutionUpdates = false;
-// In OnConnected:
-_connectedAtUtc = DateTime.UtcNow;
-// Enable after 5 second delay:
-await Task.Delay(TimeSpan.FromSeconds(5));
-_allowResolutionUpdates = true;
-```
+**Délai de stabilisation du redimensionnement** : après `OnConnected`, Heimdall retient les mises à jour de résolution pendant un délai, pour qu'une session encore en train de négocier sa géométrie ne soit pas redimensionnée aussitôt. Le clavier et la souris ne sont pas bloqués pendant ce délai.
+- Valeur par défaut : 10000 ms (`AppSettings.RdpResizeEnableDelayMs`).
+- Modifiable globalement dans les paramètres ("Délai de stabilisation de la résolution après connexion") ou par serveur dans la boîte de dialogue du serveur ; la valeur par serveur remplace la valeur globale.
+- La valeur 0 désactive le délai.
+- Le délai ne s'applique que lorsque les mises à jour dynamiques de résolution sont activées pour le serveur. Le champ par serveur s'affiche pour les modes de résolution "Adapter à la fenêtre" et "Fixe".
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
@@ -587,7 +581,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Augmenter l'intervalle d'anti-rebond du redimensionnement (par défaut : 500 ms). Une valeur de 800 à 1000 ms réduit les reconnexions pendant un redimensionnement actif
 2. Augmenter le seuil minimal de delta de résolution - les petites variations (moins de 50 px dans l'une ou l'autre dimension) doivent être totalement ignorées
-3. Vérifier que `_allowResolutionUpdates` reste soumis à la garde de stabilisation de 5 secondes après connexion
+3. Vérifier que `_allowResolutionUpdates` reste soumis au délai de stabilisation après connexion (`RdpResizeEnableDelayMs`, 10000 ms par défaut)
 4. Si le problème persiste, vérifier qu'`OnResizeTimerTick` compare bien avec la DERNIÈRE RÉSOLUTION APPLIQUÉE, et non avec la dernière demandée
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
@@ -823,7 +817,7 @@ Par ailleurs, `/dev/tcp` est une fonctionnalité propre à bash. Si le shell de 
 
 **Cause racine** : `servers.testenv.json` contient des profils de serveur, pas des entrées `SshGatewayDto`. Heimdall stocke les passerelles SSH dans le `config\settings.json` de la build d'exécution, sous `AppSettings.SshGateways`, tandis que les profils de serveur dans `servers.json` ne contiennent que des références aux identifiants de ces passerelles. Si la configuration de build active n'a pas de passerelle correspondante dans `settings.json`, la boîte de dialogue d'édition n'a rien à lister et la résolution de la chaîne de passerelles ne peut pas lier l'identifiant référencé.
 
-Ce point passe facilement inaperçu car la racine du dépôt possède elle aussi un `config\settings.json`, mais un lancement en Debug lit `src\Heimdall.App\bin\Debug\net10.0-windows\config\settings.json`.
+Ce point passe facilement inaperçu car la sortie de build contient elle aussi un dossier `config`, mais un lancement en Debug n'y lit pas les paramètres : l'application lit `settings.json` dans sa racine de données, `%LOCALAPPDATA%\Heimdall\` par défaut, ou le dossier `--data-dir` quand Heimdall est démarré avec cette option.
 
 **Solution** : injecter la passerelle TestEnv dans le fichier de paramètres d'exécution exact utilisé par l'exécutable, puis redémarrer Heimdall :
 
@@ -1058,7 +1052,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 
 **Symptôme** : sur une session qui passe par le repli Plink (transfert d'agent activé sur le profil avec Pageant en cours d'exécution, ou nouvel essai après une connexion refusée), bash revient à la ligne en colonne 80 alors que le terminal est plus large, et une longue ligne de commande écrase son propre début.
 
-**Cause racine** : plink sous Windows prend la taille du PTY distant uniquement dans sa configuration (`TermWidth`/`TermHeight`), jamais dans une console, et n'envoie jamais de changement de taille de fenêtre. Heimdall transporte la taille initiale dans une session PuTTY enregistrée temporaire (`HKCU\Software\SimonTatham\PuTTY\Sessions\HeimdallPtySize-p<pid>-t<heure de démarrage>-<guid>`) passée avec `-load`. Le nom enregistre le processus qui l'a créée : au démarrage, Heimdall ne supprime que les sessions de taille dont le processus a disparu (même identifiant et même heure de démarrage), ainsi que celles laissées par les versions antérieures à l'audit du 2026-09-30, qui n'enregistrent aucun propriétaire. Avant ce changement, démarrer une autre copie de Heimdall (une copie portable à côté d'une copie installée, par exemple) supprimait une session que la première venait de créer, avant que son plink l'ait lue, et ce lancement s'ouvrait en 80x24. Quand le registre refuse cette session, le lancement retombe en 80x24 et un avertissement `[PlinkSizeSession] Could not create the Plink size session` est écrit dans le journal. Le lancement attend aussi la première taille rapportée par la page du terminal, au plus `PlinkInitialSizeWaitMs` (3000 ms par défaut) ; quand la page est plus lente, il retombe en 80x24 et journalise `SSH opening the PTY for <profil> at the default 80x24: <raison>`.
+**Cause racine** : plink sous Windows prend la taille du PTY distant uniquement dans sa configuration (`TermWidth`/`TermHeight`), jamais dans une console, et n'envoie jamais de changement de taille de fenêtre. Heimdall transporte la taille initiale dans une session PuTTY enregistrée temporaire (`HKCU\Software\SimonTatham\PuTTY\Sessions\HeimdallPtySize-p<pid>-t<heure de démarrage>-<guid>`) passée avec `-load`. Le nom enregistre le processus qui l'a créée : au démarrage, Heimdall ne supprime que les sessions de taille dont le processus a disparu (même identifiant et même heure de démarrage), ainsi que celles laissées par les versions antérieures à l'audit du 2026-09-30, qui n'enregistrent aucun propriétaire. Avant ce changement, démarrer une autre copie de Heimdall (une copie portable à côté d'une copie installée, par exemple) supprimait une session que la première venait de créer, avant que son plink l'ait lue, et ce lancement s'ouvrait en 80x24. Quand le registre refuse cette session, le lancement retombe en 80x24 et un avertissement `[PlinkSizeSession] Could not create the Plink size session` est écrit dans le journal. Le lancement attend aussi la première taille rapportée par la page du terminal, au plus `PlinkInitialSizeWaitMs` (3000 ms par défaut) ; quand la page est plus lente, il retombe en 80x24 et journalise `SSH opening the PTY at the default 80x24: <raison>`.
 
 **Solution** :
 
@@ -1323,7 +1317,7 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
 - Sur une version plus ancienne, répondre à cette demande par rien se termine par "La connexion a été annulée", sauf si Pageant détient une clé.
 - Le terminal affiche "Cette connexion a été lancée sans mot de passe, pour Kerberos ou une clé de Pageant. Si le serveur a refusé l'authentification, reconnectez-vous et saisissez votre mot de passe, ou enregistrez-le dans la session."
 
-**Cause racine** : la demande apparaît quand la connexion passe par Plink : après un échec d'authentification du client intégré, ou avec le transfert d'agent et Pageant. La demande indique toujours : "Laissez-le vide pour vous connecter avec Kerberos (votre session Windows) ou une clé chargée dans Pageant." Une réponse vide lance Plink sans fichier de mot de passe et en mode batch (`-batch`). Plink essaie alors Kerberos (GSSAPI via Windows SSPI) et les clés de Pageant (avec une clé d'agent choisie sur la session, seule cette clé est présentée). Aucun mot de passe n'est écrit sur le disque et aucun n'est envoyé au serveur. Le mode batch fait quitter Plink aussitôt ("FATAL ERROR: Cannot answer interactive prompts in batch mode") quand le serveur n'accepte ni l'un ni l'autre ; sans lui, Plink attendrait indéfiniment une question affichée nulle part et le terminal resterait vide. La ligne d'échec ci-dessus est l'explication de Heimdall pour cette sortie. Avant ce comportement, une réponse vide annulait la connexion sauf si Pageant détenait une clé : un utilisateur Kerberos devait saisir un faux mot de passe.
+**Cause racine** : la demande apparaît quand la connexion passe par Plink : après un échec d'authentification du client intégré, ou avec le transfert d'agent et Pageant. La demande indique toujours : "Laissez-le vide pour vous connecter avec Kerberos (votre session Windows) ou une clé chargée dans Pageant." Plink tourne toujours en mode batch (`-batch`), et une réponse vide le lance sans fichier de mot de passe. Plink essaie alors Kerberos (GSSAPI via Windows SSPI) et les clés de Pageant (avec une clé d'agent choisie sur la session, seule cette clé est présentée). Aucun mot de passe n'est écrit sur le disque et aucun n'est envoyé au serveur. Le mode batch fait quitter Plink aussitôt ("FATAL ERROR: Cannot answer interactive prompts in batch mode") quand le serveur n'accepte ni l'un ni l'autre ; sans lui, Plink attendrait indéfiniment une question affichée nulle part et le terminal resterait vide. La ligne d'échec ci-dessus est l'explication de Heimdall pour cette sortie. Avant ce comportement, une réponse vide annulait la connexion sauf si Pageant détenait une clé : un utilisateur Kerberos devait saisir un faux mot de passe.
 
 **Solution** :
 
@@ -1333,7 +1327,8 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
 
 **Limites** :
 
-- Un serveur qui demande un second facteur (authentification interactive au clavier) après Kerberos n'est pas pris en charge avec une réponse vide : Plink tourne en mode batch et ne peut pas y répondre. Saisir le mot de passe à la place n'a pas été essayé.
+- Un serveur qui demande un second facteur (authentification interactive au clavier) après Kerberos n'est pas pris en charge avec une réponse vide : Plink tourne en mode batch et ne peut pas y répondre.
+- Sur le chemin Plink, un second facteur, une phrase secrète de clé ou un nouveau mot de passe ne peuvent pas recevoir de réponse, quels que soient les identifiants, car Plink tourne toujours en mode batch. La connexion s'arrête aussitôt avec "Échec de l'authentification." et la phrase "Le serveur demande plus que ce que Heimdall peut fournir pour cette session (un second facteur, une phrase secrète de clé ou un nouveau mot de passe) : la connexion a été arrêtée." Un mot de passe enregistré erroné et une clé refusée se terminent de la même façon, avec leur propre motif. Une vraie invite de code à usage unique n'a pas été mesurée.
 - Le client intégré et le panneau latéral SFTP ne font pas Kerberos, et le panneau ne peut pas non plus demander un mot de passe ou un code à usage unique : il utilise le même client intégré et les mêmes identifiants. Donc, quand le nouvel essai par Plink démarre, Heimdall retire le panneau latéral SFTP que "Ouvrir le panneau SFTP automatiquement lors d'une connexion SSH" avait placé dans l'onglet (il n'est pas ouvert), et, quand l'onglet est affiché, le terminal prend toute la largeur de l'onglet avant le lancement de Plink : pas de badge "Largeur fixe". Un onglet qui se connecte en arrière-plan (connexion en masse, sessions restaurées au démarrage, ou changement d'onglet avant le début du nouvel essai) ou dans une fenêtre réduite n'est pas remis en page : la session peut démarrer à la largeur du volet partagé et afficher le badge. Reconnectez-la une fois l'onglet affiché pour appliquer toute la largeur. Une fois connecté, la barre d'état indique que le panneau SFTP n'a pas été ouvert parce que le client intégré n'a pas pu s'authentifier sur ce serveur. Les sessions qui passent par Plink uniquement à cause du transfert d'agent avec Pageant gardent leur panneau SFTP, qui s'authentifie avec l'agent. Une session SFTP peut toujours être ouverte à la main, dans son propre onglet ou à côté du terminal ; avec Kerberos, elle ne peut pas non plus s'authentifier. Diviser l'onglet à la main rend le volet du terminal plus étroit que la largeur avec laquelle Plink a démarré, si bien que le badge "Largeur fixe : N col." apparaît : reconnectez-vous pour appliquer la nouvelle largeur.
 - Une session sans nom d'utilisateur est toujours refusée avant la demande : renseignez un nom d'utilisateur dans la session.
 

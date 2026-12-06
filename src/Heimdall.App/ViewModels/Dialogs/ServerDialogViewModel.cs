@@ -151,6 +151,8 @@ public partial class ServerDialogViewModel : ObservableValidator
                 OnPropertyChanged(nameof(SshUsernameLabel));
                 OnPropertyChanged(nameof(SshAuthHint));
                 OnPropertyChanged(nameof(ShowsVaultEntryName));
+                OnPropertyChanged(nameof(ShowAgentConfirmCoverageWarning));
+                OnPropertyChanged(nameof(AgentConfirmCoverageWarningText));
                 RefreshAgentChipIfNeeded();
             });
         }
@@ -326,7 +328,8 @@ public partial class ServerDialogViewModel : ObservableValidator
 
             ServerProfileDto probe = BuildExecutionTrustProbe();
             return ProfileExecutionTrust.CarriesLocalExecutionPayload(probe)
-                || ProfileExecutionTrust.CarriesPostConnectPayload(probe);
+                || ProfileExecutionTrust.CarriesPostConnectPayload(probe)
+                || ProfileExecutionTrust.CarriesRemoteForwardPayload(probe);
         }
     }
 
@@ -491,6 +494,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     private string _group = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private string _connectionType = "RDP";
 
     [ObservableProperty]
@@ -594,6 +599,9 @@ public partial class ServerDialogViewModel : ObservableValidator
     private string _sshKeyPath = "";
 
     [ObservableProperty]
+    private string _sshCertificatePath = "";
+
+    [ObservableProperty]
     private string _sshPassword = "";
 
     [ObservableProperty]
@@ -660,9 +668,217 @@ public partial class ServerDialogViewModel : ObservableValidator
     private bool _sshX11Forwarding;
 
     [ObservableProperty]
+    private string _sshCryptoPolicySelection = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSshProxy))]
+    private string _sshProxyTypeSelection = "";
+
+    [ObservableProperty]
+    private string _sshProxyHost = "";
+
+    [ObservableProperty]
+    private string _sshProxyPortText = "";
+
+    [ObservableProperty]
+    private string _sshProxyUsername = "";
+
+    [ObservableProperty]
+    private string _sshProxyPassword = "";
+
+    public string? ExistingSshProxyPasswordEncrypted { get; set; }
+
+    public bool HasSshProxy => !string.IsNullOrEmpty(SshProxyTypeSelection);
+
+    public bool HasStoredSshProxyPassword => !string.IsNullOrEmpty(ExistingSshProxyPasswordEncrypted);
+
+    [RelayCommand]
+    private void ClearStoredSshProxyPassword()
+    {
+        ExistingSshProxyPasswordEncrypted = null;
+        SshProxyPassword = "";
+        OnPropertyChanged(nameof(HasStoredSshProxyPassword));
+        IsDirty = true;
+    }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAgentKeyForwardingWarning))]
     [NotifyPropertyChangedFor(nameof(AgentKeyForwardingWarningText))]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private bool _sshAgentForwarding;
+
+    [ObservableProperty]
+    private string _sshLocalForwardsText = "";
+
+    [ObservableProperty]
+    private string? _sshLocalForwardsError;
+
+    [ObservableProperty]
+    private string _sshStartupCommand = "";
+
+    [ObservableProperty]
+    private string? _sshStartupCommandError;
+
+    [ObservableProperty]
+    private string? _sshProxyError;
+
+    [ObservableProperty]
+    private string _sshEnvironmentVariablesText = "";
+
+    [ObservableProperty]
+    private string? _sshEnvironmentVariablesError;
+
+    partial void OnSshProxyTypeSelectionChanged(string value)
+    {
+        if (!_isInitializing
+            && Enum.TryParse<Heimdall.Core.Ssh.SshProxyType>(value, out var proxyType)
+            && proxyType != Heimdall.Core.Ssh.SshProxyType.None
+            && string.IsNullOrWhiteSpace(SshProxyPortText))
+        {
+            SshProxyPortText = proxyType == Heimdall.Core.Ssh.SshProxyType.Http ? "8080" : "1080";
+        }
+
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshProxyHostChanged(string value)
+    {
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshProxyPortTextChanged(string value)
+    {
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshStartupCommandChanged(string value)
+    {
+        if (SshStartupCommandError is not null)
+        {
+            ValidateSshStartupCommand();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshEnvironmentVariablesTextChanged(string value)
+    {
+        if (SshEnvironmentVariablesError is not null)
+        {
+            ValidateSshEnvironmentVariables();
+            RefreshValidationSummary();
+        }
+    }
+
+    private bool ValidateSshProxy()
+    {
+        SshProxyError = null;
+        if (!IsSshFamilyConnection || !HasSshProxy)
+        {
+            return true;
+        }
+
+        string host = SshProxyHost?.Trim() ?? string.Empty;
+        bool validHost = !string.IsNullOrEmpty(host)
+            && (System.Net.IPAddress.TryParse(host, out _)
+                || Heimdall.Core.Security.InputValidator.Validate(host, "SshGateway"));
+        bool validPort = int.TryParse(SshProxyPortText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            && port is >= 1 and <= 65535;
+
+        if (!validHost || !validPort)
+        {
+            SshProxyError = L("ValidationSshProxyInvalid");
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool ValidateSshStartupCommand()
+    {
+        SshStartupCommandError = null;
+        if (!string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(SshStartupCommand))
+        {
+            return true;
+        }
+
+        if (!Heimdall.Core.Ssh.SshStartupCommandPolicy.TryNormalizeStartupCommand(SshStartupCommand, out _))
+        {
+            SshStartupCommandError = L("ServerDialogSshStartupCommandInvalid");
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool ValidateSshEnvironmentVariables()
+    {
+        SshEnvironmentVariablesError = null;
+        if (!string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(SshEnvironmentVariablesText))
+        {
+            return true;
+        }
+
+        foreach (string line in SshEnvironmentVariablesText.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (!Heimdall.Core.Ssh.SshStartupCommandPolicy.TryParseEnvAssignment(trimmed, out _, out _))
+            {
+                SshEnvironmentVariablesError = _localizer?["ServerDialogSshEnvVarsInvalid"] ?? "Invalid KEY=VALUE line.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static List<string> ParseValidSshEnvironmentVariables(string? rawText)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return list;
+        }
+
+        foreach (string line in rawText.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string trimmed = line.Trim();
+            if (Heimdall.Core.Ssh.SshStartupCommandPolicy.TryParseEnvAssignment(trimmed, out string name, out string value))
+            {
+                list.Add($"{name}={value}");
+            }
+        }
+
+        return list;
+    }
+
+    partial void OnSshLocalForwardsTextChanged(string value)
+    {
+        if (SshLocalForwardsError is not null)
+        {
+            SshLocalForwardsError = null;
+            RefreshValidationSummary();
+        }
+    }
 
     /// <summary>
     /// The one agent key this session offers, as a fingerprint; null means any key. The single
@@ -685,6 +901,20 @@ public partial class ServerDialogViewModel : ObservableValidator
     /// </summary>
     public string AgentKeyForwardingWarningText =>
         ShowAgentKeyForwardingWarning ? L("ServerDialogSshAgentKeyForwardingWarning") : "";
+
+    /// <summary>
+    /// The "confirm agent signing" setting is on but this profile signs without it: Plink, PuTTY,
+    /// native OpenSSH or agent forwarding. Never blocks saving or connecting.
+    /// </summary>
+    public bool ShowAgentConfirmCoverageWarning => AgentConfirmCoverage.IsUncovered(
+        _noticeSettings?.SshConfirmAgentSigning == true,
+        ConnectionType,
+        AgentConfirmCoverage.PredictPath(SshMode, SshAgentForwarding),
+        SshAgentForwarding);
+
+    /// <summary>The coverage warning text, empty while it does not apply (see the key-forwarding text).</summary>
+    public string AgentConfirmCoverageWarningText =>
+        ShowAgentConfirmCoverageWarning ? L("ServerDialogAgentConfirmCoverageWarning") : "";
 
     /// <summary>Whether a specific key is chosen, so the hint describing its effect applies.</summary>
     public bool HasChosenSshAgentKey => !string.IsNullOrWhiteSpace(SshAgentKeyFingerprint);
@@ -795,6 +1025,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RequiresSshUsername))]
     [NotifyPropertyChangedFor(nameof(SshUsernameLabel))]
+    [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
+    [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
     private string _sshMode = "Embedded";
 
     [ObservableProperty]
@@ -825,6 +1057,12 @@ public partial class ServerDialogViewModel : ObservableValidator
     /// Whether the SSH key passphrase field should be shown.
     /// </summary>
     public bool HasSshKeyPath => !string.IsNullOrWhiteSpace(SshKeyPath);
+
+    /// <summary>
+    /// Whether the optional SSH user certificate path field should be shown.
+    /// </summary>
+    public bool HasSshKeyOrCertificatePath =>
+        !string.IsNullOrWhiteSpace(SshKeyPath) || !string.IsNullOrWhiteSpace(SshCertificatePath);
 
     /// <summary>
     /// Returns the hint that describes which SSH authentication method will be
@@ -864,6 +1102,7 @@ public partial class ServerDialogViewModel : ObservableValidator
     partial void OnSshKeyPathChanged(string value)
     {
         OnPropertyChanged(nameof(HasSshKeyPath));
+        OnPropertyChanged(nameof(HasSshKeyOrCertificatePath));
         OnPropertyChanged(nameof(SshAuthHint));
         ResetTestChip();
         if (string.IsNullOrWhiteSpace(value))
@@ -876,6 +1115,11 @@ public partial class ServerDialogViewModel : ObservableValidator
             // branch has already dropped.
             OnPropertyChanged(nameof(HasStoredSshKeyPassphrase));
         }
+    }
+
+    partial void OnSshCertificatePathChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSshKeyOrCertificatePath));
     }
 
     partial void OnSshPasswordChanged(string value)
@@ -1831,6 +2075,10 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(RdpFixedHeightError),
         nameof(RdpResizeEnableDelayMsError),
         nameof(RdpGatewayError),
+        nameof(SshProxyError),
+        nameof(SshLocalForwardsError),
+        nameof(SshStartupCommandError),
+        nameof(SshEnvironmentVariablesError),
         nameof(GeneralTabErrorCount),
         nameof(NetworkTabErrorCount),
         nameof(OptionsTabErrorCount),
@@ -1878,6 +2126,8 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(HasChosenSshAgentKey),
         nameof(SshAgentKeyHelpText),
         nameof(AgentKeyForwardingWarningText),
+        nameof(ShowAgentConfirmCoverageWarning),
+        nameof(AgentConfirmCoverageWarningText),
     };
 
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
@@ -2116,7 +2366,7 @@ public partial class ServerDialogViewModel : ObservableValidator
     public bool RequiresSshUsername =>
         !_credentialProviderSuppliesUsername
         && (IsSftpConnection
-            || (IsSshConnection && !string.Equals(SshMode, "External", StringComparison.OrdinalIgnoreCase)));
+            || (IsSshConnection && string.Equals(SshMode, "Embedded", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The username label, carrying the required marker only when it is true.
@@ -2312,6 +2562,10 @@ public partial class ServerDialogViewModel : ObservableValidator
         RdpFixedHeightError = null;
         RdpResizeEnableDelayMsError = null;
         RdpGatewayError = null;
+        SshProxyError = null;
+        SshLocalForwardsError = null;
+        SshStartupCommandError = null;
+        SshEnvironmentVariablesError = null;
         GeneralTabErrorCount = 0;
         NetworkTabErrorCount = 0;
         OptionsTabErrorCount = 0;
@@ -2323,7 +2577,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     {
         ValidationError = DisplayNameError ?? RemoteServerError ?? SshUsernameError ?? WinRmUsernameError ?? WinRmPasswordError ?? EndpointPortError
             ?? LocalPortError ?? RdpGatewayError ?? AudioModeError ?? ColorDepthError
-            ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError;
+            ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
+            ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
         GeneralTabErrorCount = (DisplayNameError is not null ? 1 : 0)
             + (RemoteServerError is not null ? 1 : 0)
             + (SshUsernameError is not null ? 1 : 0)
@@ -2336,7 +2591,11 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (ColorDepthError is not null ? 1 : 0)
             + (RdpFixedWidthError is not null ? 1 : 0)
             + (RdpFixedHeightError is not null ? 1 : 0)
-            + (RdpResizeEnableDelayMsError is not null ? 1 : 0);
+            + (RdpResizeEnableDelayMsError is not null ? 1 : 0)
+            + (SshProxyError is not null ? 1 : 0)
+            + (SshLocalForwardsError is not null ? 1 : 0)
+            + (SshStartupCommandError is not null ? 1 : 0)
+            + (SshEnvironmentVariablesError is not null ? 1 : 0);
     }
 
     [RelayCommand]
@@ -2409,6 +2668,16 @@ public partial class ServerDialogViewModel : ObservableValidator
         RdpResizeEnableDelayMsError = ShowRdpResizeEnableDelay
             ? GetLocalizedFieldError(nameof(RdpResizeEnableDelayMs))
             : null;
+        ValidateSshProxy();
+        SshLocalForwardsError = string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            && !TryParseSshLocalForwards(SshLocalForwardsText, out _, out var invalidForward)
+                ? string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    L("ValidationSshLocalForwardInvalid"),
+                    invalidForward ?? string.Empty)
+                : null;
+        ValidateSshStartupCommand();
+        ValidateSshEnvironmentVariables();
 
         // Tab error counts
         GeneralTabErrorCount = (DisplayNameError is not null ? 1 : 0)
@@ -2423,7 +2692,11 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (ColorDepthError is not null ? 1 : 0)
             + (RdpFixedWidthError is not null ? 1 : 0)
             + (RdpFixedHeightError is not null ? 1 : 0)
-            + (RdpResizeEnableDelayMsError is not null ? 1 : 0);
+            + (RdpResizeEnableDelayMsError is not null ? 1 : 0)
+            + (SshProxyError is not null ? 1 : 0)
+            + (SshLocalForwardsError is not null ? 1 : 0)
+            + (SshStartupCommandError is not null ? 1 : 0)
+            + (SshEnvironmentVariablesError is not null ? 1 : 0);
 
         // First invalid field for auto-focus. The order mirrors ValidationError below so the
         // summary line and the focused box always name the same error, and every name here needs
@@ -2442,13 +2715,57 @@ public partial class ServerDialogViewModel : ObservableValidator
             : RdpFixedWidthError is not null ? nameof(RdpFixedWidth)
             : RdpFixedHeightError is not null ? nameof(RdpFixedHeight)
             : RdpResizeEnableDelayMsError is not null ? nameof(RdpResizeEnableDelayMs)
+            : SshProxyError is not null ? nameof(SshProxyHost)
+            : SshLocalForwardsError is not null ? nameof(SshLocalForwardsText)
+            : SshStartupCommandError is not null ? nameof(SshStartupCommand)
+            : SshEnvironmentVariablesError is not null ? nameof(SshEnvironmentVariablesText)
             : null;
 
         // Aggregate summary
         ValidationError = DisplayNameError ?? RemoteServerError ?? SshUsernameError ?? WinRmUsernameError ?? WinRmPasswordError ?? EndpointPortError
             ?? LocalPortError ?? RdpGatewayError ?? AudioModeError ?? ColorDepthError
-            ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError;
+            ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
+            ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
     }
+
+    internal static bool TryParseSshLocalForwards(
+        string? rawText,
+        out List<string> canonicalForwards,
+        out string? invalidLine)
+    {
+        canonicalForwards = [];
+        invalidLine = null;
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return true;
+        }
+
+        var lines = rawText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (!Heimdall.Core.Ssh.SshLocalForwardSpec.TryParse(trimmed, out var parsed) || parsed is null)
+            {
+                invalidLine = trimmed;
+                return false;
+            }
+
+            canonicalForwards.Add(parsed.ToCanonicalString());
+        }
+
+        return true;
+    }
+
+    private static List<string> ParseValidSshLocalForwards(string? rawText)
+        => TryParseSshLocalForwards(rawText, out var forwards, out _) ? forwards : [];
+
+    private static string FormatSshLocalForwards(IEnumerable<string>? forwards)
+        => forwards is null ? "" : string.Join(System.Environment.NewLine, forwards.Where(static s => !string.IsNullOrWhiteSpace(s)));
 
     /// <summary>
     /// Whether an RD Gateway value can be written to a profile: empty means no gateway, and
@@ -2832,16 +3149,49 @@ public partial class ServerDialogViewModel : ObservableValidator
             SshUsername = string.IsNullOrWhiteSpace(SshUsername) ? null : SshUsername,
             SshPort = SshPort,
             SshKeyPath = sshKeyPath,
+            SshCertificatePath = string.IsNullOrWhiteSpace(SshCertificatePath) ? null : SshCertificatePath.Trim(),
             SshPasswordEncrypted = string.IsNullOrEmpty(SshPassword)
                 ? ExistingSshPasswordEncrypted
                 : Heimdall.Core.Security.CredentialProtector.Protect(SshPassword),
             SshCompression = SshCompression,
             SshX11Forwarding = SshX11Forwarding,
+            SshCryptoPolicy = Enum.TryParse<Heimdall.Core.Ssh.SshCryptoPolicy>(SshCryptoPolicySelection, out var parsedCryptoPolicy)
+                ? parsedCryptoPolicy
+                : null,
+            SshProxyType = Enum.TryParse<Heimdall.Core.Ssh.SshProxyType>(SshProxyTypeSelection, out var parsedProxyType)
+                ? parsedProxyType
+                : Heimdall.Core.Ssh.SshProxyType.None,
+            SshProxyHost = string.IsNullOrWhiteSpace(SshProxyHost) ? null : SshProxyHost.Trim(),
+            SshProxyPort = int.TryParse(SshProxyPortText?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsedProxyPort)
+                && parsedProxyPort is > 0 and <= 65535
+                ? parsedProxyPort
+                : 0,
+            SshProxyUsername = string.IsNullOrWhiteSpace(SshProxyUsername) ? null : SshProxyUsername.Trim(),
+            SshProxyPasswordEncrypted = !HasSshProxy
+                ? null
+                : string.IsNullOrEmpty(SshProxyPassword)
+                    ? ExistingSshProxyPasswordEncrypted
+                    : Heimdall.Core.Security.CredentialProtector.Protect(SshProxyPassword),
             SshAgentForwarding = SshAgentForwarding,
             SshAgentKeyFingerprint = SshAgentKeyFingerprint,
             SocksProxyPort = SocksProxyPort,
             RemoteBindPort = RemoteBindPort,
             RemoteLocalPort = RemoteLocalPort,
+            SshLocalForwards = string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+                ? ParseValidSshLocalForwards(SshLocalForwardsText)
+                : _seed?.SshLocalForwards is { Count: > 0 } preservedForwards
+                    ? [.. preservedForwards]
+                    : [],
+            SshStartupCommand = string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+                ? (Heimdall.Core.Ssh.SshStartupCommandPolicy.TryNormalizeStartupCommand(SshStartupCommand, out var normalizedCmd)
+                    ? normalizedCmd
+                    : null)
+                : _seed?.SshStartupCommand,
+            SshEnvironmentVariables = string.Equals(ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+                ? ParseValidSshEnvironmentVariables(SshEnvironmentVariablesText)
+                : _seed?.SshEnvironmentVariables is { Count: > 0 } preservedEnvVars
+                    ? [.. preservedEnvVars]
+                    : [],
             SshMode = SshMode,
             PostConnectSteps = [.. PostConnectSteps.Select(step => step.ToModel())],
             PostConnectCommand = PostConnectCommand,
@@ -3062,13 +3412,25 @@ public partial class ServerDialogViewModel : ObservableValidator
         vm.SshUsername = dto.SshUsername ?? "";
         vm.SshPort = dto.SshPort;
         vm.SshKeyPath = dto.SshKeyPath ?? "";
+        vm.SshCertificatePath = dto.SshCertificatePath ?? "";
         vm.SshCompression = dto.SshCompression;
         vm.SshX11Forwarding = dto.SshX11Forwarding;
+        vm.SshCryptoPolicySelection = dto.SshCryptoPolicy?.ToString() ?? "";
+        vm.SshProxyTypeSelection = dto.SshProxyType == Heimdall.Core.Ssh.SshProxyType.None ? "" : dto.SshProxyType.ToString();
+        vm.SshProxyHost = dto.SshProxyHost ?? "";
+        vm.SshProxyPortText = dto.SshProxyPort > 0 ? dto.SshProxyPort.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+        vm.SshProxyUsername = dto.SshProxyUsername ?? "";
+        vm.ExistingSshProxyPasswordEncrypted = dto.SshProxyPasswordEncrypted;
         vm.SshAgentForwarding = dto.SshAgentForwarding;
         vm.SshAgentKeyFingerprint = dto.SshAgentKeyFingerprint;
         vm.SocksProxyPort = dto.SocksProxyPort;
         vm.RemoteBindPort = dto.RemoteBindPort;
         vm.RemoteLocalPort = dto.RemoteLocalPort;
+        vm.SshLocalForwardsText = FormatSshLocalForwards(dto.SshLocalForwards);
+        vm.SshStartupCommand = dto.SshStartupCommand ?? "";
+        vm.SshEnvironmentVariablesText = dto.SshEnvironmentVariables is { Count: > 0 }
+            ? string.Join(System.Environment.NewLine, dto.SshEnvironmentVariables)
+            : "";
         vm.SshMode = dto.SshMode;
         vm.PostConnectCommand = dto.PostConnectCommand;
         vm.PostConnectDelayMs = dto.PostConnectDelayMs;

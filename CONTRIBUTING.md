@@ -40,8 +40,9 @@ That one command is the gate: it runs the tests, checks formatting with
 `dotnet format --verify-no-changes`, builds, and publishes. Warnings are errors project-wide, so a
 build that prints a warning does not pass. If it reaches `[5/5] Published`, CI will agree with you.
 
-`Build.ps1` rewrites the version metadata in `src/Heimdall.App/Heimdall.App.csproj` before
-building. Restore that file before committing if you did not mean to bump the version.
+`Build.ps1 -Mode Debug` leaves `src/Heimdall.App/Heimdall.App.csproj` untouched: the build number
+reaches the assemblies as MSBuild properties. Only a real Release run (`-Mode Release` without
+`-DryRun`) writes the version into that file.
 
 ## What the review looks for
 

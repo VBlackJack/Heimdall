@@ -37,6 +37,9 @@ public partial class ConnectionViewModel : ObservableObject
     private readonly ISplitService _splitService;
     private readonly IPaneCloseArbiter _closeArbiter;
 
+    /// <summary>Tabs whose close confirmation is open, so a repeated close asks nothing more.</summary>
+    private readonly HashSet<SessionTabViewModel> _closeConfirmPending = [];
+
     [ObservableProperty]
     private ObservableCollection<SessionTabViewModel> _activeSessions = [];
 
@@ -503,7 +506,29 @@ public partial class ConnectionViewModel : ObservableObject
         {
             string title = _localizer["ConfirmCloseSessionTitle"];
             string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
-            bool confirmed = await _dialogService.ShowConfirmAsync(title, message, "warning");
+
+            // The confirmation is a modal that pumps messages: a second click on the tab's close
+            // button lands while the first question is still open. One tab asks one question.
+            if (!_closeConfirmPending.Add(session))
+            {
+                if (clearedRequest is not null)
+                {
+                    _closeArbiter.Release(clearedRequest);
+                }
+
+                return PaneCloseResult.Blocked(CloseGuardLocaleKeys.BlockedGeneric);
+            }
+
+            bool confirmed;
+            try
+            {
+                confirmed = await _dialogService.ShowConfirmAsync(title, message, "warning");
+            }
+            finally
+            {
+                _closeConfirmPending.Remove(session);
+            }
+
             if (!confirmed)
             {
                 if (clearedRequest is not null)
@@ -574,13 +599,14 @@ public partial class ConnectionViewModel : ObservableObject
     /// Asks every guarded pane of every open session, detached windows included, whether the
     /// application may exit. False means the user kept the window open.
     /// </summary>
-    internal Task<bool> ConfirmCloseForExitAsync(bool workspaceLocked = false)
+    internal async Task<bool> ConfirmCloseForExitAsync(bool workspaceLocked = false)
     {
         // Locked: no tool prompt, file dialog or pane title may appear behind the lock, so the
-        // close proceeds as it did before the sweep existed.
+        // close proceeds as it did before the sweep existed. Nobody was asked, so no consent a
+        // pane recorded stands for this exit.
         if (workspaceLocked)
         {
-            return Task.FromResult(true);
+            return true;
         }
 
         List<ExitCloseHost> hosts =
@@ -590,12 +616,79 @@ public partial class ConnectionViewModel : ObservableObject
                     .Select(pane => new ExitCloseHost(pane.HostControl, pane.Title)))
         ];
 
-        return ExitCloseGuardSweep.ConfirmAsync(
+        CloseRequest? sweepRequest = null;
+        bool confirmed = await ExitCloseGuardSweep.ConfirmAsync(
             hosts,
             _closeArbiter,
             (reasonKey, title) => _dialogService.ShowInfo(
                 _localizer[CloseGuardLocaleKeys.BlockedTitle],
-                _localizer.Format(reasonKey, title)));
+                _localizer.Format(reasonKey, title)),
+            request => sweepRequest = request);
+
+        // A yes to the exit stands only for the consents given under this sweep's request; a no
+        // leaves the window open, so none of them stands.
+        foreach (ExitCloseHost host in hosts)
+        {
+            if (host.Control is not IInlineEditTeardownTarget target)
+            {
+                continue;
+            }
+
+            if (confirmed && sweepRequest is not null)
+            {
+                target.ConfirmExitConsent(sweepRequest.RequestId);
+            }
+            else
+            {
+                target.RevokeExitConsent();
+            }
+        }
+
+        return confirmed;
+    }
+
+    /// <summary>
+    /// Withdraws every consent the exit sweep confirmed, because the exit did not go ahead after
+    /// all: the window stays open and the panes with it.
+    /// </summary>
+    internal void RevokeExitConsent()
+    {
+        foreach (SessionTabViewModel session in AllOpenSessions)
+        {
+            foreach (SessionPaneModel pane in Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent))
+            {
+                (pane.HostControl as IInlineEditTeardownTarget)?.RevokeExitConsent();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tells every pane host that the workspace lock is about to tear it down, so the reason of an
+    /// unsaved edit kept on the way out stays "locked" even when the disposal runs after the unlock.
+    /// A host that fails is logged without stopping the lock.
+    /// </summary>
+    internal void NoteLockTeardown()
+    {
+        foreach (SessionTabViewModel session in AllOpenSessions)
+        {
+            foreach (SessionPaneModel pane in Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent))
+            {
+                if (pane.HostControl is not IInlineEditTeardownTarget target)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    target.NoteLockTeardown();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Core.Logging.FileLogger.Warn(
+                        $"NoteLockTeardown failed for pane '{pane.PaneId}': {ex.GetType().Name}");
+                }
+            }
+        }
     }
 
     private static IReadOnlyList<object?> LeafHosts(SessionTabViewModel session)

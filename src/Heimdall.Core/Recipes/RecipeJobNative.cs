@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -79,22 +78,14 @@ internal sealed class RecipeJob : IDisposable
     }
 
     /// <summary>
-    /// Puts a started process in the job. Returns false when Windows refuses, for example because
-    /// Heimdall itself runs in a job that does not allow another one, or because the process is
-    /// already gone.
+    /// Puts a process in the job. Returns false when Windows refuses, for example because Heimdall
+    /// itself runs in a job that does not allow another one, or because the process is already gone.
     /// </summary>
-    /// <param name="process">A process this job's owner just started.</param>
-    public bool TryAssign(Process process)
+    /// <param name="process">The handle of a process this job's owner just created, still suspended.</param>
+    public bool TryAssign(SafeProcessHandle process)
     {
         ArgumentNullException.ThrowIfNull(process);
-        try
-        {
-            return RecipeJobNative.AssignProcessToJobObject(_handle, process.SafeHandle);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return false;
-        }
+        return RecipeJobNative.AssignProcessToJobObject(_handle, process);
     }
 
     /// <summary>Ends every process still in the job. Best effort.</summary>

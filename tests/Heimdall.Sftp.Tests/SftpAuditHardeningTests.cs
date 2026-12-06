@@ -135,7 +135,7 @@ public sealed class SftpAuditHardeningTests
     {
         const int targetGroup = 12345;
         bool committed = false;
-        SftpModePreservation.SftpPublicationAttributes desired = new(0x5A0, DateTime.UnixEpoch, DateTime.UnixEpoch, targetGroup);
+        SftpModePreservation.SftpPublicationAttributes desired = new(0x5A0, targetGroup);
         SftpModePreservation.SftpPublicationAttributes applied = default;
         using MemoryStream source = new([1, 2, 3]);
         SftpModePreservation.StagedUploadOperations operations = new(

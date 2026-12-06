@@ -52,4 +52,38 @@ public interface IHostKeyVerifier
         string presentedFingerprint,
         string? storedFingerprint,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Requests a trust decision with optional access to the raw host-key blob (for DNS SSHFP
+    /// SHA-1/SHA-256 verification) and gateway routing indicator (to suppress split-horizon DNS leaks).
+    /// </summary>
+    Task<HostKeyDecision> VerifyAsync(
+        string host,
+        int port,
+        string algorithm,
+        string presentedFingerprint,
+        string? storedFingerprint,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway = false,
+        CancellationToken ct = default)
+        => VerifyAsync(host, port, algorithm, presentedFingerprint, storedFingerprint, ct);
+
+    /// <summary>
+    /// Requests a trust decision for a key of a type the host has no stored key for (the host is
+    /// already known under <paramref name="knownAlgorithms"/>). The default delegates to the
+    /// blob overload with a non-null stored fingerprint, so a verifier that does not know about
+    /// this case treats it as a mismatch (fails closed). <see cref="HostKeyDecision.Accept"/>
+    /// means "add this key", never "replace the stored one".
+    /// </summary>
+    Task<HostKeyDecision> VerifyNewAlgorithmAsync(
+        string host,
+        int port,
+        string algorithm,
+        string presentedFingerprint,
+        IReadOnlyList<string> knownAlgorithms,
+        string storedFingerprint,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway = false,
+        CancellationToken ct = default)
+        => VerifyAsync(host, port, algorithm, presentedFingerprint, storedFingerprint, hostKeyBlob, isViaGateway, ct);
 }

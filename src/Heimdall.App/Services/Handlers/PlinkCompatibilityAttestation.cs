@@ -56,6 +56,9 @@ namespace Heimdall.App.Services.Handlers;
 /// <para>Failure is not an error. If the file cannot be opened, the digest does not match, or the
 /// final path cannot be resolved, the connection proceeds on the configured path; only the early
 /// deletion is withheld, and the password file is released at process exit as it always was.</para>
+/// <para>An attested lease is also what allows a terminal session or a tunnel to receive its password through a
+/// named pipe instead of a file: the pipe's one-shot, process-checked hand-over is only offered to the
+/// launcher whose behaviour was measured.</para>
 /// </remarks>
 internal static class PlinkCompatibilityAttestation
 {
@@ -154,10 +157,10 @@ internal static class PlinkCompatibilityAttestation
         {
             // Deliberately broad and deliberately fail-closed: an identity that could not be read,
             // an image that could not be pinned, or a path that could not be resolved, is not
-            // attested. The path is safe to log - it is a user-chosen executable location, never the
-            // file holding the secret.
+            // attested. Only the exception type and HResult are logged: the message can carry the
+            // launcher path, which is a user-chosen location.
             Core.Logging.FileLogger.Warn(
-                $"[PlinkCompatibilityAttestation] Could not pin the launcher: {ex.Message}");
+                $"[PlinkCompatibilityAttestation] Could not pin the launcher: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             pin?.Dispose();
             return PlinkAttestationLease.NotAttested;
         }

@@ -89,6 +89,26 @@ public interface IDialogService
         => ShowConfirmAsync(title, message, severity, confirmLabel, declineLabel);
 
     /// <summary>
+    /// The labeled confirmation that closes, answering false, when <paramref name="cancellationToken"/>
+    /// is cancelled: a question whose reason has gone must not stay on screen. A default
+    /// implementation ignores the token and forwards to the overload without it, so existing
+    /// implementations need no change.
+    /// </summary>
+    /// <param name="confirmLabel">Label for the answer that performs the act.</param>
+    /// <param name="declineLabel">Label for the answer that does nothing, and takes Enter.</param>
+    /// <param name="topmost">Whether the dialog renders above a topmost popup.</param>
+    /// <param name="cancellationToken">Cancelled when the question no longer applies.</param>
+    Task<bool> ShowConfirmAsync(
+        string title,
+        string message,
+        string severity,
+        string confirmLabel,
+        string declineLabel,
+        bool topmost,
+        CancellationToken cancellationToken)
+        => ShowConfirmAsync(title, message, severity, confirmLabel, declineLabel, topmost);
+
+    /// <summary>
     /// The labeled confirmation in a large dialog, for a long message such as a preview that has to be
     /// read before it is accepted. A default implementation shows the ordinary labeled confirmation, so
     /// existing implementations need no change.
@@ -130,6 +150,18 @@ public interface IDialogService
         int defaultIndex,
         string cancelLabel)
         => Task.FromResult<int?>(defaultIndex);
+
+    /// <summary>
+    /// Opens a scope in which the choice dialogs this call shows are closed, as if the user had
+    /// cancelled them, when <paramref name="ct"/> is cancelled. Dispose the scope when the question
+    /// is over. Only the dialogs shown under this scope are closed: never another caller's, never
+    /// one shown with no scope.
+    /// </summary>
+    /// <param name="ct">Cancelled when the question lost its meaning while it was open.</param>
+    /// <remarks>
+    /// The default does nothing: a surface with no dialog to show has nothing to close.
+    /// </remarks>
+    IDisposable BeginCancellableChoice(CancellationToken ct) => NoChoiceScope.Instance;
 
     /// <summary>
     /// Shows a text input dialog and returns the entered value.
@@ -193,6 +225,14 @@ public interface IDialogService
         ArgumentNullException.ThrowIfNull(viewModel);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Shows the dialog of the unsaved remote edits kept on this computer and returns when it
+    /// closes. Default no-op so headless test doubles need not implement it; the WPF
+    /// implementation overrides it.
+    /// </summary>
+    /// <param name="viewModel">The dialog view model that lists, previews, saves and discards.</param>
+    Task ShowRecoveredEditsDialogAsync(RecoveredEditsDialogViewModel viewModel) => Task.CompletedTask;
 
     /// <summary>
     /// Shows the scheduled task add/edit dialog.
@@ -373,3 +413,13 @@ public interface IDialogService
 /// <param name="Password">The password; may be empty.</param>
 /// <param name="Remember">Whether the user chose to remember it on this computer.</param>
 public sealed record PasswordPromptResult(string Password, bool Remember);
+
+/// <summary>The scope of a surface that has no choice dialog to close.</summary>
+internal sealed class NoChoiceScope : IDisposable
+{
+    public static readonly NoChoiceScope Instance = new();
+
+    public void Dispose()
+    {
+    }
+}

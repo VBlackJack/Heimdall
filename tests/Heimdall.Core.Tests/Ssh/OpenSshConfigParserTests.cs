@@ -442,4 +442,76 @@ public sealed class OpenSshConfigParserTests
         Assert.Equal("alice", candidate.User);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == OpenSshDiagnosticCode.UnknownDirectiveIgnored);
     }
+
+    [Fact]
+    public void Parse_ForwardingCompressionAndGlobalWildcardDefaults_AreAppliedWithFirstObtainedWins()
+    {
+        var result = OpenSshConfigParser.Parse(
+            """
+            Host prod
+                HostName prod.example.com
+                ForwardAgent yes
+                Compression yes
+                DynamicForward 127.0.0.1:1080
+                RemoteForward 8080 127.0.0.1:3000
+                LocalForward 5432 db.internal:5432
+
+            Host staging
+                HostName staging.example.com
+
+            Host *
+                User default-ops
+                Port 2222
+                Compression yes
+            """);
+
+        Assert.Equal(2, result.Candidates.Count);
+        var prod = Assert.Single(result.Candidates, c => c.Alias == "prod");
+        Assert.Equal("default-ops", prod.User);
+        Assert.Equal(2222, prod.Port);
+        Assert.True(prod.ForwardAgent);
+        Assert.True(prod.Compression);
+        Assert.Equal(1080, prod.DynamicForwardPort);
+        Assert.Equal(8080, prod.RemoteForwardBindPort);
+        Assert.Equal(3000, prod.RemoteForwardLocalPort);
+        Assert.Equal(["5432 db.internal:5432"], prod.LocalForwards);
+
+        var staging = Assert.Single(result.Candidates, c => c.Alias == "staging");
+        Assert.Equal("default-ops", staging.User);
+        Assert.Equal(2222, staging.Port);
+        Assert.False(staging.ForwardAgent);
+        Assert.True(staging.Compression);
+    }
+
+    [Fact]
+    public void Parse_ForwardX11RemoteCommandAndSetEnv_AreParsedWithDefaultsAndValidation()
+    {
+        var result = OpenSshConfigParser.Parse(
+            """
+            Host app
+                HostName app.example.com
+                ForwardX11 yes
+                RemoteCommand "tmux attach -t main || tmux new -s main"
+                SetEnv FOO=bar ENV=prod INVALID-NAME=bad
+                SetEnv FOO=ignored SECOND=two
+
+            Host fallback
+                HostName fallback.example.com
+
+            Host *
+                ForwardX11 no
+                RemoteCommand uname -a
+                SetEnv GLOBAL_ENV=1
+            """);
+
+        var app = Assert.Single(result.Candidates, c => c.Alias == "app");
+        Assert.True(app.ForwardX11);
+        Assert.Equal("tmux attach -t main || tmux new -s main", app.RemoteCommand);
+        Assert.Equal(["FOO=bar", "ENV=prod", "SECOND=two"], app.EnvironmentVariables);
+
+        var fallback = Assert.Single(result.Candidates, c => c.Alias == "fallback");
+        Assert.False(fallback.ForwardX11);
+        Assert.Equal("uname -a", fallback.RemoteCommand);
+        Assert.Equal(["GLOBAL_ENV=1"], fallback.EnvironmentVariables);
+    }
 }

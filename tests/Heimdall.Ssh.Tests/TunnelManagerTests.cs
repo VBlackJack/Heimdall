@@ -1129,7 +1129,6 @@ public class TunnelManagerTests : IDisposable
                 LocalPort: 10001,
                 RemoteHost: "target.internal",
                 RemotePort: 3389,
-                Message: "Synthetic forwarded port failure.",
                 OccurredAtUtc: DateTimeOffset.UtcNow)));
 
         Assert.Null(exception);

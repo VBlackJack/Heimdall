@@ -44,7 +44,18 @@ public enum OpenSshDiagnosticCode
     ProxyJumpUnrecognizedSyntax,
     IdentityFileTildeExpanded,
     HostNameFallbackToAlias,
-    HostNameTokenSubstitution
+    HostNameTokenSubstitution,
+    RemoteForwardNotImported,
+    RemoteForwardExtraIgnored,
+    LocalForwardNotImported,
+    DynamicForwardNotImported,
+    DynamicForwardBindAddressIgnored,
+    DynamicForwardExtraIgnored,
+    IdentityFileTokenNotExpanded,
+    IncludeRefused,
+    IncludeNoMatch,
+    ProxyJumpNestedHopFlattened,
+    RemoteForwardNeedsConsent
 }
 
 /// <summary>
@@ -54,8 +65,12 @@ public enum OpenSshDiagnosticCode
 /// <param name="LineNumber">1-based line number in the source file.</param>
 /// <param name="Code">Structured diagnostic code.</param>
 /// <param name="Context">Optional context string for message formatting.</param>
+/// <param name="SourceFile">
+/// Full path of the included file the line belongs to, or null when it belongs to the root file.
+/// </param>
 public sealed record OpenSshImportDiagnostic(
     OpenSshDiagnosticLevel Level,
     int LineNumber,
     OpenSshDiagnosticCode Code,
-    string? Context = null);
+    string? Context = null,
+    string? SourceFile = null);

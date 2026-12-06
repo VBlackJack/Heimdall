@@ -15,15 +15,19 @@
  */
 
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Heimdall.Ssh;
+using Heimdall.Ssh.Agents;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
@@ -43,12 +47,29 @@ public partial class SshKeyAuditView : UserControl, IToolView
     private HeimdallThemeService? _themeService;
     private readonly SshKeyAuditViewModel _vm;
     private DispatcherTimer? _debounceTimer;
+    private SshFleetComplianceReport? _lastFleetReport;
+    private CancellationTokenSource? _fleetScanCts;
+    private bool _disposed;
 
     private sealed class FindingDisplayItem
     {
         public string Icon { get; init; } = string.Empty;
         public string Text { get; init; } = string.Empty;
         public Brush IconBrush { get; init; } = Brushes.Transparent;
+    }
+
+    private sealed class AgentKeyRowItem
+    {
+        public required SshAgentKeyInfo Key { get; init; }
+        public string AgentName => Key.AgentName;
+        public string KeyType => Key.KeyType;
+        public string Fingerprint => Key.Fingerprint;
+        public string Comment => Key.Comment;
+        public string MatchedProfilesText { get; init; } = string.Empty;
+        public bool HasMatchedProfiles => !string.IsNullOrWhiteSpace(MatchedProfilesText);
+        public string AuditLabel { get; init; } = string.Empty;
+        public string DeployLabel { get; init; } = string.Empty;
+        public string RemoveLabel { get; init; } = string.Empty;
     }
 
     public SshKeyAuditView()
@@ -73,6 +94,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
         _vm.Initialize(localizer);
         ApplyLocalization();
+        _ = RefreshAgentInspectorAsync();
 
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
@@ -86,6 +108,21 @@ public partial class SshKeyAuditView : UserControl, IToolView
         HeaderTitle.Text = L("ToolSshAuditTitle");
         InputLabel.Text = L("ToolSshAuditInput");
         BtnBrowse.Content = L("ToolSshAuditBtnBrowse");
+        BtnLoadFromAgent.Content = L("ToolSshAuditBtnLoadAgent");
+        BtnRemoveFromAgent.Content = L("ToolSshAuditBtnRemoveAgent");
+        BtnClearAgent.Content = L("ToolSshAuditBtnClearAgent");
+        BtnDeployKey.Content = L("ToolSshKeyGenBtnDeploy");
+        AgentInspectorTitle.Text = L("ToolSshAuditAgentInspectorTitle");
+        BtnRefreshAgentInspector.Content = L("ToolSshAuditAgentInspectorRefresh");
+        BtnLoadKeyFileToAgent.Content = L("ToolSshAuditAgentInspectorLoadFile");
+        AgentInspectorEmptyText.Text = L("ToolSshAuditAgentInspectorEmpty");
+        FleetComplianceTitle.Text = L("ToolSshAuditFleetTitle");
+        BtnScanFleet.Content = L("ToolSshAuditFleetBtnScan");
+        BtnExportFleetCsv.Content = L("ToolSshAuditFleetBtnExportCsv");
+        if (_lastFleetReport is null)
+        {
+            FleetComplianceStatusText.Text = L("ToolSshAuditFleetEmpty");
+        }
         EmptyState.Text = L("ToolSshAuditEmptyState");
         ParseError.Text = L("ToolSshAuditParseError");
         BtnCopyFingerprint.Content = L("ToolSshAuditBtnCopy");
@@ -100,6 +137,14 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
         System.Windows.Automation.AutomationProperties.SetName(BtnHelp, L("ToolHelpTooltip"));
         System.Windows.Automation.AutomationProperties.SetName(BtnBrowse, L("ToolSshAuditBtnBrowse"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnLoadFromAgent, L("ToolSshAuditBtnLoadAgent"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnRemoveFromAgent, L("ToolSshAuditBtnRemoveAgent"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnClearAgent, L("ToolSshAuditBtnClearAgent"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnDeployKey, L("ToolSshKeyGenBtnDeploy"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnRefreshAgentInspector, L("ToolSshAuditAgentInspectorRefresh"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnLoadKeyFileToAgent, L("ToolSshAuditAgentInspectorLoadFile"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnScanFleet, L("ToolSshAuditFleetBtnScan"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnExportFleetCsv, L("ToolSshAuditFleetBtnExportCsv"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopyFingerprint, L("ToolSshAuditBtnCopy"));
         System.Windows.Automation.AutomationProperties.SetName(KeyInput, L("ToolSshAuditInput"));
         System.Windows.Automation.AutomationProperties.SetName(DetailFingerprintValue, L("ToolSshAuditFingerprint"));
@@ -134,12 +179,66 @@ public partial class SshKeyAuditView : UserControl, IToolView
             case nameof(SshKeyAuditViewModel.Findings):
                 ProjectFindings();
                 break;
+            case nameof(SshKeyAuditViewModel.IsStatusError):
+                UpdateStatusBrush();
+                break;
             case nameof(SshKeyAuditViewModel.ShowResults):
                 if (_vm.ShowResults)
                 {
                     UpdateResultDisplay();
                 }
+
+                UpdateDeployButtonVisibility();
                 break;
+        }
+    }
+
+    private void UpdateStatusBrush()
+    {
+        FileError.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            _vm.IsStatusError ? "ErrorTextBrush" : "SuccessTextBrush");
+    }
+
+    private void UpdateDeployButtonVisibility()
+    {
+        bool canDeploy = _vm.ShowResults
+            && !_vm.IsPrivateKey
+            && SshPublicKeyDeployer.TryValidatePublicKeyLine(_vm.KeyText, out _);
+        BtnDeployKey.Visibility = canDeploy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnDeployKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (_localizer is null || !SshPublicKeyDeployer.TryValidatePublicKeyLine(_vm.KeyText, out var publicKeyLine))
+        {
+            return;
+        }
+
+        BtnDeployKey.IsEnabled = false;
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            await SshPublicKeyDeployUiHelper.DeployInteractivelyAsync(
+                    services,
+                    publicKeyLine,
+                    _localizer,
+                    (status, isErr) => _vm.ShowStatus(status, isErr))
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.Message}");
+            _vm.ShowStatus(
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    L("ToolSshKeyGenDeployFailed"),
+                    ex.Message),
+                isError: true);
+        }
+        finally
+        {
+            BtnDeployKey.IsEnabled = true;
         }
     }
 
@@ -203,6 +302,479 @@ public partial class SshKeyAuditView : UserControl, IToolView
         _vm.LoadKeyFile(dialog.FileName);
     }
 
+    private async void OnLoadFromAgentClick(object sender, RoutedEventArgs e)
+    {
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+        var dialogService = services?.GetService<IDialogService>();
+
+        BtnLoadFromAgent.IsEnabled = false;
+        try
+        {
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+
+            IReadOnlyList<SshAgentKeyInfo> loadedKeys;
+            try
+            {
+                loadedKeys = await Task.Run(() =>
+                    SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(preference)));
+            }
+            catch (Exception ex)
+            {
+                Core.Logging.FileLogger.Warn($"SSH agent inspector failed: {ex.Message}");
+                _vm.ShowStatus(ex.Message, isError: true);
+                return;
+            }
+
+            if (loadedKeys.Count == 0)
+            {
+                _vm.ShowStatus(L("ToolSshAuditAgentEmpty"), isError: true);
+                return;
+            }
+
+            _vm.ShowStatus(string.Empty, isError: false);
+
+            if (loadedKeys.Count == 1 || dialogService is null)
+            {
+                _vm.KeyText = loadedKeys[0].PublicKeyOpenSsh;
+                return;
+            }
+
+            var choices = loadedKeys
+                .Select(k => string.IsNullOrWhiteSpace(k.Comment)
+                    ? $"{k.AgentName}: {k.KeyType} ({k.Fingerprint})"
+                    : $"{k.AgentName}: {k.KeyType} - {k.Comment} ({k.Fingerprint})")
+                .ToList();
+
+            var selectedIndex = await dialogService.ShowChoiceAsync(
+                L("ToolSshAuditAgentTitle"),
+                L("ToolSshAuditAgentPrompt"),
+                choices,
+                defaultIndex: 0,
+                cancelLabel: L("BtnCancel"));
+
+            if (selectedIndex is int index && index >= 0 && index < loadedKeys.Count)
+            {
+                _vm.KeyText = loadedKeys[index].PublicKeyOpenSsh;
+            }
+        }
+        finally
+        {
+            BtnLoadFromAgent.IsEnabled = true;
+        }
+    }
+
+    private async void OnRemoveFromAgentClick(object sender, RoutedEventArgs e)
+    {
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+        var dialogService = services?.GetService<IDialogService>();
+
+        BtnRemoveFromAgent.IsEnabled = false;
+        try
+        {
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+
+            var loadedKeys = await Task.Run(() =>
+                SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(preference))).ConfigureAwait(true);
+
+            if (loadedKeys.Count == 0)
+            {
+                _vm.ShowStatus(L("ToolSshAuditAgentEmpty"), isError: true);
+                return;
+            }
+
+            if (dialogService is null)
+            {
+                return;
+            }
+
+            var choices = loadedKeys
+                .Select(k => string.IsNullOrWhiteSpace(k.Comment)
+                    ? $"{k.AgentName}: {k.KeyType} ({k.Fingerprint})"
+                    : $"{k.AgentName}: {k.KeyType} - {k.Comment} ({k.Fingerprint})")
+                .ToList();
+
+            var selectedIndex = await dialogService.ShowChoiceAsync(
+                L("ToolSshAuditBtnRemoveAgent"),
+                L("ToolSshAuditAgentRemovePrompt"),
+                choices,
+                defaultIndex: 0,
+                cancelLabel: L("BtnCancel"));
+
+            if (selectedIndex is not int idx || idx < 0 || idx >= loadedKeys.Count)
+            {
+                return;
+            }
+
+            var chosen = loadedKeys[idx];
+            var result = await Task.Run(() => SshAgentManager.RemoveKeyByFingerprint(
+                SshAgentRegistry.CreateDefault(preference),
+                chosen.Fingerprint,
+                chosen.AgentName)).ConfigureAwait(true);
+
+            _vm.ShowStatus(
+                result.Success
+                    ? string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveSuccess"), chosen.Fingerprint)
+                    : string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), SshAgentErrorLocalizer.Format(result, _localizer)),
+                isError: !result.Success);
+            await RefreshAgentInspectorAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent remove failed: {ex.Message}");
+            _vm.ShowStatus(
+                string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), ex.Message),
+                isError: true);
+        }
+        finally
+        {
+            BtnRemoveFromAgent.IsEnabled = true;
+        }
+    }
+
+    private async void OnClearAgentClick(object sender, RoutedEventArgs e)
+    {
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+        var dialogService = services?.GetService<IDialogService>();
+
+        if (dialogService is null)
+        {
+            return;
+        }
+
+        BtnClearAgent.IsEnabled = false;
+        try
+        {
+            var confirmed = await dialogService.ShowConfirmAsync(
+                L("ToolSshAuditAgentClearConfirmTitle"),
+                L("ToolSshAuditAgentClearConfirmMessage"),
+                "warning").ConfigureAwait(true);
+
+            if (!confirmed)
+            {
+                return;
+            }
+
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+            var result = await Task.Run(() => SshAgentManager.RemoveAllKeys(
+                SshAgentRegistry.CreateDefault(preference))).ConfigureAwait(true);
+
+            _vm.ShowStatus(
+                result.Success
+                    ? L("ToolSshAgentClearSuccess")
+                    : string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentClearFailed"), SshAgentErrorLocalizer.Format(result, _localizer)),
+                isError: !result.Success);
+            await RefreshAgentInspectorAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent clear failed: {ex.Message}");
+            _vm.ShowStatus(
+                string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentClearFailed"), ex.Message),
+                isError: true);
+        }
+        finally
+        {
+            BtnClearAgent.IsEnabled = true;
+        }
+    }
+
+    private async void OnRefreshAgentInspectorClick(object sender, RoutedEventArgs e)
+    {
+        await RefreshAgentInspectorAsync().ConfigureAwait(true);
+    }
+
+    private async Task RefreshAgentInspectorAsync()
+    {
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+
+        BtnRefreshAgentInspector.IsEnabled = false;
+        try
+        {
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+            var loadedKeys = await Task.Run(() =>
+                SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(preference))).ConfigureAwait(true);
+
+            var profileNamesByFp = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            if (configManager is not null)
+            {
+                try
+                {
+                    var servers = await configManager.LoadServersAsync().ConfigureAwait(true);
+                    var settings = await configManager.LoadSettingsAsync().ConfigureAwait(true);
+                    foreach (var s in servers)
+                    {
+                        if (!string.IsNullOrWhiteSpace(s.SshAgentKeyFingerprint))
+                        {
+                            if (!profileNamesByFp.TryGetValue(s.SshAgentKeyFingerprint, out var list))
+                            {
+                                list = [];
+                                profileNamesByFp[s.SshAgentKeyFingerprint] = list;
+                            }
+
+                            list.Add(s.DisplayName);
+                        }
+                    }
+
+                    foreach (var gw in settings.SshGateways)
+                    {
+                        if (!string.IsNullOrWhiteSpace(gw.SshAgentKeyFingerprint))
+                        {
+                            if (!profileNamesByFp.TryGetValue(gw.SshAgentKeyFingerprint, out var list))
+                            {
+                                list = [];
+                                profileNamesByFp[gw.SshAgentKeyFingerprint] = list;
+                            }
+
+                            list.Add(string.IsNullOrWhiteSpace(gw.Name) ? gw.Host : gw.Name);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Core.Logging.FileLogger.Debug($"SSH agent inspector profile correlation failed: {ex.Message}");
+                }
+            }
+
+            var auditLabel = L("ToolSshAuditAgentInspectorBtnAudit");
+            var deployLabel = L("ToolSshAuditAgentInspectorBtnDeploy");
+            var removeLabel = L("ToolSshAuditAgentInspectorBtnRemove");
+
+            var rows = loadedKeys.Select(k =>
+            {
+                var matchedText = profileNamesByFp.TryGetValue(k.Fingerprint, out var names) && names.Count > 0
+                    ? string.Format(
+                        CultureInfo.CurrentCulture,
+                        L("ToolSshAuditAgentInspectorProfilesFormat"),
+                        string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Take(6)))
+                    : string.Empty;
+
+                return new AgentKeyRowItem
+                {
+                    Key = k,
+                    MatchedProfilesText = matchedText,
+                    AuditLabel = auditLabel,
+                    DeployLabel = deployLabel,
+                    RemoveLabel = removeLabel
+                };
+            }).ToList();
+
+            AgentKeysList.ItemsSource = rows;
+            AgentInspectorSummary.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                L("ToolSshAuditAgentInspectorSummary"),
+                rows.Count);
+            AgentInspectorEmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent inspector refresh failed: {ex.Message}");
+            AgentKeysList.ItemsSource = Array.Empty<AgentKeyRowItem>();
+            AgentInspectorEmptyText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            BtnRefreshAgentInspector.IsEnabled = true;
+        }
+    }
+
+    private void OnAgentRowAuditClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is AgentKeyRowItem row)
+        {
+            _vm.KeyText = row.Key.PublicKeyOpenSsh;
+        }
+    }
+
+    private async void OnAgentRowDeployClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not AgentKeyRowItem row || _localizer is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            await SshPublicKeyDeployUiHelper.DeployInteractivelyAsync(
+                    services,
+                    row.Key.PublicKeyOpenSsh,
+                    _localizer,
+                    (status, isErr) => _vm.ShowStatus(status, isErr))
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent key deploy failed: {ex.Message}");
+            _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshKeyGenDeployFailed"), ex.Message), isError: true);
+        }
+    }
+
+    private async void OnAgentRowRemoveClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not AgentKeyRowItem row)
+        {
+            return;
+        }
+
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+        try
+        {
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+            var result = await Task.Run(() => SshAgentManager.RemoveKeyByFingerprint(
+                SshAgentRegistry.CreateDefault(preference),
+                row.Key.Fingerprint,
+                row.Key.AgentName)).ConfigureAwait(true);
+
+            _vm.ShowStatus(
+                result.Success
+                    ? string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveSuccess"), row.Key.Fingerprint)
+                    : string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), SshAgentErrorLocalizer.Format(result, _localizer)),
+                isError: !result.Success);
+            await RefreshAgentInspectorAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent key removal failed: {ex.Message}");
+            _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), ex.Message), isError: true);
+        }
+    }
+
+    private async void OnLoadKeyFileToAgentClick(object sender, RoutedEventArgs e)
+    {
+        var services = (Application.Current as App)?.Services;
+        var configManager = services?.GetService<IConfigManager>();
+        var dialogService = services?.GetService<IDialogService>();
+
+        var openDialog = new OpenFileDialog
+        {
+            Filter = L(KeyFileFilterKey),
+            CheckFileExists = true
+        };
+
+        if (openDialog.ShowDialog(Window.GetWindow(this)) != true)
+        {
+            return;
+        }
+
+        BtnLoadKeyFileToAgent.IsEnabled = false;
+        try
+        {
+            var fileInfo = new System.IO.FileInfo(openDialog.FileName);
+            if (fileInfo.Length > SshKeyAuditEngine.MaxKeyFileSize)
+            {
+                _vm.ShowStatus(
+                    string.Format(
+                        CultureInfo.CurrentCulture,
+                        L(SshKeyAuditViewModel.FileTooLargeKey),
+                        SshKeyAuditEngine.MaxKeyFileSize),
+                    isError: true);
+                return;
+            }
+
+            var keyContent = await System.IO.File.ReadAllTextAsync(openDialog.FileName).ConfigureAwait(true);
+            uint? lifetimeSeconds = null;
+            if (dialogService is not null)
+            {
+                var ttlChoices = new List<string>
+                {
+                    L("ToolSshAgentTtlSession"),
+                    L("ToolSshAgentTtl1h"),
+                    L("ToolSshAgentTtl4h"),
+                    L("ToolSshAgentTtl8h")
+                };
+
+                var picked = await dialogService.ShowChoiceAsync(
+                    L("ToolSshAuditAgentInspectorLoadFile"),
+                    L("ToolSshAgentTtlPrompt"),
+                    ttlChoices,
+                    defaultIndex: 0,
+                    cancelLabel: L("BtnCancel")).ConfigureAwait(true);
+
+                if (picked is not int choiceIndex)
+                {
+                    return;
+                }
+
+                lifetimeSeconds = choiceIndex switch
+                {
+                    1 => 3600u,
+                    2 => 14400u,
+                    3 => 28800u,
+                    _ => null
+                };
+            }
+
+            var preference = await ResolveAgentPreferenceAsync(configManager).ConfigureAwait(true);
+            var comment = System.IO.Path.GetFileName(openDialog.FileName);
+            var result = await Task.Run(() => SshAgentManager.AddKey(
+                SshAgentRegistry.CreateDefault(preference),
+                keyContent,
+                passphrase: null,
+                comment,
+                lifetimeSeconds)).ConfigureAwait(true);
+
+            if (!result.Success && dialogService is not null && result.ErrorCode == SshAgentOperationErrorCode.Exception)
+            {
+                var passphrase = await dialogService.ShowPasswordInputAsync(
+                    L("ToolSshAuditAgentLoadPassphraseTitle"),
+                    string.Format(CultureInfo.CurrentCulture, L("ToolSshAuditAgentLoadPassphrasePrompt"), comment))
+                    .ConfigureAwait(true);
+
+                if (passphrase is null)
+                {
+                    return;
+                }
+
+                result = await Task.Run(() => SshAgentManager.AddKey(
+                    SshAgentRegistry.CreateDefault(preference),
+                    keyContent,
+                    passphrase,
+                    comment,
+                    lifetimeSeconds)).ConfigureAwait(true);
+            }
+
+            _vm.ShowStatus(
+                result.Success
+                    ? string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentAddSuccess"), result.AgentName ?? string.Empty)
+                    : string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentAddFailed"), SshAgentErrorLocalizer.Format(result, _localizer)),
+                isError: !result.Success);
+            await RefreshAgentInspectorAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent load key file failed: {ex.Message}");
+            _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentAddFailed"), ex.Message), isError: true);
+        }
+        finally
+        {
+            BtnLoadKeyFileToAgent.IsEnabled = true;
+        }
+    }
+
+    private static async Task<Core.Ssh.SshAgentPreference> ResolveAgentPreferenceAsync(IConfigManager? configManager)
+    {
+        if (configManager is null)
+        {
+            return Core.Ssh.SshAgentPreference.AutoOpenSshFirst;
+        }
+
+        try
+        {
+            var settings = await configManager.LoadSettingsAsync().ConfigureAwait(false);
+            return settings.SshAgentPreference;
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SSH agent inspector: settings load failed: {ex.Message}");
+            return Core.Ssh.SshAgentPreference.AutoOpenSshFirst;
+        }
+    }
+
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         if (HelpPanel.Visibility == Visibility.Visible)
@@ -239,9 +811,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private Brush GetAlgorithmBrush(string algorithm) => algorithm switch
     {
-        "Ed25519" => (Brush)FindResource("SuccessTextBrush"),
+        "Ed25519" or "Ed25519 (FIDO2)" => (Brush)FindResource("SuccessTextBrush"),
         "RSA" => (Brush)FindResource("InfoBrush"),
-        "ECDSA" => (Brush)FindResource("AccentBrush"),
+        "ECDSA" or "ECDSA (FIDO2)" => (Brush)FindResource("AccentBrush"),
         "DSA" => (Brush)FindResource("ErrorTextBrush"),
         _ => (Brush)FindResource("TextSecondaryBrush")
     };
@@ -266,6 +838,212 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private string L(string key) => _localizer?[key] ?? key;
 
+    private async void OnScanFleetClick(object sender, RoutedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _fleetScanCts?.Cancel();
+        _fleetScanCts?.Dispose();
+        _fleetScanCts = new CancellationTokenSource();
+        CancellationToken ct = _fleetScanCts.Token;
+
+        BtnScanFleet.IsEnabled = false;
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            var configManager = services?.GetService<IConfigManager>();
+            var hostKeyStore = services?.GetService<HostKeyStore>();
+            if (configManager is null)
+            {
+                FleetComplianceStatusText.Text = L("ToolSshAuditFleetEmpty");
+                return;
+            }
+
+            var servers = await configManager.LoadServersAsync().ConfigureAwait(true);
+            if (_disposed || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var settings = await configManager.LoadSettingsAsync().ConfigureAwait(true);
+            if (_disposed || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var hostKeys = hostKeyStore is null
+                ? []
+                : hostKeyStore.GetAllAlgorithmEntries()
+                    .Select(item =>
+                    {
+                        (string host, int port) = ParseHostPortKey(item.HostPort);
+                        return new SshFleetHostKeySnapshot(
+                            host,
+                            port,
+                            item.Entry.Algorithm,
+                            item.Entry.Fingerprint,
+                            hostKeyStore.IsRevoked(host, port, item.Entry.Fingerprint));
+                    })
+                    .ToList();
+
+            var report = await Task.Run(() => SshFleetComplianceAnalyzer.Analyze(
+                servers,
+                settings.SshGateways,
+                hostKeys,
+                settings.SshCryptoPolicy), ct).ConfigureAwait(true);
+
+            if (_disposed || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _lastFleetReport = report;
+            RenderFleetReport(report);
+        }
+        catch (OperationCanceledException)
+        {
+            // View closed or superseded by another scan.
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet compliance scan failed: {ex.Message}");
+            if (!_disposed)
+            {
+                FleetComplianceStatusText.Text = string.Format(
+                    CultureInfo.CurrentCulture,
+                    L("ToolSshAuditFleetError"),
+                    ex.Message);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                BtnScanFleet.IsEnabled = true;
+            }
+        }
+    }
+
+    private static (string Host, int Port) ParseHostPortKey(string hostPort)
+    {
+        if (string.IsNullOrWhiteSpace(hostPort))
+        {
+            return (string.Empty, DefaultPorts.Ssh);
+        }
+
+        int lastColon = hostPort.LastIndexOf(':');
+        if (lastColon > 0
+            && int.TryParse(hostPort[(lastColon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            && port is >= 1 and <= 65535)
+        {
+            return (hostPort[..lastColon].Trim('[', ']'), port);
+        }
+
+        return (hostPort.Trim('[', ']'), DefaultPorts.Ssh);
+    }
+
+    private void OnExportFleetCsvClick(object sender, RoutedEventArgs e)
+    {
+        if (_lastFleetReport is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = L("FileDialogCsvFilter"),
+                FileName = $"ssh-fleet-compliance-{DateTime.UtcNow:yyyyMMdd}.csv"
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                System.IO.File.WriteAllText(
+                    dlg.FileName,
+                    SshFleetComplianceAnalyzer.FormatCsvReport(_lastFleetReport),
+                    new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                CopyFeedbackHelper.ShowCopyFeedback(BtnExportFleetCsv);
+            }
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet CSV export failed: {ex.Message}");
+            FleetComplianceStatusText.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                L("ToolSshAuditFleetError"),
+                ex.Message);
+        }
+    }
+
+    private void RenderFleetReport(SshFleetComplianceReport report)
+    {
+        string findingsFragment = _localizer is not null
+            ? _localizer.FormatCount(
+                report.Findings.Count,
+                "ToolSshAuditFleetFindingsOne",
+                "ToolSshAuditFleetFindings",
+                report.Findings.Count)
+            : report.Findings.Count.ToString(CultureInfo.CurrentCulture);
+        FleetComplianceSummary.Text = string.Format(
+            CultureInfo.CurrentCulture,
+            L("ToolSshAuditFleetSummary"),
+            report.ScorePercent,
+            report.ProfilesAudited,
+            report.GatewaysAudited,
+            report.HostKeysAudited,
+            findingsFragment);
+        BtnExportFleetCsv.Visibility = Visibility.Visible;
+
+        if (report.Findings.Count == 0)
+        {
+            FleetComplianceStatusText.Text = L("ToolSshAuditFleetClean");
+            FleetFindingsList.ItemsSource = null;
+            return;
+        }
+
+        FleetComplianceStatusText.Text = string.Empty;
+        FleetFindingsList.ItemsSource = report.Findings.Select(f => new FindingDisplayItem
+        {
+            Icon = f.Severity switch
+            {
+                SshFleetFindingSeverity.Critical => "\u2716",
+                SshFleetFindingSeverity.Warning => "\u26A0",
+                _ => "\u2139"
+            },
+            Text = $"[{LocalizeFleetTargetKind(f.TargetKind)}] {f.TargetName}: {LocalizeFleetFindingSummary(f)}",
+            IconBrush = (Brush)FindResource(f.Severity switch
+            {
+                SshFleetFindingSeverity.Critical => "ErrorTextBrush",
+                SshFleetFindingSeverity.Warning => "WarningTextBrush",
+                _ => "TextSecondaryBrush"
+            })
+        }).ToList();
+    }
+
+    private string LocalizeFleetTargetKind(string targetKind) => targetKind switch
+    {
+        "Profile" => L("ToolSshAuditFleetTargetProfile"),
+        "Gateway" => L("ToolSshAuditFleetTargetGateway"),
+        "HostKey" => L("ToolSshAuditFleetTargetHostKey"),
+        _ => targetKind
+    };
+
+    private string LocalizeFleetFindingSummary(SshFleetFinding finding) => finding.Code switch
+    {
+        "LEGACY_CRYPTO_POLICY" => L("ToolSshAuditFleetFindingLegacyCrypto"),
+        "PASSWORD_ONLY_AUTH" => L("ToolSshAuditFleetFindingPasswordOnly"),
+        "KEY_FILE_MISSING" => L("ToolSshAuditFleetFindingKeyMissing"),
+        "KEY_FILE_UNPARSEABLE" => L("ToolSshAuditFleetFindingKeyUnparseable"),
+        "UNENCRYPTED_PRIVATE_KEY" => L("ToolSshAuditFleetFindingUnencryptedKey"),
+        "CERT_FILE_MISSING" => L("ToolSshAuditFleetFindingCertMissing"),
+        "CERT_INVALID" => L("ToolSshAuditFleetFindingCertInvalid"),
+        "HOSTKEY_REVOKED" => L("ToolSshAuditFleetFindingHostKeyRevoked"),
+        _ => finding.Summary
+    };
+
     private void OnLocaleChanged(string _)
     {
         ApplyLocalization();
@@ -279,6 +1057,10 @@ public partial class SshKeyAuditView : UserControl, IToolView
             UpdateResultDisplay();
             ProjectFindings();
         }
+        if (_lastFleetReport is not null)
+        {
+            RenderFleetReport(_lastFleetReport);
+        }
     }
 
     private void OnThemeChanged(string _)
@@ -288,11 +1070,20 @@ public partial class SshKeyAuditView : UserControl, IToolView
             UpdateBadgeBrushes();
             ProjectFindings();
         }
+        if (_lastFleetReport is not null)
+        {
+            RenderFleetReport(_lastFleetReport);
+        }
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
+        _disposed = true;
+        _fleetScanCts?.Cancel();
+        _fleetScanCts?.Dispose();
+        _fleetScanCts = null;
+
         if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         if (_themeService is not null) _themeService.ThemeChanged -= OnThemeChanged;
         _vm.PropertyChanged -= OnVmPropertyChanged;

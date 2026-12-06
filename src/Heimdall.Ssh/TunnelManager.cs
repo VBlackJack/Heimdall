@@ -63,6 +63,7 @@ public sealed partial class TunnelManager : IDisposable
     // on. Guarded by _registryLock.
     private readonly Dictionary<long, int> _leasePorts = new();
     private long _lastLeaseId;
+    private int _nextRemoteTrackingKey;
     private readonly HashSet<string> _reservedLoopbackAliases = new(StringComparer.Ordinal);
     private readonly object _registryLock = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -142,7 +143,17 @@ public sealed partial class TunnelManager : IDisposable
     /// Raised after <see cref="TunnelClosed"/> when a tunnel was closed because its connection
     /// had gone, rather than because someone closed it.
     /// </summary>
+    /// <remarks>
+    /// The argument is the port shown to the user, which is not the registry key for a remote-only
+    /// tunnel. <see cref="TunnelLossNoticed"/> carries the tracking key as well.
+    /// </remarks>
     public event Action<int>? TunnelLost;
+
+    /// <summary>
+    /// Raised right after <see cref="TunnelLost"/> for the same loss, naming the tracking key the
+    /// tunnel was registered under together with the port to show.
+    /// </summary>
+    public event Action<TunnelLossNotice>? TunnelLossNoticed;
 
     /// <summary>
     /// Increments the reference count for a tunnel on the specified local port.
@@ -313,13 +324,24 @@ public sealed partial class TunnelManager : IDisposable
             _lifetimeCts.Token);
         CancellationToken openToken = openCts.Token;
 
-        if (localPort > 0 && IsPortTracked(localPort))
+        bool isRemoteOnly = IsRemoteOnlyRequest(remoteHost, remotePort, socksProxyPort, remoteBindPort);
+        if (!isRemoteOnly && localPort > 0 && IsPortTracked(localPort))
         {
             ReleaseLoopbackAliasReservationIfUnbound(localBindHost);
             return new TunnelResult(false, null, $"Local port {localPort} is already in use by an existing tunnel.", SshFailureCode.PortInUse)
             {
                 MessageKey = TunnelMessageKeys.MessageKeyLocalPortInUse,
                 MessageArguments = [localPort]
+            };
+        }
+
+        if (isRemoteOnly && IsRemoteBindTrackedOnGateway(gatewayParams.Host, gatewayChainKey, remoteBindPort))
+        {
+            ReleaseLoopbackAliasReservationIfUnbound(localBindHost);
+            return new TunnelResult(false, null, $"Remote port {remoteBindPort} is already forwarded on {gatewayParams.Host}.", SshFailureCode.PortInUse)
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyLocalPortInUse,
+                MessageArguments = [remoteBindPort]
             };
         }
 
@@ -339,17 +361,21 @@ public sealed partial class TunnelManager : IDisposable
             context.FinalClient = _createSshClient(gatewayParams);
             context.FinalClient.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveIntervalSeconds);
 
-            int reportedLocalPort = localPort;
             context.FinalClient.ErrorOccurred += (_, args) =>
-                Core.Logging.FileLogger.Error($"SSH tunnel error on port {reportedLocalPort}: {args.Exception.Message}");
+                Core.Logging.FileLogger.Error(
+                    $"SSH tunnel error: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
 
-            await _connectSshClient(
+            await SshConnectionFactory.ConnectWithTransportBoundAsync(
                     context.FinalClient,
-                    gatewayParams.Host,
-                    gatewayParams.Port,
-                    pinnedVerifier,
-                    openToken,
-                    "Client disconnect on cancel suppressed")
+                    gatewayParams,
+                    ct => _connectSshClient(
+                        context.FinalClient,
+                        gatewayParams.Host,
+                        gatewayParams.Port,
+                        pinnedVerifier,
+                        ct,
+                        "Client disconnect on cancel suppressed"),
+                    openToken)
                 .ConfigureAwait(false);
 
             openToken.ThrowIfCancellationRequested();
@@ -364,7 +390,6 @@ public sealed partial class TunnelManager : IDisposable
                 remoteLocalPort,
                 isChained: false,
                 localBindHost);
-            reportedLocalPort = boundLocalPort;
 
             var info = BuildTunnelInfo(
                 gatewayParams.Host,
@@ -379,10 +404,16 @@ public sealed partial class TunnelManager : IDisposable
                 gatewayChainKey,
                 localBindHost);
 
+            int trackingKey = isRemoteOnly ? AllocateRemoteTrackingKey() : boundLocalPort;
+            if (isRemoteOnly)
+            {
+                info = info with { TrackingKey = trackingKey };
+            }
+
             var session = context.CreateSession(info);
 
             openToken.ThrowIfCancellationRequested();
-            return RegisterTunnelSession(session, boundLocalPort, info);
+            return RegisterTunnelSession(session, trackingKey, info);
         }
         catch (Exception ex)
         {
@@ -457,13 +488,24 @@ public sealed partial class TunnelManager : IDisposable
             _lifetimeCts.Token);
         CancellationToken openToken = openCts.Token;
 
-        if (localPort > 0 && IsPortTracked(localPort))
+        bool isRemoteOnly = IsRemoteOnlyRequest(remoteHost, remotePort, socksProxyPort, remoteBindPort);
+        if (!isRemoteOnly && localPort > 0 && IsPortTracked(localPort))
         {
             ReleaseLoopbackAliasReservationIfUnbound(localBindHost);
             return new TunnelResult(false, null, $"Local port {localPort} is already in use by an existing tunnel.", SshFailureCode.PortInUse)
             {
                 MessageKey = TunnelMessageKeys.MessageKeyLocalPortInUse,
                 MessageArguments = [localPort]
+            };
+        }
+
+        if (isRemoteOnly && IsRemoteBindTrackedOnGateway(gatewayChain[^1].Host, gatewayChainKey, remoteBindPort))
+        {
+            ReleaseLoopbackAliasReservationIfUnbound(localBindHost);
+            return new TunnelResult(false, null, $"Remote port {remoteBindPort} is already forwarded on {gatewayChain[^1].Host}.", SshFailureCode.PortInUse)
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyLocalPortInUse,
+                MessageArguments = [remoteBindPort]
             };
         }
 
@@ -495,13 +537,17 @@ public sealed partial class TunnelManager : IDisposable
             context.IntermediateClients.Add(rootClient);
             rootClient.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveIntervalSeconds);
 
-            await _connectSshClient(
+            await SshConnectionFactory.ConnectWithTransportBoundAsync(
                     rootClient,
-                    gatewayChain[0].Host,
-                    gatewayChain[0].Port,
-                    rootPinnedVerifier,
-                    openToken,
-                    "Root client disconnect on cancel suppressed")
+                    gatewayChain[0],
+                    ct => _connectSshClient(
+                        rootClient,
+                        gatewayChain[0].Host,
+                        gatewayChain[0].Port,
+                        rootPinnedVerifier,
+                        ct,
+                        "Root client disconnect on cancel suppressed"),
+                    openToken)
                 .ConfigureAwait(false);
 
             SshClient currentClient = rootClient;
@@ -557,13 +603,17 @@ public sealed partial class TunnelManager : IDisposable
                 }
 
                 hopClient.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveIntervalSeconds);
-                await _connectSshClient(
+                await SshConnectionFactory.ConnectWithTransportBoundAsync(
                         hopClient,
-                        nextGateway.Host,
-                        nextGateway.Port,
-                        hopPinnedVerifier,
-                        openToken,
-                        "Hop client disconnect on cancel suppressed")
+                        hopParams,
+                        ct => _connectSshClient(
+                            hopClient,
+                            nextGateway.Host,
+                            nextGateway.Port,
+                            hopPinnedVerifier,
+                            ct,
+                            "Hop client disconnect on cancel suppressed"),
+                        openToken)
                     .ConfigureAwait(false);
             }
 
@@ -593,8 +643,14 @@ public sealed partial class TunnelManager : IDisposable
                 gatewayChainKey,
                 localBindHost);
 
+            int trackingKey = isRemoteOnly ? AllocateRemoteTrackingKey() : boundLocalPort;
+            if (isRemoteOnly)
+            {
+                tunnelInfo = tunnelInfo with { TrackingKey = trackingKey };
+            }
+
             openToken.ThrowIfCancellationRequested();
-            return RegisterTunnelSession(context.CreateSession(tunnelInfo), boundLocalPort, tunnelInfo);
+            return RegisterTunnelSession(context.CreateSession(tunnelInfo), trackingKey, tunnelInfo);
         }
         catch (Exception ex)
         {
@@ -665,13 +721,24 @@ public sealed partial class TunnelManager : IDisposable
     {
         if (_activeTunnels.TryGetValue(localPort, out var session))
         {
-            // Return a fresh snapshot with current alive status
-            return session.Info with { IsAlive = IsSessionAlive(session) };
+            bool isAlive = IsSessionAlive(session);
+            return session.Info with
+            {
+                IsAlive = isAlive,
+                State = isAlive ? TunnelLifecycleState.Active : TunnelLifecycleState.Degraded,
+                TotalConnections = session.TotalConnections,
+                LastActivityUtc = session.LastActivityUtc
+            };
         }
 
         if (_externalTunnels.TryGetValue(localPort, out var externalSession))
         {
-            return externalSession.Info with { IsAlive = externalSession.IsAlive };
+            bool isAlive = externalSession.IsAlive;
+            return externalSession.Info with
+            {
+                IsAlive = isAlive,
+                State = isAlive ? TunnelLifecycleState.Active : TunnelLifecycleState.Degraded
+            };
         }
 
         return null;
@@ -681,9 +748,27 @@ public sealed partial class TunnelManager : IDisposable
     public IReadOnlyList<TunnelInfo> GetActiveTunnels()
     {
         return _activeTunnels.Values
-            .Select(s => s.Info with { IsAlive = IsSessionAlive(s) })
+            .Select(s =>
+            {
+                bool isAlive = IsSessionAlive(s);
+                return s.Info with
+                {
+                    IsAlive = isAlive,
+                    State = isAlive ? TunnelLifecycleState.Active : TunnelLifecycleState.Degraded,
+                    TotalConnections = s.TotalConnections,
+                    LastActivityUtc = s.LastActivityUtc
+                };
+            })
             .Concat(_externalTunnels.Values.Select(
-                s => s.Info with { IsAlive = s.IsAlive }))
+                s =>
+                {
+                    bool isAlive = s.IsAlive;
+                    return s.Info with
+                    {
+                        IsAlive = isAlive,
+                        State = isAlive ? TunnelLifecycleState.Active : TunnelLifecycleState.Degraded
+                    };
+                }))
             .ToList()
             .AsReadOnly();
     }
@@ -708,7 +793,7 @@ public sealed partial class TunnelManager : IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Tunnel liveness read failed for port {session.Info.LocalPort}: {ex.Message}");
+                $"[TunnelManager] Tunnel liveness read failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -808,17 +893,18 @@ public sealed partial class TunnelManager : IDisposable
 
             lock (_registryLock)
             {
+                int candidateKey = candidate.Info.EffectiveTrackingKey;
                 bool isSameRegistration = candidate.IsExternal
-                    ? _externalTunnels.TryGetValue(candidate.Info.LocalPort, out ExternalTunnelSession? currentExternal)
+                    ? _externalTunnels.TryGetValue(candidateKey, out ExternalTunnelSession? currentExternal)
                         && ReferenceEquals(currentExternal, candidate.RegistryEntry)
-                    : _activeTunnels.TryGetValue(candidate.Info.LocalPort, out TunnelSession? currentActive)
+                    : _activeTunnels.TryGetValue(candidateKey, out TunnelSession? currentActive)
                         && ReferenceEquals(currentActive, candidate.RegistryEntry);
                 if (!isSameRegistration)
                 {
                     continue;
                 }
 
-                long leaseId = AddReferenceUnderLock(candidate.Info.LocalPort);
+                long leaseId = AddReferenceUnderLock(candidateKey);
                 return candidate.Info with { IsAlive = true, LeaseId = leaseId };
             }
         }
@@ -958,7 +1044,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (AggregateException ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager lifetime cancellation callback failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager lifetime cancellation callback failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         List<(int LocalPort, IDisposable Session)> sessions;
@@ -991,6 +1077,40 @@ public sealed partial class TunnelManager : IDisposable
     private bool IsPortTracked(int localPort)
     {
         return _activeTunnels.ContainsKey(localPort) || _externalTunnels.ContainsKey(localPort);
+    }
+
+    private static bool IsRemoteOnlyRequest(
+        string remoteHost,
+        int remotePort,
+        int socksProxyPort,
+        int remoteBindPort)
+    {
+        return string.IsNullOrWhiteSpace(remoteHost)
+            && remotePort <= 0
+            && socksProxyPort <= 0
+            && remoteBindPort > 0;
+    }
+
+    private int AllocateRemoteTrackingKey() => Interlocked.Decrement(ref _nextRemoteTrackingKey);
+
+    private bool IsRemoteBindTrackedOnGateway(string gatewayHost, string? gatewayChainKey, int remoteBindPort)
+    {
+        if (remoteBindPort <= 0)
+        {
+            return false;
+        }
+
+        foreach (TunnelSession session in _activeTunnels.Values)
+        {
+            if (session.Info.RemoteBindPort == remoteBindPort
+                && string.Equals(session.Info.ServerName, gatewayHost, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(session.Info.GatewayChainKey, gatewayChainKey ?? string.Empty, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool MatchesReuseIdentity(
@@ -1034,7 +1154,7 @@ public sealed partial class TunnelManager : IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Reusable tunnel liveness probe failed: {ex.Message}");
+                $"[TunnelManager] Reusable tunnel liveness probe failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -1125,8 +1245,11 @@ public sealed partial class TunnelManager : IDisposable
         }
     }
 
-    private void DisposeAndNotifyClosed(int localPort, IDisposable session)
+    private void DisposeAndNotifyClosed(int trackingKey, IDisposable session)
     {
+        int reportedPort = session is TunnelSession tunnelSession && tunnelSession.Info.IsRemoteOnly
+            ? tunnelSession.Info.RemoteBindPort
+            : trackingKey;
         string? error = null;
         try
         {
@@ -1134,10 +1257,13 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            // The exception text can carry a host, a path or library English: it is neither logged
+            // nor relayed. The event names the exception type only, and the UI shows a fixed sentence.
+            Core.Logging.FileLogger.Warn($"TunnelManager tunnel close failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            error = ex.GetType().Name;
         }
 
-        RaiseTunnelClosed(localPort, error);
+        RaiseTunnelClosed(reportedPort, error);
     }
 
     internal (int Active, int External, int References, int Reservations) GetRegistryCounts()
@@ -1185,7 +1311,7 @@ public sealed partial class TunnelManager : IDisposable
                 catch (SocketException ex)
                 {
                     Heimdall.Core.Logging.FileLogger.Warn(
-                        $"TunnelManager: preferred local port {preferredPort} bind failed ({ex.SocketErrorCode}); using ephemeral.");
+                        $"TunnelManager: preferred local port bind failed ({ex.SocketErrorCode} HResult=0x{ex.HResult:X8}); using ephemeral.");
                 }
             }
         }
@@ -1211,7 +1337,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelOpened subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelOpened subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1255,7 +1381,7 @@ public sealed partial class TunnelManager : IDisposable
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"[TunnelManager] Liveness check failed for port {localPort}: {ex.Message}");
+                    $"[TunnelManager] Liveness check failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 alive = false;
             }
 
@@ -1281,10 +1407,14 @@ public sealed partial class TunnelManager : IDisposable
                 continue;
             }
 
+            int reportedPort = detached is TunnelSession lostTunnel && lostTunnel.Info.IsRemoteOnly
+                ? lostTunnel.Info.RemoteBindPort
+                : localPort;
             Core.Logging.FileLogger.Warn(
-                $"[TunnelManager] Tunnel on port {localPort} lost its connection and was closed.");
+                "[TunnelManager] A tunnel lost its connection and was closed.");
             DisposeAndNotifyClosed(localPort, detached);
-            RaiseTunnelLost(localPort);
+            RaiseTunnelLost(reportedPort);
+            RaiseTunnelLossNoticed(new TunnelLossNotice(localPort, reportedPort));
             closed++;
         }
 
@@ -1304,7 +1434,8 @@ public sealed partial class TunnelManager : IDisposable
     // clients of the chain report at the same time.
     private void OnTunnelClientError(object? sender, ExceptionEventArgs args)
     {
-        Core.Logging.FileLogger.Warn($"[TunnelManager] SSH tunnel client error: {args.Exception.Message}");
+        Core.Logging.FileLogger.Warn(
+            $"[TunnelManager] SSH tunnel client error: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
         if (_disposed || Interlocked.Exchange(ref _livenessSweepQueued, 1) != 0)
         {
             return;
@@ -1325,7 +1456,19 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelLost subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelLost subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+        }
+    }
+
+    private void RaiseTunnelLossNoticed(TunnelLossNotice notice)
+    {
+        try
+        {
+            TunnelLossNoticed?.Invoke(notice);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelLossNoticed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1337,7 +1480,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.TunnelClosed subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.TunnelClosed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -1351,7 +1494,7 @@ public sealed partial class TunnelManager : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Debug("TunnelManager.ForwardedPortFailed subscriber failed", ex);
+            Core.Logging.FileLogger.Debug($"TunnelManager.ForwardedPortFailed subscriber failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 

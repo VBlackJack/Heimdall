@@ -14,11 +14,14 @@
  * limitations under the License.
  */
 
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.Terminal;
 using Renci.SshNet;
+using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Transport;
 
 namespace Heimdall.Ssh;
 
@@ -33,6 +36,20 @@ internal interface ISshShellStream : IDisposable
     void ChangeWindowSize(uint columns, uint rows, uint width, uint height);
 
     void Close();
+}
+
+/// <summary>
+/// The failure signal of a shell stream whose transport can die without the stream ever seeing
+/// an end of data. Kept apart from <see cref="ISshShellStream"/> so a stream with no such signal
+/// needs nothing.
+/// </summary>
+internal interface ISshShellStreamSignals
+{
+    /// <summary>
+    /// Raised once, on a thread of the SSH library, when the transport under the stream failed.
+    /// A handler added after the failure is invoked at once with the same exception.
+    /// </summary>
+    event Action<Exception>? TransportFailed;
 }
 
 /// <summary>
@@ -62,7 +79,12 @@ public sealed class SshShellSession : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly Transport _transport;
     private SshClient? _client;
+    private PinnedFingerprintVerifier? _resolvedHostKeyVerifier;
     private ISshShellStream? _stream;
+    private readonly List<ForwardedPort> _sessionForwardedPorts = [];
+    private readonly List<TunnelInfo> _sessionForwardInfos = [];
+    private readonly List<string> _failedPortForwards = [];
+    private string _sessionForwardServerLabel = string.Empty;
     private CancellationTokenSource? _readCts;
     private Task? _readLoopTask;
     private readonly object _teardownGate = new();
@@ -73,6 +95,18 @@ public sealed class SshShellSession : IDisposable
     private SshSessionDisconnectInfo? _announcedDisconnect;
     private bool _teardownStarted;
     private bool _disposed;
+    private bool _transportArmed;
+    private int _transportLossState;
+    private Action<Exception>? _transportFailedHandler;
+
+    /// <summary>Nothing has asked for the session to end because of its transport.</summary>
+    private const int TransportLossNone = 0;
+
+    /// <summary>A transport loss was claimed and its teardown is on its way.</summary>
+    private const int TransportLossRequested = 1;
+
+    /// <summary>The read loop saw the end itself and owns the cleanup.</summary>
+    private const int TransportLossReadLoop = 2;
 
     /// <summary>
     /// Creates a shell session.
@@ -183,7 +217,7 @@ public sealed class SshShellSession : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Error("[SshShellSession] A late Disconnected subscriber threw", ex);
+                    FileLogger.Error($"[SshShellSession] A late Disconnected subscriber threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
             }
         }
@@ -201,11 +235,43 @@ public sealed class SshShellSession : IDisposable
     /// </summary>
     public event Action<SshSessionSecurityEvent>? SecurityEventOccurred;
 
+    /// <summary>
+    /// Raised whenever a session-bound port forward (<c>-L</c>/<c>-D</c>/<c>-R</c>) is added or removed.
+    /// </summary>
+    public event Action? SessionForwardsChanged;
+
     /// <summary>Whether the underlying SSH connection is active.</summary>
     public bool IsConnected => _client?.IsConnected == true && Volatile.Read(ref _stream) is not null;
 
     /// <summary>Exposes the underlying SSH client for multiplexed operations (e.g. health monitoring).</summary>
     public SshClient? Client => _client;
+
+    /// <summary>
+    /// Returns negotiated SSH cryptographic and transport diagnostics for the active session,
+    /// or <c>null</c> when the session is not connected.
+    /// </summary>
+    public SshSessionDiagnostics? GetDiagnostics()
+    {
+        var client = _client;
+        if (client is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!client.IsConnected)
+            {
+                return null;
+            }
+
+            return SshSessionDiagnostics.FromConnectionInfo(client.ConnectionInfo, ActiveForwardedPortCount);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// Connects to the SSH server, allocates a PTY, and starts the interactive shell.
@@ -249,6 +315,8 @@ public sealed class SshShellSession : IDisposable
             }
 
             _disconnectNotified = 0;
+            _transportArmed = false;
+            Volatile.Write(ref _transportLossState, TransportLossNone);
             lock (_disconnectLock)
             {
                 _announcedDisconnect = null;
@@ -261,6 +329,7 @@ public sealed class SshShellSession : IDisposable
                 hostKeyVerifier,
                 cancellationToken)
             .ConfigureAwait(false);
+        Volatile.Write(ref _resolvedHostKeyVerifier, pinnedVerifier);
 
         // The host key prompt can stay open for a long time, and the owner may dispose the
         // session while it is: Dispose found nothing to tear down at that point and only
@@ -298,6 +367,8 @@ public sealed class SshShellSession : IDisposable
         }
 
         AbandonConnectIfDisposed(client);
+        StartSessionPortForwards(client, connectionParams);
+        AbandonConnectIfDisposed(client);
 
         // The connect token governs the connect, and nothing after it. Once the
         // shell is up the session is owned through Disconnect/Dispose, which
@@ -309,6 +380,30 @@ public sealed class SshShellSession : IDisposable
         CancellationTokenSource readCts = new CancellationTokenSource();
         _readCts = readCts;
         _readLoopTask = Task.Run(() => ReadLoopAsync(readCts.Token), readCts.Token);
+
+        // Armed last, once the read loop owns the stream: a transport failure signalled before this
+        // point is held by the stream and delivered here, and a transport that died while the shell
+        // was being set up has no signal to come, so it is looked for once.
+        ArmTransportLossSignal(client, shellStream);
+        if (!IsClientConnected(client))
+        {
+            TryBeginTransportLoss(shellStream, null, TransportLossOriginConnect);
+        }
+
+        string? initialInput = SshStartupCommandPolicy.BuildHistorySafeInitialShellInput(
+            connectionParams.EnvironmentVariables,
+            connectionParams.StartupCommand);
+        if (!string.IsNullOrEmpty(initialInput))
+        {
+            try
+            {
+                Write(initialInput);
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Warn($"[SshShellSession] initial startup command/env write failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            }
+        }
     }
 
     /// <summary>Writes raw bytes to the shell's standard input.</summary>
@@ -317,6 +412,7 @@ public sealed class SshShellSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        ExceptionDispatchInfo? connectionFailure = null;
         lock (_streamGate)
         {
             ISshShellStream? stream = _stream;
@@ -325,8 +421,29 @@ public sealed class SshShellSession : IDisposable
                 throw new InvalidOperationException("Session is not connected.");
             }
 
-            stream.Write(data, 0, data.Length);
-            stream.Flush();
+            try
+            {
+                stream.Write(data, 0, data.Length);
+                stream.Flush();
+            }
+            catch (SshConnectionException ex)
+            {
+                connectionFailure = ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+
+        if (connectionFailure is not null)
+        {
+            // The SSH library reports a write on a dead transport as a connection exception. The
+            // transport is what is looked at, not the exception: it carries no cause worth
+            // classifying (the library's own text for it classifies as unknown, which never
+            // reconnects). The caller still gets the original failure.
+            if (!IsClientConnected(_client))
+            {
+                TryBeginTransportLoss(null, null, TransportLossOriginWrite);
+            }
+
+            connectionFailure.Throw();
         }
     }
 
@@ -363,12 +480,12 @@ public sealed class SshShellSession : IDisposable
             catch (ObjectDisposedException ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH window-change request skipped because the shell stream is disposed: {ex.Message}");
+                    $"SSH window-change request skipped because the shell stream is disposed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
             catch (InvalidOperationException ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"SSH window-change request failed for {columns}x{rows}: {ex.Message}");
+                    $"SSH window-change request failed for {columns}x{rows} ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }
@@ -379,13 +496,13 @@ public sealed class SshShellSession : IDisposable
     /// </summary>
     public void Disconnect()
     {
-        BeginTeardown(notifyDisconnected: true, markDisposed: false, operationName: nameof(Disconnect));
+        BeginTeardown(SshSessionDisconnectInfo.Clean(), markDisposed: false, operationName: nameof(Disconnect));
     }
 
     public void Dispose()
     {
         _output.Release();
-        BeginTeardown(notifyDisconnected: false, markDisposed: true, operationName: nameof(Dispose));
+        BeginTeardown(null, markDisposed: true, operationName: nameof(Dispose));
     }
 
     /// <summary>
@@ -423,7 +540,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell client cleanup after a disposed connect suppressed", ex);
+                FileLogger.Debug($"SSH shell client cleanup after a disposed connect suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -530,6 +647,8 @@ public sealed class SshShellSession : IDisposable
 
         if (disconnectException is not null || disconnectInfo is not null)
         {
+            // The loop owns this end: a transport loss requested from now on has nothing left to end.
+            Interlocked.Exchange(ref _transportLossState, TransportLossReadLoop);
             CleanupAfterRemoteDisconnect();
         }
 
@@ -581,14 +700,18 @@ public sealed class SshShellSession : IDisposable
     private void CleanupAfterRemoteDisconnect()
     {
         DisposeReadLoopCancellationSource();
+        Interlocked.Exchange(ref _readLoopTask, null);
+        StopSessionPortForwards();
+        Volatile.Write(ref _resolvedHostKeyVerifier, null);
         CleanupStream();
         DisconnectClient();
     }
 
     private void BeginTeardown(
-        bool notifyDisconnected,
+        SshSessionDisconnectInfo? notifyWith,
         bool markDisposed,
-        string operationName)
+        string operationName,
+        TransportLoss? loss = null)
     {
         Task? pending;
         lock (_teardownGate)
@@ -604,6 +727,13 @@ public sealed class SshShellSession : IDisposable
             }
 
             if (!markDisposed && (_disposed || _client is null))
+            {
+                return;
+            }
+
+            // A loss belongs to the client that was lost: once the session moved on to another
+            // client, ending it would tear down a healthy connection.
+            if (loss is not null && !ReferenceEquals(_client, loss.Client))
             {
                 return;
             }
@@ -626,16 +756,17 @@ public sealed class SshShellSession : IDisposable
         if (loopExited || pending is null || pending.IsCompleted)
         {
             ObserveCompletedReadLoop(pending);
-            FinishTeardown(notifyDisconnected);
+            FinishTeardown(notifyWith, loss);
             return;
         }
 
-        QueueBackgroundTeardown(pending, notifyDisconnected, operationName);
+        QueueBackgroundTeardown(pending, notifyWith, loss, operationName);
     }
 
     private void QueueBackgroundTeardown(
         Task pending,
-        bool notifyDisconnected,
+        SshSessionDisconnectInfo? notifyWith,
+        TransportLoss? loss,
         string operationName)
     {
         _ = Task.Run(async () =>
@@ -658,11 +789,11 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Debug("SSH shell background teardown suppressed", ex);
+                Core.Logging.FileLogger.Debug($"SSH shell background teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
             finally
             {
-                FinishTeardown(notifyDisconnected);
+                FinishTeardown(notifyWith, loss);
             }
         });
     }
@@ -681,7 +812,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -704,21 +835,521 @@ public sealed class SshShellSession : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop teardown observed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
-    private void FinishTeardown(bool notifyDisconnected)
+    /// <summary>
+    /// The pinned host-key verifier resolved during <see cref="ConnectAsync"/>, available to
+    /// companion transports (such as SFTP) that connect to the same host.
+    /// </summary>
+    public PinnedFingerprintVerifier? ResolvedHostKeyVerifier => Volatile.Read(ref _resolvedHostKeyVerifier);
+
+    /// <summary>Number of active port forwards (-L/-D/-R) attached directly to this shell session.</summary>
+    public int ActiveForwardedPortCount
+    {
+        get
+        {
+            lock (_teardownGate)
+            {
+                return _sessionForwardedPorts.Count;
+            }
+        }
+    }
+
+    /// <summary>Descriptions of any configured direct port forwards that failed to start on this session.</summary>
+    public IReadOnlyList<string> FailedPortForwards
+    {
+        get
+        {
+            lock (_teardownGate)
+            {
+                return [.. _failedPortForwards];
+            }
+        }
+    }
+
+    /// <summary>Returns immutable snapshots of active direct port forwards bound to this session.</summary>
+    public IReadOnlyList<TunnelInfo> GetActiveSessionForwards()
+    {
+        lock (_teardownGate)
+        {
+            return [.. _sessionForwardInfos];
+        }
+    }
+
+    /// <summary>
+    /// Hot-adds a direct port forward (<c>-L</c>, <c>-D</c>, or <c>-R</c>) onto this live SSH session
+    /// without reconnecting. Local bind addresses are strictly restricted to loopback.
+    /// </summary>
+    public SshSessionForwardResult AddSessionPortForward(SshSessionForwardRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var client = _client;
+        if (_disposed || _teardownStarted || client is null || !client.IsConnected)
+        {
+            return new SshSessionForwardResult(false, ErrorMessage: "SSH session is not connected.");
+        }
+
+        if (!TryBuildSessionForward(request, _sessionForwardServerLabel, out var port, out var info, out _, out var validationError))
+        {
+            return new SshSessionForwardResult(false, ErrorMessage: validationError);
+        }
+
+        // Start outside _teardownGate so a slow bind or remote request cannot deadlock FinishTeardown.
+        try
+        {
+            port!.Exception += (_, args) =>
+                FileLogger.Warn($"SshShellSession port forward runtime error ({args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8})");
+            client.AddForwardedPort(port);
+            port.Start();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"SshShellSession hot port forward failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            DisposeForwardedPortSafely(client, port!);
+            return new SshSessionForwardResult(false, ErrorMessage: ex.Message);
+        }
+
+        bool abandoned;
+        lock (_teardownGate)
+        {
+            abandoned = _disposed || _teardownStarted || !ReferenceEquals(_client, client);
+            if (!abandoned)
+            {
+                _sessionForwardedPorts.Add(port);
+                _sessionForwardInfos.Add(info!);
+            }
+        }
+
+        if (abandoned)
+        {
+            DisposeForwardedPortSafely(client, port);
+            return new SshSessionForwardResult(false, ErrorMessage: "SSH session closed while starting port forward.");
+        }
+
+        RaiseSessionForwardsChanged();
+        return new SshSessionForwardResult(true, info);
+    }
+
+    /// <summary>
+    /// Stops and removes a single session-bound port forward by its <see cref="TunnelInfo.SessionForwardId"/>
+    /// without disconnecting the underlying SSH shell session.
+    /// </summary>
+    public bool RemoveSessionPortForward(string sessionForwardId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionForwardId))
+        {
+            return false;
+        }
+
+        ForwardedPort? portToRemove = null;
+        SshClient? client;
+        lock (_teardownGate)
+        {
+            client = _client;
+            int idx = _sessionForwardInfos.FindIndex(i =>
+                string.Equals(i.SessionForwardId, sessionForwardId, StringComparison.Ordinal));
+            if (idx < 0 || idx >= _sessionForwardedPorts.Count)
+            {
+                return false;
+            }
+
+            portToRemove = _sessionForwardedPorts[idx];
+            _sessionForwardedPorts.RemoveAt(idx);
+            _sessionForwardInfos.RemoveAt(idx);
+        }
+
+        if (client is not null)
+        {
+            DisposeForwardedPortSafely(client, portToRemove);
+        }
+        else
+        {
+            try
+            {
+                if (portToRemove.IsStarted)
+                {
+                    portToRemove.Stop();
+                }
+
+                portToRemove.Dispose();
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Debug($"SSH shell session hot port forward teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            }
+        }
+
+        RaiseSessionForwardsChanged();
+        return true;
+    }
+
+    internal static bool TryBuildSessionForward(
+        SshSessionForwardRequest request,
+        string serverLabel,
+        out ForwardedPort? port,
+        out TunnelInfo? info,
+        out string description,
+        out string? errorMessage)
+    {
+        port = null;
+        info = null;
+        description = string.Empty;
+        errorMessage = null;
+
+        var safeServerLabel = string.IsNullOrWhiteSpace(serverLabel) ? "SSH" : serverLabel;
+        var bindAddress = SshLocalForwardSpec.NormalizeLoopbackBindAddress(request.LocalBindHost);
+        var forwardId = Guid.NewGuid().ToString("N");
+
+        switch (request.Kind)
+        {
+            case SshSessionForwardKind.Local:
+                if (request.LocalPort is < 1 or > 65535)
+                {
+                    errorMessage = "Local port must be between 1 and 65535.";
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(request.RemoteHost))
+                {
+                    errorMessage = "Remote host is required for local port forwarding.";
+                    return false;
+                }
+
+                if (request.RemotePort is < 1 or > 65535)
+                {
+                    errorMessage = "Remote port must be between 1 and 65535.";
+                    return false;
+                }
+
+                var trimmedHost = request.RemoteHost.Trim();
+                description = $"-L {bindAddress}:{request.LocalPort}:{trimmedHost}:{request.RemotePort}";
+                port = new ForwardedPortLocal(bindAddress, (uint)request.LocalPort, trimmedHost, (uint)request.RemotePort);
+                info = TunnelManager.BuildTunnelInfo(
+                    safeServerLabel,
+                    request.LocalPort,
+                    trimmedHost,
+                    request.RemotePort,
+                    socksProxyPort: 0,
+                    remoteBindPort: 0,
+                    remoteLocalPort: 0,
+                    gatewayRoute: null,
+                    label: string.IsNullOrWhiteSpace(request.Label) ? "Session -L" : request.Label.Trim(),
+                    localBindHost: bindAddress) with
+                {
+                    IsSessionBound = true,
+                    SessionForwardId = forwardId
+                };
+                return true;
+
+            case SshSessionForwardKind.DynamicSocks:
+                if (request.LocalPort is < 1 or > 65535)
+                {
+                    errorMessage = "SOCKS5 port must be between 1 and 65535.";
+                    return false;
+                }
+
+                description = $"-D {bindAddress}:{request.LocalPort}";
+                port = new ForwardedPortDynamic(bindAddress, (uint)request.LocalPort);
+                info = TunnelManager.BuildTunnelInfo(
+                    safeServerLabel,
+                    request.LocalPort,
+                    remoteHost: string.Empty,
+                    remotePort: 0,
+                    socksProxyPort: request.LocalPort,
+                    remoteBindPort: 0,
+                    remoteLocalPort: 0,
+                    gatewayRoute: null,
+                    label: string.IsNullOrWhiteSpace(request.Label) ? "Session SOCKS5" : request.Label.Trim(),
+                    localBindHost: bindAddress) with
+                {
+                    IsSessionBound = true,
+                    SessionForwardId = forwardId
+                };
+                return true;
+
+            case SshSessionForwardKind.Remote:
+                if (request.RemotePort is < 1 or > 65535)
+                {
+                    errorMessage = "Remote bind port must be between 1 and 65535.";
+                    return false;
+                }
+
+                var localTarget = request.LocalPort is >= 1 and <= 65535 ? request.LocalPort : request.RemotePort;
+                description = $"-R {request.RemotePort}->{localTarget}";
+                port = new ForwardedPortRemote(
+                    LoopbackBinding.DefaultHost,
+                    (uint)request.RemotePort,
+                    LoopbackBinding.DefaultHost,
+                    (uint)localTarget);
+                info = TunnelManager.BuildTunnelInfo(
+                    safeServerLabel,
+                    localTarget,
+                    remoteHost: string.Empty,
+                    remotePort: request.RemotePort,
+                    socksProxyPort: 0,
+                    remoteBindPort: request.RemotePort,
+                    remoteLocalPort: localTarget,
+                    gatewayRoute: null,
+                    label: string.IsNullOrWhiteSpace(request.Label) ? $"Session -R :{request.RemotePort}" : request.Label.Trim()) with
+                {
+                    IsSessionBound = true,
+                    SessionForwardId = forwardId
+                };
+                return true;
+
+            default:
+                errorMessage = "Unsupported port forward mode.";
+                return false;
+        }
+    }
+
+    private void RaiseSessionForwardsChanged()
+    {
+        try
+        {
+            SessionForwardsChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"[SshShellSession] SessionForwardsChanged subscriber failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+        }
+    }
+
+    private void StartSessionPortForwards(SshClient client, SshConnectionParams connectionParams)
+    {
+        _sessionForwardServerLabel = connectionParams.HostKeyVerificationHost;
+        if (!client.IsConnected)
+        {
+            return;
+        }
+
+        var started = new List<(ForwardedPort Port, TunnelInfo Info)>();
+        var failed = new List<string>();
+        var serverLabel = connectionParams.HostKeyVerificationHost;
+
+        if (connectionParams.SocksProxyPort is >= 1 and <= 65535)
+        {
+            var desc = $"-D {LoopbackBinding.DefaultHost}:{connectionParams.SocksProxyPort}";
+            var port = new ForwardedPortDynamic(LoopbackBinding.DefaultHost, (uint)connectionParams.SocksProxyPort);
+            var info = TunnelManager.BuildTunnelInfo(
+                serverLabel,
+                connectionParams.SocksProxyPort,
+                remoteHost: string.Empty,
+                remotePort: 0,
+                socksProxyPort: connectionParams.SocksProxyPort,
+                remoteBindPort: 0,
+                remoteLocalPort: 0,
+                gatewayRoute: null,
+                label: "Session SOCKS5") with
+            { IsSessionBound = true, SessionForwardId = Guid.NewGuid().ToString("N") };
+            TryStartPortForward(client, port, desc, info, started, failed);
+        }
+
+        if (connectionParams.RemoteBindPort is >= 1 and <= 65535)
+        {
+            var localTarget = connectionParams.RemoteLocalPort is >= 1 and <= 65535
+                ? connectionParams.RemoteLocalPort
+                : connectionParams.RemoteBindPort;
+            var desc = $"-R {connectionParams.RemoteBindPort}->{localTarget}";
+            var port = new ForwardedPortRemote(
+                LoopbackBinding.DefaultHost,
+                (uint)connectionParams.RemoteBindPort,
+                LoopbackBinding.DefaultHost,
+                (uint)localTarget);
+            var info = TunnelManager.BuildTunnelInfo(
+                serverLabel,
+                localTarget,
+                remoteHost: string.Empty,
+                remotePort: connectionParams.RemoteBindPort,
+                socksProxyPort: 0,
+                remoteBindPort: connectionParams.RemoteBindPort,
+                remoteLocalPort: localTarget,
+                gatewayRoute: null,
+                label: $"Session -R :{connectionParams.RemoteBindPort}") with
+            { IsSessionBound = true, SessionForwardId = Guid.NewGuid().ToString("N") };
+            TryStartPortForward(client, port, desc, info, started, failed);
+        }
+
+        if (connectionParams.LocalForwards is { Count: > 0 })
+        {
+            foreach (var raw in connectionParams.LocalForwards)
+            {
+                if (!SshLocalForwardSpec.TryParse(raw, out var spec) || spec is null)
+                {
+                    continue;
+                }
+
+                var desc = $"-L {spec.ToCanonicalString()}";
+                var port = new ForwardedPortLocal(
+                    spec.BindAddress,
+                    (uint)spec.LocalPort,
+                    spec.RemoteHost,
+                    (uint)spec.RemotePort);
+                var info = TunnelManager.BuildTunnelInfo(
+                    serverLabel,
+                    spec.LocalPort,
+                    spec.RemoteHost,
+                    spec.RemotePort,
+                    socksProxyPort: 0,
+                    remoteBindPort: 0,
+                    remoteLocalPort: 0,
+                    gatewayRoute: null,
+                    label: "Session -L",
+                    localBindHost: spec.BindAddress) with
+                { IsSessionBound = true, SessionForwardId = Guid.NewGuid().ToString("N") };
+                TryStartPortForward(client, port, desc, info, started, failed);
+            }
+        }
+
+        if (started.Count == 0 && failed.Count == 0)
+        {
+            return;
+        }
+
+        bool abandoned;
+        lock (_teardownGate)
+        {
+            abandoned = _disposed || _teardownStarted;
+            if (!abandoned)
+            {
+                foreach (var item in started)
+                {
+                    _sessionForwardedPorts.Add(item.Port);
+                    _sessionForwardInfos.Add(item.Info);
+                }
+
+                if (failed.Count > 0)
+                {
+                    _failedPortForwards.AddRange(failed);
+                }
+            }
+        }
+
+        if (abandoned)
+        {
+            foreach (var item in started)
+            {
+                DisposeForwardedPortSafely(client, item.Port);
+            }
+        }
+        else if (started.Count > 0)
+        {
+            RaiseSessionForwardsChanged();
+        }
+    }
+
+    private static void TryStartPortForward(
+        SshClient client,
+        ForwardedPort port,
+        string description,
+        TunnelInfo info,
+        List<(ForwardedPort Port, TunnelInfo Info)> started,
+        List<string> failed)
+    {
+        try
+        {
+            port.Exception += (_, args) =>
+                FileLogger.Warn($"SshShellSession port forward runtime error ({args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8})");
+            client.AddForwardedPort(port);
+            port.Start();
+            started.Add((port, info));
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"SshShellSession direct port forward setup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            failed.Add($"{description} ({ex.Message})");
+            DisposeForwardedPortSafely(client, port);
+        }
+    }
+
+    private static void DisposeForwardedPortSafely(SshClient client, ForwardedPort port)
+    {
+        try
+        {
+            if (port.IsStarted)
+            {
+                port.Stop();
+            }
+        }
+        catch (Exception)
+        {
+            // Best-effort cleanup of failed or abandoned port forward.
+        }
+
+        try
+        {
+            client.RemoveForwardedPort(port);
+        }
+        catch (Exception)
+        {
+            // Client may already be disconnected or disposed.
+        }
+
+        try
+        {
+            port.Dispose();
+        }
+        catch (Exception)
+        {
+            // Ignore disposal races.
+        }
+    }
+
+    private void StopSessionPortForwards()
+    {
+        List<ForwardedPort> toStop;
+        lock (_teardownGate)
+        {
+            _sessionForwardInfos.Clear();
+            if (_sessionForwardedPorts.Count == 0)
+            {
+                return;
+            }
+
+            toStop = [.. _sessionForwardedPorts];
+            _sessionForwardedPorts.Clear();
+        }
+
+        foreach (var port in toStop)
+        {
+            try
+            {
+                if (port.IsStarted)
+                {
+                    port.Stop();
+                }
+
+                port.Dispose();
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Debug($"SSH shell session port forward teardown suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            }
+        }
+
+        RaiseSessionForwardsChanged();
+    }
+
+    private void FinishTeardown(SshSessionDisconnectInfo? notifyWith, TransportLoss? loss)
     {
         DisposeReadLoopCancellationSource();
         Interlocked.Exchange(ref _readLoopTask, null);
 
+        StopSessionPortForwards();
+        Volatile.Write(ref _resolvedHostKeyVerifier, null);
         CleanupStream();
         DisconnectClient();
 
-        if (notifyDisconnected)
+        if (loss is not null)
         {
-            NotifyDisconnected(SshSessionDisconnectInfo.Clean());
+            AnnounceTransportLoss(notifyWith, loss);
+        }
+        else if (notifyWith is not null)
+        {
+            NotifyDisconnected(notifyWith);
         }
 
         lock (_teardownGate)
@@ -770,7 +1401,7 @@ public sealed class SshShellSession : IDisposable
         }
         catch (AggregateException ex)
         {
-            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop: {ex.InnerException?.Message ?? ex.Message}");
+            Core.Logging.FileLogger.Warn($"SshShellSession read loop stop ({ex.GetBaseException().GetType().Name} HResult=0x{ex.GetBaseException().HResult:X8})");
         }
 
         return true;
@@ -827,6 +1458,12 @@ public sealed class SshShellSession : IDisposable
             {
                 try
                 {
+                    Action<Exception>? failureHandler = Interlocked.Exchange(ref _transportFailedHandler, null);
+                    if (failureHandler is not null && stream is ISshShellStreamSignals signals)
+                    {
+                        signals.TransportFailed -= failureHandler;
+                    }
+
                     stream.Close();
                     stream.Dispose();
                 }
@@ -836,42 +1473,334 @@ public sealed class SshShellSession : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Debug("SSH shell stream cleanup suppressed", ex);
+                    FileLogger.Debug($"SSH shell stream cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
             }
         }
     }
 
-    private sealed class SshNetShellStream(ShellStream inner) : ISshShellStream
+    private sealed class SshNetShellStream : ISshShellStream, ISshShellStreamSignals
     {
+        private readonly ShellStream _inner;
+        private readonly object _signalGate = new();
+        private Action<Exception>? _transportFailed;
+        private Exception? _latchedFailure;
+
+        public SshNetShellStream(ShellStream inner)
+        {
+            _inner = inner;
+
+            // The stream's own failure event, and not the client's: the stream stops listening
+            // to the session when it is disposed, and it is disposed the moment the shell channel
+            // closes. A shell the user exited therefore never reports the close of the
+            // connection that follows it, whereas a client-level event would, and would turn
+            // "exit, then the device closes the socket" into a dropped session.
+            _inner.ErrorOccurred += OnInnerErrorOccurred;
+        }
+
+        public event Action<Exception>? TransportFailed
+        {
+            add
+            {
+                if (value is null)
+                {
+                    return;
+                }
+
+                Exception? latched;
+                lock (_signalGate)
+                {
+                    latched = _latchedFailure;
+                    if (latched is null)
+                    {
+                        _transportFailed += value;
+                    }
+                }
+
+                if (latched is not null)
+                {
+                    RaiseTo(value, latched);
+                }
+            }
+            remove
+            {
+                lock (_signalGate)
+                {
+                    _transportFailed -= value;
+                }
+            }
+        }
+
         public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
         {
-            return inner.ReadAsync(buffer, cancellationToken);
+            return _inner.ReadAsync(buffer, cancellationToken);
         }
 
         public void Write(byte[] data, int offset, int count)
         {
-            inner.Write(data, offset, count);
+            _inner.Write(data, offset, count);
         }
 
         public void Flush()
         {
-            inner.Flush();
+            _inner.Flush();
         }
 
         public void ChangeWindowSize(uint columns, uint rows, uint width, uint height)
         {
-            inner.ChangeWindowSize(columns, rows, width, height);
+            _inner.ChangeWindowSize(columns, rows, width, height);
         }
 
         public void Close()
         {
-            inner.Close();
+            _inner.Close();
         }
 
         public void Dispose()
         {
-            inner.Dispose();
+            _inner.ErrorOccurred -= OnInnerErrorOccurred;
+            _inner.Dispose();
+        }
+
+        private static void RaiseTo(Action<Exception> handler, Exception failure)
+        {
+            try
+            {
+                handler(failure);
+            }
+            catch (Exception ex)
+            {
+                // This runs on the SSH library's listener thread, or on the subscriber's: an
+                // exception leaving it would end the process or skip the library's own cleanup.
+                FileLogger.Error($"[SshShellSession] A transport failure subscriber threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            }
+        }
+
+        private void OnInnerErrorOccurred(object? sender, ExceptionEventArgs e)
+        {
+            try
+            {
+                Action<Exception>? handlers;
+                lock (_signalGate)
+                {
+                    if (_latchedFailure is not null)
+                    {
+                        return;
+                    }
+
+                    _latchedFailure = e.Exception;
+                    handlers = _transportFailed;
+                }
+
+                if (handlers is not null)
+                {
+                    RaiseTo(handlers, e.Exception);
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Error($"[SshShellSession] Forwarding a transport failure failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            }
+        }
+    }
+
+    /// <summary>The state a transport loss carries from the claim to the teardown that ends it.</summary>
+    /// <param name="Client">The client that was lost.</param>
+    /// <param name="Security">The security event the failure carries, if any.</param>
+    private sealed record TransportLoss(SshClient Client, SshSessionSecurityEvent? Security);
+
+    private const string TransportLossOriginConnect = "connect";
+    private const string TransportLossOriginWrite = "write";
+    private const string TransportLossOriginKeepAlive = "keepalive";
+    private const string TransportLossOriginStream = "stream";
+
+    /// <summary>
+    /// Ends the session when its transport is already gone, so a caller that notices it (a
+    /// keepalive tick that finds the connection closed) does not leave the tab connected forever.
+    /// The end is announced through <see cref="Disconnected"/> as a transient failure.
+    /// </summary>
+    /// <returns>
+    /// True when the transport is lost and the session is being ended; false when the transport
+    /// is up, or when the session already ended or ends some other way.
+    /// </returns>
+    public bool EndIfTransportLost()
+    {
+        try
+        {
+            SshClient? client = _client;
+            if (client is null || IsClientConnected(client))
+            {
+                return false;
+            }
+
+            return TryBeginTransportLoss(null, null, TransportLossOriginKeepAlive)
+                || Volatile.Read(ref _transportLossState) == TransportLossRequested;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error($"[SshShellSession] Checking for a lost transport failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            return false;
+        }
+    }
+
+    private static bool IsClientConnected(SshClient? client)
+    {
+        try
+        {
+            return client?.IsConnected == true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private void ArmTransportLossSignal(SshClient client, ISshShellStream shellStream)
+    {
+        lock (_teardownGate)
+        {
+            if (_disposed
+                || _teardownStarted
+                || !ReferenceEquals(_client, client)
+                || !ReferenceEquals(Volatile.Read(ref _stream), shellStream))
+            {
+                return;
+            }
+
+            _transportArmed = true;
+            if (shellStream is ISshShellStreamSignals signals)
+            {
+                Action<Exception> handler = cause => TryBeginTransportLoss(shellStream, cause, TransportLossOriginStream);
+                _transportFailedHandler = handler;
+                signals.TransportFailed += handler;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Claims the end of the session for a lost transport and hands the teardown to the pool.
+    /// The signal arrives on the SSH library's listener thread, before that thread is marked
+    /// finished; the client's own disconnect waits for it, so tearing down inline would wait on
+    /// itself. The pool also keeps the caller off the read loop's grace wait.
+    /// </summary>
+    /// <param name="source">The stream that raised the failure, or null when the caller found the loss itself.</param>
+    /// <param name="cause">The failure the library raised, or null when none was.</param>
+    /// <param name="origin">Which path found the loss, for the log.</param>
+    /// <returns>True when this call claimed the end of the session.</returns>
+    private bool TryBeginTransportLoss(ISshShellStream? source, Exception? cause, string origin)
+    {
+        try
+        {
+            SshClient client;
+            lock (_teardownGate)
+            {
+                SshClient? current = _client;
+                if (_disposed
+                    || _teardownStarted
+                    || current is null
+                    || !_transportArmed
+                    || (source is not null && !ReferenceEquals(source, Volatile.Read(ref _stream))))
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _transportLossState, TransportLossRequested, TransportLossNone) != TransportLossNone)
+                {
+                    return false;
+                }
+
+                client = current;
+            }
+
+            FileLogger.Warn($"[SshShellSession] The SSH transport was lost (found by the {origin} path); ending the session");
+            _ = Task.Run(() => EndSessionAfterTransportLoss(client, cause));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error($"[SshShellSession] Handling a transport loss failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            return false;
+        }
+    }
+
+    private void EndSessionAfterTransportLoss(SshClient client, Exception? cause)
+    {
+        try
+        {
+            SshSessionSecurityEvent? security = null;
+            SshSessionDisconnectInfo? disconnect = null;
+            if (cause is null)
+            {
+                disconnect = CreateShellEofDisconnectInfo(transportConnected: false);
+            }
+            else
+            {
+                SshSessionFailureDispatcher.Dispatch(cause, found => security = found, found => disconnect = found);
+                disconnect = WithLostConnectionCode(disconnect, cause);
+            }
+
+            BeginTeardown(disconnect, markDisposed: false, operationName: "TransportLoss", new TransportLoss(client, security));
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error($"[SshShellSession] Ending the session after a transport loss failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+
+            // Nothing was torn down: let a later write or keepalive claim the loss again.
+            Interlocked.CompareExchange(ref _transportLossState, TransportLossNone, TransportLossRequested);
+        }
+    }
+
+    /// <summary>
+    /// A connection the library reports as lost is a transient end whatever socket error sits under
+    /// it. The classifier maps a socket error it has no entry for to an unknown failure, which is
+    /// never retried; here the library itself said the connection was lost.
+    /// </summary>
+    private static SshSessionDisconnectInfo? WithLostConnectionCode(SshSessionDisconnectInfo? classified, Exception cause)
+    {
+        if (cause is SshConnectionException { DisconnectReason: DisconnectReason.ConnectionLost }
+            && classified?.Failure?.Code == SshFailureCode.Unknown)
+        {
+            return SshSessionDisconnectInfo.FromFailure(new SshFailureInfo(
+                SshFailureCode.SessionDisconnected,
+                FailureClassifier.SessionDisconnectedMessage,
+                IsFatal: false,
+                cause));
+        }
+
+        return classified;
+    }
+
+    /// <summary>
+    /// Raises the security event and the disconnect of a lost transport, only while this teardown
+    /// is the one that owns the announcement: a user close that got there first announced a clean
+    /// end, and a security banner for a connection the user had already closed would be noise.
+    /// </summary>
+    private void AnnounceTransportLoss(SshSessionDisconnectInfo? disconnect, TransportLoss loss)
+    {
+        // The read loop always announces once it owns the end, and it knows whether the shell
+        // exited cleanly: a loss that lost the race to it must not announce a failure first.
+        if (disconnect is null
+            || _disposed
+            || Volatile.Read(ref _transportLossState) == TransportLossReadLoop
+            || Volatile.Read(ref _disconnectNotified) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (loss.Security is not null)
+            {
+                SecurityEventOccurred?.Invoke(loss.Security);
+            }
+
+            NotifyDisconnected(disconnect);
+        }
+        catch (Exception ex)
+        {
+            // A subscriber's failure must not leave the teardown unfinished: the session could
+            // never connect again while it believed a teardown was still running.
+            FileLogger.Error($"[SshShellSession] A subscriber to the lost transport announcement threw ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
         }
     }
 
@@ -896,7 +1825,7 @@ public sealed class SshShellSession : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Debug("SSH shell client cleanup suppressed", ex);
+                FileLogger.Debug($"SSH shell client cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }

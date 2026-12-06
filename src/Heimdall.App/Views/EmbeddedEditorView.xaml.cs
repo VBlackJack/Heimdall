@@ -164,10 +164,24 @@ public partial class EmbeddedEditorView : UserControl, ICloseGuard
         Dispatcher.BeginInvoke(() => Editor.Focus());
     }
 
+    /// <summary>
+    /// The text as it is now, typed edits included. Read on the UI thread; it is what a recovery
+    /// keeps, never the content the file was opened with.
+    /// </summary>
+    internal string CurrentText => Editor.Text;
+
     /// <summary>Shows a notice in the editor's own status bar.</summary>
     public void ShowNotice(string message)
     {
         _viewModel.NoticeText = message;
+    }
+
+    /// <summary>Says in the editor's own status bar that a save did not happen, and why.</summary>
+    /// <param name="reason">The localized reason shown to the user.</param>
+    /// <param name="logDetail">What the log keeps: a type name and a path, never the reason.</param>
+    internal void ReportSaveFailure(string reason, string logDetail)
+    {
+        _viewModel.ReportSaveFailure(reason, logDetail);
     }
 
     private void OnEditorPreviewKeyDown(object sender, KeyEventArgs e)

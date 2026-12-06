@@ -32,15 +32,17 @@ namespace Heimdall.App.Services.Handlers;
 /// carrying 173x41 gives a remote <c>stty size</c> of <c>41 173</c>, whatever the position of
 /// <c>-load</c> among the arguments, and <c>-hostkey</c> still wins over the loaded session.</para>
 /// <para><c>-load</c> replaces "Default Settings" entirely: values missing from the loaded
-/// session fall back to PuTTY's compiled-in defaults. So every value of "Default Settings" is
-/// copied first, and only then are the two size values set, to keep the launch identical to one
-/// without <c>-load</c> apart from the size.</para>
-/// <para><c>HostName</c> is never written, even when "Default Settings" carries one: a session
-/// without it is not launchable, which keeps it off the Windows jump list and out of any
-/// launcher that lists saved sessions.</para>
+/// session fall back to PuTTY's compiled-in defaults. This session therefore never reads "Default
+/// Settings": it writes the safe values of <see cref="PlinkCleanSession"/> (one source of truth
+/// shared with the tunnel Plink) and then the two size values, so nothing the user set in PuTTY
+/// reaches an interactive launch. The profile stays authoritative for what it asks for on the
+/// command line: <c>-A</c>, <c>-C</c> and <c>-X</c> override the loaded values, and
+/// <c>Compression</c> is not written, so it falls back to off unless <c>-C</c> is passed.</para>
+/// <para><c>HostName</c> is never written: a session without it is not launchable, which keeps it
+/// off the Windows jump list and out of any launcher that lists saved sessions.</para>
 /// <para>Fail-open for the size only. The session is a convenience for the terminal width; if the
-/// registry refuses any step, a warning is logged and Plink is launched exactly as before, at its
-/// default size, rather than failing the connection.</para>
+/// registry refuses any step, a warning is logged and Plink is launched without <c>-load</c>, at
+/// its default size, rather than failing the connection.</para>
 /// </remarks>
 internal static class PlinkSizeSession
 {
@@ -73,12 +75,7 @@ internal static class PlinkSizeSession
         string sessionName = PlinkSizeSessionNaming.CreateName();
         try
         {
-            IReadOnlyList<PuttyRegistryValue> defaults =
-                registry.ReadSession(PlinkSizeSessionNaming.DefaultSettingsSessionName) ?? [];
-
-            List<PuttyRegistryValue> values = defaults
-                .Where(static value => !IsOverriddenOrForbidden(value.Name))
-                .ToList();
+            List<PuttyRegistryValue> values = [.. PlinkCleanSession.SafeValues];
             values.Add(new PuttyRegistryValue(TermWidthValueName, columns, RegistryValueKind.DWord));
             values.Add(new PuttyRegistryValue(TermHeightValueName, rows, RegistryValueKind.DWord));
 
@@ -146,11 +143,6 @@ internal static class PlinkSizeSession
 
         return new PlinkSizeSessionReleaseHandle(session, sessionName, delete, firstByteProvesConsumption);
     }
-
-    private static bool IsOverriddenOrForbidden(string valueName) =>
-        string.Equals(valueName, HostNameValueName, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(valueName, TermWidthValueName, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(valueName, TermHeightValueName, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

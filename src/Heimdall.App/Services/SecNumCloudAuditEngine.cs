@@ -25,6 +25,8 @@ using Heimdall.Core.Discovery;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
 
 namespace Heimdall.App.Services;
 
@@ -56,6 +58,9 @@ public sealed class SecNumCloudAuditEngine
 
     private readonly ICountLocalizer _countLocalizer;
 
+    /// <summary>The SSH host keys this audit run pinned, and the hosts whose key it refused.</summary>
+    private readonly ScanHostKeyPins _hostKeyPins;
+
     /// <summary>
     /// Initializes a new instance with an optional localization delegate.
     /// When omitted, keys are returned as-is (passthrough).
@@ -65,12 +70,18 @@ public sealed class SecNumCloudAuditEngine
     /// Words the counts of the summaries and evidence in the language of <paramref name="localize"/>.
     /// When omitted, counts are worded through <paramref name="localize"/> under the English rule.
     /// </param>
+    /// <param name="hostKeyTrust">
+    /// The trust store the SSH default-credential check verifies host keys against, read-only.
+    /// When omitted, only the keys the audit itself pins are enforced.
+    /// </param>
     public SecNumCloudAuditEngine(
         Func<string, string>? localize = null,
-        ICountLocalizer? countLocalizer = null)
+        ICountLocalizer? countLocalizer = null,
+        IHostKeyTrustService? hostKeyTrust = null)
     {
         _l = localize ?? (key => key);
         _countLocalizer = countLocalizer ?? DelegateCountLocalizer.English(_l);
+        _hostKeyPins = new ScanHostKeyPins(hostKeyTrust);
     }
 
     /// <summary>The counted host fragment the inventory summaries are composed from.</summary>
@@ -1138,6 +1149,7 @@ public sealed class SecNumCloudAuditEngine
     {
         var vulnerableCount = 0;
         var checkedCount = 0;
+        var notTestedCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1147,16 +1159,35 @@ public sealed class SecNumCloudAuditEngine
             {
                 ct.ThrowIfCancellationRequested();
                 checkedCount++;
+                CredCheckResult? notTested = null;
+                var verdictReached = false;
 
                 foreach (var (user, pass) in DefaultSshCredentials)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var success = await TestSshCredentialAsync(
+                    var result = await TestSshCredentialAsync(
                         host.IpAddress, svc.Port, user, pass, ct).ConfigureAwait(false);
 
-                    if (success)
+                    // The key was refused during key exchange: no credential reached this host, so
+                    // it is neither a weak nor a strong credential result, and it is not counted
+                    // as checked.
+                    if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is { } refusal)
+                    {
+                        checkedCount--;
+                        check.Evidence.Add(new AuditEvidence
+                        {
+                            Host = host.IpAddress,
+                            Detail = string.Format(
+                                _l("AuditEvidenceSshHostKeyRefused"), svc.Port, refusal.Algorithm, refusal.Fingerprint),
+                        });
+                        verdictReached = true;
+                        break;
+                    }
+
+                    if (result.Outcome == CredCheckOutcome.Accepted)
                     {
                         vulnerableCount++;
+                        verdictReached = true;
                         check.Evidence.Add(new AuditEvidence
                         {
                             Host = host.IpAddress,
@@ -1164,6 +1195,36 @@ public sealed class SecNumCloudAuditEngine
                         });
                         break; // One match is enough per host
                     }
+
+                    if (result.Outcome == CredCheckOutcome.NotTested)
+                    {
+                        notTested ??= result;
+
+                        // A failure before any credential was sent would repeat for every other pair.
+                        if (result.StopsPort)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                // A service whose credentials could not be tested is not a service that was checked.
+                if (!verdictReached && notTested is { } sshNotTested)
+                {
+                    checkedCount--;
+                    notTestedCount++;
+                    check.Evidence.Add(NotTestedEvidence(host.IpAddress, svc.Port, sshNotTested));
+                }
+
+                // The key the audit pinned for this host, so the report names what was tested.
+                if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is null
+                    && _hostKeyPins.Recorded(host.IpAddress, svc.Port) is { } pinned)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceSshHostKey"), svc.Port, pinned.Algorithm, pinned.Fingerprint),
+                    });
                 }
             }
 
@@ -1178,11 +1239,11 @@ public sealed class SecNumCloudAuditEngine
                 checkedCount++;
 
                 var useTls = TlsPorts.Contains(svc.Port);
-                var success = await TestHttpBasicAuthAsync(
+                var httpResult = await TestHttpBasicAuthAsync(
                     host.IpAddress, svc.Port, useTls, "admin", "admin", ct)
                     .ConfigureAwait(false);
 
-                if (success)
+                if (httpResult.Outcome == CredCheckOutcome.Accepted)
                 {
                     vulnerableCount++;
                     check.Evidence.Add(new AuditEvidence
@@ -1191,23 +1252,53 @@ public sealed class SecNumCloudAuditEngine
                         Detail = string.Format(_l("AuditEvidenceHttpDefaultCred"), svc.Port),
                     });
                 }
+                else if (httpResult.Outcome == CredCheckOutcome.NotTested)
+                {
+                    checkedCount--;
+                    notTestedCount++;
+                    check.Evidence.Add(NotTestedEvidence(host.IpAddress, svc.Port, httpResult));
+                }
             }
         }
 
-        if (checkedCount == 0)
+        // A host whose key did not match the trust store was not tested: that must stand out, so it
+        // is never folded into Skipped or Pass.
+        int hostKeyRefusals = _hostKeyPins.Refusals.Count;
+        string hostKeyNote = hostKeyRefusals > 0
+            ? " " + _countLocalizer.FormatCount(hostKeyRefusals, "AuditCheckAcc01SummaryHostKeyMismatchOne", "AuditCheckAcc01SummaryHostKeyMismatch", hostKeyRefusals)
+            : string.Empty;
+
+        // A service that was not reached is not a service that passed: it is named beside the key refusals.
+        string notTestedNote = notTestedCount > 0
+            ? " " + _countLocalizer.FormatCount(notTestedCount, "AuditCheckAcc01SummaryNotTestedOne", "AuditCheckAcc01SummaryNotTested", notTestedCount)
+            : string.Empty;
+
+        if (hostKeyRefusals > 0 && vulnerableCount == 0)
+        {
+            check.Status = AuditStatus.Warning;
+            check.Summary = (hostKeyNote + notTestedNote).Trim();
+            return;
+        }
+
+        if (vulnerableCount > 0)
+        {
+            check.Status = AuditStatus.Fail;
+            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount) + hostKeyNote + notTestedNote;
+        }
+        else if (notTestedCount > 0)
+        {
+            check.Status = AuditStatus.Warning;
+            check.Summary = notTestedNote.Trim();
+        }
+        else if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
             check.Summary = _l("AuditCheckAcc01SummarySkip");
         }
-        else if (vulnerableCount == 0)
+        else
         {
             check.Status = AuditStatus.Pass;
             check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc01SummaryPassOne", "AuditCheckAcc01SummaryPass", checkedCount);
-        }
-        else
-        {
-            check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount);
         }
     }
 
@@ -1812,11 +1903,15 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Tests SSH password authentication via SSH.NET (Renci).
+    /// Tests SSH password authentication via SSH.NET (Renci). A failure that is not an
+    /// authentication refusal is not tested, never a refused credential.
     /// </summary>
-    private static async Task<bool> TestSshCredentialAsync(
+    private async Task<CredCheckResult> TestSshCredentialAsync(
         string host, int port, string user, string pass, CancellationToken ct)
     {
+        // The host key arrives during key exchange, before any credential: a failure before it
+        // stops the port, one after it does not.
+        var hostKeyReceived = false;
         try
         {
             var connInfo = new Renci.SshNet.PasswordConnectionInfo(host, port, user, pass)
@@ -1825,23 +1920,63 @@ public sealed class SecNumCloudAuditEngine
             };
 
             using var client = new Renci.SshNet.SshClient(connInfo);
+            _hostKeyPins.Attach(client, host, port);
+            client.HostKeyReceived += (_, _) => hostKeyReceived = true;
             await Task.Run(() => client.Connect(), ct).ConfigureAwait(false);
-            client.Disconnect();
-            return true;
+            try
+            {
+                client.Disconnect();
+            }
+            catch (Exception)
+            {
+                // The login was accepted; a failed disconnect changes nothing.
+            }
+
+            return CredCheckResult.Accepted;
         }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential: !hostKeyReceived);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // A failure that raced the cancellation is the cancellation, not a result.
+            throw new OperationCanceledException(ct);
+        }
     }
+
+    /// <summary>The evidence line of a service whose credentials were not tested, with a fixed reason.</summary>
+    internal AuditEvidence NotTestedEvidence(string host, int port, CredCheckResult result) => new()
+    {
+        Host = host,
+        Detail = string.Format(_l("AuditEvidenceAcc01NotTested"), port, _l(NotTestedReasonKey(result.Reason))),
+    };
+
+    /// <summary>The key of the fixed text that says why a credential was not tested; never a failure message.</summary>
+    private static string NotTestedReasonKey(CredCheckNotTestedReason reason) => reason switch
+    {
+        CredCheckNotTestedReason.ConnectFailed => "AuditAcc01NotTestedReasonConnectFailed",
+        CredCheckNotTestedReason.TimedOut => "AuditAcc01NotTestedReasonTimedOut",
+        CredCheckNotTestedReason.ConnectionLost => "AuditAcc01NotTestedReasonConnectionLost",
+        CredCheckNotTestedReason.UnexpectedReply => "AuditAcc01NotTestedReasonUnexpectedReply",
+        CredCheckNotTestedReason.NoAuthenticationRequired => "AuditAcc01NotTestedReasonNoAuthenticationRequired",
+        CredCheckNotTestedReason.PasswordNotSent => "AuditAcc01NotTestedReasonPasswordNotSent",
+        CredCheckNotTestedReason.AuthMethodNotOffered => "AuditAcc01NotTestedReasonAuthMethodNotOffered",
+        _ => "AuditAcc01NotTestedReasonUnexpected",
+    };
 
     /// <summary>
     /// Tests HTTP Basic Auth by sending an Authorization header and checking for 200/302.
+    /// A connection, TLS or timeout failure, or an empty reply, is not tested, never a refusal.
     /// </summary>
-    private static async Task<bool> TestHttpBasicAuthAsync(
+    private static async Task<CredCheckResult> TestHttpBasicAuthAsync(
         string host, int port, bool useTls, string user, string pass, CancellationToken ct)
     {
         // Prevent CRLF injection in HTTP Host header
         host = host.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
 
+        // True until the request is written: a failure before that would repeat for any credential.
+        var beforeCredential = true;
         try
         {
             using var tcp = new TcpClient();
@@ -1871,14 +2006,27 @@ public sealed class SecNumCloudAuditEngine
 
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token)
                     .ConfigureAwait(false);
+                beforeCredential = false;
 
                 var buf = new byte[1024];
                 var read = await stream.ReadAsync(buf, linked.Token).ConfigureAwait(false);
-                if (read == 0) return false;
+                if (read == 0)
+                {
+                    // The server closed without a reply: nothing was decided about the credential.
+                    return CredentialCheckFailureClassifier.Classify(new EndOfStreamException(), beforeCredential);
+                }
 
                 var response = Encoding.ASCII.GetString(buf, 0, Math.Min(read, 64));
+                if (!response.StartsWith("HTTP/", StringComparison.Ordinal))
+                {
+                    // Not an HTTP reply: it says nothing about the credential.
+                    return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
+                }
+
                 // 200 OK or 302 redirect (logged in) vs 401/403 (denied)
-                return response.Contains(" 200 ") || response.Contains(" 302 ");
+                return response.Contains(" 200 ") || response.Contains(" 302 ")
+                    ? CredCheckResult.Accepted
+                    : CredCheckResult.Rejected;
             }
             finally
             {
@@ -1886,9 +2034,15 @@ public sealed class SecNumCloudAuditEngine
                     await sslStream.DisposeAsync().ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-        catch (OperationCanceledException) { throw; }
-        catch { return false; }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // A failure that raced the cancellation is the cancellation, not a result.
+            throw new OperationCanceledException(ct);
+        }
     }
 
     /// <summary>

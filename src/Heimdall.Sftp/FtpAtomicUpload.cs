@@ -60,8 +60,7 @@ public static class FtpAtomicUpload
         {
             backupRemotePath = FtpBackupResidue.CreateBackupPath(finalRemotePath);
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"FTP replacement for '{finalRemotePath}' is not atomic; moving the existing target "
-                + $"to backup '{backupRemotePath}' before commit.");
+                "FTP replacement is not atomic; moving the existing target to a backup before commit.");
             bool backupMoved = await moveRemoteAsync(finalRemotePath, backupRemotePath, ct)
                 .ConfigureAwait(false);
             if (!backupMoved)
@@ -176,7 +175,7 @@ public static class FtpAtomicUpload
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"FTP replacement warning subscriber threw for '{finalRemotePath}': {ex.Message}");
+                $"FTP replacement warning subscriber threw ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
@@ -238,7 +237,7 @@ public static class FtpAtomicUpload
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"FTP upload backup cleanup failed for '{backupRemotePath}': {ex.Message}");
+                $"FTP upload backup cleanup failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 }

@@ -40,48 +40,6 @@ using AppDialogViewModels = Heimdall.App.ViewModels.Dialogs;
 
 namespace Heimdall.App.Views;
 
-internal readonly record struct ReconnectRequestContext(
-    bool IsAutomatic,
-    int Attempt,
-    int MaxAttempts)
-{
-    internal static ReconnectRequestContext Manual { get; } = new(false, 0, 0);
-
-    internal static ReconnectRequestContext Automatic(int attempt, int maxAttempts)
-    {
-        ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, attempt);
-        return new ReconnectRequestContext(true, attempt, maxAttempts);
-    }
-}
-
-internal sealed class AutoReconnectTickScheduler
-{
-    private long _generation;
-
-    internal TimerCallback CreateTimerCallback(
-        Action<Action> queueAction,
-        Action tickAction)
-    {
-        ArgumentNullException.ThrowIfNull(queueAction);
-        ArgumentNullException.ThrowIfNull(tickAction);
-
-        long generation = Interlocked.Increment(ref _generation);
-        return _ => queueAction(() =>
-        {
-            if (Volatile.Read(ref _generation) == generation)
-            {
-                tickAction();
-            }
-        });
-    }
-
-    internal void Invalidate()
-    {
-        Interlocked.Increment(ref _generation);
-    }
-}
-
 /// <summary>
 /// WPF host for an interactive SSH shell session rendered through WebView2 + xterm.js.
 /// The browser surface handles VT parsing, ANSI colors, cursor movement, and scrollback.
@@ -103,8 +61,17 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgResize = "resize:";
     private const string MsgInput = "input:";
     private const string MsgCwd = "cwd:";
+    private const string MsgBell = "bell:";
     private const string MsgClipboardWrite = "clipboard-write:";
     private const string MsgClipboardRead = "clipboard-read:";
+    private const string MsgFileDrop = "file-drop:";
+    private const string MsgLastCmdOutput = "last-cmd-output:";
+    private const string MsgCopyLastCommandOutput = "copy-last-command-output:";
+    private const string MsgCmdDone = "cmd-done:";
+    internal const long LongCommandAlertThresholdMs = 10_000;
+    internal const string MsgOsc52Write = "osc52-write:";
+    internal const int MaxOsc52DecodedBytes = 128 * 1024;
+    internal const int MaxOsc52Base64Length = ((MaxOsc52DecodedBytes + 2) / 3) * 4;
 
     /// <summary>Inbound message: the page's text, <c>buffer:&lt;id&gt;:&lt;truncated 0|1&gt;:&lt;base64&gt;</c>.</summary>
     private const string MsgBuffer = TerminalBufferReadCoordinator.ReplyPrefix;
@@ -113,6 +80,24 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgFocus = "focus:";
     private const string TerminalPageMessageSource = "about:blank";
     private const int LoggedWebViewTextLimit = 256;
+
+    /// <summary>
+    /// The only exit code plink uses for a fatal connection error (its console fatal path ends the
+    /// process with 1), so no other code is read as a sign-in failure.
+    /// </summary>
+    private const int PlinkFatalExitCode = 1;
+
+    /// <summary>
+    /// How long the exit handler waits for plink's standard error to reach its end on a thread-pool
+    /// thread, the path a real exit takes: the last line is the one that names the failure.
+    /// </summary>
+    private static readonly TimeSpan PlinkExitStderrDrainTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The wait when the exit is replayed on the UI thread (a handler added after the process ended),
+    /// where the pipe is long closed and a stuck read must not freeze the window.
+    /// </summary>
+    private static readonly TimeSpan PlinkExitStderrDrainTimeoutOnUiThread = TimeSpan.FromMilliseconds(250);
     internal const int MaxPendingTerminalMessageBytes = 4 * 1024 * 1024;
     internal const int MaxInboundWebMessageDecodedBytes = 1 * 1024 * 1024;
     internal const int MaxInboundWebMessageBase64Length = ((MaxInboundWebMessageDecodedBytes + 2) / 3) * 4;
@@ -141,6 +126,55 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     /// <summary>Outbound message: sets the xterm.js convertEol option at runtime.</summary>
     private const string MsgSetConvertEol = "set-convert-eol:";
+
+    /// <summary>Outbound message: toggles real-time regex log highlighting at runtime.</summary>
+    private const string MsgSetHighlights = "set-highlights:";
+
+    /// <summary>Outbound message: updates compiled regex highlight rules at runtime.</summary>
+    private const string MsgSetHighlightRules = "set-highlight-rules:";
+
+    /// <summary>Pushes updated regex highlight rules to the running xterm.js surface.</summary>
+    internal void ApplyHighlightRules(IReadOnlyList<TerminalHighlightRuleDto>? rules)
+        => PostTerminalMessage(MsgSetHighlightRules + TerminalHighlightRuleDefaults.SerializeForTerminalJs(rules));
+
+    /// <summary>Returns active direct session-bound forwards (-L/-D/-R) owned by this SSH view.</summary>
+    internal IReadOnlyList<TunnelInfo> GetActiveSessionForwards()
+        => _session?.GetActiveSessionForwards() ?? [];
+
+    /// <summary>
+    /// Validates and decodes an inbound write-only OSC 52 clipboard payload.
+    /// Enforces the user opt-in flag, rejects clipboard read queries (<c>?</c>), and bounds payload size.
+    /// </summary>
+    internal static bool TryDecodeOsc52Payload(bool allowOsc52, string base64Payload, out string decodedText)
+    {
+        decodedText = string.Empty;
+        if (!allowOsc52 || string.IsNullOrEmpty(base64Payload))
+        {
+            return false;
+        }
+
+        var trimmed = base64Payload.Trim();
+        if (trimmed.Length == 0 || trimmed == "?" || trimmed.Length > MaxOsc52Base64Length)
+        {
+            return false;
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(trimmed);
+            if (bytes.Length == 0 || bytes.Length > MaxOsc52DecodedBytes)
+            {
+                return false;
+            }
+
+            decodedText = Encoding.UTF8.GetString(bytes);
+            return !string.IsNullOrEmpty(decodedText);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Outbound message: the box the page lays itself out in while its surface is hidden
@@ -297,6 +331,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private string? _sessionLogKey;
     private string _sessionLogDisplayName = string.Empty;
     private string _sessionLogEndpoint = string.Empty;
+    private string? _lastKnownCwd;
+    private Heimdall.Terminal.Logging.AsciinemaCastRecorder? _castRecorder;
     private SshShellSession? _session;
     private Heimdall.Terminal.ITerminalSession? _terminalSession;
     private SessionTabViewModel? _sessionTab;
@@ -310,11 +346,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private ServerHealthMonitor? _healthMonitor;
     private WinRmEarlyOutputDiagnostic? _winRmEarlyOutputDiagnostic;
     private MacroExpectObserver? _activeMacroExpectObserver;
-    private readonly List<MacroEntry> _macroEntries = [];
-    private readonly Stopwatch _macroStopwatch = new();
+    // Holds what a recording captured, and leaves out what was typed at a password prompt.
+    private readonly MacroRecordingBuffer _macroEntries = new();
 
     private readonly TerminalBufferReadCoordinator _bufferReads = new();
     private bool _healthPanelVisible;
+    private bool _highlightsEnabled;
     private bool _disposed;
     private IDisposable? _lockdown;
     private bool _webViewInitializationStarted;
@@ -336,10 +373,32 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     // on Kerberos or a Pageant key. Set on every attach and cleared when the session is torn down.
     private bool _credentialFreeLaunch;
     private bool _terminalSessionHasInput;
+    private bool _terminalReportLogged;
+    private bool _firstEscapeInputLogged;
+    private const byte EscapeByte = 0x1B;
+    private const int MaxLoggedEscapeLength = 16;
     private string? _pendingSecurityDisconnectMessage;
+
+    /// <summary>
+    /// The localized sentence naming a refused sign-in, set by the exit handler for the one end of the
+    /// session it describes and consumed by the disconnect handler on the dispatcher.
+    /// </summary>
+    private volatile string? _pendingAuthenticationFailureSentence;
     private DateTimeOffset? _terminalSessionAttachedAtUtc;
     private DateTimeOffset? _shellSessionAttachedAtUtc;
     private bool _shellSessionHasInput;
+
+    /// <summary>
+    /// True once the built-in client's shell has written a byte since the attach. Set only by the
+    /// session's own data event, never by the view's markers, so it means the remote shell was
+    /// reached. Written on the reader thread, read on the dispatcher.
+    /// </summary>
+    private volatile bool _shellOutputSeen;
+
+    /// <summary>
+    /// The auto-reconnect attempt this view is on. It is seeded by the reconnect chain and restarts
+    /// only once the shell is reached, not when the session or process starts.
+    /// </summary>
     private int _autoReconnectAttempt;
     private int _autoReconnectMaxAttempts;
     private int _autoReconnectSecondsRemaining;
@@ -426,6 +485,38 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     public event Action<string>? CurrentDirectoryChanged;
 
+    /// <summary>Raised when a direct port forward is added to or removed from the active SSH session.</summary>
+    public event Action? SessionForwardsChanged;
+
+    /// <summary>
+    /// Raised when the user drops local files onto a connected SSH terminal surface.
+    /// Carries the validated existing local file paths and the last known OSC 7 working directory.
+    /// </summary>
+    public event Action<IReadOnlyList<string>, string?>? FilesDroppedRequested;
+
+    /// <summary>The currently attached SSH.NET shell session, or <see langword="null"/> for non-SSH.NET transports.</summary>
+    internal SshShellSession? ActiveSshSession => _session;
+
+    /// <summary>The last known remote directory reported via OSC 7 for this session.</summary>
+    internal string? LastKnownRemoteDirectory => _lastKnownCwd;
+
+    /// <summary>Removes a single session-bound port forward without disconnecting the shell.</summary>
+    internal bool TryRemoveSessionForward(string sessionForwardId)
+    {
+        if (_disposed || _session is null)
+        {
+            return false;
+        }
+
+        bool removed = _session.RemoveSessionPortForward(sessionForwardId);
+        if (removed)
+        {
+            BeginInvokeIfAvailable(UpdateSessionCryptoInfo);
+        }
+
+        return removed;
+    }
+
     /// <summary>
     /// Raised with the terminal selection when the user asks to save it to the Command Library
     /// (Ctrl+Shift+L, or the entry of the Shift+right-click menu). The subscriber
@@ -488,6 +579,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // The view starts under its connecting veil, so the surface starts out of its way.
         SyncTerminalSurfaceVisibility();
         TerminalWebView.SizeChanged += (_, _) => SendViewportIfHidden();
+        WireHeaderOverflow();
 
         Loaded += OnLoaded;
         IsVisibleChanged += OnVisibilityChanged;
@@ -598,17 +690,25 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         _session = session;
+        _lastKnownCwd = null;
         _pipeSizeNotice = null;
         // Stamped before the subscriptions: a disconnect already latched on the session is
         // delivered inside the Disconnected subscription below.
         _shellSessionAttachedAtUtc = DateTimeOffset.UtcNow;
         _shellSessionHasInput = false;
+
+        // Before the subscription below: output already latched on the session is replayed inside
+        // it, and must not meet the flag of an earlier session. Seeded attempts are not reset here.
+        _shellOutputSeen = false;
         _winRmEarlyOutputDiagnostic = null;
+        HotForwardButton.Visibility = Visibility.Visible;
         ShowHealthButton(true);
+        UpdateSessionCryptoInfo();
 
         _session.DataReceived += OnDataReceived;
         _session.Disconnected += OnDisconnected;
         _session.SecurityEventOccurred += OnSessionSecurityEvent;
+        _session.SessionForwardsChanged += OnSessionForwardsChanged;
 
         // A panel left open across a reconnect is watching a monitor the
         // disconnect stopped; point it at the new session's client.
@@ -624,8 +724,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         UpdateStatus(SessionStatusTokens.Connected);
         StartKeepAliveTimer(keepAliveIntervalSeconds);
         AcquireSleepPrevention();
-        // A successful attach ends the coordinator-owned reconnect chain.
-        _autoReconnectAttempt = 0;
+
         // A Disconnect click made while connecting belongs to the attempt it cancelled, not to
         // the session that is now attached.
         _userInitiatedDisconnect = false;
@@ -670,6 +769,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         _pipeSizeNotice = null;
         _autoReconnectOnProcessExit = autoReconnectOnProcessExit;
         _credentialFreeLaunch = credentialFreeLaunch;
+        _lastKnownCwd = null;
+        HotForwardButton.Visibility = Visibility.Collapsed;
         ShowHealthButton(false);
         _terminalSessionHasInput = false;
         _terminalSessionAttachedAtUtc = DateTimeOffset.UtcNow;
@@ -677,6 +778,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         _terminalDataHandler = OnTerminalDataReceived;
         _terminalExitHandler = OnTerminalProcessExited;
 
+        // Before the subscription below: an exit that already happened is replayed inside it, and
+        // must not meet the flag of the session that came before.
+        _userInitiatedDisconnect = false;
         _terminalSession.DataReceived += _terminalDataHandler;
         _terminalSession.ProcessExited += _terminalExitHandler;
 
@@ -707,9 +811,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // this view, and for them the reset is nothing but a stray Enter.
         StartKeepAliveTimer(TerminalKeepAlivePolicy.ResolveIntervalSeconds(_sessionTab?.ConnectionType, keepAliveIntervalSeconds));
         AcquireSleepPrevention();
-        // A successful attach ends the coordinator-owned reconnect chain.
-        _autoReconnectAttempt = 0;
-        _userInitiatedDisconnect = false;
         HideConnectingOverlayWhenEstablished();
 
         TryAutoStartSessionLog();
@@ -726,6 +827,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         StopHealthMonitor();
         StopTranscript();
+        StopCastRecorderSilently();
         StopKeepAliveTimer();
         StopAutoReconnectTimer();
         ReleaseSleepPrevention();
@@ -764,6 +866,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             _session.DataReceived -= OnDataReceived;
             _session.Disconnected -= OnDisconnected;
             _session.SecurityEventOccurred -= OnSessionSecurityEvent;
+            _session.SessionForwardsChanged -= OnSessionForwardsChanged;
 
             try
             {
@@ -928,6 +1031,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// </summary>
     public event Action? CancelConnectRequested;
 
+    /// <summary>
+    /// Raised when xterm.js emits a terminal bell (BEL / 0x07), allowing background tabs to alert the user.
+    /// </summary>
+    public event Action? BellReceived;
+
     internal static bool IsConnectionAttemptPending(bool hasSession, bool disposed)
         => !hasSession && !disposed;
 
@@ -954,535 +1062,16 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         SplitRequested?.Invoke();
     }
 
-    private void OnHealthToggleClick(object sender, RoutedEventArgs e)
+    private void OnHighlightsToggleClick(object sender, RoutedEventArgs e)
     {
         if (_disposed)
         {
             return;
         }
 
-        _healthPanelVisible = !_healthPanelVisible;
-
-        if (_healthPanelVisible)
-        {
-            ShowHealthPanel();
-        }
-        else
-        {
-            HideHealthPanel();
-        }
-    }
-
-    private void ShowHealthPanel()
-    {
-        HealthPanel.Visibility = Visibility.Visible;
-        HealthColumnDef.Width = new GridLength(HealthPanelWidth);
-        LocalizeHealthLabels();
-        StartHealthMonitor();
-    }
-
-    private void StartHealthMonitor()
-    {
-        var client = _session?.Client;
-        if (client is null || !client.IsConnected)
-        {
-            Core.Logging.FileLogger.Warn(
-                "ServerHealthMonitor: no connected SSH client available for health monitoring");
-            return;
-        }
-
-        StopHealthMonitor();
-
-        _healthMonitor = new ServerHealthMonitor();
-        _healthMonitor.HealthUpdated += OnHealthDataReceived;
-        _ = _healthMonitor.StartAsync(client);
-
-        Core.Logging.FileLogger.Info("ServerHealthMonitor started");
-    }
-
-    private void HideHealthPanel()
-    {
-        HealthPanel.Visibility = Visibility.Collapsed;
-        HealthColumnDef.Width = new GridLength(0);
-        StopHealthMonitor();
-    }
-
-    private void ShowHealthButton(bool visible)
-    {
-        HealthToggleButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (!visible && _healthPanelVisible)
-        {
-            _healthPanelVisible = false;
-            HideHealthPanel();
-        }
-    }
-
-    private void StopHealthMonitor()
-    {
-        if (_healthMonitor is not null)
-        {
-            _healthMonitor.HealthUpdated -= OnHealthDataReceived;
-            _healthMonitor.Dispose();
-            _healthMonitor = null;
-            Core.Logging.FileLogger.Info("ServerHealthMonitor stopped");
-        }
-    }
-
-    private void OnHealthDataReceived(ServerHealthData data)
-    {
-        BeginInvokeIfAvailable(() =>
-        {
-            if (_disposed || !_healthPanelVisible)
-            {
-                return;
-            }
-
-            if (!data.IsSupported)
-            {
-                SetHealthProgressEnabled(false);
-                string unsupported = L("HealthPanelUnsupported");
-                CpuProgressBar.Value = 0;
-                CpuPercentText.Text = unsupported;
-                RamProgressBar.Value = 0;
-                RamDetailText.Text = unsupported;
-                DiskProgressBar.Value = 0;
-                DiskDetailText.Text = unsupported;
-                return;
-            }
-
-            SetHealthProgressEnabled(true);
-            CpuProgressBar.Value = data.CpuPercent;
-            CpuPercentText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelCpuFormat"),
-                data.CpuPercent);
-
-            double ramPercent = data.MemTotalMb > 0
-                ? (double)data.MemUsedMb / data.MemTotalMb * 100.0
-                : 0;
-            RamProgressBar.Value = ramPercent;
-            RamDetailText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelRamFormat"),
-                data.MemUsedMb,
-                data.MemTotalMb);
-
-            DiskProgressBar.Value = data.DiskPercent;
-            DiskDetailText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelDiskFormat"),
-                data.DiskUsed,
-                data.DiskTotal);
-        });
-    }
-
-    private void SetHealthProgressEnabled(bool isEnabled)
-    {
-        CpuProgressBar.IsEnabled = isEnabled;
-        RamProgressBar.IsEnabled = isEnabled;
-        DiskProgressBar.IsEnabled = isEnabled;
-    }
-
-    private void LocalizeHealthLabels()
-    {
-        HealthCpuLabel.Text = L("HealthPanelCpu");
-        HealthRamLabel.Text = L("HealthPanelRam");
-        HealthDiskLabel.Text = L("HealthPanelDisk");
-    }
-
-    private void OnReconnectClick(object sender, RoutedEventArgs e)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        StopAutoReconnectTimer();
-        Core.Logging.FileLogger.Info("EmbeddedSSH Reconnect requested by user");
-        RaiseReconnectRequested(ReconnectRequestContext.Manual);
-    }
-
-    private void OnOverlayReconnectClick(object sender, RoutedEventArgs e)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        StopAutoReconnectTimer();
-        HideReconnectOverlay();
-        Core.Logging.FileLogger.Info("EmbeddedSSH Reconnect requested via overlay");
-        RaiseReconnectRequested(ReconnectRequestContext.Manual);
-    }
-
-    private void OnOverlayCloseClick(object sender, RoutedEventArgs e)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        StopAutoReconnectTimer();
-        HideReconnectOverlay();
-        Core.Logging.FileLogger.Info("EmbeddedSSH Close requested via overlay");
-        CloseRequested?.Invoke();
-    }
-
-    private void OnOverlayEditProfileClick(object sender, RoutedEventArgs e)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        StopAutoReconnectTimer();
-        EditProfileRequested?.Invoke();
-    }
-
-    private void OnAutoReconnectCancelClick(object sender, RoutedEventArgs e)
-    {
-        StopAutoReconnectTimer();
-        SetOverlayVisibility(AutoReconnectOverlay, Visibility.Collapsed);
-        Core.Logging.FileLogger.Info("EmbeddedSSH auto-reconnect cancelled by user");
-        ShowReconnectOverlay();
-    }
-
-    /// <summary>
-    /// What the terminal surface does while the view is in a given state.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The terminal is a WebView2, a native window hosted in WPF, and a native window covers
-    /// every WPF sibling drawn over it whatever their order: the end-of-session message, the
-    /// reconnect countdown and the connecting veil were all set visible and none of them was
-    /// ever seen (measured on v2026.100201: a clean exit and a server-side kill both showed
-    /// the bare terminal). The surface steps aside while any of them is up, as the VNC view's
-    /// does.
-    /// </para>
-    /// <para>
-    /// Hidden rather than collapsed: a hidden surface keeps its layout size, so the terminal
-    /// does not refit to nothing and send the server a resize while a veil is shown.
-    /// Collapsed is kept for the fallback panel, where the surface is gone for good.
-    /// </para>
-    /// </remarks>
-    internal static Visibility ResolveTerminalSurfaceVisibility(bool webViewUnavailable, bool overlayShown)
-        => webViewUnavailable ? Visibility.Collapsed
-            : overlayShown ? Visibility.Hidden
-            : Visibility.Visible;
-
-    /// <summary>
-    /// Shows or hides one of the three veils, and moves the terminal surface out of their way.
-    /// </summary>
-    private void SetOverlayVisibility(UIElement overlay, Visibility visibility)
-    {
-        overlay.Visibility = visibility;
-        SyncTerminalSurfaceVisibility();
-    }
-
-    private void SyncTerminalSurfaceVisibility()
-    {
-        bool overlayShown = ReconnectOverlay.Visibility == Visibility.Visible
-            || AutoReconnectOverlay.Visibility == Visibility.Visible
-            || ConnectingOverlay.Visibility == Visibility.Visible;
-        TerminalWebView.Visibility = ResolveTerminalSurfaceVisibility(_webViewUnavailable, overlayShown);
-        AnnounceSurfaceVisibilityToPage();
-    }
-
-    /// <summary>
-    /// Tells the page what the host knows and the page cannot see: that its surface was hidden (the
-    /// box it is to lay itself out in) or shown (measure yourself). Only once the page is ready, so
-    /// that <c>ready:</c> answers with the state of the moment rather than a queue of old ones.
-    /// </summary>
-    private void AnnounceSurfaceVisibilityToPage()
-    {
-        Visibility now = TerminalWebView.Visibility;
-        Visibility previous = _lastSurfaceVisibility;
-        _lastSurfaceVisibility = now;
-        if (!_terminalReady || previous == now)
-        {
-            return;
-        }
-
-        if (now == Visibility.Visible)
-        {
-            PostSurfaceShown();
-        }
-        else if (now == Visibility.Hidden)
-        {
-            SendViewportIfHidden();
-        }
-    }
-
-    /// <summary>
-    /// While the surface is hidden, tells the page the box the pane has: the native window behind
-    /// the control is not positioned while it is hidden, so the page cannot measure it. Nothing is
-    /// sent before layout has happened; the next size change sends it.
-    /// </summary>
-    private void SendViewportIfHidden()
-    {
-        if (!_terminalReady || TerminalWebView.Visibility != Visibility.Hidden)
-        {
-            return;
-        }
-
-        SendViewportBox();
-    }
-
-    /// <summary>
-    /// Tells the page its surface is shown. When layout is valid the box goes first, always, so the
-    /// page waits for its real bounds the same way whether or not it was ever laid out hidden: the
-    /// shown message arrives before WPF's next layout pass has positioned the native window.
-    /// </summary>
-    private void PostSurfaceShown()
-    {
-        SendViewportBox();
-        PostTerminalMessage(TerminalViewportMessage.Shown);
-    }
-
-    /// <summary>
-    /// Posts <c>viewport:W,H</c> for the box the native window will get: the element's bounds
-    /// relative to the window root, in device pixels with each edge rounded, as the host window is
-    /// sized. Nothing is sent before layout.
-    /// </summary>
-    private void SendViewportBox()
-    {
-        double width = TerminalWebView.ActualWidth;
-        double height = TerminalWebView.ActualHeight;
-        Rect bounds = new(0, 0, width, height);
-        try
-        {
-            if (PresentationSource.FromVisual(TerminalWebView)?.RootVisual is Visual root)
-            {
-                bounds = TerminalWebView.TransformToAncestor(root).TransformBounds(bounds);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // Not connected to the visual tree: the size alone is what there is.
-            bounds = new Rect(0, 0, width, height);
-        }
-
-        DpiScale dpi = VisualTreeHelper.GetDpi(TerminalWebView);
-        double zoom = TerminalWebView.ZoomFactor > 0 ? TerminalWebView.ZoomFactor : 1;
-        if (TerminalViewportMessage.TryBuild(
-                bounds.Left,
-                bounds.Top,
-                bounds.Width,
-                bounds.Height,
-                dpi.DpiScaleX,
-                dpi.DpiScaleY,
-                surfaceHidden: true,
-                out string message,
-                zoom))
-        {
-            PostTerminalMessage(message);
-        }
-    }
-
-    private void ShowReconnectOverlay()
-    {
-        SetOverlayVisibility(AutoReconnectOverlay, Visibility.Collapsed);
-        SetOverlayVisibility(ReconnectOverlay, Visibility.Visible);
-        BeginInvokeIfAvailable(
-            () =>
-            {
-                if (_disposed || ReconnectOverlay.Visibility != Visibility.Visible)
-                {
-                    return;
-                }
-
-                // The overlay itself takes the focus, not a button: a Space or Enter typed out
-                // of habit as the session drops must not trigger Reconnect, which closes the tab.
-                ReconnectOverlay.Focus();
-            },
-            System.Windows.Threading.DispatcherPriority.Input);
-    }
-
-    private void HideReconnectOverlay()
-    {
-        SetOverlayVisibility(ReconnectOverlay, Visibility.Collapsed);
-    }
-
-    private void SetReconnectDetail(string? detail)
-    {
-        bool hasDetail = !string.IsNullOrWhiteSpace(detail);
-        ReconnectDetailText.Text = hasDetail ? detail : string.Empty;
-        ReconnectDetailText.Visibility = hasDetail ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>Dismisses the veil so the output left in the terminal can be read and copied.</summary>
-    private void OnOverlayViewOutputClick(object sender, RoutedEventArgs e)
-    {
-        HideReconnectOverlay();
-        FocusTerminal();
-    }
-
-    internal static int ComputeAutoReconnectDelaySeconds(AppSettings? settings, int attempt)
-    {
-        return attempt switch
-        {
-            1 => settings?.SshAutoReconnectFirstDelaySeconds ?? AppSettings.DefaultSshAutoReconnectFirstDelaySeconds,
-            2 => settings?.SshAutoReconnectSecondDelaySeconds ?? AppSettings.DefaultSshAutoReconnectSecondDelaySeconds,
-            _ => settings?.SshAutoReconnectSubsequentDelaySeconds ?? AppSettings.DefaultSshAutoReconnectSubsequentDelaySeconds,
-        };
-    }
-
-    private int ResolveMaxAutoReconnectAttempts()
-    {
-        return Math.Clamp(
-            TerminalSettings?.SshAutoReconnectAttempts ?? AppSettings.DefaultSshAutoReconnectAttempts,
-            AppSettings.MinSshAutoReconnectAttempts,
-            AppSettings.MaxSshAutoReconnectAttempts);
-    }
-
-    internal int AutoReconnectAttempt => _autoReconnectAttempt;
-
-    internal void SeedAutoReconnectAttempt(int attempt)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(attempt);
-        _autoReconnectAttempt = attempt;
-    }
-
-    private void RaiseReconnectRequested(ReconnectRequestContext context)
-    {
-        ReconnectContextRequested?.Invoke(context);
-        ReconnectRequested?.Invoke();
-    }
-
-    private void StartAutoReconnectCountdown(int delaySeconds, int attempt, int maxAttempts)
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() =>
-                StartAutoReconnectCountdown(delaySeconds, attempt, maxAttempts));
-            return;
-        }
-
-        StopAutoReconnectTimer();
-        HideReconnectOverlay();
-        HideConnectingOverlay();
-
-        _autoReconnectSecondsRemaining = delaySeconds;
-        _autoReconnectMaxAttempts = maxAttempts;
-        AutoReconnectMessageText.Text = string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            L("SshAutoReconnectMessage"),
-            attempt,
-            maxAttempts);
-        UpdateAutoReconnectCountdownText();
-        SetOverlayVisibility(AutoReconnectOverlay, Visibility.Visible);
-        BeginInvokeIfAvailable(
-            () =>
-            {
-                if (_disposed || AutoReconnectOverlay.Visibility != Visibility.Visible)
-                {
-                    return;
-                }
-
-                // Same reasoning as the reconnect veil: focus the container, not the action.
-                AutoReconnectOverlay.Focus();
-            },
-            System.Windows.Threading.DispatcherPriority.Input);
-
-        TimerCallback timerCallback = _autoReconnectTickScheduler.CreateTimerCallback(
-            action => BeginInvokeIfAvailable(action),
-            OnAutoReconnectTick);
-        _autoReconnectTimer = new System.Threading.Timer(
-            timerCallback,
-            null,
-            TimeSpan.FromSeconds(1),
-            TimeSpan.FromSeconds(1));
-    }
-
-    private void OnAutoReconnectTick()
-    {
-        if (_disposed)
-        {
-            StopAutoReconnectTimer();
-            return;
-        }
-
-        _autoReconnectSecondsRemaining--;
-        if (_autoReconnectSecondsRemaining <= 0)
-        {
-            StopAutoReconnectTimer();
-            SetOverlayVisibility(AutoReconnectOverlay, Visibility.Collapsed);
-            Core.Logging.FileLogger.Info(
-                $"EmbeddedSSH auto-reconnect attempt {_autoReconnectAttempt} firing");
-            RaiseReconnectRequested(ReconnectRequestContext.Automatic(
-                _autoReconnectAttempt,
-                _autoReconnectMaxAttempts));
-            return;
-        }
-
-        UpdateAutoReconnectCountdownText();
-    }
-
-    private void UpdateAutoReconnectCountdownText()
-    {
-        AutoReconnectCountdownText.Text = string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            L("SshAutoReconnectCountdown"),
-            _autoReconnectSecondsRemaining);
-    }
-
-    private void StopAutoReconnectTimer()
-    {
-        StopAutoReconnectTimer(_autoReconnectTickScheduler, ref _autoReconnectTimer);
-    }
-
-    internal static void StopAutoReconnectTimer(
-        AutoReconnectTickScheduler scheduler,
-        ref System.Threading.Timer? timer)
-    {
-        ArgumentNullException.ThrowIfNull(scheduler);
-
-        scheduler.Invalidate();
-        System.Threading.Timer? stoppedTimer = Interlocked.Exchange(ref timer, null);
-        stoppedTimer?.Dispose();
-    }
-
-    /// <summary>
-    /// The connecting veil stays up until the session is attached AND the page is ready:
-    /// the page is ready long before the SSH handshake, and a blank terminal with no sign of
-    /// progress is what the veil is there to prevent.
-    /// </summary>
-    internal static bool ShouldHideConnectingOverlay(bool terminalReady, bool sessionAttached)
-        => terminalReady && sessionAttached;
-
-    private void HideConnectingOverlayWhenEstablished()
-    {
-        if (ShouldHideConnectingOverlay(_terminalReady, _session is not null || _terminalSession is not null))
-        {
-            HideConnectingOverlay();
-        }
-    }
-
-    private void HideConnectingOverlay()
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(HideConnectingOverlay);
-            return;
-        }
-
-        SetOverlayVisibility(ConnectingOverlay, Visibility.Collapsed);
-    }
-
-    private void UpdateConnectingOverlay(string displayName, string? endpoint)
-    {
-        if (_disposed) return;
-
-        ConnectingTitleText.Text = string.IsNullOrWhiteSpace(displayName)
-            ? L("SshConnectingTitle")
-            : string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                L("SshConnectingTitleWithName"), displayName);
-
-        ConnectingEndpointText.Text = endpoint ?? string.Empty;
+        _highlightsEnabled = !_highlightsEnabled;
+        UpdateHighlightsToggleVisual();
+        PostTerminalMessage(MsgSetHighlights + (_highlightsEnabled ? "true" : "false"));
     }
 
     private async Task InitializeWebView2Async()
@@ -1614,6 +1203,44 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             return;
         }
 
+        if (message.StartsWith(MsgBell, StringComparison.Ordinal))
+        {
+            BellReceived?.Invoke();
+            return;
+        }
+
+        if (message.StartsWith(MsgCmdDone, StringComparison.Ordinal))
+        {
+            string payload = message[MsgCmdDone.Length..];
+            if (TryParseCmdDoneMessage(payload, out int exitCode, out long durationMs)
+                && durationMs >= LongCommandAlertThresholdMs)
+            {
+                string durationText = FormatCommandDuration(durationMs);
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    string statusText = exitCode == 0
+                        ? string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneSuccess"), durationText)
+                        : string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneFailed"), exitCode, durationText);
+                    UpdateStatus(
+                        CurrentPaneStatus ?? SessionStatusTokens.Connected,
+                        displayTextOverride: statusText,
+                        forceErrorBrush: exitCode != 0);
+
+                    if (!IsVisible)
+                    {
+                        BellReceived?.Invoke();
+                    }
+                });
+            }
+
+            return;
+        }
+
         // Open URL: terminal requests to open a link in the default browser
         if (message.StartsWith(MsgOpenUrl, StringComparison.Ordinal))
         {
@@ -1716,16 +1343,24 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             try
             {
                 byte[] bytes = Convert.FromBase64String(base64);
-                WriteToSession(bytes);
+                bool isReport = TerminalReportClassifier.IsTerminalGeneratedReport(bytes, out TerminalReportKind reportKind);
+                LogFirstInputShape(bytes, isReport, reportKind);
+
+                // A reply the terminal generated on its own is written to the session (the program
+                // asked for it) but is not typed input: not counted, recorded or broadcast.
+                WriteToSession(bytes, marksTerminalInput: !isReport);
 
                 // Broadcast to other terminals when broadcast mode is active
-                try
+                if (!isReport)
                 {
-                    BroadcastInput?.Invoke(bytes);
-                }
-                catch (Exception ex)
-                {
-                    Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.Message}");
+                    try
+                    {
+                        BroadcastInput?.Invoke(bytes);
+                    }
+                    catch (Exception ex)
+                    {
+                        Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.Message}");
+                    }
                 }
             }
             catch (FormatException ex)
@@ -1745,9 +1380,16 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             if (TryDecodeCurrentDirectoryPayload(base64, out string? path))
             {
+                _lastKnownCwd = path;
                 CurrentDirectoryChanged?.Invoke(path);
             }
 
+            return;
+        }
+
+        if (message.StartsWith(MsgFileDrop, StringComparison.Ordinal))
+        {
+            HandleWebViewFileDrop(args);
             return;
         }
 
@@ -1773,6 +1415,27 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-write failed: {ex.Message}");
+            }
+            return;
+        }
+
+        // Opt-in write-only OSC 52 clipboard write (remote -> local, reads strictly refused)
+        if (message.StartsWith(MsgOsc52Write, StringComparison.Ordinal))
+        {
+            bool allowOsc52 = TerminalSettings?.TerminalAllowOsc52Clipboard == true;
+            string payload = message[MsgOsc52Write.Length..];
+            if (!TryDecodeOsc52Payload(allowOsc52, payload, out string oscText))
+            {
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetText(oscText);
+            }
+            catch (Exception ex)
+            {
+                Core.Logging.FileLogger.Warn($"EmbeddedSSH osc52-write failed: {ex.Message}");
             }
             return;
         }
@@ -1842,6 +1505,45 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             return;
         }
 
+        if (message.StartsWith(MsgLastCmdOutput, StringComparison.Ordinal))
+        {
+            string payload = message[MsgLastCmdOutput.Length..];
+            if (string.IsNullOrEmpty(payload))
+            {
+                _ = Dispatcher.BeginInvoke(() => _ = OpenMaskedCopyForLastCommandAsync(string.Empty, truncated: false));
+                return;
+            }
+
+            bool truncated = false;
+            string b64 = payload;
+            if (payload.Length >= 2 && payload[1] == ':' && (payload[0] == '0' || payload[0] == '1'))
+            {
+                truncated = payload[0] == '1';
+                b64 = payload[2..];
+            }
+
+            if (string.IsNullOrEmpty(b64))
+            {
+                _ = Dispatcher.BeginInvoke(() => _ = OpenMaskedCopyForLastCommandAsync(string.Empty, truncated));
+                return;
+            }
+
+            if (TryAcceptInboundBase64Payload("last-cmd-output", b64))
+            {
+                try
+                {
+                    string outputText = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                    _ = Dispatcher.BeginInvoke(() => _ = OpenMaskedCopyForLastCommandAsync(outputText, truncated));
+                }
+                catch (FormatException ex)
+                {
+                    Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid last-cmd-output payload: {ex.Message}");
+                }
+            }
+
+            return;
+        }
+
         Core.Logging.FileLogger.Warn(
             $"EmbeddedSSH dropped unknown WebView2 terminal message: {DescribeWebViewText(message)}");
     }
@@ -1866,6 +1568,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         string label = _localizer?[TerminalLibraryCapture.MenuItemLabelKey]
             ?? TerminalLibraryCapture.MenuItemLabelKey;
         ContextMenu menu = TerminalLibraryCapture.CreateMenu(selection, label, RaiseSaveToLibraryRequested);
+        var copyLastCmdItem = new MenuItem { Header = L("MenuCopyLastCommandOutput") };
+        copyLastCmdItem.Click += (_, _) => PostTerminalMessage(MsgCopyLastCommandOutput);
+        menu.Items.Add(copyLastCmdItem);
         menu.PlacementTarget = TerminalWebView;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         menu.IsOpen = true;
@@ -1959,6 +1664,58 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         return string.Equals(source, TerminalPageMessageSource, StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool TryParseCmdDoneMessage(string? payload, out int exitCode, out long durationMs)
+    {
+        exitCode = 0;
+        durationMs = 0;
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return false;
+        }
+
+        int sep = payload.IndexOf(':');
+        if (sep <= 0 || sep >= payload.Length - 1)
+        {
+            return false;
+        }
+
+        return int.TryParse(
+                payload.AsSpan(0, sep),
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out exitCode)
+            && long.TryParse(
+                payload.AsSpan(sep + 1),
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out durationMs);
+    }
+
+    internal static string FormatCommandDuration(long durationMs)
+    {
+        if (durationMs < 0)
+        {
+            durationMs = 0;
+        }
+
+        long totalSeconds = durationMs / 1000;
+        if (totalSeconds < 60)
+        {
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{totalSeconds}s");
+        }
+
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
+        if (minutes < 60)
+        {
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{minutes}m {seconds}s");
+        }
+
+        long hours = minutes / 60;
+        long remMinutes = minutes % 60;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{hours}h {remMinutes}m");
+    }
+
     internal static string DescribeWebViewText(string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -1970,6 +1727,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         if (text.StartsWith(MsgBuffer, StringComparison.Ordinal))
         {
             return $"{MsgBuffer}<{text.Length - MsgBuffer.Length} chars>";
+        }
+
+        if (text.StartsWith(MsgLastCmdOutput, StringComparison.Ordinal))
+        {
+            return $"{MsgLastCmdOutput}<{text.Length - MsgLastCmdOutput.Length} chars>";
         }
 
         if (text.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -2041,6 +1803,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     private void OnDataReceived(byte[] data)
     {
+        if (data.Length > 0)
+        {
+            _shellOutputSeen = true;
+        }
+
         QueueOutput(data);
     }
 
@@ -2057,6 +1824,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         ForwardToActiveMacroExpect(data);
+        _macroEntries.ObserveOutput(data);
+        Volatile.Read(ref _castRecorder)?.WriteOutput(data);
 
         if (SessionLogService is not null && _sessionLogKey is not null)
         {
@@ -2194,6 +1963,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // left running would poll that disposed client until the tab
             // closes. Whatever branch below is taken, there is nothing to poll.
             StopHealthMonitor();
+            StopCastRecorderSilently();
+            UpdateCastRecordVisual();
 
             // Nothing is connected any more: a tab left open on a dead session kept the machine
             // awake overnight and kept sending keep-alives into a closed shell. A reconnect builds
@@ -2225,6 +1996,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             string? securityDisconnectMessage = _pendingSecurityDisconnectMessage;
             _pendingSecurityDisconnectMessage = null;
+
+            // Consumed here, on the dispatcher, like the security message: the exit handler runs on a
+            // pool thread and the sentence belongs to this one end of the session.
+            string? authenticationSentence = _pendingAuthenticationFailureSentence;
+            _pendingAuthenticationFailureSentence = null;
             if (!string.IsNullOrWhiteSpace(securityDisconnectMessage))
             {
                 ReconnectMessageText.Text = securityDisconnectMessage;
@@ -2245,7 +2021,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
             else
             {
-                ReconnectMessageText.Text = L("SshDisconnectedMessage");
+                ReconnectMessageText.Text = TerminalReconnectPolicy.IsAuthenticationFailure(disconnectInfo)
+                    ? L(SshLocalizationKeys.SshAuthenticationFailedMessage)
+                    : L("SshDisconnectedMessage");
                 Behaviors.LiveRegionBehavior.Announce(ReconnectMessageText);
                 SetReconnectDetail(TerminalReconnectPolicy.ComposePanelDetail(panelReason, errorMessage));
                 if (!string.IsNullOrWhiteSpace(ReconnectDetailText.Text))
@@ -2261,7 +2039,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // connected until the tab closed.
             SessionEnded?.Invoke(_userInitiatedDisconnect || disconnectInfo.IsClean
                 ? null
-                : markerWritten ? errorMessage : L("SshDisconnectedMessage"));
+                : !string.IsNullOrWhiteSpace(authenticationSentence)
+                    && TerminalReconnectPolicy.IsAuthenticationFailure(disconnectInfo)
+                    ? authenticationSentence
+                    : markerWritten ? errorMessage : L("SshDisconnectedMessage"));
 
             if (_userInitiatedDisconnect)
             {
@@ -2277,9 +2058,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 return;
             }
 
-            // The reconnect chain is completed by the attach, so a session that ends right after
-            // it would count as attempt 1 forever. Like the plink path, a session that ends
-            // before the user typed anything, within the connect window, is not retried.
+            // Like the plink path, a session that ends before the user typed anything, within
+            // the connect window, is not retried.
             if (_session is not null
                 && _shellSessionAttachedAtUtc is { } shellAttachedAt
                 && TerminalReconnectPolicy.SuppressesConnectTimeShellDisconnect(
@@ -2294,6 +2074,23 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 return;
             }
 
+            // The attempt count restarts only when the session got as far as the shell. A session
+            // that ended before it (a refused sign-in no classifier named, a connection closed
+            // while connecting) keeps counting, so a chain of such failures stops.
+            Heimdall.Terminal.IRemoteOutputSource? remoteOutputSource = _terminalSession as Heimdall.Terminal.IRemoteOutputSource;
+            bool reachedShell = TerminalReconnectPolicy.HasReachedShell(
+                separatesRemoteOutput: _session is not null || remoteOutputSource is not null,
+                remoteOutputSeen: _session is not null
+                    ? _shellOutputSeen
+                    : remoteOutputSource?.HasReceivedRemoteOutput == true,
+                userTyped: _terminalSessionHasInput);
+            if (_autoReconnectAttempt > 0 && reachedShell)
+            {
+                Core.Logging.FileLogger.Info(
+                    "EmbeddedSSH auto-reconnect attempt count restarted: the session reached the shell");
+                _autoReconnectAttempt = 0;
+            }
+
             int maxAttempts = ResolveMaxAutoReconnectAttempts();
             if (TerminalSettings?.SshAutoReconnect == true
                 && _autoReconnectAttempt < maxAttempts)
@@ -2302,6 +2099,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 int delay = ComputeAutoReconnectDelaySeconds(TerminalSettings, _autoReconnectAttempt);
                 StartAutoReconnectCountdown(delay, _autoReconnectAttempt, maxAttempts);
                 return;
+            }
+
+            if (TerminalSettings?.SshAutoReconnect == true)
+            {
+                Core.Logging.FileLogger.Info(
+                    $"EmbeddedSSH auto-reconnect stopped after {_autoReconnectAttempt} attempts: the shell was not reached");
             }
 
             ShowReconnectOverlay();
@@ -2341,11 +2144,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             : TimeSpan.Zero;
         bool suppressAutoReconnect = TerminalReconnectPolicy.SuppressesConnectTimeProcessExit(
             _sessionTab?.ConnectionType,
-            _terminalSession is Heimdall.Terminal.PipeModeSession,
+            _terminalSession is not null,
             _terminalSessionHasInput,
             runtime,
             TerminalReconnectPolicy.ResolveConnectTimeExitWindow(
                 TerminalSettings?.SshConnectTimeExitWindowSeconds));
+        Core.Logging.FileLogger.Info(
+            $"EmbeddedSSH terminal process exited: exitCode={exitCode} runtimeMs={(long)runtime.TotalMilliseconds} "
+            + $"processBacked={_terminalSession is not null} hasInput={_terminalSessionHasInput} "
+            + $"suppressed={suppressAutoReconnect}");
         string? notEnteredKey = TerminalReconnectPolicy.ResolveWinRmNotEnteredMessageKey(
             _sessionTab?.ConnectionType,
             exitCode);
@@ -2355,19 +2162,34 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             QueueOutput(Encoding.UTF8.GetBytes(notEnteredText));
         }
 
+        // A plink that gave up on the sign-in says so on its last stderr line. Without this the
+        // exit read as a dropped connection and was retried with the same refused credentials.
+        SshFailureCode? authenticationFailure = ReadPlinkAuthenticationFailure(exitCode);
+        string? authenticationSentence = null;
+        string? panelReason = null;
+        if (authenticationFailure is { } failureCode)
+        {
+            authenticationSentence = LocalizeAuthenticationFailure(failureCode, _credentialFreeLaunch);
+            panelReason = authenticationSentence;
+            string authenticationText = $"\r\n\x1b[91m{authenticationSentence}\x1b[0m\r\n";
+            QueueOutput(Encoding.UTF8.GetBytes(authenticationText));
+        }
+
         // The window is the one that decides auto-reconnect suppression, so the hint and the
         // suppression agree. Consumed here so a late second exit event cannot write it twice.
+        // The hint advises Pageant or a stored password, which only applies to a plink pipe
+        // session: a native ssh.exe session is suppressed too but gets no such advice.
         string? credentialFreeKey = TerminalReconnectPolicy.ResolveCredentialFreeExitMessageKey(
             _credentialFreeLaunch,
             exitCode,
-            suppressAutoReconnect,
+            suppressAutoReconnect && _terminalSession is Heimdall.Terminal.PipeModeSession,
             _userInitiatedDisconnect);
         _credentialFreeLaunch = false;
-        string? panelReason = null;
         if (credentialFreeKey is not null)
         {
-            panelReason = L(credentialFreeKey);
-            string credentialFreeText = $"\r\n\x1b[91m{panelReason}\x1b[0m\r\n";
+            string credentialFreeHint = L(credentialFreeKey);
+            panelReason = panelReason is null ? credentialFreeHint : panelReason + "\n" + credentialFreeHint;
+            string credentialFreeText = $"\r\n\x1b[91m{credentialFreeHint}\x1b[0m\r\n";
             QueueOutput(Encoding.UTF8.GetBytes(credentialFreeText));
         }
 
@@ -2375,8 +2197,62 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             TerminalReconnectPolicy.ClassifyProcessExit(
                 exitCode,
                 _autoReconnectOnProcessExit,
-                suppressAutoReconnect);
+                suppressAutoReconnect,
+                authenticationFailure);
+        _pendingAuthenticationFailureSentence = authenticationSentence;
         OnDisconnected(disconnectInfo, panelReason);
+    }
+
+    /// <summary>
+    /// The sign-in failure a plink session named before it ended, or null. Read only for the exit
+    /// code plink uses for a fatal connection error, when the user did not end the session, for an
+    /// SSH tab whose process keeps a stderr tail, and only when plink printed nothing on stdout
+    /// after its last error line (a session that kept talking did not end on that error).
+    /// </summary>
+    private SshFailureCode? ReadPlinkAuthenticationFailure(int exitCode)
+    {
+        if (exitCode != PlinkFatalExitCode
+            || _userInitiatedDisconnect
+            || !string.Equals(_sessionTab?.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || _terminalSession is not Heimdall.Terminal.IStandardErrorTailSource tailSource)
+        {
+            return null;
+        }
+
+        Heimdall.Terminal.StandardErrorTail tail = tailSource.ReadStandardErrorTail(
+            Dispatcher.CheckAccess() ? PlinkExitStderrDrainTimeoutOnUiThread : PlinkExitStderrDrainTimeout);
+        if (tail.OutputFollowedLastError)
+        {
+            return null;
+        }
+
+        SshFailureCode? code = Heimdall.Ssh.Plink.PlinkSessionExitClassifier.ClassifyAuthenticationFailure(tail.Lines);
+
+        // The code only: the tail holds the account name plink prints on its first line.
+        Core.Logging.FileLogger.Debug(
+            $"EmbeddedSSH plink exit authentication classification: code={code?.ToString() ?? "none"}");
+        return code;
+    }
+
+    private string LocalizeAuthenticationFailure(SshFailureCode code, bool credentialFreeLaunch)
+    {
+        // The batch closing line on a launch that did carry credentials (or a key) is not "no
+        // password is configured": the server asked for a second factor, a key passphrase or a
+        // new password, none of which a batch-mode Plink can answer.
+        if (code is SshFailureCode.KeyboardInteractiveNoPassword && !credentialFreeLaunch)
+        {
+            return L(SshLocalizationKeys.SshPlinkInteractivePromptRefused);
+        }
+
+        string localized = _localizer is null
+            ? string.Empty
+            : SshFailureLocalizer.Localize(
+                new SshFailureInfo(code, string.Empty, IsFatal: true),
+                _localizer,
+                _sessionTab?.Title ?? string.Empty).Message;
+        return string.IsNullOrWhiteSpace(localized)
+            ? L(SshLocalizationKeys.SshAuthenticationFailedMessage)
+            : localized;
     }
 
     /// <summary>
@@ -2399,66 +2275,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
     }
 
-    /// <summary>
-    /// Tells the user, with a warning badge in the header controls, that a pipe-mode session cannot
-    /// follow the terminal's new width, and takes the badge down when the widths agree again.
-    /// </summary>
-    /// <remarks>
-    /// The badge is short and keyboard reachable; the full sentence is its tooltip and its
-    /// automation name. It is announced once on raise and once per distinct width on refresh. It
-    /// never touches the status line, which keeps showing the session status. A finished session
-    /// takes the badge down with its own status (see <see cref="UpdateStatus"/>).
-    /// </remarks>
-    private void ObservePipeSessionSize(TerminalSize current)
-    {
-        if (_pipeSizeNotice is not { } notice || _disposed)
-        {
-            return;
-        }
-
-        int? shownColumns = _pipeSizeBadgeShown ? _pipeNoticeColumns : null;
-        bool running = _terminalSession is Heimdall.Terminal.PipeModeSession { IsRunning: true };
-
-        switch (notice.Observe(current, shownColumns, plainStatusShown: true, sessionRunning: running))
-        {
-            case SizeNoticeChange.Raise:
-            case SizeNoticeChange.Refresh:
-                _pipeNoticeColumns = current.Columns;
-                _pipeSizeBadgeShown = true;
-                RenderPipeSizeBadge(notice);
-                PipeSizeBadge.Visibility = Visibility.Visible;
-                Behaviors.LiveRegionBehavior.Announce(PipeSizeBadgeText);
-                break;
-            case SizeNoticeChange.Clear:
-                HidePipeSizeBadge();
-                break;
-        }
-    }
-
-    private void HidePipeSizeBadge()
-    {
-        _pipeSizeBadgeShown = false;
-        PipeSizeBadge.Visibility = Visibility.Collapsed;
-    }
-
-    private void RenderPipeSizeBadge(PipeSessionSizeNotice notice)
-    {
-        string sentence = _localizer is null
-            ? "SshPipeSessionSizeMismatchNotice"
-            : _localizer.Format(
-                "SshPipeSessionSizeMismatchNotice",
-                _pipeNoticeColumns,
-                notice.LaunchedAt.Columns);
-        PipeSizeBadgeText.Text = _localizer is null
-            ? "SshPipeSessionSizeMismatchBadge"
-            : _localizer.Format("SshPipeSessionSizeMismatchBadge", notice.LaunchedAt.Columns);
-        PipeSizeBadge.ToolTip = sentence;
-
-        // A border has no automation peer: the text element that carries the live region is the one
-        // that is announced, so it carries the full sentence while showing the short label.
-        System.Windows.Automation.AutomationProperties.SetName(PipeSizeBadgeText, sentence);
-    }
-
     private void ResizeSession(int columns, int rows)
     {
         if (_disposed || columns <= 0 || rows <= 0)
@@ -2470,6 +2286,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         int clampedRows = Math.Clamp(rows, 1, MaxResizeRows);
 
         ObservePipeSessionSize(new TerminalSize(clampedColumns, clampedRows));
+        Volatile.Read(ref _castRecorder)?.WriteResize(clampedColumns, clampedRows);
 
         try
         {
@@ -2553,6 +2370,50 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
     }
 
+    /// <summary>
+    /// Logs, once per view and without content, what the first counted escape input and the first
+    /// terminal-generated report looked like, so a connect-time loop can be traced to its source.
+    /// Plain text is never logged; an escape sequence is described by length, introducer and, for
+    /// short CSI and SS3 keys, the final byte.
+    /// </summary>
+    private void LogFirstInputShape(byte[] bytes, bool isReport, TerminalReportKind reportKind)
+    {
+        if (isReport)
+        {
+            if (!_terminalReportLogged)
+            {
+                _terminalReportLogged = true;
+                Core.Logging.FileLogger.Debug(
+                    $"EmbeddedSSH terminal report not counted as input: {reportKind} length={bytes.Length}");
+            }
+
+            return;
+        }
+
+        if (_firstEscapeInputLogged || bytes.Length == 0 || bytes[0] != EscapeByte)
+        {
+            return;
+        }
+
+        _firstEscapeInputLogged = true;
+        string introducer = bytes.Length < 2
+            ? "ESC"
+            : bytes[1] switch
+            {
+                (byte)'[' => "CSI",
+                (byte)'O' => "SS3",
+                (byte)']' => "OSC",
+                (byte)'P' => "DCS",
+                _ => "other",
+            };
+        bool showFinal = bytes.Length <= MaxLoggedEscapeLength && introducer is "CSI" or "SS3";
+        string final = showFinal
+            ? bytes[^1] is >= 0x40 and <= 0x7E ? $" final={(char)bytes[^1]}" : " final=other"
+            : string.Empty;
+        Core.Logging.FileLogger.Debug(
+            $"EmbeddedSSH first escape input counted: {introducer} length={bytes.Length}{final}");
+    }
+
     private void WriteToSession(byte[] data, bool marksTerminalInput = true)
     {
         if (_disposed || data.Length == 0)
@@ -2569,16 +2430,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // would replay a phantom Enter.
         if (_isRecording && marksTerminalInput)
         {
-            int delayMs = (int)_macroStopwatch.ElapsedMilliseconds;
-            _macroStopwatch.Restart();
-
-            _macroEntries.Add(new MacroEntry
-            {
-                // Safe: data is a single complete xterm.js onData message posted in one chunk;
-                // boundaries cannot fall mid-character. No stateful decoder needed.
-                Input = Encoding.UTF8.GetString(data),
-                DelayMs = delayMs
-            });
+            // data is a single complete xterm.js onData message; the buffer drops it when it
+            // answers a password prompt.
+            _macroEntries.Add(data);
         }
 
         if (_session is not null)
@@ -2647,167 +2501,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// </summary>
     public void WriteBytes(byte[] data) => WriteToSession(data);
 
-    /// <summary>
-    /// Shows or hides the broadcast mode indicator badge in the header strip.
-    /// </summary>
-    public void SetBroadcastIndicator(bool active)
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() => SetBroadcastIndicator(active));
-            return;
-        }
-
-        BroadcastBadge.Visibility = active
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
-        BroadcastBorder.BorderThickness = active
-            ? new Thickness(2)
-            : new Thickness(0);
-    }
-
-    /// <summary>
-    /// Invoked when the user clicks this pane's broadcast target toggle. The
-    /// coordinator owns the canonical per-pane state
-    /// (<c>SessionPaneModel.IsBroadcastTarget</c>); the view only requests the flip
-    /// and then reflects the new value via <see cref="SetBroadcastTargetState"/>.
-    /// </summary>
-    public Action? BroadcastTargetToggleRequested;
-
-    private void OnBroadcastTargetToggleClick(object sender, RoutedEventArgs e)
-    {
-        BroadcastTargetToggleRequested?.Invoke();
-    }
-
-    /// <summary>
-    /// Shows or hides the per-pane broadcast target toggle. Visible only while
-    /// broadcast mode is active and the scope is SelectedPanes; otherwise the pane
-    /// chrome stays uncluttered.
-    /// </summary>
-    public void SetBroadcastSelectionMode(bool selectionActive)
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() => SetBroadcastSelectionMode(selectionActive));
-            return;
-        }
-
-        BroadcastTargetToggle.Visibility = selectionActive
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
-        // One-shot diagnostic so a missing per-pane toggle can be confirmed from the
-        // log (does selection mode actually drive the toggle to Visible?).
-        if (!_broadcastSelectionDiagnosticLogged)
-        {
-            _broadcastSelectionDiagnosticLogged = true;
-            Core.Logging.FileLogger.Info(
-                $"[Broadcast] SetBroadcastSelectionMode: selectionActive={selectionActive}, " +
-                $"toggleVisibility={BroadcastTargetToggle.Visibility}");
-        }
-
-        if (selectionActive)
-        {
-            // In selection mode the badge/border reflect target membership and are
-            // driven by SetBroadcastTargetState; start hidden until told otherwise.
-            BroadcastBadge.Visibility = Visibility.Collapsed;
-            BroadcastBorder.BorderThickness = new Thickness(0);
-        }
-    }
-
-    private bool _broadcastSelectionDiagnosticLogged;
-
-    /// <summary>
-    /// Reflects whether this pane is currently a broadcast target: checked toggle
-    /// plus a visible badge/border highlight. Only meaningful in SelectedPanes mode.
-    /// </summary>
-    public void SetBroadcastTargetState(bool isTarget)
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() => SetBroadcastTargetState(isTarget));
-            return;
-        }
-
-        BroadcastTargetToggle.IsChecked = isTarget;
-        BroadcastBadge.Visibility = isTarget ? Visibility.Visible : Visibility.Collapsed;
-        BroadcastBorder.BorderThickness = isTarget ? new Thickness(2) : new Thickness(0);
-    }
-
-    /// <summary>Whether a transcript recording is currently active for this session.</summary>
-    public bool IsTranscriptActive =>
-        SessionLogService is not null
-        && _sessionLogKey is not null
-        && SessionLogService.IsSessionActive(_sessionLogKey);
-
-    /// <summary>
-    /// Starts (or restarts) transcript recording for this session through the shared
-    /// <see cref="ISessionLogService"/>, bypassing the auto-start gate. Used by the manual
-    /// Start Transcript menu action.
-    /// </summary>
-    /// <returns>The log file path, or <c>null</c> if recording could not start.</returns>
-    public string? StartTranscript() => StartSessionLog();
-
-    /// <summary>Stops the active transcript recording for this session, if any.</summary>
-    public void StopTranscript()
-    {
-        if (SessionLogService is not null && _sessionLogKey is not null)
-        {
-            SessionLogService.StopSession(_sessionLogKey);
-        }
-    }
-
-    /// <summary>
-    /// Auto-starts transcript recording when the gate policy allows it for this session's
-    /// protocol and the global logging toggle is on. No-op otherwise.
-    /// </summary>
-    private void TryAutoStartSessionLog()
-    {
-        bool globalEnabled = TerminalSettings?.SessionLoggingEnabled ?? false;
-        bool enabled = SessionLoggingResolver.ResolveSessionLogging(SessionLoggingOverride, globalEnabled);
-        if (SessionLogGatePolicy.ShouldAutoStart(enabled, _sessionTab?.ConnectionType))
-        {
-            StartSessionLog();
-        }
-    }
-
-    /// <summary>
-    /// Builds the session-log context and starts recording through the service. The session key
-    /// is generated once and reused for the tap, manual start/stop, and teardown.
-    /// </summary>
-    private string? StartSessionLog()
-    {
-        if (SessionLogService is null || _sessionTab is null)
-        {
-            return null;
-        }
-
-        _sessionLogKey ??= Guid.NewGuid().ToString("N");
-
-        string protocol = string.IsNullOrWhiteSpace(_sessionTab.ConnectionType)
-            ? "SESSION"
-            : _sessionTab.ConnectionType;
-        string host = string.IsNullOrWhiteSpace(_sessionLogEndpoint)
-            ? _sessionLogDisplayName
-            : _sessionLogEndpoint;
-
-        SessionLogContext context = new SessionLogContext(
-            _sessionLogKey,
-            protocol,
-            host,
-            _sessionLogDisplayName,
-            DateTime.UtcNow);
-
-        return SessionLogService.StartSession(context);
-    }
-
     private void WriteToSession(string text, bool marksTerminalInput = true)
     {
         if (_disposed || string.IsNullOrEmpty(text))
@@ -2857,523 +2550,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         Volatile.Write(ref _lastTerminalInputMilliseconds, Environment.TickCount64);
     }
 
-    /// <summary>Whether a macro recording is currently in progress.</summary>
-    public bool IsRecordingMacro => _isRecording;
-
-    /// <summary>Clears any previous recording state and begins capturing terminal input.</summary>
-    public void StartRecording()
-    {
-        _macroEntries.Clear();
-        _macroStopwatch.Restart();
-        _isRecording = true;
-        Core.Logging.FileLogger.Info("Macro recording started");
-    }
-
-    /// <summary>
-    /// Stops recording and returns the captured entries.
-    /// Returns an empty list if recording was not active.
-    /// </summary>
-    public List<MacroEntry> StopRecording()
-    {
-        _isRecording = false;
-        _macroStopwatch.Stop();
-        Core.Logging.FileLogger.Info($"Macro recording stopped ({_macroEntries.Count} entries)");
-        return new List<MacroEntry>(_macroEntries);
-    }
-
-    /// <summary>
-    /// Replays a previously recorded macro by sending each entry to the terminal
-    /// with the recorded inter-input delays.
-    /// </summary>
-    public async Task PlayMacro(TerminalMacro macro, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(macro);
-
-        Core.Logging.FileLogger.Info($"Macro playback started: {macro.Name} ({macro.Entries.Count} entries)");
-
-        var result = await MacroPlaybackExecutor.RunAsync(
-            macro.Entries,
-            WaitForMacroExpectAsync,
-            static (delayMs, token) => Task.Delay(delayMs, token),
-            bytes => WriteToSession(bytes),
-            OnMacroExpectTimedOut,
-            ct);
-
-        if (result.WasStoppedByExpectTimeout)
-        {
-            Core.Logging.FileLogger.Warn(
-                $"Macro playback stopped after expect timeout ({result.ExpectTimeoutMs ?? 0} ms): {macro.Name}");
-            return;
-        }
-
-        Core.Logging.FileLogger.Info($"Macro playback completed: {macro.Name}");
-    }
-
-    private async Task<MacroExpectWaitResult> WaitForMacroExpectAsync(MacroEntry entry, CancellationToken ct)
-    {
-        if (entry.ExpectPattern is null)
-        {
-            return MacroExpectWaitResult.NotRequired;
-        }
-
-        var timeoutMs = entry.GetEffectiveExpectTimeoutMs();
-        var observer = new MacroExpectObserver(entry.ExpectPattern, entry.ExpectIsRegex);
-        SetActiveMacroExpectObserver(observer);
-
-        try
-        {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var timeoutTask = Task.Delay(timeoutMs, timeoutCts.Token);
-            var completedTask = await Task.WhenAny(observer.Completion, timeoutTask);
-            if (completedTask == observer.Completion)
-            {
-                timeoutCts.Cancel();
-                return await observer.Completion;
-            }
-
-            ct.ThrowIfCancellationRequested();
-            return MacroExpectWaitResult.TimedOut(timeoutMs);
-        }
-        finally
-        {
-            ClearActiveMacroExpectObserver(observer);
-        }
-    }
-
-    private void OnMacroExpectTimedOut(MacroEntry entry, MacroExpectWaitResult result)
-    {
-        Core.Logging.FileLogger.Warn(
-            $"Macro expect timed out after {result.TimeoutMs} ms; action={entry.ExpectOnTimeout}.");
-
-        if (entry.ExpectOnTimeout != ExpectTimeoutAction.Abort)
-        {
-            return;
-        }
-
-        BeginInvokeIfAvailable(() =>
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            UpdateStatus(
-                "MacroExpectTimeout",
-                displayTextOverride: _localizer?.Format(SshLocalizationKeys.StatusMacroExpectTimedOut, result.TimeoutMs)
-                    ?? SshLocalizationKeys.StatusMacroExpectTimedOut,
-                forceErrorBrush: true);
-        });
-    }
-
-    private void ForwardToActiveMacroExpect(ReadOnlySpan<byte> data)
-    {
-        MacroExpectObserver? observer;
-        lock (_macroExpectSync)
-        {
-            observer = _activeMacroExpectObserver;
-        }
-
-        observer?.Observe(data);
-    }
-
-    private void SetActiveMacroExpectObserver(MacroExpectObserver observer)
-    {
-        lock (_macroExpectSync)
-        {
-            if (_activeMacroExpectObserver is not null)
-            {
-                throw new InvalidOperationException("A macro expect wait is already active.");
-            }
-
-            _activeMacroExpectObserver = observer;
-        }
-    }
-
-    private void ClearActiveMacroExpectObserver(MacroExpectObserver observer)
-    {
-        lock (_macroExpectSync)
-        {
-            if (ReferenceEquals(_activeMacroExpectObserver, observer))
-            {
-                _activeMacroExpectObserver = null;
-            }
-        }
-    }
-
-    private sealed class MacroExpectObserver
-    {
-        private readonly object _sync = new();
-        private readonly ExpectMatcher _matcher = new();
-        private readonly string _pattern;
-        private readonly bool _isRegex;
-        private readonly TaskCompletionSource<MacroExpectWaitResult> _completion = new(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public MacroExpectObserver(string pattern, bool isRegex)
-        {
-            _pattern = pattern;
-            _isRegex = isRegex;
-        }
-
-        public Task<MacroExpectWaitResult> Completion => _completion.Task;
-
-        public void Observe(ReadOnlySpan<byte> data)
-        {
-            if (_completion.Task.IsCompleted)
-            {
-                return;
-            }
-
-            lock (_sync)
-            {
-                if (_completion.Task.IsCompleted)
-                {
-                    return;
-                }
-
-                _matcher.Feed(data);
-                if (_matcher.TryMatch(_pattern, _isRegex))
-                {
-                    _completion.TrySetResult(MacroExpectWaitResult.Matched);
-                }
-            }
-        }
-    }
-
-    /// <summary>Resolves a locale key, falling back to the key name if no localizer is set.</summary>
-    private string L(string key) => _localizer?[key] ?? key;
-
-    private string FormatHostKeyMismatchMidSession(SshSessionSecurityEvent evt)
-    {
-        var template = L("SftpHostKeyMismatchMidSession");
-        return string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            template,
-            evt.Host,
-            evt.Port,
-            evt.PresentedFingerprint ?? "?",
-            evt.StoredFingerprint ?? "?");
-    }
-
-    private void LocalizeButtons()
-    {
-        if (_localizer is null) return;
-
-        if (!_localeChangeSubscribed)
-        {
-            _localizer.LocaleChanged += OnLocaleChanged;
-            _localeChangeSubscribed = true;
-        }
-
-        DisconnectButton.Content = L("BtnDisconnectSession");
-        ReconnectButton.Content = L("BtnReconnectSession");
-        FallbackTitleText.Text = L("EmbeddedSshFallbackTitle");
-        FallbackMessageText.Text = L("EmbeddedSshFallbackMessage");
-        OverlayReconnectButton.Content = L("BtnReconnectSession");
-        OverlayCloseButton.Content = L("BtnCloseOverlay");
-        AutoReconnectCancelButton.Content = L("BtnCancelAutoReconnect");
-        if (ReconnectOverlay.Visibility != Visibility.Visible)
-        {
-            ReconnectMessageText.Text = L("SshDisconnectedMessage");
-            Behaviors.LiveRegionBehavior.Announce(ReconnectMessageText);
-        }
-
-        OverlayViewOutputButton.Content = L("BtnViewOutputOverlay");
-        ConnectingCancelButton.Content = L("BtnCancelConnect");
-        AdminBadgeText.Text = L("AdminBadgeLabel");
-        BroadcastBadgeText.Text = L("BroadcastBadgeLabel");
-
-        // Tooltips
-        DisconnectButton.ToolTip = L("TooltipDisconnectSession");
-        ReconnectButton.ToolTip = L("TooltipReconnectSession");
-        SplitButton.ToolTip = L("TooltipSplitSession");
-        HealthToggleButton.ToolTip = L("TooltipToggleHealthMonitoring");
-        ElevateButton.ToolTip = L("TooltipElevateToRoot");
-
-        // Accessibility: automation names for toolbar buttons
-        System.Windows.Automation.AutomationProperties.SetName(DisconnectButton, L("A11yDisconnectSession"));
-        System.Windows.Automation.AutomationProperties.SetName(ReconnectButton, L("A11yReconnectSession"));
-        System.Windows.Automation.AutomationProperties.SetName(SplitButton, L("A11ySplitSession"));
-        System.Windows.Automation.AutomationProperties.SetName(HealthToggleButton, L("A11yToggleHealthMonitoring"));
-        System.Windows.Automation.AutomationProperties.SetName(ElevateButton, L("A11yElevateToRoot"));
-        System.Windows.Automation.AutomationProperties.SetName(OverlayReconnectButton, L("A11yReconnectSession"));
-        System.Windows.Automation.AutomationProperties.SetName(OverlayCloseButton, L("A11yCloseOverlay"));
-        System.Windows.Automation.AutomationProperties.SetName(AutoReconnectCancelButton, L("A11yCancelAutoReconnect"));
-        System.Windows.Automation.AutomationProperties.SetName(OverlayViewOutputButton, L("A11yViewOutputOverlay"));
-        System.Windows.Automation.AutomationProperties.SetName(ConnectingCancelButton, L("A11yCancelConnect"));
-        ConnectingCancelButton.ToolTip = L("TooltipCancelConnect");
-
-        // The status text is the live region: a fixed name would be announced instead of its
-        // content ("Connected", "Error"), so the label travels as help text.
-        System.Windows.Automation.AutomationProperties.SetHelpText(StatusTextBlock, L("A11yConnectionStatus"));
-    }
-
-    private void OnLocaleChanged(string locale)
-    {
-        if (_disposed) return;
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() => OnLocaleChanged(locale));
-            return;
-        }
-
-        LocalizeButtons();
-
-        // The badge states its numbers in words: shown, it follows the language.
-        if (_pipeSizeBadgeShown && _pipeSizeNotice is { } shownNotice)
-        {
-            RenderPipeSizeBadge(shownNotice);
-        }
-
-        PostTerminalMessage(MsgSetLabels + TerminalHtmlLocalizer.BuildLabelsJson(key => _localizer?[key]));
-
-        if (_healthPanelVisible)
-        {
-            LocalizeHealthLabels();
-        }
-
-        if (AutoReconnectOverlay.Visibility == Visibility.Visible)
-        {
-            int maxAttempts = ResolveMaxAutoReconnectAttempts();
-            AutoReconnectMessageText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("SshAutoReconnectMessage"),
-                _autoReconnectAttempt,
-                maxAttempts);
-            UpdateAutoReconnectCountdownText();
-        }
-    }
-
     /// <summary>Show/hide the shield button for launching an elevated shell.</summary>
     public void ShowElevateButton(bool visible) =>
         ElevateButton.Visibility = visible && ElevateRequested is not null
             ? Visibility.Visible
             : Visibility.Collapsed;
-
-    /// <summary>Show/hide the ADMIN badge and hide the elevate button.</summary>
-    public void SetElevatedIndicator(bool elevated)
-    {
-        AdminBadge.Visibility = elevated ? Visibility.Visible : Visibility.Collapsed;
-        ElevateButton.Visibility = Visibility.Collapsed;
-    }
-
-    /// <summary>Raised when the user clicks the shield button to request an elevated shell.</summary>
-    public event Action? ElevateRequested;
-
-    private void OnElevateClick(object sender, RoutedEventArgs e)
-    {
-        ElevateRequested?.Invoke();
-    }
-
-    /// <inheritdoc />
-    public bool CanReadText =>
-        !_disposed && _terminalReady && !_webViewUnavailable && TryGetCoreWebView2(out _);
-
-    /// <inheritdoc />
-    public Task<TerminalTextReadResult> ReadTextAsync(CancellationToken cancellationToken)
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            return Dispatcher.InvokeAsync(() => ReadTextAsync(cancellationToken)).Task.Unwrap();
-        }
-
-        return _bufferReads.ReadAsync(
-            CanReadText,
-            PostTerminalMessage,
-            TimeSpan.FromMilliseconds(TerminalBufferReadCoordinator.ReadTimeoutMilliseconds),
-            cancellationToken);
-    }
-
-    /// <inheritdoc />
-    public void FocusTerminal()
-    {
-        TerminalWebView.Focus();
-        PostTerminalMessage(MsgFocus);
-    }
-
-    private void PostTerminalMessage(string message)
-    {
-        if (_disposed || _webViewUnavailable || IsDispatcherShuttingDown())
-        {
-            return;
-        }
-
-        if (!Dispatcher.CheckAccess())
-        {
-            BeginInvokeIfAvailable(() => PostTerminalMessage(message));
-            return;
-        }
-
-        // Output already queued by producers precedes this control message.
-        DrainOutputCoalescer();
-
-        if (_terminalReady && TryGetCoreWebView2(out var core))
-        {
-            try
-            {
-                core.PostWebMessageAsString(message);
-            }
-            catch (ObjectDisposedException)
-            {
-                DisableWebViewPosts();
-            }
-            catch (InvalidOperationException)
-            {
-                DisableWebViewPosts();
-            }
-
-            return;
-        }
-
-        if (!_webViewUnavailable && !IsDispatcherShuttingDown())
-        {
-            _pendingTerminalMessages.Enqueue(message);
-        }
-    }
-
-    /// <summary>
-    /// Logs how the report the page marked as its first shown size compares with the size it derived
-    /// while hidden. The marker is the page's own statement, not read from the surface visibility.
-    /// </summary>
-    private void NoteSizeForShownCheck(TerminalSize size, bool shownMarker)
-    {
-        if (_firstShownSizeCheck.Observe(size, shownMarker) is { } result)
-        {
-            Core.Logging.FileLogger.Info(result.ToLogLine());
-        }
-    }
-
-    private void FlushPendingTerminalMessages()
-    {
-        if (_disposed || !_terminalReady || !TryGetCoreWebView2(out var core))
-        {
-            return;
-        }
-
-        while (_pendingTerminalMessages.TryDequeue(out var message))
-        {
-            try
-            {
-                core.PostWebMessageAsString(message);
-            }
-            catch (ObjectDisposedException)
-            {
-                DisableWebViewPosts();
-                return;
-            }
-            catch (InvalidOperationException)
-            {
-                DisableWebViewPosts();
-                return;
-            }
-        }
-    }
-
-    private bool TryGetCoreWebView2([NotNullWhen(true)] out CoreWebView2? core, bool allowDuringDispose = false)
-    {
-        core = null;
-
-        if ((!allowDuringDispose && _disposed) || _webViewUnavailable || IsDispatcherShuttingDown())
-        {
-            return false;
-        }
-
-        try
-        {
-            core = TerminalWebView.CoreWebView2;
-            return core is not null;
-        }
-        catch (ObjectDisposedException)
-        {
-            DisableWebViewPosts();
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            DisableWebViewPosts();
-            return false;
-        }
-    }
-
-    private bool IsDispatcherShuttingDown() =>
-        Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished;
-
-    private void BeginInvokeIfAvailable(
-        Action action,
-        System.Windows.Threading.DispatcherPriority priority =
-            System.Windows.Threading.DispatcherPriority.Normal)
-    {
-        if (_disposed || IsDispatcherShuttingDown())
-        {
-            return;
-        }
-
-        try
-        {
-            _ = Dispatcher.BeginInvoke(action, priority);
-        }
-        catch (InvalidOperationException)
-        {
-            // The dispatcher can start shutting down between the check and BeginInvoke.
-        }
-    }
-
-    private void DisableWebViewPosts()
-    {
-        _terminalReady = false;
-        _webViewUnavailable = true;
-        _bufferReads.FailPending();
-
-        _outputCoalescer.Close();
-        _pendingTerminalMessages.Clear();
-    }
-
-    private void ApplyInitialTerminalFocus()
-    {
-        if (_disposed || _webViewUnavailable || _initialTerminalFocusApplied)
-        {
-            return;
-        }
-
-        if (_terminalReady)
-        {
-            _initialTerminalFocusApplied = true;
-
-            // Only steal focus on first mount if this view is actually visible
-            // and no other focusable control currently has keyboard focus
-            var currentFocus = System.Windows.Input.Keyboard.FocusedElement;
-            var focusIsElsewhere = currentFocus is not null
-                && currentFocus is not System.Windows.Window
-                && !IsKeyboardFocusWithin;
-
-            if (IsVisible && !focusIsElsewhere)
-            {
-                Core.Logging.FileLogger.Info("EmbeddedSSH applying initial terminal focus");
-                FocusTerminal();
-            }
-        }
-    }
-
-    private void ShowWebViewUnavailable(string message)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        HideConnectingOverlay();
-        StopAutoReconnectTimer();
-        _webViewUnavailable = true;
-        SetOverlayVisibility(AutoReconnectOverlay, Visibility.Collapsed);
-        _terminalReady = false;
-
-        _outputCoalescer.Close();
-        _pendingTerminalMessages.Clear();
-        FallbackPanel.Visibility = System.Windows.Visibility.Visible;
-        FallbackMessageText.Text = message;
-        UpdateStatus(SessionStatusTokens.Error);
-    }
 
     private void StartKeepAliveTimer(int intervalSeconds)
     {
@@ -3419,7 +2600,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (!IsSessionConnected)
         {
-            Core.Logging.FileLogger.Warn("SSH keepalive skipped: session not connected");
+            // A transport that died without a word leaves the session looking alive until
+            // something asks it; the tick is that something, and the session ends itself.
+            bool transportLost = _session?.EndIfTransportLost() == true;
+            Core.Logging.FileLogger.Warn(transportLost
+                ? "SSH keepalive found the transport lost: ending the session"
+                : "SSH keepalive skipped: session not connected");
             StopKeepAliveTimer();
             return;
         }
@@ -3444,92 +2630,6 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
     }
 
-    private void AcquireSleepPrevention()
-    {
-        if (!_sleepPreventionActive)
-        {
-            _sleepPreventionActive = true;
-            SleepPrevention.SessionStarted();
-        }
-    }
-
-    private void ReleaseSleepPrevention()
-    {
-        if (_sleepPreventionActive)
-        {
-            _sleepPreventionActive = false;
-            SleepPrevention.SessionEnded();
-        }
-    }
-
-    private bool IsWinRmSessionTab()
-    {
-        return string.Equals(_sessionTab?.ConnectionType, "WINRM", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>The status <see cref="UpdateStatus"/> last wrote, on the pane it writes to.</summary>
-    private string? CurrentPaneStatus =>
-        _ownerPane is not null && !ReferenceEquals(_sessionTab?.PrimaryPane, _ownerPane)
-            ? _ownerPane.Status
-            : _sessionTab?.Status;
-
-    private void UpdateStatus(
-        string status,
-        string? displayTextOverride = null,
-        bool forceErrorBrush = false)
-    {
-        // A secondary pane's status is its own. Written to the tab, it landed on the primary
-        // pane, and the tab header read "Disconnected" while the primary was fine.
-        if (_ownerPane is not null && !ReferenceEquals(_sessionTab?.PrimaryPane, _ownerPane))
-        {
-            _ownerPane.Status = status;
-        }
-        else if (_sessionTab is not null)
-        {
-            _sessionTab.Status = status;
-        }
-
-        // Display localized status text while keeping internal state identifier
-        var displayText = displayTextOverride ?? status switch
-        {
-            SessionStatusTokens.Connected => L("SshSessionStatusConnected"),
-            SessionStatusTokens.Disconnected => L("SshSessionStatusDisconnected"),
-            SessionStatusTokens.Error => L("SshSessionStatusError"),
-            SessionStatusTokens.Connecting => L("SshSessionStatusConnecting"),
-            SessionStatusTokens.RemoteSessionHandedOff => L("SshSessionStatusRemoteSessionHandedOff"),
-            _ => status
-        };
-        StatusTextBlock.Text = displayText;
-        Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
-
-        var isDisconnected = string.Equals(status, SessionStatusTokens.Disconnected, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(status, SessionStatusTokens.Error, StringComparison.OrdinalIgnoreCase);
-
-        // A finished session has nothing left to warn about.
-        if (isDisconnected)
-        {
-            HidePipeSizeBadge();
-        }
-
-        DisconnectButton.IsEnabled = !_disposed && !isDisconnected;
-        DisconnectButton.Visibility = isDisconnected ? Visibility.Collapsed : Visibility.Visible;
-        ReconnectButton.Visibility = isDisconnected ? Visibility.Visible : Visibility.Collapsed;
-
-        StatusTextBlock.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            forceErrorBrush || string.Equals(status, SessionStatusTokens.Error, StringComparison.OrdinalIgnoreCase)
-                ? "ErrorTextBrush"
-                : "TextPrimaryBrush");
-    }
-
-    private Brush GetBrush(string resourceKey, Brush fallback)
-    {
-        return TryFindResource(resourceKey) as Brush ?? fallback;
-    }
-
-    private static bool TryParseSize(ReadOnlySpan<char> payload, out int columns, out int rows) =>
-        TerminalSizeReport.TryParseSize(payload, out columns, out rows);
-
     private string GetTerminalHtml()
     {
         string html = TerminalAssetsLoader.TerminalHtml;
@@ -3546,6 +2646,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Inject terminal appearance settings from AppSettings
         string fontFamily = TerminalSettings?.TerminalFontFamily ?? AppSettings.DefaultTerminalFontFamily;
         int fontSize = TerminalSettings?.TerminalFontSize ?? AppSettings.DefaultTerminalFontSize;
+        int scrollbackLines = TerminalSettings?.TerminalScrollbackLines ?? AppSettings.DefaultTerminalScrollbackLines;
         string schemeName = TerminalSettings?.TerminalColorScheme ?? AppSettings.DefaultTerminalColorScheme;
         string convertEol = _terminalSession is Heimdall.Terminal.PipeModeSession
             ? "true"
@@ -3557,6 +2658,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             : ColorSchemes["Dracula"];
 
         int safeFontSize = Math.Clamp(fontSize, TerminalFontSizeMin, TerminalFontSizeMax);
+        int safeScrollbackLines = Math.Clamp(
+            scrollbackLines,
+            AppSettings.MinTerminalScrollbackLines,
+            AppSettings.MaxTerminalScrollbackLines);
 
         // The offline NavigateToString page requires inline script/style. Keep
         // placeholder values constrained to known constants or sanitized data.
@@ -3569,6 +2674,20 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         html = html.Replace(
             "/*{{TERMINAL_FONT_MAX}}*/",
             TerminalFontSizeMax.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        html = html.Replace(
+            "/*{{TERMINAL_SCROLLBACK}}*/",
+            safeScrollbackLines.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        _highlightsEnabled = TerminalSettings?.TerminalHighlightsEnabled ?? false;
+        UpdateHighlightsToggleVisual();
+        html = html.Replace(
+            "/*{{TERMINAL_HIGHLIGHTS}}*/",
+            _highlightsEnabled ? "true" : "false",
+            StringComparison.Ordinal);
+        html = html.Replace(
+            "/*{{TERMINAL_HIGHLIGHT_RULES}}*/",
+            TerminalHighlightRuleDefaults.SerializeForTerminalJs(TerminalSettings?.TerminalHighlightRules),
             StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_THEME}}*/", themeJson, StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", convertEol, StringComparison.Ordinal);
@@ -3597,6 +2716,60 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         html = TerminalHtmlLocalizer.Localize(html, key => _localizer?[key]);
         return html;
+    }
+
+    /// <summary>
+    /// Builds an offline xterm.js HTML document configured with the current user's terminal
+    /// appearance settings for read-only surfaces such as <see cref="Dialogs.AsciinemaPlayerDialog"/>.
+    /// </summary>
+    internal static string BuildReadOnlyTerminalHtml(AppSettings? settings, Core.Localization.LocalizationManager? localizer)
+    {
+        string html = TerminalAssetsLoader.TerminalHtml;
+        foreach ((string Tag, Func<string> ContentFactory, string WrapperStart, string WrapperEnd) asset in InlineAssets)
+        {
+            html = html.Replace(
+                asset.Tag,
+                asset.WrapperStart + asset.ContentFactory() + asset.WrapperEnd,
+                StringComparison.Ordinal);
+        }
+
+        string fontFamily = settings?.TerminalFontFamily ?? AppSettings.DefaultTerminalFontFamily;
+        int safeFontSize = Math.Clamp(
+            settings?.TerminalFontSize ?? AppSettings.DefaultTerminalFontSize,
+            TerminalFontSizeMin,
+            TerminalFontSizeMax);
+        int safeScrollback = Math.Clamp(
+            settings?.TerminalScrollbackLines ?? AppSettings.DefaultTerminalScrollbackLines,
+            AppSettings.MinTerminalScrollbackLines,
+            AppSettings.MaxTerminalScrollbackLines);
+        string schemeName = settings?.TerminalColorScheme ?? AppSettings.DefaultTerminalColorScheme;
+        string themeJson = ColorSchemes.TryGetValue(schemeName, out string? configuredTheme) && configuredTheme is not null
+            ? configuredTheme
+            : ColorSchemes["Dracula"];
+
+        html = TerminalFontFamilyFormatter.Apply(html, fontFamily);
+        html = html.Replace("/*{{TERMINAL_FONT_SIZE}}*/", safeFontSize.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_FONT_MIN}}*/", TerminalFontSizeMin.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_FONT_MAX}}*/", TerminalFontSizeMax.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_SCROLLBACK}}*/", safeScrollback.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_HIGHLIGHTS}}*/", "false", StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_HIGHLIGHT_RULES}}*/", "[]", StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_THEME}}*/", themeJson, StringComparison.Ordinal);
+        html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", "false", StringComparison.Ordinal);
+        html = html.Replace("/*{{CSS_BG}}*/", ExtractThemeColor(themeJson, "background", "#282A36"), StringComparison.Ordinal);
+        html = html.Replace("/*{{CSS_FG}}*/", ExtractThemeColor(themeJson, "foreground", "#F8F8F2"), StringComparison.Ordinal);
+        html = html.Replace("/*{{CSS_CURSOR}}*/", ExtractThemeColor(themeJson, "cursor", "#BD93F9"), StringComparison.Ordinal);
+        html = html.Replace("/*{{CSS_SELECTION}}*/", ExtractThemeColor(themeJson, "selectionBackground", "rgba(68, 71, 90, 0.7)"), StringComparison.Ordinal);
+        foreach ((string placeholder, string colour) in TerminalSearchChrome.CssVariables(themeJson, XtermDefaultColours))
+        {
+            html = html.Replace(placeholder, colour, StringComparison.Ordinal);
+        }
+
+        html = html.Replace(
+            "/*{{TERMINAL_MIN_CONTRAST}}*/",
+            ThemeTextColours.MinimumContrast.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        return TerminalHtmlLocalizer.Localize(html, key => localizer?[key]);
     }
 
     /// <summary>Extracts a color value from the xterm.js theme JS object literal.</summary>

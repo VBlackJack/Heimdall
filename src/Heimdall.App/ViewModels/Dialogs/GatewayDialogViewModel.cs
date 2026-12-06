@@ -16,10 +16,12 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
+using Heimdall.Ssh.Agents;
 
 namespace Heimdall.App.ViewModels.Dialogs;
 
@@ -73,6 +75,150 @@ public partial class GatewayDialogViewModel : ObservableValidator
 
     [ObservableProperty]
     private string _keyPath = "";
+
+    [ObservableProperty]
+    private string _sshCertificatePath = "";
+
+    /// <summary>
+    /// Selected crypto policy tag: empty for global default, or <c>Standard</c> / <c>StrictModern</c> / <c>LegacyCompatible</c>.
+    /// </summary>
+    [ObservableProperty]
+    private string _sshCryptoPolicySelection = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSshProxy))]
+    private string _sshProxyTypeSelection = "";
+
+    [ObservableProperty]
+    private string _sshProxyHost = "";
+
+    [ObservableProperty]
+    private string _sshProxyPortText = "";
+
+    [ObservableProperty]
+    private string _sshProxyUsername = "";
+
+    [ObservableProperty]
+    private string _sshProxyPassword = "";
+
+    public string? ExistingSshProxyPasswordEncrypted { get; set; }
+
+    public bool HasSshProxy => !string.IsNullOrEmpty(SshProxyTypeSelection);
+
+    public bool HasStoredSshProxyPassword => !string.IsNullOrEmpty(ExistingSshProxyPasswordEncrypted);
+
+    [RelayCommand]
+    private void ClearStoredSshProxyPassword()
+    {
+        ExistingSshProxyPasswordEncrypted = null;
+        SshProxyPassword = "";
+        OnPropertyChanged(nameof(HasStoredSshProxyPassword));
+        IsDirty = true;
+        InvalidateDiagnosticResult();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasChosenSshAgentKey))]
+    private string? _sshAgentKeyFingerprint;
+
+    private IReadOnlyList<SshAgentKeyInfo> _loadedAgentKeys = [];
+    private IReadOnlyList<SshAgentKeyChoice> _sshAgentKeyChoices = [];
+    private SshAgentKeyChoice? _selectedSshAgentKeyChoice;
+    private bool _isRebuildingSshAgentKeyChoices;
+
+    /// <summary>Whether a specific SSH agent key fingerprint is pinned for this gateway.</summary>
+    public bool HasChosenSshAgentKey => !string.IsNullOrWhiteSpace(SshAgentKeyFingerprint);
+
+    /// <summary>Choices displayed in the gateway SSH agent key picker.</summary>
+    public IReadOnlyList<SshAgentKeyChoice> SshAgentKeyChoices => _sshAgentKeyChoices;
+
+    /// <summary>Currently selected SSH agent key choice.</summary>
+    public SshAgentKeyChoice? SelectedSshAgentKeyChoice
+    {
+        get => _selectedSshAgentKeyChoice;
+        set
+        {
+            if (_isRebuildingSshAgentKeyChoices || ReferenceEquals(value, _selectedSshAgentKeyChoice))
+            {
+                return;
+            }
+
+            if (value is null)
+            {
+                OnPropertyChanged(nameof(SelectedSshAgentKeyChoice));
+                return;
+            }
+
+            _selectedSshAgentKeyChoice = value;
+            OnPropertyChanged();
+            SshAgentKeyFingerprint = value.Fingerprint;
+            if (!_isInitializing)
+            {
+                IsDirty = true;
+                InvalidateDiagnosticResult();
+            }
+        }
+    }
+
+    partial void OnSshAgentKeyFingerprintChanged(string? value)
+    {
+        if (_selectedSshAgentKeyChoice is not null && _selectedSshAgentKeyChoice.Fingerprint == value)
+        {
+            return;
+        }
+
+        RebuildSshAgentKeyChoices();
+    }
+
+    /// <summary>Updates the available agent keys shown in the picker without discarding a saved fingerprint.</summary>
+    public void SetLoadedAgentKeys(IReadOnlyList<SshAgentKeyInfo> loadedKeys)
+    {
+        _loadedAgentKeys = loadedKeys ?? [];
+        RebuildSshAgentKeyChoices();
+    }
+
+    /// <summary>Rebuilds the agent key choices from the loaded keys and the saved fingerprint.</summary>
+    public void RebuildSshAgentKeyChoices()
+    {
+        _isRebuildingSshAgentKeyChoices = true;
+        try
+        {
+            string L(string key) => Localizer?[key] ?? key;
+
+            List<SshAgentKeyChoice> choices = [new(null, L("ServerDialogSshAgentKeyAny"))];
+            foreach (var key in _loadedAgentKeys)
+            {
+                choices.Add(new SshAgentKeyChoice(
+                    key.Fingerprint,
+                    string.Format(
+                        CultureInfo.CurrentCulture,
+                        L("ServerDialogSshAgentKeyItem"),
+                        string.IsNullOrWhiteSpace(key.Comment) ? L("ServerDialogSshAgentKeyNoComment") : key.Comment,
+                        key.KeyType,
+                        key.Fingerprint)));
+            }
+
+            string? saved = HasChosenSshAgentKey ? SshAgentKeyFingerprint : null;
+            SshAgentKeyChoice? selected = choices.FirstOrDefault(
+                c => string.Equals(c.Fingerprint, saved, StringComparison.Ordinal));
+            if (selected is null && saved is not null)
+            {
+                selected = new SshAgentKeyChoice(
+                    saved,
+                    string.Format(CultureInfo.CurrentCulture, L("ServerDialogSshAgentKeyNotLoaded"), saved));
+                choices.Add(selected);
+            }
+
+            _selectedSshAgentKeyChoice = selected ?? choices[0];
+            _sshAgentKeyChoices = choices;
+            OnPropertyChanged(nameof(SshAgentKeyChoices));
+            OnPropertyChanged(nameof(SelectedSshAgentKeyChoice));
+        }
+        finally
+        {
+            _isRebuildingSshAgentKeyChoices = false;
+        }
+    }
 
     [ObservableProperty]
     private string _password = "";
@@ -229,7 +375,10 @@ public partial class GatewayDialogViewModel : ObservableValidator
 
         // Mark dirty when any user-editable property changes
         if (e.PropertyName is nameof(Name) or nameof(Host) or nameof(Port)
-            or nameof(User) or nameof(KeyPath) or nameof(Password) or nameof(KeyPassphrase)
+            or nameof(User) or nameof(KeyPath) or nameof(SshCertificatePath) or nameof(SshCryptoPolicySelection)
+            or nameof(SshProxyTypeSelection) or nameof(SshProxyHost) or nameof(SshProxyPortText)
+            or nameof(SshProxyUsername) or nameof(SshProxyPassword)
+            or nameof(Password) or nameof(KeyPassphrase)
             or nameof(SelectedParentGatewayId))
         {
             IsDirty = true;
@@ -254,6 +403,9 @@ public partial class GatewayDialogViewModel : ObservableValidator
     [ObservableProperty]
     private string? _userError;
 
+    [ObservableProperty]
+    private string? _sshProxyError;
+
     /// <summary>
     /// Triggers full validation of all annotated properties.
     /// Populates per-field inline errors and an aggregate summary.
@@ -267,13 +419,70 @@ public partial class GatewayDialogViewModel : ObservableValidator
         HostError = GetLocalizedFieldError(nameof(Host));
         PortError = GetLocalizedFieldError(nameof(Port));
         UserError = GetLocalizedFieldError(nameof(User));
+        ValidateSshProxy();
 
         RefreshValidationSummary();
     }
 
+    private void ValidateSshProxy()
+    {
+        SshProxyError = null;
+        if (!HasSshProxy)
+        {
+            return;
+        }
+
+        string host = SshProxyHost?.Trim() ?? string.Empty;
+        bool validHost = !string.IsNullOrEmpty(host)
+            && (System.Net.IPAddress.TryParse(host, out _)
+                || Heimdall.Core.Security.InputValidator.Validate(host, "SshGateway"));
+        bool validPort = int.TryParse(SshProxyPortText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            && port is >= 1 and <= 65535;
+
+        if (!validHost || !validPort)
+        {
+            SshProxyError = Localizer?["ValidationSshProxyInvalid"] ?? "Enter a valid proxy host and port (1-65535).";
+        }
+    }
+
+    partial void OnSshProxyTypeSelectionChanged(string value)
+    {
+        if (!_isInitializing
+            && Enum.TryParse<Heimdall.Core.Ssh.SshProxyType>(value, out var proxyType)
+            && proxyType != Heimdall.Core.Ssh.SshProxyType.None
+            && string.IsNullOrWhiteSpace(SshProxyPortText))
+        {
+            SshProxyPortText = proxyType == Heimdall.Core.Ssh.SshProxyType.Http ? "8080" : "1080";
+        }
+
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshProxyHostChanged(string value)
+    {
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
+    partial void OnSshProxyPortTextChanged(string value)
+    {
+        if (SshProxyError is not null)
+        {
+            ValidateSshProxy();
+            RefreshValidationSummary();
+        }
+    }
+
     private void RefreshValidationSummary()
     {
-        ValidationError = NameError ?? HostError ?? PortError ?? UserError;
+        ValidationError = NameError ?? HostError ?? PortError ?? UserError ?? SshProxyError;
     }
 
     // --- Live re-validation (only when errors are already showing) ---
@@ -378,6 +587,27 @@ public partial class GatewayDialogViewModel : ObservableValidator
             Port = Port,
             User = User,
             KeyPath = keyPath,
+            SshCertificatePath = string.IsNullOrWhiteSpace(SshCertificatePath) ? null : SshCertificatePath.Trim(),
+            SshCryptoPolicy = Enum.TryParse<Heimdall.Core.Ssh.SshCryptoPolicy>(SshCryptoPolicySelection, out var parsedCryptoPolicy)
+                ? parsedCryptoPolicy
+                : null,
+            SshProxyType = Enum.TryParse<Heimdall.Core.Ssh.SshProxyType>(SshProxyTypeSelection, out var parsedProxyType)
+                ? parsedProxyType
+                : Heimdall.Core.Ssh.SshProxyType.None,
+            SshProxyHost = string.IsNullOrWhiteSpace(SshProxyHost) ? null : SshProxyHost.Trim(),
+            SshProxyPort = int.TryParse(SshProxyPortText?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedProxyPort)
+                && parsedProxyPort is > 0 and <= 65535
+                ? parsedProxyPort
+                : 0,
+            SshProxyUsername = string.IsNullOrWhiteSpace(SshProxyUsername) ? null : SshProxyUsername.Trim(),
+            SshProxyPasswordEncrypted = !HasSshProxy
+                ? null
+                : string.IsNullOrEmpty(SshProxyPassword)
+                    ? ExistingSshProxyPasswordEncrypted
+                    : Heimdall.Core.Security.CredentialProtector.Protect(SshProxyPassword),
+            SshAgentKeyFingerprint = string.IsNullOrWhiteSpace(SshAgentKeyFingerprint)
+                ? null
+                : SshAgentKeyFingerprint,
             SshPasswordEncrypted = string.IsNullOrEmpty(Password)
                 ? ExistingSshPasswordEncrypted
                 : Heimdall.Core.Security.CredentialProtector.Protect(Password),
@@ -433,6 +663,14 @@ public partial class GatewayDialogViewModel : ObservableValidator
         vm.Port = dto.Port;
         vm.User = dto.User;
         vm.KeyPath = dto.KeyPath ?? "";
+        vm.SshCertificatePath = dto.SshCertificatePath ?? "";
+        vm.SshCryptoPolicySelection = dto.SshCryptoPolicy?.ToString() ?? "";
+        vm.SshProxyTypeSelection = dto.SshProxyType == Heimdall.Core.Ssh.SshProxyType.None ? "" : dto.SshProxyType.ToString();
+        vm.SshProxyHost = dto.SshProxyHost ?? "";
+        vm.SshProxyPortText = dto.SshProxyPort > 0 ? dto.SshProxyPort.ToString(CultureInfo.InvariantCulture) : "";
+        vm.SshProxyUsername = dto.SshProxyUsername ?? "";
+        vm.ExistingSshProxyPasswordEncrypted = dto.SshProxyPasswordEncrypted;
+        vm.SshAgentKeyFingerprint = dto.SshAgentKeyFingerprint;
         vm.SelectedParentGatewayId = dto.ParentGatewayId ?? "";
         vm.HostKeyFingerprint = dto.HostKeyFingerprint ?? "";
         vm.ExistingSshPasswordEncrypted = dto.SshPasswordEncrypted;

@@ -160,6 +160,7 @@ public partial class ServerDialog : Window
         {
             (FindName("SshPasswordBox") as System.Windows.Controls.PasswordBox)?.Clear();
             (FindName("SshKeyPassphraseBox") as System.Windows.Controls.PasswordBox)?.Clear();
+            (FindName("SshProxyPasswordBox") as System.Windows.Controls.PasswordBox)?.Clear();
             (FindName("RdpPasswordBox") as System.Windows.Controls.PasswordBox)?.Clear();
             (FindName("VncPasswordBox") as System.Windows.Controls.PasswordBox)?.Clear();
             (FindName("WebPasswordBox") as System.Windows.Controls.PasswordBox)?.Clear();
@@ -222,6 +223,7 @@ public partial class ServerDialog : Window
         // Transfer PasswordBox values if they exist in the visual tree
         var sshPwBox = FindName("SshPasswordBox") as System.Windows.Controls.PasswordBox;
         var sshKeyPassphraseBox = FindName("SshKeyPassphraseBox") as System.Windows.Controls.PasswordBox;
+        var sshProxyPwBox = FindName("SshProxyPasswordBox") as System.Windows.Controls.PasswordBox;
         var rdpPwBox = FindName("RdpPasswordBox") as System.Windows.Controls.PasswordBox;
         var vncPwBox = FindName("VncPasswordBox") as System.Windows.Controls.PasswordBox;
         var webPwBox = FindName("WebPasswordBox") as System.Windows.Controls.PasswordBox;
@@ -233,6 +235,11 @@ public partial class ServerDialog : Window
         if (sshKeyPassphraseBox is not null)
         {
             vm.SshKeyPassphrase = vm.HasSshKeyPath ? sshKeyPassphraseBox.Password : "";
+        }
+
+        if (sshProxyPwBox is not null)
+        {
+            vm.SshProxyPassword = vm.HasSshProxy ? sshProxyPwBox.Password : "";
         }
 
         if (rdpPwBox is not null) vm.RdpPassword = rdpPwBox.Password;
@@ -318,6 +325,22 @@ public partial class ServerDialog : Window
             case nameof(ServerDialogViewModel.RdpResizeEnableDelayMs):
                 MainTabControl.SelectedItem = DlgSrv_TabOptions;
                 target = DlgSrv_RdpResizeDelayBox;
+                break;
+            case nameof(ServerDialogViewModel.SshLocalForwardsText):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                target = DlgSrv_SshLocalForwardsBox;
+                break;
+            case nameof(ServerDialogViewModel.SshProxyHost):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                target = DlgSrv_SshProxyHostBox;
+                break;
+            case nameof(ServerDialogViewModel.SshStartupCommand):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                target = DlgSrv_SshStartupCommandBox;
+                break;
+            case nameof(ServerDialogViewModel.SshEnvironmentVariablesText):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                target = DlgSrv_SshEnvVarsBox;
                 break;
         }
 
@@ -446,6 +469,21 @@ public partial class ServerDialog : Window
         }
     }
 
+    private void OnBrowseSshCertificateClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = _localizer?["ServerDialogBrowseCertTitle"] ?? "Select SSH User Certificate",
+            Filter = _localizer?["ServerDialogBrowseCertFilter"] ?? "SSH Certificates (*-cert.pub;*.pub)|*-cert.pub;*.pub|All Files (*.*)|*.*",
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog(this) == true && DataContext is ServerDialogViewModel vm)
+        {
+            vm.SshCertificatePath = dialog.FileName;
+        }
+    }
+
     private async void OnEditGatewayClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not ServerDialogViewModel vm) return;
@@ -543,6 +581,7 @@ public partial class ServerDialog : Window
         DlgSrv_RemoteFwdSectionTitle.Text = _localizer["TunnelingRemoteSectionTitle"];
         DlgSrv_RemoteFwdDesc.Text = _localizer["TunnelingRemoteDesc"];
         DlgSrv_RemoteBindPortLabel.Text = _localizer["TunnelingRemoteBindPortLabel"];
+        DlgSrv_RemoteGatewayPortsHint.Text = _localizer["NewTunnelRemoteGatewayPortsHint"];
         DlgSrv_RemoteLocalPortLabel.Text = _localizer["TunnelingRemoteLocalPortLabel"];
         DlgSrv_RemoteLocalPortHint.Text = _localizer["TunnelingRemoteLocalPortHint"];
         System.Windows.Automation.AutomationProperties.SetName(DlgSrv_RemoteBindPortBox, _localizer["TunnelingRemoteBindPortLabel"]);
@@ -570,8 +609,10 @@ public partial class ServerDialog : Window
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_WinRmIdentityCombo, DlgSrv_WinRmIdentityLabel);
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_WinRmUsernameBox, DlgSrv_BasicWinRmUsernameLabel);
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_SshKeyPathBox, DlgSrv_BasicSshKeyLabel);
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_SshCertPathBox, DlgSrv_BasicSshCertLabel);
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_SshAgentKeyCombo, DlgSrv_BasicSshAgentKeyLabel);
         DlgSrv_BasicBrowseBtn.Content = _localizer["ServerDialogBtnBrowse"];
+        DlgSrv_BasicBrowseCertBtn.Content = _localizer["ServerDialogBtnBrowse"];
         // SSH auth hints are bound to computed ViewModel properties.
         DlgSrv_BasicVncCredentialsTitle.Text = _localizer["ServerDialogVncCredentials"];
         DlgSrv_BasicVncCredentialsDesc.Text = _localizer["ServerDialogVncCredentialsDesc"];
@@ -684,6 +725,7 @@ public partial class ServerDialog : Window
         DlgSrv_SshModeLabel.Text = _localizer["ServerDialogLabelSshMode"];
         DlgSrv_SshModeEmbedded.Content = _localizer["ServerDialogModeEmbedded"];
         DlgSrv_SshModeExternal.Content = _localizer["ServerDialogModeExternal"];
+        DlgSrv_SshModeOpenSsh.Content = _localizer["ServerDialogModeOpenSsh"];
         DlgSrv_SshCompressionCb.Content = _localizer["ServerDialogSshCompression"];
         DlgSrv_SshAgentFwdCb.Content = _localizer["ServerDialogSshAgentForward"];
         DlgSrv_SshX11Cb.Content = _localizer["ServerDialogSshX11"];

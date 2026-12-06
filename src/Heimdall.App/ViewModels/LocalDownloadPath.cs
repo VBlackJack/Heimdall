@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using Heimdall.Core.Utilities;
 
 namespace Heimdall.App.ViewModels;
 
@@ -31,7 +32,8 @@ internal static class LocalDownloadPath
             || string.IsNullOrWhiteSpace(fileName)
             || fileName is "." or ".."
             || fileName.Contains('/', StringComparison.Ordinal)
-            || fileName.Contains('\\', StringComparison.Ordinal))
+            || fileName.Contains('\\', StringComparison.Ordinal)
+            || !LocalFileNameSafety.IsSafe(fileName))
         {
             return false;
         }

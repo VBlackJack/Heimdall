@@ -167,7 +167,7 @@ public static class AuthPreflightChecker
             {
                 failedAgents++;
                 Core.Logging.FileLogger.Warn(
-                    $"SSH agent {agent.Name}: preflight identity check failed: {ex.Message}");
+                    $"SSH agent {agent.Name}: preflight identity check failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 

@@ -32,32 +32,15 @@ internal static class ConnectionHelpers
     /// </summary>
     internal static SshConnectionParams CreateGatewayConnectionParams(
         SshGatewayDto gateway,
-        SshAgentPreference sshAgentPreference = SshAgentPreference.AutoOpenSshFirst)
+        SshAgentPreference sshAgentPreference = SshAgentPreference.AutoOpenSshFirst,
+        SshCryptoPolicy sshCryptoPolicy = SshCryptoPolicy.Standard)
     {
-        string? password = null;
-        if (!string.IsNullOrEmpty(gateway.SshPasswordEncrypted))
-        {
-            password = DecryptPassword(gateway.SshPasswordEncrypted);
-        }
-
-        string? keyPassphrase = null;
-        if (!string.IsNullOrEmpty(gateway.SshKeyPassphraseEncrypted))
-        {
-            keyPassphrase = DecryptPassword(gateway.SshKeyPassphraseEncrypted);
-        }
-
-        return new SshConnectionParams
-        {
-            Host = gateway.Host,
-            Port = gateway.Port,
-            Username = gateway.User,
-            KeyPath = string.IsNullOrWhiteSpace(gateway.KeyPath) ? null : gateway.KeyPath,
-            Password = password,
-            KeyPassphrase = keyPassphrase,
-            SshAgentPreference = sshAgentPreference,
-            UseLegacyPasswordAsKeyPassphrase = gateway.UsesLegacySshCredentialMapping,
-            LegacyCredentialName = gateway.Name
-        };
+        ArgumentNullException.ThrowIfNull(gateway);
+        return GatewayChainResolver.ToConnectionParams(
+            [gateway],
+            DecryptPassword,
+            sshAgentPreference,
+            sshCryptoPolicy)[0];
     }
 
     /// <summary>
@@ -77,9 +60,7 @@ internal static class ConnectionHelpers
         string baseDirectory,
         string legacyDefault = AppSettings.LegacyPlinkPath)
     {
-        bool userChosen = !string.IsNullOrWhiteSpace(settingsPath)
-            && !IsSamePath(settingsPath, legacyDefault);
-        if (userChosen && File.Exists(settingsPath))
+        if (IsUserChosenPlinkPath(settingsPath, legacyDefault) && File.Exists(settingsPath))
         {
             return settingsPath;
         }
@@ -90,7 +71,7 @@ internal static class ConnectionHelpers
             "plink.exe");
         if (File.Exists(embeddedPath))
         {
-            Core.Logging.FileLogger.Debug($"Using embedded plink: {embeddedPath}");
+            Core.Logging.FileLogger.Debug("Using the bundled plink.");
             return embeddedPath;
         }
 
@@ -101,6 +82,14 @@ internal static class ConnectionHelpers
 
         return null;
     }
+
+    /// <summary>
+    /// True when the setting names a Plink the user picked: not blank and not the legacy default.
+    /// </summary>
+    internal static bool IsUserChosenPlinkPath(
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? settingsPath,
+        string legacyDefault = AppSettings.LegacyPlinkPath)
+        => !string.IsNullOrWhiteSpace(settingsPath) && !IsSamePath(settingsPath, legacyDefault);
 
     internal static bool IsSamePath(string path, string other)
     {
@@ -140,7 +129,7 @@ internal static class ConnectionHelpers
                 var candidate = Path.Combine(plinkDir, "putty.exe");
                 if (File.Exists(candidate))
                 {
-                    Core.Logging.FileLogger.Info($"Using PuTTY found next to Plink: {candidate}");
+                    Core.Logging.FileLogger.Info("Using the PuTTY found beside the custom Plink.");
                     return candidate;
                 }
             }
@@ -152,7 +141,7 @@ internal static class ConnectionHelpers
             "putty.exe");
         if (File.Exists(embeddedPath))
         {
-            Core.Logging.FileLogger.Info($"Using embedded PuTTY: {embeddedPath}");
+            Core.Logging.FileLogger.Info("Using the bundled PuTTY.");
             return embeddedPath;
         }
 

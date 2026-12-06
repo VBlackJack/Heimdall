@@ -19,6 +19,7 @@ using System.Net.Sockets;
 using System.Text;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Network;
+using Heimdall.Core.Security;
 
 namespace Heimdall.Core.Discovery;
 
@@ -270,6 +271,71 @@ public static class UdpProbeEngine
         }
     }
 
+    /// <summary>
+    /// Tests one SNMP community against an agent and says what the answer proves. A parsed SNMP
+    /// reply accepts the community. Any other datagram is a rejection: something answered, and it
+    /// is not an agent that takes the community. The ICMP unreachable of the host (a reset on
+    /// receive) is a connect failure that stops the port, and so is a socket error while connecting or sending (the
+    /// community never left the machine). Silence is not tested, since an agent
+    /// drops a wrong community without a word.
+    /// </summary>
+    /// <param name="address">The agent's address; its family picks the socket's.</param>
+    /// <param name="port">The agent's UDP port.</param>
+    /// <param name="community">The community string to test.</param>
+    /// <param name="timeoutMs">How long to wait for the answer.</param>
+    /// <param name="ct">Cancels the check; a cancellation is thrown, never turned into silence.</param>
+    public static async Task<CredCheckResult> QuerySnmpCommunityAsync(
+        IPAddress address, int port, string community, int timeoutMs, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(community);
+        try
+        {
+            using var udp = new UdpClient(address.AddressFamily);
+            var requestId = Random.Shared.Next(1, 0x7FFFFFFF);
+            var packet = BuildSnmpGetRequest(community, requestId);
+            try
+            {
+                udp.Connect(address, port);
+                await udp.SendAsync(packet, ct).ConfigureAwait(false);
+            }
+            catch (SocketException ex)
+            {
+                // Nothing left the machine: the community was never tried, and the next one would fail the same way.
+                return CredCheckResult.NotTested(CredCheckNotTestedReason.ConnectFailed, ex.SocketErrorCode.ToString(), stopsPort: true);
+            }
+
+            using var timeout = new CancellationTokenSource(timeoutMs);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+            while (true)
+            {
+                var received = await udp.ReceiveAsync(linked.Token).ConfigureAwait(false);
+                if (ParseSnmpResponse(received.Buffer) is null)
+                {
+                    return CredCheckResult.Rejected;
+                }
+
+                // A reply to another request (a stale or spoofed one) proves nothing about this community.
+                if (ReadSnmpRequestId(received.Buffer) == requestId)
+                {
+                    return CredCheckResult.Accepted;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.SnmpNoReply, null, stopsPort: false);
+        }
+        catch (SocketException ex) when (DefaultCredentialEngine.IsUdpPortUnreachable(ex.SocketErrorCode))
+        {
+            return CredCheckResult.NotTested(CredCheckNotTestedReason.ConnectFailed, ex.SocketErrorCode.ToString(), stopsPort: true);
+        }
+    }
+
     /// <summary>sysServices is a seven-bit OSI layer mask (RFC 1213).</summary>
     private const int MaxSysServices = 127;
 
@@ -285,8 +351,38 @@ public static class UdpProbeEngine
     ];
 
     internal static byte[] BuildSnmpGetRequest(string community)
+        => BuildSnmpGetRequest(community, Random.Shared.Next(1, 0x7FFFFFFF));
+
+    /// <summary>Reads the request identifier of an SNMP message, or null when it cannot be read.</summary>
+    internal static long? ReadSnmpRequestId(byte[] data)
     {
-        var requestId = Random.Shared.Next(1, 0x7FFFFFFF);
+        try
+        {
+            var (_, messageContent) = Asn1ReadTlv(data, 0);
+            if (messageContent is null)
+            {
+                return null;
+            }
+
+            var (versionLength, _) = Asn1ReadTlv(messageContent, 0);
+            var (communityLength, _2) = Asn1ReadTlv(messageContent, versionLength);
+            var (_3, pduContent) = Asn1ReadTlv(messageContent, versionLength + communityLength);
+            if (pduContent is null)
+            {
+                return null;
+            }
+
+            var (_4, idContent) = Asn1ReadTlv(pduContent, 0);
+            return idContent is null ? null : TryDecodeUnsignedInt(idContent, long.MaxValue);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static byte[] BuildSnmpGetRequest(string community, int requestId)
+    {
 
         // Build varbind list: 3 OIDs with NULL values
         var varbinds = new List<byte>();

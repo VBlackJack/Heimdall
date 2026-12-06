@@ -70,6 +70,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.TelnetPasswordEncrypted)),
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.WebPasswordEncrypted)),
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.SshKeyPassphraseEncrypted)),
+                                JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.SshProxyPasswordEncrypted)),
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.VncPassword)),
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(ServerProfileDto.CitrixLaunchCommandLine)),
 
@@ -86,7 +87,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                             typeInfo,
                             [
                                 JsonNamingPolicy.CamelCase.ConvertName(nameof(SshGatewayDto.SshPasswordEncrypted)),
-                                JsonNamingPolicy.CamelCase.ConvertName(nameof(SshGatewayDto.SshKeyPassphraseEncrypted))
+                                JsonNamingPolicy.CamelCase.ConvertName(nameof(SshGatewayDto.SshKeyPassphraseEncrypted)),
+                                JsonNamingPolicy.CamelCase.ConvertName(nameof(SshGatewayDto.SshProxyPasswordEncrypted)),
+                                JsonNamingPolicy.CamelCase.ConvertName(nameof(SshGatewayDto.SshAgentKeyFingerprint))
                             ]);
                     }
                 }
@@ -361,7 +364,101 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         => CommitNumericText(value, parsed => TerminalFontSize = parsed);
 
     [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [SettingRangeOf(nameof(AppSettings.TerminalScrollbackLines))]
+    private int _terminalScrollbackLines = AppSettings.DefaultTerminalScrollbackLines;
+
+    /// <summary>Text of the field that edits <see cref="TerminalScrollbackLines"/>.</summary>
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [CustomValidation(typeof(SettingsViewModel), nameof(ValidateWholeNumberText))]
+    private string _terminalScrollbackLinesText = string.Empty;
+
+    partial void OnTerminalScrollbackLinesTextChanged(string value)
+        => CommitNumericText(value, parsed => TerminalScrollbackLines = parsed);
+
+    [ObservableProperty]
     private string _terminalColorScheme = "Dracula";
+
+    [ObservableProperty]
+    private bool _terminalHighlightsEnabled;
+
+    [ObservableProperty]
+    private bool _terminalAllowOsc52Clipboard;
+
+    public ObservableCollection<TerminalHighlightRuleDto> TerminalHighlightRules { get; } = [];
+
+    [ObservableProperty]
+    private string _newHighlightRuleName = string.Empty;
+
+    [ObservableProperty]
+    private string _newHighlightRulePattern = string.Empty;
+
+    [ObservableProperty]
+    private string _newHighlightRuleColor = "cyan";
+
+    [ObservableProperty]
+    private string _highlightRuleValidationError = string.Empty;
+
+    [RelayCommand]
+    private void AddHighlightRule()
+    {
+        HighlightRuleValidationError = string.Empty;
+        var pattern = NewHighlightRulePattern?.Trim() ?? string.Empty;
+        if (!TerminalHighlightRuleDefaults.TryValidateRule(pattern, out var error))
+        {
+            HighlightRuleValidationError = _localizer.Format("SettingsTerminalHighlightInvalidRegex", error ?? string.Empty);
+            return;
+        }
+
+        if (TerminalHighlightRules.Count >= TerminalHighlightRuleDefaults.MaxRuleCount)
+        {
+            HighlightRuleValidationError = _localizer.Format(
+                "SettingsTerminalHighlightMaxRules",
+                TerminalHighlightRuleDefaults.MaxRuleCount);
+            return;
+        }
+
+        var name = string.IsNullOrWhiteSpace(NewHighlightRuleName)
+            ? pattern[..Math.Min(24, pattern.Length)]
+            : NewHighlightRuleName.Trim();
+
+        TerminalHighlightRules.Add(new TerminalHighlightRuleDto
+        {
+            Name = name,
+            Pattern = pattern,
+            Color = TerminalHighlightRuleDefaults.NormalizeColor(NewHighlightRuleColor),
+            Enabled = true
+        });
+        NewHighlightRuleName = string.Empty;
+        NewHighlightRulePattern = string.Empty;
+        MarkEditTheComparisonCannotSee();
+    }
+
+    [RelayCommand]
+    private void RemoveHighlightRule(TerminalHighlightRuleDto? rule)
+    {
+        if (rule is not null && TerminalHighlightRules.Remove(rule))
+        {
+            MarkEditTheComparisonCannotSee();
+        }
+    }
+
+    [RelayCommand]
+    private void ResetHighlightRulesToDefault()
+    {
+        HighlightRuleValidationError = string.Empty;
+        TerminalHighlightRules.Clear();
+        foreach (var rule in TerminalHighlightRuleDefaults.CreateDefaultRules())
+        {
+            TerminalHighlightRules.Add(rule);
+        }
+
+        MarkEditTheComparisonCannotSee();
+    }
+
+    [RelayCommand]
+    private void MarkHighlightRulesDirty() => MarkEditTheComparisonCannotSee();
 
     [ObservableProperty]
     private string _powerShellExecutionPolicy = "Default";
@@ -375,10 +472,16 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private string _puttyPath = "";
 
     [ObservableProperty]
+    private string _openSshPath = "";
+
+    [ObservableProperty]
     private string _sshDefaultMode = "Embedded";
 
     [ObservableProperty]
     private string _sshAgentPreference = "AutoOpenSshFirst";
+
+    [ObservableProperty]
+    private string _sshCryptoPolicy = "Standard";
 
     [ObservableProperty]
     [NotifyDataErrorInfo]
@@ -422,6 +525,42 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     partial void OnSshKeepAliveIntervalSecondsTextChanged(string value)
         => CommitNumericText(value, parsed => SshKeepAliveIntervalSeconds = parsed);
 
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [SettingRangeOf(nameof(AppSettings.SshHealthMonitorIntervalSeconds))]
+    private int _sshHealthMonitorIntervalSeconds = AppSettings.DefaultSshHealthMonitorIntervalSeconds;
+
+    /// <summary>Text of the field that edits <see cref="SshHealthMonitorIntervalSeconds"/>.</summary>
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [CustomValidation(typeof(SettingsViewModel), nameof(ValidateWholeNumberText))]
+    private string _sshHealthMonitorIntervalSecondsText = string.Empty;
+
+    partial void OnSshHealthMonitorIntervalSecondsTextChanged(string value)
+        => CommitNumericText(value, parsed => SshHealthMonitorIntervalSeconds = parsed);
+
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [SettingRangeOf(nameof(AppSettings.SshAgentLookupTimeoutMs))]
+    private int _sshAgentLookupTimeoutMs = AppSettings.DefaultSshAgentLookupTimeoutMs;
+
+    /// <summary>Text of the field that edits <see cref="SshAgentLookupTimeoutMs"/>.</summary>
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [CustomValidation(typeof(SettingsViewModel), nameof(ValidateWholeNumberText))]
+    private string _sshAgentLookupTimeoutMsText = string.Empty;
+
+    partial void OnSshAgentLookupTimeoutMsTextChanged(string value)
+        => CommitNumericText(value, parsed => SshAgentLookupTimeoutMs = parsed);
+
+    /// <summary>Whether Heimdall asks for confirmation before an SSH agent signs an auth challenge.</summary>
+    [ObservableProperty]
+    private bool _sshConfirmAgentSigning;
+
+    /// <summary>Whether Heimdall performs advisory DNS SSHFP lookups on direct SSH host-key prompts.</summary>
+    [ObservableProperty]
+    private bool _sshVerifyHostKeyDnsSshfp = true;
+
     /// <summary>Whether Heimdall imports the OpenSSH known_hosts file each time it starts.</summary>
     [ObservableProperty]
     private bool _syncKnownHostsAtStartup;
@@ -442,6 +581,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     partial void OnSshAutoReconnectAttemptsTextChanged(string value)
         => CommitNumericText(value, parsed => SshAutoReconnectAttempts = parsed);
+
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [SettingRangeOf(nameof(AppSettings.TunnelAutoReconnectMaxAttempts))]
+    private int _tunnelAutoReconnectMaxAttempts = 5;
+
+    /// <summary>Text of the field that edits <see cref="TunnelAutoReconnectMaxAttempts"/>.</summary>
+    [ObservableProperty]
+    [NotifyDataErrorInfo]
+    [CustomValidation(typeof(SettingsViewModel), nameof(ValidateWholeNumberText))]
+    private string _tunnelAutoReconnectMaxAttemptsText = string.Empty;
+
+    partial void OnTunnelAutoReconnectMaxAttemptsTextChanged(string value)
+        => CommitNumericText(value, parsed => TunnelAutoReconnectMaxAttempts = parsed);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSftpCompanionWidthEditable))]
@@ -519,6 +672,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// <summary>True when a PuTTY path is typed and no file is there.</summary>
     public bool IsPuttyPathMissing => IsFileMissing(PuttyPath);
 
+    /// <summary>True when an OpenSSH executable path is typed and no file is there.</summary>
+    public bool IsOpenSshPathMissing => IsFileMissing(OpenSshPath);
+
     /// <summary>True when an external editor path is typed and no file is there.</summary>
     public bool IsExternalEditorPathMissing => IsFileMissing(ExternalEditorPath);
 
@@ -550,6 +706,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     partial void OnPlinkPathChanged(string value) => OnPropertyChanged(nameof(IsPlinkPathMissing));
 
     partial void OnPuttyPathChanged(string value) => OnPropertyChanged(nameof(IsPuttyPathMissing));
+
+    partial void OnOpenSshPathChanged(string value) => OnPropertyChanged(nameof(IsOpenSshPathMissing));
 
     partial void OnExternalEditorPathChanged(string value) => OnPropertyChanged(nameof(IsExternalEditorPathMissing));
 
@@ -1754,10 +1912,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             "SettingsApplyModeToAllConfirmTitle",
             "SettingsApplyModeToAllConfirmBody");
 
-    private static string SshModeDisplayKey(string mode) =>
-        string.Equals(mode, "External", StringComparison.Ordinal)
-            ? "SettingsSshModeExternal"
-            : "SettingsSshModeEmbedded";
+    private static string SshModeDisplayKey(string mode) => mode switch
+    {
+        "External" => "SettingsSshModeExternal",
+        "OpenSsh" => "SettingsSshModeOpenSsh",
+        _ => "SettingsSshModeEmbedded"
+    };
 
     private static string RdpModeDisplayKey(string mode) =>
         string.Equals(mode, "External", StringComparison.Ordinal)
@@ -1881,20 +2041,46 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             // Terminal
             TerminalFontFamily = settings.TerminalFontFamily;
             TerminalFontSize = settings.TerminalFontSize;
+            TerminalScrollbackLines = settings.TerminalScrollbackLines;
+            TerminalHighlightsEnabled = settings.TerminalHighlightsEnabled;
+            TerminalAllowOsc52Clipboard = settings.TerminalAllowOsc52Clipboard;
+            TerminalHighlightRules.Clear();
+            var rulesToLoad = settings.TerminalHighlightRules is { Count: > 0 }
+                ? settings.TerminalHighlightRules
+                : TerminalHighlightRuleDefaults.CreateDefaultRules();
+            foreach (var rule in rulesToLoad)
+            {
+                if (rule is null) continue;
+                TerminalHighlightRules.Add(new TerminalHighlightRuleDto
+                {
+                    Name = rule.Name,
+                    Pattern = rule.Pattern,
+                    Color = TerminalHighlightRuleDefaults.NormalizeColor(rule.Color),
+                    Enabled = rule.Enabled
+                });
+            }
+            HighlightRuleValidationError = string.Empty;
             TerminalColorScheme = settings.TerminalColorScheme;
             PowerShellExecutionPolicy = settings.PowerShellExecutionPolicy;
 
             // SSH & SFTP
             PlinkPath = settings.PlinkPath;
             PuttyPath = settings.PuttyPath ?? "";
+            OpenSshPath = settings.OpenSshPath ?? "";
             SshDefaultMode = settings.SshDefaultMode;
             SshAgentPreference = settings.SshAgentPreference.ToString();
+            SshCryptoPolicy = settings.SshCryptoPolicy.ToString();
             AntiIdleInterval = settings.AntiIdleIntervalSeconds;
             SshTmoutResetInterval = settings.SshTmoutResetIntervalSeconds;
             SshKeepAliveIntervalSeconds = settings.SshKeepAliveIntervalSeconds;
+            SshHealthMonitorIntervalSeconds = settings.SshHealthMonitorIntervalSeconds;
+            SshAgentLookupTimeoutMs = settings.SshAgentLookupTimeoutMs;
+            SshConfirmAgentSigning = settings.SshConfirmAgentSigning;
+            SshVerifyHostKeyDnsSshfp = settings.SshVerifyHostKeyDnsSshfp;
             SyncKnownHostsAtStartup = settings.SyncKnownHostsAtStartup;
             SshAutoReconnect = settings.SshAutoReconnect;
             SshAutoReconnectAttempts = settings.SshAutoReconnectAttempts;
+            TunnelAutoReconnectMaxAttempts = settings.TunnelAutoReconnectMaxAttempts;
             SftpBrowserEnabled = settings.SftpBrowserEnabled;
             SftpAutoOpenOnSsh = settings.SftpAutoOpenOnSsh;
             SftpCompanionWidthPercent = settings.SftpCompanionWidthPercent;
@@ -2151,10 +2337,14 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         MaxEmbeddedSessionsText = MaxEmbeddedSessions.ToString(CultureInfo.InvariantCulture);
         UpdateCheckIntervalHoursText = UpdateCheckIntervalHours.ToString(CultureInfo.InvariantCulture);
         TerminalFontSizeText = TerminalFontSize.ToString(CultureInfo.InvariantCulture);
+        TerminalScrollbackLinesText = TerminalScrollbackLines.ToString(CultureInfo.InvariantCulture);
         AntiIdleIntervalText = AntiIdleInterval.ToString(CultureInfo.InvariantCulture);
         SshTmoutResetIntervalText = SshTmoutResetInterval.ToString(CultureInfo.InvariantCulture);
         SshAutoReconnectAttemptsText = SshAutoReconnectAttempts.ToString(CultureInfo.InvariantCulture);
+        TunnelAutoReconnectMaxAttemptsText = TunnelAutoReconnectMaxAttempts.ToString(CultureInfo.InvariantCulture);
         SshKeepAliveIntervalSecondsText = SshKeepAliveIntervalSeconds.ToString(CultureInfo.InvariantCulture);
+        SshHealthMonitorIntervalSecondsText = SshHealthMonitorIntervalSeconds.ToString(CultureInfo.InvariantCulture);
+        SshAgentLookupTimeoutMsText = SshAgentLookupTimeoutMs.ToString(CultureInfo.InvariantCulture);
         SftpCompanionWidthPercentText = SftpCompanionWidthPercent.ToString(CultureInfo.InvariantCulture);
         CredentialProviderTimeoutMsText = CredentialProviderTimeoutMs.ToString(CultureInfo.InvariantCulture);
         VaultHelloMaxDaysBeforeMasterPasswordText = VaultHelloMaxDaysBeforeMasterPassword.ToString(CultureInfo.InvariantCulture);
@@ -2340,6 +2530,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 out SshAgentPreferenceEnum sshAgentPreference)
                 ? sshAgentPreference
                 : SshAgentPreferenceEnum.AutoOpenSshFirst;
+        Heimdall.Core.Ssh.SshCryptoPolicy parsedSshCryptoPolicy = Enum.TryParse<Heimdall.Core.Ssh.SshCryptoPolicy>(
+                SshCryptoPolicy,
+                ignoreCase: false,
+                out Heimdall.Core.Ssh.SshCryptoPolicy sshCryptoPolicy)
+                ? sshCryptoPolicy
+                : Heimdall.Core.Ssh.SshCryptoPolicy.Standard;
         List<ExternalToolDefinition> externalTools = ExternalTools.Select(tool => new ExternalToolDefinition
         {
             Name = tool.Name.Trim(),
@@ -2371,20 +2567,39 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // Terminal
         settings.TerminalFontFamily = TerminalFontFamily;
         settings.TerminalFontSize = TerminalFontSize;
+        settings.TerminalScrollbackLines = TerminalScrollbackLines;
+        settings.TerminalHighlightsEnabled = TerminalHighlightsEnabled;
+        settings.TerminalAllowOsc52Clipboard = TerminalAllowOsc52Clipboard;
+        settings.TerminalHighlightRules = TerminalHighlightRules
+            .Select(static rule => new TerminalHighlightRuleDto
+            {
+                Name = rule.Name,
+                Pattern = rule.Pattern,
+                Color = TerminalHighlightRuleDefaults.NormalizeColor(rule.Color),
+                Enabled = rule.Enabled
+            })
+            .ToList();
         settings.TerminalColorScheme = TerminalColorScheme;
         settings.PowerShellExecutionPolicy = PowerShellExecutionPolicy;
 
         // SSH & SFTP
         settings.PlinkPath = PlinkPath;
         settings.PuttyPath = string.IsNullOrWhiteSpace(PuttyPath) ? null : PuttyPath;
+        settings.OpenSshPath = OpenSshPath?.Trim() ?? string.Empty;
         settings.SshDefaultMode = SshDefaultMode;
         settings.SshAgentPreference = parsedSshAgentPreference;
+        settings.SshCryptoPolicy = parsedSshCryptoPolicy;
         settings.AntiIdleIntervalSeconds = AntiIdleInterval;
         settings.SshTmoutResetIntervalSeconds = SshTmoutResetInterval;
         settings.SshKeepAliveIntervalSeconds = SshKeepAliveIntervalSeconds;
+        settings.SshHealthMonitorIntervalSeconds = SshHealthMonitorIntervalSeconds;
+        settings.SshAgentLookupTimeoutMs = SshAgentLookupTimeoutMs;
+        settings.SshConfirmAgentSigning = SshConfirmAgentSigning;
+        settings.SshVerifyHostKeyDnsSshfp = SshVerifyHostKeyDnsSshfp;
         settings.SyncKnownHostsAtStartup = SyncKnownHostsAtStartup;
         settings.SshAutoReconnect = SshAutoReconnect;
         settings.SshAutoReconnectAttempts = SshAutoReconnectAttempts;
+        settings.TunnelAutoReconnectMaxAttempts = TunnelAutoReconnectMaxAttempts;
         settings.SftpBrowserEnabled = SftpBrowserEnabled;
         settings.SftpAutoOpenOnSsh = SftpAutoOpenOnSsh;
         settings.SftpCompanionWidthPercent = SftpCompanionWidthPercent;
@@ -4078,6 +4293,13 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
             if (pendingById.TryGetValue(stored.Id, out SshGatewayDto? edited))
             {
+                if (editedGatewayIds.Contains(stored.Id))
+                {
+                    // Display-only field: the editor's snapshot may predate a removal of the
+                    // trusted key (which clears it), so the persisted value is kept.
+                    edited.HostKeyFingerprint = stored.HostKeyFingerprint;
+                }
+
                 reconciled.Add(editedGatewayIds.Contains(stored.Id) ? edited : stored);
                 takenFromPending.Add(stored.Id);
                 continue;
@@ -4991,9 +5213,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         [nameof(AppSettings.UpdateCheckIntervalHours)] = "ValidationSettingsUpdateCheckInterval",
         [nameof(AppSettings.RdpKeepAliveIntervalMs)] = "ValidationSettingsRdpKeepAlive",
         [nameof(AppSettings.TerminalFontSize)] = "ValidationSettingsFontSize",
+        [nameof(AppSettings.TerminalScrollbackLines)] = "ValidationSettingsScrollbackLines",
         [nameof(AppSettings.AntiIdleIntervalSeconds)] = "ValidationSettingsAntiIdle",
         [nameof(AppSettings.SshTmoutResetIntervalSeconds)] = "ValidationSettingsTmoutReset",
         [nameof(AppSettings.SshAutoReconnectAttempts)] = "ValidationSettingsSshAutoReconnectAttempts",
+        [nameof(AppSettings.TunnelAutoReconnectMaxAttempts)] = "ValidationSettingsTunnelAutoReconnectMaxAttempts",
         [nameof(AppSettings.TunnelEstablishmentDelayMs)] = "ValidationSettingsTunnelDelay",
         [nameof(AppSettings.RdpConnectWatchdogTimeoutMs)] = "ValidationSettingsRdpTimeout",
         [nameof(AppSettings.RdpResizeEnableDelayMs)] = "ValidationSettingsRdpResizeDelay",
@@ -5012,6 +5236,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         [nameof(AppSettings.SessionHealthProbeTimeoutMs)] = "ValidationSettingsHealthProbeTimeout",
         [nameof(AppSettings.SessionHealthMaxConcurrent)] = "ValidationSettingsHealthMaxConcurrent",
         [nameof(AppSettings.SshKeepAliveIntervalSeconds)] = "ValidationSettingsSshKeepAlive",
+        [nameof(AppSettings.SshHealthMonitorIntervalSeconds)] = "ValidationSettingsSshHealthMonitorInterval",
+        [nameof(AppSettings.SshAgentLookupTimeoutMs)] = "ValidationSettingsSshAgentLookupTimeout",
         [nameof(AppSettings.SftpCompanionWidthPercent)] = "ValidationSettingsSftpCompanionWidth",
         [nameof(AppSettings.CredentialProviderTimeoutMs)] = "ValidationSettingsCredProviderTimeout",
         [nameof(AppSettings.VaultHelloMaxDaysBeforeMasterPassword)] = "ValidationSettingsVaultHelloMaxDays",
@@ -5026,9 +5252,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         [nameof(MaxEmbeddedSessions)] = "SettingsLabelMaxEmbeddedSessions",
         [nameof(UpdateCheckIntervalHours)] = "SettingsLabelUpdateInterval",
         [nameof(TerminalFontSize)] = "SettingsLabelTerminalFontSize",
+        [nameof(TerminalScrollbackLines)] = "SettingsLabelTerminalScrollback",
         [nameof(AntiIdleInterval)] = "SettingsLabelAntiIdleInterval",
         [nameof(SshTmoutResetInterval)] = "SettingsLabelSshTmoutReset",
         [nameof(SshAutoReconnectAttempts)] = "SettingsSshAutoReconnectMaxAttempts",
+        [nameof(TunnelAutoReconnectMaxAttempts)] = "SettingsLabelTunnelAutoReconnectMaxAttempts",
         [nameof(TunnelEstablishmentDelayMs)] = "SettingsLabelTunnelDelay",
         [nameof(RdpConnectWatchdogTimeoutMs)] = "SettingsLabelRdpTimeout",
         [nameof(ExternalToolTimeoutMs)] = "SettingsLabelExtToolTimeout",
@@ -5048,6 +5276,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         [nameof(WindowsHelloGraceMinutes)] = "SettingsLabelWindowsHelloGrace",
         [nameof(AutoLockIdleMinutes)] = "SettingsAutoLockLabel",
         [nameof(SshKeepAliveIntervalSeconds)] = "SettingsLabelSshKeepAliveInterval",
+        [nameof(SshHealthMonitorIntervalSeconds)] = "SettingsLabelSshHealthMonitorInterval",
+        [nameof(SshAgentLookupTimeoutMs)] = "SettingsLabelSshAgentLookupTimeout",
         [nameof(SftpCompanionWidthPercent)] = "SettingsLabelSftpCompanionWidth",
         [nameof(CredentialProviderTimeoutMs)] = "SettingsLabelCredProviderTimeout",
         [nameof(VaultHelloMaxDaysBeforeMasterPassword)] = "SettingsLabelVaultHelloMaxDays",
@@ -5065,6 +5295,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     [
         nameof(TerminalFontSize),
         nameof(TerminalFontSizeText),
+        nameof(TerminalScrollbackLines),
+        nameof(TerminalScrollbackLinesText),
     ];
 
     private static readonly string[] SshValidatedSettingPropertyNames =
@@ -5075,8 +5307,14 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         nameof(SshTmoutResetIntervalText),
         nameof(SshAutoReconnectAttempts),
         nameof(SshAutoReconnectAttemptsText),
+        nameof(TunnelAutoReconnectMaxAttempts),
+        nameof(TunnelAutoReconnectMaxAttemptsText),
         nameof(SshKeepAliveIntervalSeconds),
         nameof(SshKeepAliveIntervalSecondsText),
+        nameof(SshHealthMonitorIntervalSeconds),
+        nameof(SshHealthMonitorIntervalSecondsText),
+        nameof(SshAgentLookupTimeoutMs),
+        nameof(SshAgentLookupTimeoutMsText),
         nameof(SftpCompanionWidthPercent),
         nameof(SftpCompanionWidthPercentText),
     ];

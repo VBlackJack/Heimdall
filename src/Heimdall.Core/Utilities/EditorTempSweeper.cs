@@ -51,6 +51,18 @@ public static class EditorTempSweeper
     public static readonly TimeSpan MinimumAge = TimeSpan.FromHours(24);
 
     /// <summary>
+    /// How old a directory that holds a kept copy of an unsent save must be before it is swept:
+    /// the retention of the inline editor's recovered edits, from the same constant.
+    /// </summary>
+    /// <remarks>
+    /// A directory is a kept copy when it carries <see cref="EditorTempPaths.KeptMarkerFileName"/>,
+    /// which the remote file editor writes when it keeps the staged copy of a save that was not
+    /// sent. Its age is counted from the directory's write time, set when it was marked.
+    /// </remarks>
+    public static readonly TimeSpan KeptCopyMinimumAge =
+        TimeSpan.FromDays(Configuration.AppConstants.RecoveredEditsRetentionDays);
+
+    /// <summary>
     /// Deletes editor working directories older than <see cref="MinimumAge"/>.
     /// </summary>
     /// <param name="root">The editor's temporary root.</param>
@@ -89,7 +101,8 @@ public static class EditorTempSweeper
                 // repeatedly over a long session should be judged by its last activity,
                 // not by when its first file was staged.
                 DateTimeOffset lastWrite = Directory.GetLastWriteTimeUtc(candidate);
-                if (now - lastWrite < MinimumAge)
+                TimeSpan minimumAge = EditorTempPaths.IsMarkedKept(candidate) ? KeptCopyMinimumAge : MinimumAge;
+                if (now - lastWrite < minimumAge)
                 {
                     continue;
                 }

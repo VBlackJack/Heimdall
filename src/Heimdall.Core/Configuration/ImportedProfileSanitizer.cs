@@ -72,6 +72,7 @@ public static class ImportedProfileSanitizer
     private static readonly (string LabelKey, Func<ServerProfileDto, string?> Get, Action<ServerProfileDto> Clear)[] LocalPathFields =
     [
         ("ServerDialogLabelSshKey", static profile => profile.SshKeyPath, static profile => profile.SshKeyPath = null),
+        ("ServerDialogLabelSshCertificate", static profile => profile.SshCertificatePath, static profile => profile.SshCertificatePath = null),
         ("ServerDialogLabelIcaFilePath", static profile => profile.CitrixIcaFilePath, static profile => profile.CitrixIcaFilePath = null),
         ("ServerDialogLabelExecutable", static profile => profile.LocalShellExecutable, static profile => profile.LocalShellExecutable = null),
         ("ServerDialogLabelWorkingDir", static profile => profile.LocalShellWorkingDirectory, static profile => profile.LocalShellWorkingDirectory = null),
@@ -118,6 +119,12 @@ public static class ImportedProfileSanitizer
             // A trust decision about the remote certificate, made on the exporting machine.
             profile.WinRmSkipCertificateCheck = false;
 
+            // An imported profile must not downgrade a workstation configured for StrictModern SSH crypto.
+            if (profile.SshCryptoPolicy is not null and not Ssh.SshCryptoPolicy.StrictModern)
+            {
+                profile.SshCryptoPolicy = null;
+            }
+
             IReadOnlyList<ImportedTrustFlag> resetFlags = ImportedTrustFlags.Reset(profile);
             IReadOnlyList<ImportedPathRemoval> clearedPaths = ClearNetworkPaths(profile);
             if (resetFlags.Count > 0 || clearedPaths.Count > 0)
@@ -137,17 +144,31 @@ public static class ImportedProfileSanitizer
     {
         ArgumentNullException.ThrowIfNull(gateway);
 
-        string? keyPath = gateway.KeyPath;
-        if (!ImportedPathPolicy.IsNetworkOrDevicePath(keyPath))
+        // Agent key fingerprints are machine-local; an imported gateway must not pick a local agent key.
+        gateway.SshAgentKeyFingerprint = null;
+
+        // An imported gateway must not downgrade a workstation configured for StrictModern SSH crypto.
+        if (gateway.SshCryptoPolicy is not null and not Ssh.SshCryptoPolicy.StrictModern)
         {
-            return null;
+            gateway.SshCryptoPolicy = null;
         }
 
-        gateway.KeyPath = null;
-        return new ImportedItemSanitization(
-            gateway.Name,
-            [new ImportedPathRemoval(GatewayKeyPathLabelKey, keyPath!)],
-            []);
+        List<ImportedPathRemoval> cleared = [];
+        if (ImportedPathPolicy.IsNetworkOrDevicePath(gateway.KeyPath))
+        {
+            cleared.Add(new ImportedPathRemoval(GatewayKeyPathLabelKey, gateway.KeyPath!));
+            gateway.KeyPath = null;
+        }
+
+        if (ImportedPathPolicy.IsNetworkOrDevicePath(gateway.SshCertificatePath))
+        {
+            cleared.Add(new ImportedPathRemoval("ServerDialogLabelSshCertificate", gateway.SshCertificatePath!));
+            gateway.SshCertificatePath = null;
+        }
+
+        return cleared.Count == 0
+            ? null
+            : new ImportedItemSanitization(gateway.Name, cleared, []);
     }
 
     private static List<ImportedPathRemoval> ClearNetworkPaths(ServerProfileDto profile)

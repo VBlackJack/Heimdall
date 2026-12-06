@@ -46,6 +46,12 @@ public enum SftpTransferJobStatus
 
     /// <summary>Stopped by the user; it can be retried.</summary>
     Cancelled,
+
+    /// <summary>
+    /// Finished, but left out entries whose remote name was refused; it stays in the queue until cleared
+    /// and is not retried, since a second run would leave out the same names.
+    /// </summary>
+    CompletedWithSkips,
 }
 
 /// <summary>
@@ -105,6 +111,7 @@ public sealed partial class SftpTransferJob : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCancel))]
     [NotifyPropertyChangedFor(nameof(CanRetry))]
+    [NotifyPropertyChangedFor(nameof(IsFinished))]
     [NotifyPropertyChangedFor(nameof(IsRunning))]
     private SftpTransferJobStatus _status = SftpTransferJobStatus.Queued;
 
@@ -117,6 +124,9 @@ public sealed partial class SftpTransferJob : ObservableObject
 
     /// <summary>Gets whether the job ended without completing, so it can be run again.</summary>
     public bool CanRetry => Status is SftpTransferJobStatus.Failed or SftpTransferJobStatus.Cancelled;
+
+    /// <summary>Gets whether the job is over and stays in the list until cleared (it can be retried, or it completed with skips).</summary>
+    public bool IsFinished => CanRetry || Status == SftpTransferJobStatus.CompletedWithSkips;
 
     /// <summary>Gets whether the job is the one being transferred now.</summary>
     public bool IsRunning => Status == SftpTransferJobStatus.Running;

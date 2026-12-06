@@ -21,6 +21,7 @@ using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heimdall.App.Localization;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.Import;
@@ -40,6 +41,8 @@ using Heimdall.Core.SessionHealth;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Core.Utilities;
+using Heimdall.Ssh;
+using Heimdall.Ssh.Agents;
 using Microsoft.Win32;
 using KnownHostsImporter = Heimdall.App.Services.Import.KnownHostsImporter;
 
@@ -578,6 +581,13 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             ],
             "WEB" => [profile.WebOpenExternally, profile.WebExternalProgram, profile.WebExternalArguments],
             "CITRIX" => [profile.CitrixIcaFilePath],
+            "SSH" =>
+            [
+                profile.SshStartupCommand,
+                profile.SshEnvironmentVariables,
+                profile.RemoteBindPort,
+                profile.RemoteLocalPort
+            ],
             _ => []
         };
 
@@ -689,6 +699,64 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
 
         return true;
     }
+
+    /// <summary>
+    /// Asks whether a remote forward that came from a file may open, and records an approval on the
+    /// stored profile the way the other connect-time questions do. A shared profile is asked every
+    /// time and nothing is recorded: its trust is never kept on the profile itself.
+    /// </summary>
+    /// <remarks>
+    /// The one flag approves every gated value of the profile, so the question lists them all
+    /// (the forward among them). Declining is the default answer.
+    /// </remarks>
+    /// <param name="profile">The profile about to connect.</param>
+    internal async Task<bool> ConfirmAndTrustRemoteForwardAsync(
+        ServerProfileDto profile,
+        IReadOnlyDictionary<string, string>? linkedTitles = null)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        ServerProfileDto shown = AsLoaded(profile);
+        bool shared = SharedSessionIds.IsSharedProfile(profile);
+
+        // The one flag approves every gated value of the profile, so a profile that carries
+        // commands or a program as well is asked with the full list, the forward among its rows:
+        // allowing must never approve a value that was not shown.
+        if (ProfileExecutionTrust.CarriesPostConnectPayload(shown)
+            || ProfileExecutionTrust.CarriesLocalExecutionPayload(shown))
+        {
+            int count = Math.Max(1, ProfileExecutionTrust.CountPostConnectPayloads(shown));
+            return shared
+                ? await ConfirmSharedPostConnectAsync(profile, count, linkedTitles)
+                : await ConfirmAndTrustPostConnectAsync(profile, count, linkedTitles);
+        }
+
+        string body = _localizer.Format(
+            shared ? SharedRemoteForwardBodyKey : RemoteForwardBodyKey,
+            VisibleProfileName(shown),
+            shown.RemoteBindPort,
+            shown.RemoteLocalPort > 0 ? shown.RemoteLocalPort : shown.RemoteBindPort);
+        bool confirmed = await _dialogService.ShowConfirmAsync(
+            _localizer["ConfirmRemoteForwardTrustTitle"],
+            body,
+            "warning",
+            _localizer["ConfirmExecutionTrustAllow"],
+            _localizer["ConfirmExecutionTrustDecline"]);
+
+        if (!confirmed || shared)
+        {
+            return confirmed;
+        }
+
+        profile.ExecutionConfirmed = true;
+        await PersistExecutionTrustAsync(profile, shown);
+
+        return true;
+    }
+
+    private const string RemoteForwardBodyKey = "ConfirmRemoteForwardTrustBody";
+
+    private const string SharedRemoteForwardBodyKey = "ConfirmRemoteForwardSharedBody";
 
     /// <summary>
     /// Asks whether the post-connect commands of a shared session may run. Persists nothing: the
@@ -988,10 +1056,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
 
     private async Task ImportOpenSshConfigCoreAsync(string filePath, CancellationToken cancellationToken)
     {
-        string contents;
+        OpenSshParseResult parseResult;
         try
         {
-            contents = await File.ReadAllTextAsync(filePath, cancellationToken);
+            parseResult = await Task.Run(() => OpenSshConfigParser.ParseFile(filePath), cancellationToken);
         }
         catch (UnauthorizedAccessException)
         {
@@ -1008,7 +1076,6 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             return;
         }
 
-        var parseResult = OpenSshConfigParser.Parse(contents);
         if (parseResult.Candidates.Count == 0 && parseResult.Diagnostics.Count == 0)
         {
             _dialogService.ShowInfo(
@@ -1206,7 +1273,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             return;
         }
 
-        if (parsed.Entries.Count == 0 && parsed.Diagnostics.Count == 0)
+        if (parsed.Entries.Count == 0
+            && parsed.Diagnostics.Count == 0
+            && (parsed.PolicyEntries?.CertAuthorities.Count ?? 0) == 0
+            && (parsed.PolicyEntries?.RevokedKeys.Count ?? 0) == 0)
         {
             _dialogService.ShowInfo(
                 _localizer["DialogTitleImportKnownHosts"],
@@ -1227,7 +1297,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             outcome.Imported,
             outcome.SkippedExisting,
             outcome.SkippedConflict,
-            warningCount);
+            warningCount,
+            outcome.ImportedRules);
         StatusMessageRequested?.Invoke(summary);
     }
 
@@ -1275,11 +1346,17 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// forced on the tab; a restore at startup has no tab and follows the profile.
     /// </param>
     /// <param name="failureReport">How a failed attempt is reported to the user.</param>
+    /// <param name="backgroundPrompts">
+    /// Set by an automatic reconnect only. The connection then asks nothing: a sign-in answer, an
+    /// agent confirmation or a host key decision is refused and noted here, and the attempt is
+    /// reported as stopped on that question. Null keeps every dialog.
+    /// </param>
     internal async Task<bool> RestoreServerAsync(
         string originalServerId,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
-        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(originalServerId);
 
@@ -1301,7 +1378,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             cancellationToken,
             rdpModeOverride,
             allowCredentialPrompt: false,
-            failureReport);
+            failureReport,
+            backgroundPrompts);
     }
 
     /// <summary>
@@ -1386,7 +1464,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         bool allowCredentialPrompt = true,
-        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
         // Prevent duplicate connections from rapid double-clicks
         if (!_connectingServerIds.Add(server.Id))
@@ -1412,6 +1491,18 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             // reconnecting on its own must fail quietly rather than raise a modal - or
             // several, one per restored session. The copy is detached and never saved.
             serverDto.AllowCredentialPrompt = allowCredentialPrompt;
+
+            // The same rule for the questions the handlers themselves would raise: an automatic
+            // reconnect marks its copy so that none of them opens a dialog, and a copy made for a
+            // connection the user asked for is cleared of any mark.
+            if (backgroundPrompts is not null)
+            {
+                BackgroundConnectGate.Set(serverDto, backgroundPrompts);
+            }
+            else
+            {
+                BackgroundConnectGate.Clear(serverDto);
+            }
 
             // A shared profile's gateways live in memory only: the connection gets a copy of the
             // settings holding them, and the canonical settings stay as they are on disk.
@@ -1515,6 +1606,35 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             if (sharedCredentials is not null)
             {
                 await SettleSharedCredentialsAsync(sharedCredentials, outcome);
+            }
+
+            // A question the attempt was not allowed to ask ended it: what the user sees is that
+            // question, never the generic failure the refusal came back as. It is reported on the
+            // failed tab even by an attempt that would have stayed silent, because the chain stops
+            // here and no later attempt will say it.
+            if (backgroundPrompts is not null
+                && outcome.Status is BulkConnectOutcomeStatus.ConnectionFailed or BulkConnectOutcomeStatus.Cancelled
+                && BackgroundPrompts.DescribeNeed(backgroundPrompts, _localizer, VisibleProfileName(serverDto))
+                    is { } needMessage)
+            {
+                outcome = new BulkConnectOutcome(
+                    BulkConnectOutcomeStatus.ConnectionFailed,
+                    needMessage,
+                    BackgroundPrompts.Diagnose(backgroundPrompts, needMessage));
+                if (failureReport == ConnectFailureReport.Silent)
+                {
+                    failureReport = ConnectFailureReport.FailedTabOnly;
+                }
+            }
+
+            // Rejecting a host key at the trust prompt, or cancelling the connection (a cancelled
+            // Plink password prompt included), is an answer, not a fault: the failed tab says it,
+            // and a modal on top would make the user dismiss their own choice.
+            if (failureReport == ConnectFailureReport.Dialog
+                && outcome.Status == BulkConnectOutcomeStatus.ConnectionFailed
+                && IsHostKeyAnswerFailure(serverDto, outcome.Failure))
+            {
+                failureReport = ConnectFailureReport.FailedTabOnly;
             }
 
             bool connected = outcome.Status switch
@@ -1830,6 +1950,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         finally
         {
             sessionStartCts?.Dispose();
+
+            // SessionReady is raised synchronously, so anything still stored for this session was
+            // never shown (cancelled placeholder, discarded or failed materialization): drop it.
+            _connectionService.TakeConnectWarning(sessionId);
             serverDto.Id = originalId;
             if (!lifecycleHandedOff)
             {
@@ -2206,6 +2330,18 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         return false;
     }
 
+    /// <summary>
+    /// Whether an SSH or SFTP attempt ended because the user rejected, or cancelled, the host key
+    /// question. Keyed on the message key rather than the numeric code, which other protocols
+    /// reuse for unrelated failures.
+    /// </summary>
+    private static bool IsHostKeyAnswerFailure(ServerProfileDto serverDto, SessionDiagnostic? failure) =>
+        failure is not null
+        && (string.Equals(serverDto.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(serverDto.ConnectionType, "SFTP", StringComparison.OrdinalIgnoreCase))
+        && (string.Equals(failure.MessageKey, SshLocalizationKeys.ErrorHostKeyMismatch, StringComparison.Ordinal)
+            || string.Equals(failure.MessageKey, SshLocalizationKeys.ErrorSshCancelled, StringComparison.Ordinal));
+
     private bool ReportConnectFailure(
         ConnectFailureReport failureReport,
         ServerProfileDto serverDto,
@@ -2218,8 +2354,13 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     {
         if (failureReport == ConnectFailureReport.Silent)
         {
+            // Not final: an automatic reconnect chain reports once, on its last attempt. Only the
+            // failure kind is logged (stage, message key, code): the message carries the host.
+            SessionDiagnostic? failure = outcome.Failure;
             Core.Logging.FileLogger.Info(
-                $"ConnectAsync: '{server.DisplayName}' failed without a report to the user: {message}");
+                $"ConnectAsync: attempt failed, not reported yet (a later attempt or the end of the chain reports it): " +
+                $"status={outcome.Status} stage={failure?.Stage.ToString() ?? "none"} " +
+                $"key={failure?.MessageKey ?? "none"} code={failure?.Code?.ToString() ?? "none"}");
             return false;
         }
 
@@ -2693,6 +2834,247 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         Clipboard.SetText(command);
         StatusMessageRequested?.Invoke(
             _localizer.Format("StatusCopiedToClipboard", command));
+    }
+
+    [RelayCommand]
+    private async Task DeploySshPublicKeyAsync(ServerItemViewModel? server)
+    {
+        if (server is null
+            || !string.Equals(server.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(server.RemoteServer))
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = await _configManager.LoadSettingsAsync().ConfigureAwait(true);
+            var targetDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
+            if (targetDto is null)
+            {
+                return;
+            }
+
+            settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+
+            var loadedKeys = await Task.Run(() =>
+                SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(settings.SshAgentPreference)))
+                .ConfigureAwait(true);
+
+            var choices = new List<string> { _localizer["TreeCtxDeploySshKeyBrowsePubFile"] };
+            foreach (var key in loadedKeys)
+            {
+                choices.Add(string.IsNullOrWhiteSpace(key.Comment)
+                    ? $"{key.AgentName}: {key.KeyType} ({key.Fingerprint})"
+                    : $"{key.AgentName}: {key.KeyType} - {key.Comment} ({key.Fingerprint})");
+            }
+
+            string? publicKeyLine = null;
+            if (choices.Count == 1)
+            {
+                publicKeyLine = PromptForPublicKeyFile();
+            }
+            else
+            {
+                var picked = await _dialogService.ShowChoiceAsync(
+                    _localizer["TreeCtxDeploySshKeyPickTitle"],
+                    _localizer.Format("TreeCtxDeploySshKeyPickPrompt", targetDto.DisplayName),
+                    choices,
+                    defaultIndex: 0,
+                    cancelLabel: _localizer["BtnCancel"]).ConfigureAwait(true);
+
+                if (picked is not int choiceIndex || choiceIndex < 0)
+                {
+                    return;
+                }
+
+                publicKeyLine = choiceIndex == 0
+                    ? PromptForPublicKeyFile()
+                    : loadedKeys[choiceIndex - 1].PublicKeyOpenSsh;
+            }
+
+            if (string.IsNullOrWhiteSpace(publicKeyLine))
+            {
+                return;
+            }
+
+            var services = (Application.Current as App)?.Services;
+            await SshPublicKeyDeployUiHelper.DeployToServerAsync(
+                    services,
+                    targetDto,
+                    settings,
+                    publicKeyLine,
+                    _localizer,
+                    status => StatusMessageRequested?.Invoke(status))
+                .ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Context-menu SSH public key deploy failed: {ex.Message}");
+            StatusMessageRequested?.Invoke(_localizer.Format("ToolSshKeyGenDeployFailed", ex.Message));
+        }
+    }
+
+    [RelayCommand]
+    private async Task RotateSshKeyAsync(ServerItemViewModel? server)
+    {
+        if (server is null
+            || !string.Equals(server.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(server.RemoteServer))
+        {
+            return;
+        }
+
+        if (SharedSessionIds.IsShared(server.Id))
+        {
+            StatusMessageRequested?.Invoke(_localizer["SshKeyRotateSharedRefused"]);
+            return;
+        }
+
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            if (services is null)
+            {
+                return;
+            }
+
+            var settings = await _configManager.LoadSettingsAsync().ConfigureAwait(true);
+            var targetDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
+            if (targetDto is null)
+            {
+                return;
+            }
+
+            settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+
+            var vm = new ViewModels.Dialogs.SshKeyRotationDialogViewModel(services, targetDto, settings, _localizer);
+            var dialog = new Views.Dialogs.SshKeyRotationDialog
+            {
+                DataContext = vm,
+                Owner = Application.Current?.MainWindow
+            };
+            dialog.ShowDialog();
+
+            if (vm.Succeeded)
+            {
+                var updatedDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
+                if (updatedDto is not null)
+                {
+                    server.UpdateFromDto(updatedDto);
+                }
+
+                // Other profiles that moved to the new key changed on disk too.
+                foreach (string movedId in vm.MovedProfileIds)
+                {
+                    ServerItemViewModel? movedRow = _allServers.FirstOrDefault(s =>
+                        string.Equals(s.Id, movedId, StringComparison.Ordinal));
+                    var movedDto = movedRow is null
+                        ? null
+                        : await _profileLookup.FindAsync(movedId).ConfigureAwait(true);
+                    if (movedRow is not null && movedDto is not null)
+                    {
+                        movedRow.UpdateFromDto(movedDto);
+                    }
+                }
+
+                StatusMessageRequested?.Invoke(vm.StatusMessage);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Context-menu SSH key rotation failed: {ex.Message}");
+            StatusMessageRequested?.Invoke(_localizer.Format("SshKeyRotateFailed", ex.Message));
+        }
+    }
+
+    [RelayCommand]
+    private async Task ManageAuthorizedKeysAsync(ServerItemViewModel? server)
+    {
+        if (server is null
+            || !string.Equals(server.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(server.RemoteServer))
+        {
+            return;
+        }
+
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            if (services is null)
+            {
+                return;
+            }
+
+            var settings = await _configManager.LoadSettingsAsync().ConfigureAwait(true);
+            var targetDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
+            if (targetDto is null)
+            {
+                return;
+            }
+
+            settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+
+            var vm = new ViewModels.Dialogs.SshAuthorizedKeysDialogViewModel(services, targetDto, settings, _localizer);
+            var dialog = new Views.Dialogs.SshAuthorizedKeysDialog
+            {
+                DataContext = vm,
+                Owner = Application.Current?.MainWindow
+            };
+            dialog.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Context-menu SSH authorized_keys manager failed: {ex.Message}");
+            StatusMessageRequested?.Invoke(ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void ManageFleetAuthorizedKeys()
+    {
+        try
+        {
+            var services = (Application.Current as App)?.Services;
+            if (services is null)
+            {
+                return;
+            }
+
+            var vm = new ViewModels.Dialogs.SshFleetAuthorizedKeysDialogViewModel(services, _configManager, _localizer);
+            var dialog = new Views.Dialogs.SshFleetAuthorizedKeysDialog
+            {
+                DataContext = vm,
+                Owner = Application.Current?.MainWindow
+            };
+            dialog.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Fleet SSH authorized_keys manager failed: {ex.Message}");
+            StatusMessageRequested?.Invoke(ex.Message);
+        }
+    }
+
+    private string? PromptForPublicKeyFile()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = _localizer["TreeCtxDeploySshKeyPickTitle"],
+            Filter = _localizer["TreeCtxDeploySshKeyPubFilter"],
+            CheckFileExists = true
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return null;
+        }
+
+        var content = File.ReadAllText(dialog.FileName).Trim();
+        var firstNonEmptyLine = content
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault(static line => !string.IsNullOrWhiteSpace(line));
+        return firstNonEmptyLine?.Trim();
     }
 
     [RelayCommand]

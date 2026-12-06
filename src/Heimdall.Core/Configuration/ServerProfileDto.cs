@@ -284,6 +284,7 @@ public sealed class ServerProfileDto : IJsonOnDeserialized
         set => _sshAgentKeyFingerprint = string.IsNullOrWhiteSpace(value) ? null : value;
     }
     public string? SshKeyPath { get; set; }
+    public string? SshCertificatePath { get; set; }
     public string? SshPasswordEncrypted { get; set; }
     public string? SshKeyPassphraseEncrypted
     {
@@ -306,9 +307,19 @@ public sealed class ServerProfileDto : IJsonOnDeserialized
 
     public bool SshCompression { get; set; }
     public bool SshX11Forwarding { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public Ssh.SshCryptoPolicy? SshCryptoPolicy { get; set; }
+    public Ssh.SshProxyType SshProxyType { get; set; } = Ssh.SshProxyType.None;
+    public string? SshProxyHost { get; set; }
+    public int SshProxyPort { get; set; }
+    public string? SshProxyUsername { get; set; }
+    public string? SshProxyPasswordEncrypted { get; set; }
     public int SocksProxyPort { get; set; }
     public int RemoteBindPort { get; set; }
     public int RemoteLocalPort { get; set; }
+    public List<string> SshLocalForwards { get; set; } = [];
+    public string? SshStartupCommand { get; set; }
+    public List<string> SshEnvironmentVariables { get; set; } = [];
     public List<PostConnectStep> PostConnectSteps { get; set; } = [];
     public string PostConnectCommand { get; set; } = "";
     public int PostConnectDelayMs { get; set; } = 800;
@@ -551,6 +562,8 @@ public sealed class ServerProfileDto : IJsonOnDeserialized
         ServerProfileDto clone = (ServerProfileDto)MemberwiseClone();
 
         clone.RdpSelectedMonitorIndices = [.. RdpSelectedMonitorIndices];
+        clone.SshLocalForwards = [.. SshLocalForwards];
+        clone.SshEnvironmentVariables = [.. SshEnvironmentVariables];
         clone.PostConnectSteps = [.. PostConnectSteps.Select(CloneStep)];
         clone.ExtensionData = new Dictionary<string, JsonElement>(
             ExtensionData.Count,

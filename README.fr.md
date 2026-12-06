@@ -17,7 +17,7 @@
 [![CI](https://github.com/VBlackJack/Heimdall/actions/workflows/ci.yml/badge.svg)](https://github.com/VBlackJack/Heimdall/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-10%2C000%2B%20passing-brightgreen.svg)]()
-[![Tools](https://img.shields.io/badge/tools-58%20sysops-blue.svg)]()
+[![Tools](https://img.shields.io/badge/tools-59%20sysops-blue.svg)]()
 [![.NET](https://img.shields.io/badge/.NET-10.0-purple.svg)]()
 
 **Une seule fenêtre pour toutes les machines dont vous vous occupez.**
@@ -71,8 +71,9 @@ C'est gratuit, open source, et cela tourne sur Windows 10 et 11.
   le dernier déplacement, renommage dans l'arbre ou changement d'ordre.
 - **Une confiance que vous pouvez auditer.** Les clés d'hôte SSH sont épinglées à la première
   connexion et affichées pour que vous les compariez ; une clé qui change est refusée par défaut,
-  et votre `~/.ssh/known_hosts` s'importe et s'exporte pour que OpenSSH et Heimdall soient
-  d'accord sur qui est qui.
+  les certificats d'hôte OpenSSH (`@cert-authority` et `@revoked`) sont vérifiés
+  cryptographiquement, et votre `~/.ssh/known_hosts` s'importe et s'exporte pour que OpenSSH et
+  Heimdall soient d'accord sur qui est qui.
 - **Rien à installer à côté.** Les deux téléchargements sont autonomes.
 - **Comprendre un échec de connexion.** Testez chaque passerelle SSH, modifiez le profil d'une
   session SSH ou SFTP déconnectée depuis son onglet et copiez un diagnostic RDP anonymisé.

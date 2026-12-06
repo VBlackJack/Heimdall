@@ -29,7 +29,13 @@ public enum TcpListenerOwnership
     OwnedByExpectedProcess,
     OwnedByDifferentProcess,
     NothingListening,
-    Indeterminate
+    Indeterminate,
+
+    /// <summary>
+    /// The expected process listens, but on the IPv4 wildcard address instead of the requested bind
+    /// address, so the endpoint is reachable beyond the machine.
+    /// </summary>
+    ListeningBeyondBindAddress
 }
 
 /// <summary>
@@ -106,6 +112,7 @@ public sealed class WindowsTcpListenerOwnershipProbe : ITcpListenerOwnershipProb
         ArgumentNullException.ThrowIfNull(tcp6Rows);
 
         var ownerPids = new List<uint>();
+        var wildcardOwnerPids = new List<uint>();
         if (bindAddress.AddressFamily == AddressFamily.InterNetwork)
         {
             foreach (Tcp4RawRow row in tcp4Rows)
@@ -113,6 +120,10 @@ public sealed class WindowsTcpListenerOwnershipProbe : ITcpListenerOwnershipProb
                 if (Matches(row, bindAddress, port))
                 {
                     ownerPids.Add(row.OwningPid);
+                }
+                else if (MatchesWildcard(row, port))
+                {
+                    wildcardOwnerPids.Add(row.OwningPid);
                 }
             }
         }
@@ -131,12 +142,20 @@ public sealed class WindowsTcpListenerOwnershipProbe : ITcpListenerOwnershipProb
             return TcpListenerOwnership.Indeterminate;
         }
 
+        // A listener on 0.0.0.0 is not the requested loopback endpoint: it answers on every
+        // interface, so a tunnel bound that way is reachable from the network. It is never owned,
+        // even when the same process also holds the exact address.
+        if (wildcardOwnerPids.Contains(unchecked((uint)expectedProcessId)))
+        {
+            return TcpListenerOwnership.ListeningBeyondBindAddress;
+        }
+
         if (ownerPids.Contains(unchecked((uint)expectedProcessId)))
         {
             return TcpListenerOwnership.OwnedByExpectedProcess;
         }
 
-        return ownerPids.Count > 0
+        return ownerPids.Count > 0 || wildcardOwnerPids.Count > 0
             ? TcpListenerOwnership.OwnedByDifferentProcess
             : TcpListenerOwnership.NothingListening;
     }
@@ -149,9 +168,21 @@ public sealed class WindowsTcpListenerOwnershipProbe : ITcpListenerOwnershipProb
         }
 
         IPAddress rowAddress = new(row.LocalAddr);
-        return rowAddress.Equals(IPAddress.Any) || rowAddress.Equals(bindAddress);
+        return rowAddress.Equals(bindAddress);
     }
 
+    private static bool MatchesWildcard(Tcp4RawRow row, int port)
+    {
+        if (row.State != TcpConnectionStateTable.ListeningState || ToPort(row.LocalPort) != port)
+        {
+            return false;
+        }
+
+        return new IPAddress(row.LocalAddr).Equals(IPAddress.Any);
+    }
+
+    // Left as it was: the IPv6 branch is only reached by a caller passing an IPv6 bind address,
+    // and LoopbackBinding only admits IPv4 127.0.0.x, so no Heimdall tunnel binds there.
     private static bool Matches(Tcp6RawRow row, IPAddress bindAddress, int port)
     {
         if (row.State != TcpConnectionStateTable.ListeningState || ToPort(row.LocalPort) != port)

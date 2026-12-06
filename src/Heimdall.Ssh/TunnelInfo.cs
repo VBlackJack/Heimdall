@@ -14,7 +14,18 @@
  * limitations under the License.
  */
 
+using System.Globalization;
+
 namespace Heimdall.Ssh;
+
+/// <summary>Lifecycle state reported on an active or supervised SSH tunnel snapshot.</summary>
+public enum TunnelLifecycleState
+{
+    Active,
+    Reconnecting,
+    Degraded,
+    Stopped
+}
 
 /// <summary>
 /// Immutable snapshot describing an active SSH port-forwarding tunnel.
@@ -59,7 +70,8 @@ public sealed record TunnelInfo(
     public int EffectiveRemoteLocalPort { get; init; }
 
     /// <summary>
-    /// Local IPv4 loopback address bound by the final local forward.
+    /// Local loopback address bound by the final local forward: an IPv4 address in the
+    /// 127.0.0.1-127.0.0.254 range, or <c>::1</c> for a session or profile forward.
     /// </summary>
     public string LocalBindHost { get; init; } = LoopbackBinding.DefaultHost;
 
@@ -102,4 +114,86 @@ public sealed record TunnelInfo(
     /// one the registry holds.</para>
     /// </remarks>
     public string? GatewayRoute { get; init; }
+
+    /// <summary>
+    /// Internal tracking key inside <see cref="TunnelManager"/>. Zero means <see cref="LocalPort"/>
+    /// is the tracking key; remote-only (<c>-R</c>) tunnels receive a unique negative tracking key
+    /// so they never collide with local-bound ports or other gateways.
+    /// </summary>
+    public int TrackingKey { get; init; }
+
+    /// <summary>Effective key used for closing or releasing references in <see cref="TunnelManager"/>.</summary>
+    public int EffectiveTrackingKey => TrackingKey != 0 ? TrackingKey : LocalPort;
+
+    /// <summary>True when this tunnel only forwards a remote port (<c>-R</c>) and binds no local listener.</summary>
+    public bool IsRemoteOnly => RemoteBindPort > 0 && string.IsNullOrEmpty(RemoteHost) && SocksProxyPort <= 0;
+
+    /// <summary>True when this entry represents a direct forward owned by an active SSH shell session.</summary>
+    public bool IsSessionBound { get; init; }
+
+    /// <summary>
+    /// Unique identifier for a direct forward owned by an active <see cref="SshShellSession"/>.
+    /// Used to remove individual session-bound forwards without disconnecting the session.
+    /// </summary>
+    public string? SessionForwardId { get; init; }
+
+    /// <summary>Current lifecycle state of the tunnel.</summary>
+    public TunnelLifecycleState State { get; init; } = TunnelLifecycleState.Active;
+
+    /// <summary>Cumulative forwarded request count observed on this tunnel since launch.</summary>
+    public long TotalConnections { get; init; }
+
+    /// <summary>UTC timestamp of the most recent forwarded request, or null if idle.</summary>
+    public DateTime? LastActivityUtc { get; init; }
+
+    /// <summary>Number of reconnection attempts already performed by opt-in supervision.</summary>
+    public int ReconnectAttempts { get; init; }
+
+    /// <summary>Whether opt-in bounded automatic reconnection is enabled for this manual tunnel.</summary>
+    public bool AutoReconnect { get; init; }
+
+    /// <summary>Last sanitized lifecycle error message, when degraded or reconnecting.</summary>
+    public string? LastError { get; init; }
+
+    /// <summary>
+    /// The gateway as a person reads it in a grid: the chain route when one was recorded, else the
+    /// host of the final gateway.
+    /// </summary>
+    public string GatewayDisplay => string.IsNullOrWhiteSpace(GatewayRoute) ? ServerName : GatewayRoute;
+
+    /// <summary>
+    /// The local endpoint as a person reads it in a grid: the bare port for a default 127.0.0.1
+    /// bind and for a remote-only (<c>-R</c>) tunnel, <c>[::1]:port</c> for the IPv6 loopback, and
+    /// <c>host:port</c> for any other loopback address.
+    /// </summary>
+    public string LocalDisplay
+    {
+        get
+        {
+            string port = LocalPort.ToString(CultureInfo.InvariantCulture);
+            if (IsRemoteOnly
+                || string.IsNullOrEmpty(LocalBindHost)
+                || LoopbackBinding.IsDefaultHost(LocalBindHost))
+            {
+                return port;
+            }
+
+            return LocalBindHost.Contains(':', StringComparison.Ordinal)
+                ? $"[{LocalBindHost}]:{port}"
+                : $"{LocalBindHost}:{port}";
+        }
+    }
+
+    /// <summary>
+    /// A short description that carries no <see cref="LastError"/>, because a data grid that has no
+    /// text for a row falls back to this and an error message must not reach assistive technology
+    /// or a clipboard through it.
+    /// </summary>
+    public override string ToString()
+    {
+        string head = $"{(string.IsNullOrWhiteSpace(Label) ? ServerName : Label)} {LocalDisplay}";
+        return string.IsNullOrEmpty(RemoteHost)
+            ? head
+            : $"{head} -> {RemoteHost}:{RemotePort.ToString(CultureInfo.InvariantCulture)}";
+    }
 }

@@ -320,8 +320,10 @@ their logs matters more to you than the status dots.
 Security above). External uses more memory per
 session but isolates each session in its own process.
 
-**Default SSH mode** - `Embedded` uses the built-in terminal. `External` uses PuTTY, which needs
-**PuTTY path** set.
+**Default SSH mode** - `Embedded` uses the built-in SSH.NET terminal. `External` uses PuTTY, which needs
+**PuTTY path** set. `OpenSsh` runs Windows OpenSSH (`ssh.exe`) inside ConPTY after Heimdall has
+decided the server's host key itself; `ssh.exe` only sees a temporary owner-only `known_hosts` file holding
+that key and never prompts about host keys.
 
 **Apply to all saved sessions** - beside each default mode, rewrites the mode of every saved
 session of that protocol (the SSH one touches SSH sessions only) and saves the chosen default at
@@ -402,8 +404,50 @@ to plink.exe. A path typed where there is no file says "No file at this path." u
 an empty field says nothing.
 
 **Import the OpenSSH known_hosts file at startup** (SSH & SFTP > Host keys) adds the host keys of
-your `.ssh/known_hosts` to Heimdall's trusted list each time Heimdall starts. A key that differs
-from one Heimdall already trusts is not replaced.
+your `.ssh/known_hosts` to Heimdall's trusted list each time Heimdall starts, and applies its
+`@revoked` rules (these are applied at every startup, whatever this setting says, because a
+revocation only blocks keys). A key that differs from one Heimdall already trusts is not replaced.
+`@cert-authority` rules are never imported silently: a CA vouches for every host it matches, so
+review them in the Import trusted SSH hosts dialog, where they are unticked by default, or add one
+in the Trusted host keys editor, which asks you to confirm. To lift a `@revoked` rule that came
+from the file, remove it from the file and from the Trusted host keys list.
+
+**Import known_hosts**, at the top of the **Trusted host keys** card (SSH & SFTP > Host keys), first
+asks which file to read: the Open dialog starts on your OpenSSH `known_hosts` when it exists, and
+Cancel imports nothing. The host keys and `@revoked` rules of the chosen file are imported without a
+review step. A key that differs from one Heimdall already trusts opens **Resolve known_hosts
+conflicts**, where you choose which to keep, and `@cert-authority` rules are left out (review them
+in the Import trusted SSH hosts dialog). A line whose key-type label does not match its key, and a
+key that is revoked, are refused and counted in the import status.
+
+**Confirm before SSH agent signs authentication** (SSH & SFTP > Connection) prompts with the target
+host, key type, fingerprint, and comment before an SSH agent signs a sign-in made by Heimdall's
+built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Connections that
+run through plink (every session with agent forwarding on, and the retry through plink after the
+built-in client is refused, for a session or for a single SSH gateway), external PuTTY or Windows
+OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
+use the agent's own confirmation if it has one. Heimdall tries the key file and the password before the
+agent keys. If you decline a key, it moves on to the next agent key, and to any method of the profile
+that the server still accepts and that has not run yet; otherwise the connection fails as a declined
+signature. It does not ask about that key again in the same connection. After a decline, no retry (plink, the plink fallback of a gateway, the SFTP
+password retry) signs that key without asking. While the setting is on, a profile that uses one
+of these paths shows a warning in its editor and at connect; the connection is never refused. **SSH agent lookup timeout**
+bounds how long Heimdall waits when enumerating keys from local agents.
+
+**SSH cryptographic policy** (SSH & SFTP > Session) lets you choose between `Standard`,
+`StrictModern` (ANSSI / SecNumCloud modern algorithms only), and `LegacyCompatible` globally, with
+per-profile overrides in the session dialog. **Allow OSC 52 clipboard write** (Terminal) is off by
+default and only permits write-only clipboard updates capped at 128 KiB (read queries `?` are always
+blocked).
+
+**Tunnel auto-reconnect max attempts** (Tunnels / SSH & SFTP, 1 to 20, default 5) bounds opt-in
+automatic tunnel recovery with exponential backoff (`2s`-`32s`) when a supervised manual tunnel or
+preset drops unexpectedly. Reconnection aborts fail-closed without retrying on host-key mismatches,
+revoked keys, authentication rejections, agent signing declines, or user cancellations. A background
+reconnect never opens a prompt: when the server's host key is not already trusted, the gateway asks
+for a sign-in answer or the agent needs a signing confirmation, it stops and the status bar says
+which (for a host key: "Open the tunnel again to review it"); use the **Reconnect tunnel** button on
+the tunnel's row to answer.
 
 ## Third-party tool detection
 

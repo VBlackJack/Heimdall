@@ -328,7 +328,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
     {
         return ConPtySession.IsAvailable
             ? new ConPtySession()
-            : new PipeModeSession();
+            : new PipeModeSession { KillWithHeimdall = true };
     }
 
     private static void DeleteBootstrap(

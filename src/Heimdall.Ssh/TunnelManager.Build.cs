@@ -68,7 +68,7 @@ public sealed partial class TunnelManager
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
         {
-            Core.Logging.FileLogger.Debug(cancelLogMessage, ex);
+            Core.Logging.FileLogger.Debug($"{cancelLogMessage}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             throw;
         }
     }
@@ -88,40 +88,54 @@ public sealed partial class TunnelManager
             ?? throw new InvalidOperationException("Final SSH client must be connected before wiring forwarded ports.");
 
         localBindHost = LoopbackBinding.NormalizeHost(localBindHost);
-        context.FinalPort = new ForwardedPortLocal(localBindHost, (uint)localPort, remoteHost, (uint)remotePort);
-        context.FinalPort.Exception += (_, args) =>
-        {
-            int reportedLocalPort = ResolveStartedLocalPortOrDefault(context.FinalPort, localPort);
-            Core.Logging.FileLogger.Error(
-                $"SSH forwarded port {reportedLocalPort} -> {remoteHost}:{remotePort} "
-                + $"exception: {args.Exception.Message}");
-            RaiseForwardedPortFailed(new TunnelForwardedPortFailure(
-                reportedLocalPort,
-                remoteHost,
-                remotePort,
-                args.Exception.Message,
-                DateTimeOffset.UtcNow));
-        };
+        bool hasLocalForward = !string.IsNullOrWhiteSpace(remoteHost) && remotePort > 0;
+        int boundLocalPort;
 
-        int boundLocalPort = _startLocalForward(
-            finalClient,
-            context.FinalPort,
-            localPort,
-            DescribeLocalPort(localPort));
+        if (hasLocalForward)
+        {
+            context.FinalPort = new ForwardedPortLocal(localBindHost, (uint)localPort, remoteHost, (uint)remotePort);
+            context.FinalPort.Exception += (_, args) =>
+            {
+                int reportedLocalPort = ResolveStartedLocalPortOrDefault(context.FinalPort, localPort);
+                Core.Logging.FileLogger.Error(
+                    $"SSH forwarded port exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
+                RaiseForwardedPortFailed(new TunnelForwardedPortFailure(
+                    reportedLocalPort,
+                    remoteHost,
+                    remotePort,
+                    DateTimeOffset.UtcNow));
+            };
+
+            boundLocalPort = _startLocalForward(
+                finalClient,
+                context.FinalPort,
+                localPort,
+                DescribeLocalPort(localPort));
+        }
+        else if (socksProxyPort > 0 || remoteBindPort > 0)
+        {
+            boundLocalPort = socksProxyPort > 0
+                ? socksProxyPort
+                : (remoteLocalPort > 0 ? remoteLocalPort : (localPort > 0 ? localPort : remoteBindPort));
+        }
+        else
+        {
+            throw new ArgumentException("Either a local forward target, a SOCKS5 port, or a remote bind port is required.");
+        }
 
         var logSuffix = isChained ? " (chained tunnel)" : string.Empty;
         if (socksProxyPort > 0)
         {
-            context.DynamicPort = new ForwardedPortDynamic(LoopbackBinding.DefaultHost, (uint)socksProxyPort);
+            context.DynamicPort = new ForwardedPortDynamic(localBindHost, (uint)socksProxyPort);
 
             // Only the main forward reported its failures; a SOCKS or reverse forward that failed
             // at run time did so without a trace.
             context.DynamicPort.Exception += (_, args) => Core.Logging.FileLogger.Error(
-                $"SOCKS5 proxy on port {socksProxyPort}{logSuffix} exception: {args.Exception.Message}");
+                $"SOCKS5 proxy{logSuffix} exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
             finalClient.AddForwardedPort(context.DynamicPort);
-            StartForwardedPortWithRetry(context.DynamicPort, $"SOCKS5 port {socksProxyPort}");
+            StartForwardedPortWithRetry(context.DynamicPort, "SOCKS5 proxy");
             Core.Logging.FileLogger.Info(
-                $"SOCKS5 proxy started on {LoopbackBinding.DefaultHost}:{socksProxyPort}{logSuffix}");
+                $"SOCKS5 proxy started on {localBindHost}:{socksProxyPort}{logSuffix}");
         }
 
         if (remoteBindPort > 0)
@@ -131,11 +145,11 @@ public sealed partial class TunnelManager
                 LoopbackBinding.DefaultHost, (uint)remoteBindPort,
                 LoopbackBinding.DefaultHost, (uint)localFwd);
             context.RemotePortForward.Exception += (_, args) => Core.Logging.FileLogger.Error(
-                $"Remote forward server:{remoteBindPort} \u2192 local:{localFwd}{logSuffix} exception: {args.Exception.Message}");
+                $"Remote forward{logSuffix} exception: {args.Exception.GetType().Name} HResult=0x{args.Exception.HResult:X8}");
             finalClient.AddForwardedPort(context.RemotePortForward);
             context.RemotePortForward.Start();
             Core.Logging.FileLogger.Info(
-                $"Remote forward started: server:{remoteBindPort} \u2192 local:{localFwd}{logSuffix}");
+                $"Remote forward started{logSuffix}");
         }
 
         return boundLocalPort;
@@ -223,7 +237,7 @@ public sealed partial class TunnelManager
             EffectiveRemoteLocalPort = ResolveEffectiveRemoteLocalPort(
                 remoteBindPort,
                 remoteLocalPort),
-            LocalBindHost = LoopbackBinding.NormalizeHost(localBindHost),
+            LocalBindHost = LoopbackBinding.NormalizeForwardBindHost(localBindHost),
             Label = string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
             GatewayChainKey = gatewayChainKey ?? string.Empty,
 
@@ -261,7 +275,9 @@ public sealed partial class TunnelManager
                 rejectedBecauseDisposed = true;
                 ReleaseLoopbackAliasReservationIfUnboundUnderLock(info.LocalBindHost);
             }
-            else if (!IsPortTracked(localPort) && _activeTunnels.TryAdd(localPort, session))
+            else if (!IsPortTracked(localPort)
+                && (!info.IsRemoteOnly || !IsRemoteBindTrackedOnGateway(info.ServerName, info.GatewayChainKey, info.RemoteBindPort))
+                && _activeTunnels.TryAdd(localPort, session))
             {
                 leaseId = AddReferenceUnderLock(localPort);
                 registered = true;
@@ -330,13 +346,21 @@ public sealed partial class TunnelManager
     {
         cleanup();
 
+        // Type and HResult only: an exception message can hold a host, a port, a path, a user
+        // name or a fingerprint, and none of them belongs in the log or in the user's text.
+        string failureLog = $"Tunnel opening failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}";
+        if (ex is OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Debug(failureLog);
+        }
+        else
+        {
+            Core.Logging.FileLogger.Warn(failureLog);
+        }
+
         if (HostKeyRejectionFinder.TryFind(ex, out HostKeyRejectedException? rejectedHostKey))
         {
-            return new TunnelResult(
-                false,
-                null,
-                rejectedHostKey.Message,
-                rejectedHostKey.IsMismatch ? SshFailureCode.HostKeyMismatch : SshFailureCode.Cancelled);
+            return BuildHostKeyRejectionResult(rejectedHostKey);
         }
 
         return ex switch
@@ -351,22 +375,75 @@ public sealed partial class TunnelManager
                     ? TunnelMessageKeys.MessageKeyChainedEstablishmentCancelled
                     : TunnelMessageKeys.MessageKeyEstablishmentCancelled
             },
-            HostKeyRejectedException directHostKeyRejected => new TunnelResult(
-                false,
-                null,
-                directHostKeyRejected.Message,
-                directHostKeyRejected.IsMismatch ? SshFailureCode.HostKeyMismatch : SshFailureCode.Cancelled),
-            SshAuthenticationException authEx => new TunnelResult(
-                false,
-                null,
-                authEx.Message,
-                SshFailureCode.AuthRejected),
-            SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } socketEx => new TunnelResult(
-                false,
-                null,
-                socketEx.Message,
+            HostKeyRejectedException directHostKeyRejected => BuildHostKeyRejectionResult(directHostKeyRejected),
+            SshAuthenticationException authEx when connectionParams?.AgentSigning.AnyDeclined != true =>
+                BuildRefusedSignInResult(authEx),
+            SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => BuildDescribedByCodeResult(
                 SshFailureCode.PortInUse),
-            _ => new TunnelResult(false, null, ex.Message, FailureClassifier.Classify(ex, connectionParams).Code)
+            _ => BuildDescribedByCodeResult(FailureClassifier.Classify(ex, connectionParams).Code)
+        };
+    }
+
+    /// <summary>
+    /// A failure whose sentence the application composes from the code alone. The exception
+    /// text is not copied: the library and the operating system word it in English, and it
+    /// can name the host, the port or a path. <see cref="TunnelResult.ErrorMessage"/> is null
+    /// rather than a placeholder, so a caller that skips the localizer falls back to its own
+    /// generic sentence instead of showing English.
+    /// </summary>
+    private static TunnelResult BuildDescribedByCodeResult(SshFailureCode code)
+    {
+        return new TunnelResult(false, null, null, code) { DescribeByFailureCode = true };
+    }
+
+    private static TunnelResult BuildHostKeyRejectionResult(HostKeyRejectedException rejection)
+    {
+        SshFailureCode code = MapHostKeyRejectionCode(rejection);
+        TunnelResult result = BuildDescribedByCodeResult(code);
+
+        // Both fingerprints or none, read from the typed properties: the message of the
+        // exception also carries the host and the port.
+        if (code == SshFailureCode.HostKeyMismatch
+            && !string.IsNullOrWhiteSpace(rejection.StoredFingerprint)
+            && !string.IsNullOrWhiteSpace(rejection.PresentedFingerprint))
+        {
+            return result with { MessageArguments = [rejection.StoredFingerprint, rejection.PresentedFingerprint] };
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// A refused sign-in keeps the sentence the gateway's authentication exchange produced.
+    /// </summary>
+    /// <remarks>
+    /// This is a deliberate exception to the rule that exception text never reaches the
+    /// user. The library composes it from the methods the server offered ("Permission denied
+    /// (publickey,password)."), the user cannot see which methods the gateway accepts
+    /// anywhere else, and a wrong stored password and an unloaded agent key both arrive as
+    /// the same refusal. It is passed through <see cref="ServerPromptText.Sanitize"/>
+    /// because the server chose those words. When nothing is left after sanitising, the
+    /// application describes the refusal from its code instead.
+    /// </remarks>
+    private static TunnelResult BuildRefusedSignInResult(SshAuthenticationException authEx)
+    {
+        string relayed = ServerPromptText.Sanitize(authEx.Message);
+        if (string.IsNullOrEmpty(relayed))
+        {
+            return BuildDescribedByCodeResult(SshFailureCode.AuthRejected);
+        }
+
+        return new TunnelResult(false, null, relayed, SshFailureCode.AuthRejected);
+    }
+
+    private static SshFailureCode MapHostKeyRejectionCode(HostKeyRejectedException ex)
+    {
+        return ex.Reason switch
+        {
+            HostKeyRejectionReason.Revoked => SshFailureCode.HostKeyRevoked,
+            HostKeyRejectionReason.CertificateInvalid => SshFailureCode.HostCertificateInvalid,
+            HostKeyRejectionReason.Mismatch => SshFailureCode.HostKeyMismatch,
+            _ => SshFailureCode.Cancelled
         };
     }
 
@@ -380,13 +457,19 @@ public sealed partial class TunnelManager
             Port = intermediateLocalPort,
             Username = nextGateway.Username,
             KeyPath = nextGateway.KeyPath,
+            CertificatePath = nextGateway.CertificatePath,
             Password = nextGateway.Password,
             KeyPassphrase = nextGateway.KeyPassphrase,
             SshAgentPreference = nextGateway.SshAgentPreference,
+            AgentKeyFingerprint = nextGateway.AgentKeyFingerprint,
+            DisableAgentAuthentication = nextGateway.DisableAgentAuthentication,
+            ConfirmAgentSign = nextGateway.ConfirmAgentSign,
+            OnBeforeAgentSign = nextGateway.OnBeforeAgentSign,
             UseLegacyPasswordAsKeyPassphrase = nextGateway.UseLegacyPasswordAsKeyPassphrase,
             LegacyCredentialName = nextGateway.LegacyCredentialName,
             AgentForwarding = nextGateway.AgentForwarding,
             Compression = nextGateway.Compression,
+            CryptoPolicy = nextGateway.CryptoPolicy,
             ConnectTimeout = nextGateway.ConnectTimeout,
 
             // The rest of the hop's own settings travel too: the copy used to stop at the
@@ -397,6 +480,7 @@ public sealed partial class TunnelManager
             AuthenticationTimeout = nextGateway.AuthenticationTimeout,
             KeepAliveIntervalSeconds = nextGateway.KeepAliveIntervalSeconds,
             KeyboardInteractive = nextGateway.KeyboardInteractive,
+            AgentSigning = nextGateway.AgentSigning,
             KeyboardInteractiveResponder = nextGateway.KeyboardInteractiveResponder
         };
     }
@@ -442,7 +526,7 @@ public sealed partial class TunnelManager
             catch (SocketException ex) when (IsLocalBindAlreadyInUse(ex) && attempt < maxAttempts)
             {
                 Core.Logging.FileLogger.Info(
-                    $"Forwarded port {logContext} bind failed, retrying (attempt {attempt}/{maxAttempts}): {ex.Message}");
+                    $"Forwarded port {logContext} bind failed, retrying (attempt {attempt}/{maxAttempts}): {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                 sleep(retryDelay);
             }
         }
@@ -457,7 +541,7 @@ public sealed partial class TunnelManager
     {
         if (resource is null) { return; }
         try { resource.Dispose(); }
-        catch (Exception ex) { Core.Logging.FileLogger.Debug(logMessage, ex); }
+        catch (Exception ex) { Core.Logging.FileLogger.Debug($"{logMessage}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}"); }
     }
 
     internal sealed class TunnelBuildContext
@@ -471,9 +555,14 @@ public sealed partial class TunnelManager
 
         public TunnelSession CreateSession(TunnelInfo info)
         {
+            if (FinalPort is null && DynamicPort is null && RemotePortForward is null)
+            {
+                throw new InvalidOperationException("No forwarded port was created for the tunnel session.");
+            }
+
             return new TunnelSession(
                 FinalClient ?? throw new InvalidOperationException("Final SSH client was not created."),
-                FinalPort ?? throw new InvalidOperationException("Final forwarded port was not created."),
+                FinalPort,
                 info,
                 IntermediateClients,
                 IntermediatePorts)
@@ -519,7 +608,7 @@ public sealed partial class TunnelManager
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             }
         }
 
@@ -536,7 +625,7 @@ public sealed partial class TunnelManager
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[TunnelManager] Cleanup {label}: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             }
         }
     }
@@ -565,7 +654,7 @@ public sealed partial class TunnelManager
                 }
                 catch (Exception ex)
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"[TunnelManager.ExternalTunnelSession] IsAlive: {ex.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn($"[TunnelManager.ExternalTunnelSession] IsAlive: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                     return false;
                 }
             }

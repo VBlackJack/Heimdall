@@ -51,6 +51,9 @@ namespace Heimdall.App.Services.Handlers;
 /// the process exits, exactly as before. Closing that would mean either refusing to write the
 /// secret before a username is known, or obtaining one first; both change what the product does
 /// and neither is decided here.</para>
+/// <para>For the attested bundled launcher in a terminal session none of this applies: the password
+/// does not go through a file but through a named pipe (<see cref="Heimdall.Ssh.Plink.PlinkPasswordPipe"/>),
+/// so there is nothing to release here. This gate remains for every other launcher and for tunnels.</para>
 /// </remarks>
 internal static class PlinkPasswordFileRelease
 {

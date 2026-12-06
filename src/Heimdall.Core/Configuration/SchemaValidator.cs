@@ -41,6 +41,27 @@ public static partial class SchemaValidator
         "External", "Embedded"
     };
 
+    private static readonly HashSet<string> ValidSshModes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "External", "Embedded", "OpenSsh"
+    };
+
+    /// <summary>
+    /// Maps a profile's SSH mode text to the canonical spelling of an accepted mode, so a caller can
+    /// name the mode without carrying free text.
+    /// </summary>
+    public static bool TryGetCanonicalSshMode(string? mode, out string canonical)
+    {
+        if (mode is not null && ValidSshModes.TryGetValue(mode, out string? found))
+        {
+            canonical = found;
+            return true;
+        }
+
+        canonical = string.Empty;
+        return false;
+    }
+
     private static readonly HashSet<string> ValidAspectRatios = new(StringComparer.OrdinalIgnoreCase)
     {
         "Stretch", "Auto", "16:9", "4:3", "21:9"
@@ -70,9 +91,9 @@ public static partial class SchemaValidator
             errors.Add($"{nameof(settings.PowerShellExecutionPolicy)}: unknown policy '{settings.PowerShellExecutionPolicy}'.");
         }
 
-        if (!ValidModes.Contains(settings.SshDefaultMode))
+        if (!ValidSshModes.Contains(settings.SshDefaultMode))
         {
-            errors.Add($"{nameof(settings.SshDefaultMode)}: must be 'External' or 'Embedded'.");
+            errors.Add($"{nameof(settings.SshDefaultMode)}: must be 'Embedded', 'External', or 'OpenSsh'.");
         }
 
         if (!ValidModes.Contains(settings.RdpDefaultMode))
@@ -181,9 +202,9 @@ public static partial class SchemaValidator
                 $"{nameof(server.ConnectionType)}: unsupported type '{server.ConnectionType}'.");
         }
 
-        if (!ValidModes.Contains(server.SshMode))
+        if (!ValidSshModes.Contains(server.SshMode))
         {
-            errors.Add($"{nameof(server.SshMode)}: must be 'External' or 'Embedded'.");
+            errors.Add($"{nameof(server.SshMode)}: must be 'Embedded', 'External', or 'OpenSsh'.");
         }
 
         if (!ValidModes.Contains(server.RdpMode))

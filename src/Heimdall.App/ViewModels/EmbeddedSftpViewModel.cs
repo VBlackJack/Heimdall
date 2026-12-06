@@ -58,6 +58,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         /// <summary>The directory holds entries, and only hidden ones.</summary>
         HiddenEntriesOnly,
+
+        /// <summary>The directory holds entries, and every one has a name Heimdall refuses to display.</summary>
+        RefusedEntriesOnly,
     }
 
     private enum TransferStartState
@@ -111,6 +114,10 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     // Emits operation records for the SFTP sudo fallbacks (which bypass the decorated browser).
     private SessionOperationEmitter _sudoEmitter = SessionOperationEmitter.Disabled;
     private SshConnectionParams? _sshParams;
+
+    // The login shell of the sudo connections: probed once, then remembered; every sudo operation
+    // sends quoted paths through it, and fish is refused (see LoginShellQuotingProbe).
+    private readonly LoginShellCheck _sudoLoginShellCheck = new();
     private HostKeyStore _hostKeyStore = null!;
     private IHostKeyVerifier _hostKeyVerifier = null!;
     private LocalizationManager? _localizer;
@@ -129,6 +136,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     /// <summary>Serialises directory loads: an atomic gate, where two reads of IsLoading raced.</summary>
     private int _loadGate;
+
+    /// <summary>How many entry names the listing now shown refused; set with the listing, never by a filter.</summary>
+    private int _listingRefusedCount;
 
     /// <summary>The navigation a double-click started, observable by tests.</summary>
     internal Task PendingNavigation { get; private set; } = Task.CompletedTask;
@@ -207,6 +217,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     [ObservableProperty]
     private bool _isErrorStatus;
 
+    /// <summary>
+    /// Whether the current status is an operation warning (for example names refused and skipped).
+    /// It stays until a user operation sets a new status; background updates leave it in place.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isWarningStatus;
+
     /// <summary>Whether the active session has a persistent security notice.</summary>
     [ObservableProperty]
     private bool _isSecurityNoticeVisible;
@@ -281,6 +298,25 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     /// <summary>Whether the empty-state overlay offers an action.</summary>
     public bool HasEmptyStateAction => EmptyStateActionText.Length > 0;
+
+    /// <summary>
+    /// How many entries of the shown folder were left out of the listing because their names are
+    /// refused. Zero when the listing source cannot count them.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRefusedEntries))]
+    private int _refusedEntryCount;
+
+    /// <summary>Whether the shown folder holds entries the pane does not list.</summary>
+    public bool HasRefusedEntries => RefusedEntryCount > 0;
+
+    /// <summary>The status-bar text saying how many entries are not shown, or empty when none.</summary>
+    [ObservableProperty]
+    private string _refusedEntriesText = string.Empty;
+
+    /// <summary>The explanation of the not-shown entries, for the tooltip and the accessible help text.</summary>
+    [ObservableProperty]
+    private string _refusedEntriesReason = string.Empty;
 
     /// <summary>Whether the remote browser is currently connected.</summary>
     [ObservableProperty]
@@ -461,6 +497,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         RefreshSudoModeAvailability();
         _dialogService = dialogService;
         _sshParams = sshParams;
+        _sudoLoginShellCheck.Reset();
         _hostKeyStore = hostKeyStore;
         _hostKeyVerifier = hostKeyVerifier;
         SetEndpointKey(RemoteClipboardEndpointKey.FromConnection(browser, endpoint, sshParams));
@@ -473,7 +510,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         IsConnected = true;
-        UpdateStatus(_localizer["SftpStatusConnected"]);
+        UpdateBackgroundStatus(_localizer["SftpStatusConnected"]);
     }
 
     /// <summary>
@@ -693,6 +730,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         List<SftpFileInfo> sortedEntries = sorted.ToList();
         FilesReplacing?.Invoke();
         Files.ReplaceAll(sortedEntries);
+        UpdateRefusedEntries();
         UpdateEmptyState(afterHiddenPolicy.Count, filterText);
 
         if (selectedPaths.Count > 0)
@@ -721,6 +759,34 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         => SftpPermissionMode.TryParseSymbolic(entry.Permissions, out int mode) ? mode : -1;
 
     /// <summary>
+    /// Publishes the count of entries the last listing refused. It is recomputed from the listing,
+    /// never from the filter, so filtering and sorting leave it alone.
+    /// </summary>
+    private void UpdateRefusedEntries()
+    {
+        int refused = _listingRefusedCount;
+        RefusedEntryCount = refused;
+        if (refused > 0)
+        {
+            RefusedEntriesText = LFC(
+                refused,
+                "SftpRefusedEntriesNotShownOne",
+                "SftpRefusedEntriesNotShown",
+                refused.ToString(CultureInfo.CurrentCulture));
+            RefusedEntriesReason = LFC(
+                refused,
+                "SftpRefusedEntriesReasonOne",
+                "SftpRefusedEntriesReason",
+                refused.ToString(CultureInfo.CurrentCulture));
+        }
+        else
+        {
+            RefusedEntriesText = string.Empty;
+            RefusedEntriesReason = string.Empty;
+        }
+    }
+
+    /// <summary>
     /// Works out why the listing is empty: an empty folder, a text filter that hides every entry,
     /// or a folder whose entries are all hidden. They used to share one "this directory is empty"
     /// message, which was false for the last two.
@@ -734,7 +800,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
         else if (UnfilteredEntries.Count == 0)
         {
-            state = SftpEmptyState.EmptyDirectory;
+            state = _listingRefusedCount > 0
+                ? SftpEmptyState.RefusedEntriesOnly
+                : SftpEmptyState.EmptyDirectory;
         }
         else if (entriesAfterHiddenPolicy == 0)
         {
@@ -752,6 +820,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             SftpEmptyState.EmptyDirectory => (L10n("SftpEmptyDirectory"), string.Empty),
             SftpEmptyState.NoFilterMatch => (LF("SftpEmptyNoFilterMatch", filterText), L10n("SftpEmptyClearFilter")),
             SftpEmptyState.HiddenEntriesOnly => (L10n("SftpEmptyHiddenOnly"), L10n("SftpEmptyShowHidden")),
+            SftpEmptyState.RefusedEntriesOnly => (L10n("SftpEmptyRefusedOnly"), string.Empty),
             _ => (string.Empty, string.Empty),
         };
     }
@@ -1117,17 +1186,38 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     {
         StatusText = text;
         IsErrorStatus = false;
+        IsWarningStatus = false;
         IsConnected = _browser?.IsConnected == true;
 
         PublishConnectionStatus();
     }
 
     /// <summary>
+    /// Updates the status from a refresh, a listing load or another background event. A pending
+    /// operation warning stays on screen until the next user operation replaces it: such an update
+    /// only refreshes the connection state, so a warning is never wiped by a reload the user did not
+    /// ask for. Without a pending warning it behaves exactly like <see cref="UpdateStatus"/>.
+    /// </summary>
+    public void UpdateBackgroundStatus(string text)
+    {
+        if (!IsWarningStatus)
+        {
+            UpdateStatus(text);
+            return;
+        }
+
+        IsConnected = _browser?.IsConnected == true;
+        PublishConnectionStatus();
+    }
+
+    /// <summary>
     /// Shows an already-localized non-blocking operation warning without marking the operation as failed.
+    /// The warning is shown as a warning, not as a plain status.
     /// </summary>
     public void ShowOperationWarning(string message)
     {
         UpdateStatus(message);
+        IsWarningStatus = true;
     }
 
     /// <summary>
@@ -1180,6 +1270,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     {
         StatusText = message;
         IsErrorStatus = true;
+        IsWarningStatus = false;
         IsConnected = _browser?.IsConnected == true;
 
         PublishConnectionStatus();
@@ -1190,18 +1281,24 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// <summary>
     /// Returns a localized transfer error message while keeping raw exception details in logs.
     /// </summary>
-    public string DescribeTransferError(Exception ex)
+    /// <param name="ex">The failure to describe.</param>
+    /// <param name="logUnrecognised">
+    /// Whether an exception with no message of its own is logged here, with its raw text. A caller
+    /// that logs the failure itself, and must not write a remote message that can name an account,
+    /// passes <see langword="false"/>.
+    /// </param>
+    public string DescribeTransferError(Exception ex, bool logUnrecognised = true)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
         if (ex is SftpSudoNotRunException notRun)
         {
-            return DescribeSudoNotRun(notRun, DescribeTransferError(notRun.Refusal));
+            return DescribeSudoNotRun(notRun, DescribeTransferError(notRun.Refusal, logUnrecognised));
         }
 
         if (ex is SudoBatchStoppedException stopped)
         {
-            return DescribeTransferError(stopped.StoppingFailure);
+            return DescribeTransferError(stopped.StoppingFailure, logUnrecognised);
         }
 
         if (ex is LocalDestinationExistsException or RemoteDestinationExistsException)
@@ -1235,6 +1332,16 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (ex is SudoToolingUnavailableException)
         {
             return L10n("SftpErrorSudoToolingUnavailable");
+        }
+
+        if (ex is SudoMetadataNotPreservedException)
+        {
+            return L10n("SftpErrorSudoMetadataNotPreserved");
+        }
+
+        if (ex is RemoteLoginShellUnsupportedException)
+        {
+            return L10n("SftpErrorLoginShellUnsupported");
         }
 
         if (ex is PrivilegedTransferRefusedException transferRefusal)
@@ -1324,8 +1431,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 : L10n("SftpErrorSftpCopyRefusedServerSideUnavailable");
         }
 
-        Core.Logging.FileLogger.Warn(
-            $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.Message}");
+        if (logUnrecognised)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.Message}");
+        }
+
         return L10n("SftpStatusTransferFailed");
     }
 
@@ -1687,7 +1798,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 await _browser.UploadFileAsync(op.LocalPath, resolved.EffectiveTargetPath, resolved.Overwrite, ct);
             }
-            catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
+            catch (Exception ex) when (_sshParams is not null
+                && (IsPermissionDenied(ex) || IsReplacementOnlyRootCanMake(ex)))
             {
                 await RequireSudoAsync(
                     resolved.Overwrite ? SftpRootActKind.Overwrite : SftpRootActKind.Upload,
@@ -1696,7 +1808,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     ex,
                     ct);
                 Core.Logging.FileLogger.Info(
-                    $"EmbeddedSFTP upload permission denied, falling back to sudo for {fileName}");
+                    $"EmbeddedSFTP upload refused, falling back to sudo ({InlineSaveFailureReporter.Tag(ex)}) for {fileName}");
                 try
                 {
                     await UploadViaSudoAsync(
@@ -2176,6 +2288,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             // Not Task.Run around Connect(): its token is checked once, before the handshake, and
             // never again. This one reaches the handshake.
             await PrivilegedFileTransfer.ConnectAsync(ssh, ct).ConfigureAwait(false);
+
+            // Every sudo operation writes quoted paths for the login shell; a fish one is refused
+            // before any of them is sent, and the client is disposed below.
+            await _sudoLoginShellCheck.EnsureSupportedAsync(
+                    async (probe, token) =>
+                    {
+                        using Renci.SshNet.SshCommand probeCommand = ssh.CreateCommand(probe);
+                        probeCommand.CommandTimeout = SudoCommandTimeout;
+                        await probeCommand.ExecuteAsync(token).ConfigureAwait(false);
+                        return probeCommand.ExitStatus;
+                    },
+                    ct)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -2704,6 +2829,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused by the tooling probe: {error}");
             throw new SudoToolingUnavailableException(error);
+        }
+
+        // The script could not carry the replaced file's owner and attributes over, so it refused
+        // before publishing anything. Its stderr is a fixed sentence and is not shown.
+        if (exitStatus == PrivilegedFileCommands.MetadataPreservationFailedExitStatus)
+        {
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused: the owner and attributes could not be kept");
+            throw new SudoMetadataNotPreservedException();
         }
 
         // The script found an entry at the name it was to create.
@@ -3269,7 +3402,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     PrivilegedTransferRefusedException transferRefused => transferRefused.Reason,
                     _ => null,
                 };
-                return new DeleteEntryFailure(file.Name, null, Refusal: refusal);
+                bool mountRefused = sudoException is SudoEntryRefusedException mountRefusal
+                    && PrivilegedFileCommands.HasMountRefusal(mountRefusal.RemoteDiagnostic);
+                return new DeleteEntryFailure(file.Name, null, Refusal: refusal, MountRefused: mountRefused);
             }
         }
         catch (RemoteRecursiveDeleteException ex)
@@ -3277,6 +3412,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP recursive deletion refused for '{file.FullPath}' ({ex.Reason}).");
             return new DeleteEntryFailure(file.Name, ex.Reason);
+        }
+        catch (RemoteLoginShellUnsupportedException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP deletion refused for '{file.FullPath}': the login shell is not supported.");
+            return new DeleteEntryFailure(file.Name, null, LoginShellUnsupported: true);
         }
         catch (Exception ex)
         {
@@ -3365,6 +3506,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
         }
 
+        if (failures.Any(failure => failure.LoginShellUnsupported))
+        {
+            return L10n("SftpErrorLoginShellUnsupported");
+        }
+
         DeleteEntryFailure firstFailure = failures[0];
         if (failures.Count == 1)
         {
@@ -3375,9 +3521,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (firstFailure.Refusal is EntryRefusalReason refusal)
             {
-                return refusal is EntryRefusalReason.PathLink or EntryRefusalReason.HardLink
-                    ? DescribeTransferRefusal(refusal, firstFailure.Name)
-                    : LF("SftpDeleteRootRefusedEntry", ExecutionTrustDescriber.Visible(firstFailure.Name));
+                if (refusal is EntryRefusalReason.PathLink or EntryRefusalReason.HardLink)
+                {
+                    return DescribeTransferRefusal(refusal, firstFailure.Name);
+                }
+
+                return LF(
+                    firstFailure.MountRefused ? "SftpDeleteRootRefusedMount" : "SftpDeleteRootRefusedEntry",
+                    ExecutionTrustDescriber.Visible(firstFailure.Name));
             }
 
             return firstFailure.Reason switch
@@ -3764,6 +3915,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Whether a replacement was refused for a reason only root removes: the file belongs to another
+    /// account, and replacing it without root would make it the connecting user's. Only the two
+    /// catches that replace a file use it; every other act keeps <see cref="IsPermissionDenied"/>.
+    /// </summary>
+    internal static bool IsReplacementOnlyRootCanMake(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+
+        return ex is SftpMetadataPreservationException refusal
+            && SftpMetadataPreflight.IsLiftedByPrivilegedWrite(refusal.Verdict);
+    }
+
+    /// <summary>
     /// Resolves the remote directory a drop should land in: the hovered entry's path when it is a
     /// directory row, otherwise the current directory. Pure so it can be unit-tested without a view.
     /// </summary>
@@ -3824,9 +3988,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         try
         {
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusLoading")));
+            await RunOnUiAsync(() => UpdateBackgroundStatus(L10n("SftpStatusLoading")));
 
             IReadOnlyList<SftpFileInfo> entries;
+
+            // Entries the listing refused for their names, from either kind of listing.
+            int refusedCount = 0;
 
             // One scope per listing: whatever this load asks, it asks once.
             SftpSudoConsentScope listingScope = new(SftpRootActKind.Listing);
@@ -3840,13 +4007,25 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     initiator,
                     paneArmed: true).ConfigureAwait(false)).IsAllowed())
             {
-                entries = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                RemoteListing rootListing = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                entries = rootListing.Entries;
+                refusedCount = rootListing.RefusedNameCount;
             }
             else
             {
                 try
                 {
-                    entries = await _browser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+                    if (_browser is IRemoteListingWithRefusals counting)
+                    {
+                        RemoteListing listing = await counting.ListDirectoryWithRefusalsAsync(path, ct)
+                            .ConfigureAwait(false);
+                        entries = listing.Entries;
+                        refusedCount = listing.RefusedNameCount;
+                    }
+                    else
+                    {
+                        entries = await _browser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+                    }
                 }
                 catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
                 {
@@ -3871,7 +4050,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                         await RunOnUiAsync(() => SudoMode = true).ConfigureAwait(false);
                     }
 
-                    entries = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                    RemoteListing rootListing = await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                    entries = rootListing.Entries;
+                    refusedCount = rootListing.RefusedNameCount;
                 }
             }
 
@@ -3892,9 +4073,10 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 }
 
                 UnfilteredEntries = [.. entries];
+                _listingRefusedCount = refusedCount;
                 ApplyFilterAndSort();
                 CanGoBack = _navigationHistory.Count > 0;
-                UpdateStatus(L10n("SftpStatusReady"));
+                UpdateBackgroundStatus(L10n("SftpStatusReady"));
             });
             outcome = LoadDirectoryOutcome.Listed;
         }
@@ -3906,7 +4088,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 // The path bar keeps what the user typed; the list is still the previous folder.
                 PathBarText = CurrentPath;
-                UpdateStatus(L10n("SftpStatusReady"));
+                UpdateBackgroundStatus(L10n("SftpStatusReady"));
             });
         }
         catch (Exception ex)
@@ -3960,12 +4142,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     // Every privileged listing goes through here: the toggle, the automatic fallback and the
     // download walk. The indicator counts it apart from the operations.
-    private Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoAsync(
+    private Task<RemoteListing> ListDirectoryViaSudoAsync(
         string path,
         CancellationToken ct)
         => _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct));
 
-    private async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryViaSudoCoreAsync(
+    private async Task<RemoteListing> ListDirectoryViaSudoCoreAsync(
         string path,
         CancellationToken ct)
     {
@@ -3979,7 +4161,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             EnsureSudoSucceeded(cmd, "find");
 
-            return SudoDirectoryListing.Parse(cmd.Result ?? string.Empty, path);
+            return SudoDirectoryListing.ParseWithRefusals(cmd.Result ?? string.Empty, path);
         }
         finally
         {
@@ -4076,7 +4258,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         RemoteRecursiveDeleteFailureReason? Reason,
         bool IsProtectedRoot = false,
         bool SudoNotAttempted = false,
-        EntryRefusalReason? Refusal = null);
+        EntryRefusalReason? Refusal = null,
+        bool LoginShellUnsupported = false,
+        bool MountRefused = false);
 
     private string L10n(string key) => _localizer?.GetString(key) ?? key;
 

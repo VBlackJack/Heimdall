@@ -295,7 +295,7 @@ public sealed class SftpSudoFallbackGateTests
     }
 
     [Fact]
-    public async Task AGateThatWasNeverWired_IsAutomatic()
+    public async Task AGateThatWasNeverWired_IsNever()
     {
         QuestionRecorder questions = new(answer: false);
         SftpSudoFallbackGate gate = new(questions.AskAsync);
@@ -303,8 +303,8 @@ public sealed class SftpSudoFallbackGateTests
         SftpSudoDecision decision = await gate.DecideAsync(
             new SftpSudoRequest(SftpRootActKind.Upload, SomePath), NewScope(SftpRootActKind.Upload));
 
-        Assert.Equal(SftpSudoFallbackMode.Automatic, gate.Mode);
-        Assert.Equal(SftpSudoDecision.Allowed, decision);
+        Assert.Equal(SftpSudoFallbackMode.Never, gate.Mode);
+        Assert.Equal(SftpSudoDecision.RefusedBySetting, decision);
         Assert.Equal(0, questions.Count);
     }
 

@@ -26,15 +26,36 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
 {
     private readonly ISshAgentKey _key;
     private readonly SshAgentSignFlags _signFlags;
+    private readonly Action<ISshAgentKey>? _onSigned;
+    private readonly Action<ISshAgentKey>? _onBeforeSign;
+    private readonly Func<ISshAgentKey, bool>? _confirmSign;
+    private readonly string _targetHost;
+    private readonly int _targetPort;
+    private readonly SshAgentDeclineLedger? _declineLedger;
+    private readonly int _attemptIndex;
 
     public SshAgentHostAlgorithm(
         string algorithmName,
         ISshAgentKey key,
-        SshAgentSignFlags signFlags = SshAgentSignFlags.None)
+        SshAgentSignFlags signFlags = SshAgentSignFlags.None,
+        Action<ISshAgentKey>? onSigned = null,
+        Action<ISshAgentKey>? onBeforeSign = null,
+        Func<ISshAgentKey, bool>? confirmSign = null,
+        string? targetHost = null,
+        int targetPort = 22,
+        SshAgentDeclineLedger? declineLedger = null,
+        int attemptIndex = 0)
         : base(algorithmName)
     {
         _key = key ?? throw new ArgumentNullException(nameof(key));
         _signFlags = signFlags;
+        _onSigned = onSigned;
+        _onBeforeSign = onBeforeSign;
+        _confirmSign = confirmSign;
+        _targetHost = targetHost ?? string.Empty;
+        _targetPort = targetPort;
+        _declineLedger = declineLedger;
+        _attemptIndex = attemptIndex;
     }
 
     public override byte[] Data => _key.PublicKeyBlob;
@@ -42,7 +63,40 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
     public override byte[] Sign(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return _key.Sign(data, _signFlags);
+
+        if (_confirmSign is not null && !_confirmSign(_key))
+        {
+            string fp = SshAgentKeyFingerprints.Compute(_key.PublicKeyBlob);
+            var declined = new SshAgentSigningDeclinedException(_targetHost, _targetPort, fp);
+
+            // Recorded before the exception travels: the method that moves on reads the ledger
+            // to know which attempts are spent, and the parameter set's observation must hold
+            // the decline even when nothing catches this exception.
+            _declineLedger?.RecordDecline(_attemptIndex, fp, declined);
+            throw declined;
+        }
+
+        _onBeforeSign?.Invoke(_key);
+        byte[] signature;
+        try
+        {
+            signature = _key.IsSecurityKey
+                ? _key.Sign(data, _signFlags, ISshAgentKey.SecurityKeySignTimeoutMilliseconds)
+                : _key.Sign(data, _signFlags);
+        }
+        catch (SshAgentRefusedException refused) when (_declineLedger is not null)
+        {
+            // The agent's own refusal spends the attempt like a decline, so the method that
+            // moves on can tell it made progress; it is never reported as a decline.
+            _declineLedger.RecordRefusal(
+                _attemptIndex,
+                SshAgentKeyFingerprints.Compute(_key.PublicKeyBlob),
+                refused);
+            throw;
+        }
+
+        _onSigned?.Invoke(_key);
+        return signature;
     }
 
     public override bool VerifySignature(byte[] data, byte[] signature) => false;

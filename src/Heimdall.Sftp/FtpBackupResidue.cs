@@ -48,7 +48,7 @@ public static class FtpBackupResidue
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
 
-        return $"{finalRemotePath}.{Guid.NewGuid():N}.bak";
+        return StagingFileName.BuildRemotePath(finalRemotePath, BackupSuffix);
     }
 
     /// <summary>
@@ -111,6 +111,18 @@ public static class FtpBackupResidue
         ArgumentNullException.ThrowIfNull(presentNames);
 
         var present = new HashSet<string>(presentNames, StringComparer.Ordinal);
+
+        // A name too long for its set-aside copy was shortened to prefix + fingerprint, so the
+        // residue names that stem, not the original. Map every present name to its own stem.
+        var presentStems = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string presentName in presentNames)
+        {
+            string? stem = StagingFileName.TryShortenStem(presentName, BackupSuffix);
+            if (stem is not null)
+            {
+                presentStems.Add(stem);
+            }
+        }
         var findings = new List<FtpBackupResidueFinding>();
 
         foreach (SftpFileInfo entry in entries)
@@ -132,7 +144,7 @@ public static class FtpBackupResidue
             findings.Add(new FtpBackupResidueFinding(
                 entry.FullPath,
                 originalName,
-                OriginalIsPresent: present.Contains(originalName)));
+                OriginalIsPresent: present.Contains(originalName) || presentStems.Contains(originalName)));
         }
 
         return findings;

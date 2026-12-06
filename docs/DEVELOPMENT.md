@@ -87,16 +87,19 @@ dotnet build Heimdall.slnx -c Debug -p:nodeReuse=false
 dotnet test Heimdall.slnx --no-build
 ```
 
-The build script updates `src/Heimdall.App/Heimdall.App.csproj` version
-metadata before building. If you run `Build.ps1` during a development pass and
-do not intend to keep the auto-bumped version, restore the project values
-before committing.
+The build script writes the version metadata into
+`src/Heimdall.App/Heimdall.App.csproj` only on a real Release run (`-Mode Release`
+without `-DryRun`), because that write becomes the release commit. A Debug build
+and a dry run pass the same values to MSBuild (`-p:Version`,
+`-p:InformationalVersion`) and leave the file untouched.
 
 ## Version Conventions
 
 `Heimdall.App.csproj` carries:
 
-- `<Version>1.0.MMDD.xx</Version>`
+- `<Version>1.0.MMDD.N</Version>`, `N` being the day's sequence without padding
+  (`1.0.1127.1`); the MSI gets its own ProductVersion from the build number
+  (`ConvertTo-MsiProductVersion` in `scripts/BuildVersioning.ps1`)
 - `<InformationalVersion>YYYY.MMDDxx</InformationalVersion>`
 
 `Build.ps1` auto-increments `xx` based on existing distribution folders, the
@@ -215,7 +218,7 @@ inside `Build.ps1 -Mode Release`.
 ## Localization And I18n
 
 The interface ships in English, French and Spanish. Each catalogue under `locales/`
-holds the same 6,700+ keys, and `LocaleCatalogueParityTests` enforces that in both
+holds the same 7,500+ keys, and `LocaleCatalogueParityTests` enforces that in both
 directions and across format placeholders. Adding a language is a documented
 checklist in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
@@ -273,11 +276,26 @@ match the folder path to it. Example: use `Heimdall.Core.SystemInfo` with
 
 CI should enforce:
 
-- restore/build/test with warnings as errors;
-- full solution test suite;
-- JSON locale key parity;
-- formatting checks;
-- informational vulnerable package scan.
+- restore in locked mode (`dotnet restore --locked-mode`), then build with
+  warnings as errors;
+- the full solution test suite, except the `CIUnstable` and `RequiresDesktop`
+  categories, which run in non-blocking lanes (see CI_FLAKY_TESTS.md);
+- JSON locale key parity (through the test suite);
+- formatting checks (`dotnet format --verify-no-changes`);
+- the milkdown editor modules' own tests (`npm test`);
+- a vulnerable package scan: a vulnerable NuGet package is a warning, a scan
+  that does not complete fails, and the npm audit fails at high or critical
+  outside its baseline;
+- PowerShell gates over the build and release scripts.
+
+Package references are locked: `Directory.Build.props` sets
+`RestorePackagesWithLockFile` and CI restores with `--locked-mode`, so a package
+change must commit the regenerated `packages.lock.json` of every affected
+project. Dependency updates arrive from Dependabot as pull requests against
+`dev`: NuGet weekly (at most five open; `Microsoft.*` and `System.*` patch
+updates grouped; majors held back for `wix` (the WiX CLI tool), `WixToolset.*`,
+JsonSchema.Net, Xunit.StaFact, and `Microsoft.*`/`System.*` until the move to
+.NET 11; FluentAssertions held below 8.0), GitHub Actions monthly.
 
 Manual dependency review command:
 

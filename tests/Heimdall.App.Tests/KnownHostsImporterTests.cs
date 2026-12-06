@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services.Import;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
@@ -198,6 +199,173 @@ public sealed class KnownHostsImporterTests
         Assert.Equal(1, outcome.SkippedConflict);
         Assert.Equal(storedFingerprint, new HostKeyTrustService(store).GetEntry("host", 22)?.Fingerprint);
         Assert.False((await config.LoadSettingsAsync()).TrustedHostKeys.ContainsKey("host:22"));
+    }
+
+    [Fact]
+    public async Task ParseFileAsync_DoesNotMutateTrustPolicies_UntilConfirmedImport()
+    {
+        var importer = CreateImporter(out var config, out var store);
+        var keyBytes = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var keyBase64 = Convert.ToBase64String(keyBytes);
+
+        // A different key for the revocation: a CA that the same file revokes is never importable.
+        var revokedKeyBase64 = Convert.ToBase64String(Enumerable.Range(60, 32).Select(i => (byte)i).ToArray());
+        var tempFile = Path.Combine(Path.GetTempPath(), $"heimdall-kh-policy-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(
+            tempFile,
+            $"@cert-authority *.corp.example ssh-ed25519 {keyBase64}\n" +
+            $"@revoked bad.corp.example ssh-ed25519 {revokedKeyBase64}\n");
+
+        try
+        {
+            var parsed = await importer.ParseFileAsync(tempFile);
+            var preview = await importer.BuildPreviewAsync(parsed);
+
+            // Preview MUST NOT mutate the live trust store or persisted settings.
+            Assert.Empty(store.GetCertAuthorities());
+            Assert.Empty(store.GetRevokedKeys());
+            Assert.NotNull(preview.PolicyEntries);
+            Assert.Single(preview.PolicyEntries!.CertAuthorities);
+            Assert.Single(preview.PolicyEntries.RevokedKeys);
+
+            // The user ticks both rules; only ticked rules reach the importer.
+            Assert.Equal(2, preview.Rules!.Count);
+            var ticked = new KnownHostsPolicyEntries(
+                preview.Rules.Where(rule => rule.CertAuthority is not null).Select(rule => rule.CertAuthority!).ToList(),
+                preview.Rules.Where(rule => rule.Revoked is not null).Select(rule => rule.Revoked!).ToList());
+
+            // Confirming import applies and persists the policies.
+            await importer.ImportSelectedAsync([], ticked);
+
+            Assert.Single(store.GetCertAuthorities());
+            Assert.Single(store.GetRevokedKeys());
+            var saved = await config.LoadSettingsAsync();
+            Assert.Single(saved.TrustedCertAuthorities);
+            Assert.Single(saved.RevokedHostKeys);
+        }
+        finally
+        {
+            if (File.Exists(tempFile))
+            {
+                File.Delete(tempFile);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ImportSelectedAsync_WithOnlyTheRevocationTicked_DoesNotTrustTheCertAuthority()
+    {
+        var importer = CreateImporter(out var config, out var store);
+        var path = Path.Combine(Path.GetTempPath(), $"heimdall-kh-ticked-{Guid.NewGuid():N}");
+        var caKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var revokedKey = Convert.ToBase64String(Enumerable.Range(60, 32).Select(i => (byte)i).ToArray());
+        await File.WriteAllTextAsync(
+            path,
+            $"@cert-authority * ssh-ed25519 {caKey}\n@revoked bad.example.com ssh-ed25519 {revokedKey}\n");
+
+        try
+        {
+            var preview = await importer.BuildPreviewAsync(await importer.ParseFileAsync(path));
+            var revoked = preview.Rules!.Single(rule => rule.Kind == KnownHostsRuleKind.Revoked);
+
+            var outcome = await importer.ImportSelectedAsync(
+                [],
+                new KnownHostsPolicyEntries([], [revoked.Revoked!]));
+
+            Assert.Equal(1, outcome.ImportedRules);
+            Assert.Empty(store.GetCertAuthorities());
+            Assert.Single(store.GetRevokedKeys());
+            var saved = await config.LoadSettingsAsync();
+            Assert.Empty(saved.TrustedCertAuthorities);
+            Assert.Single(saved.RevokedHostKeys);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task BuildPreviewAsync_FlagsACertAuthorityTheSameFileRevokes_AndRulesAlreadyHeld()
+    {
+        var importer = CreateImporter(out _, out var store);
+        var path = Path.Combine(Path.GetTempPath(), $"heimdall-kh-rules-{Guid.NewGuid():N}");
+        var caBlob = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var otherBlob = Enumerable.Range(60, 32).Select(i => (byte)i).ToArray();
+        var caKey = Convert.ToBase64String(caBlob);
+        var otherKey = Convert.ToBase64String(otherBlob);
+        await File.WriteAllTextAsync(
+            path,
+            $"@cert-authority *.corp ssh-ed25519 {caKey}\n" +
+            $"@revoked bad.example.com ssh-ed25519 {caKey}\n" +
+            $"@cert-authority *.lab ssh-ed25519 {otherKey}\n" +
+            $"@revoked old.example.com ssh-ed25519 {otherKey}\n");
+        store.AddRevokedKey("old.example.com", HostKeyFormats.ComputeSha256Fingerprint(otherBlob));
+
+        try
+        {
+            var preview = await importer.BuildPreviewAsync(await importer.ParseFileAsync(path));
+
+            var rules = preview.Rules!;
+            Assert.Equal(KnownHostsRuleStatus.AlsoRevoked, rules.Single(rule => rule.HostPatterns == "*.corp").Status);
+            Assert.Equal(KnownHostsRuleStatus.Existing, rules.Single(rule => rule.HostPatterns == "old.example.com").Status);
+            Assert.Equal(KnownHostsRuleStatus.New, rules.Single(rule => rule.HostPatterns == "bad.example.com").Status);
+            // *.lab shares its key with an @revoked line that names another host: still revoked as a key.
+            Assert.Equal(KnownHostsRuleStatus.AlsoRevoked, rules.Single(rule => rule.HostPatterns == "*.lab").Status);
+            Assert.Empty(store.GetCertAuthorities());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ImportSelectedAsync_NeverAddsACertAuthorityTheSameSelectionRevokes()
+    {
+        var importer = CreateImporter(out _, out var store);
+        var blob = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var fingerprint = HostKeyFormats.ComputeSha256Fingerprint(blob);
+
+        var outcome = await importer.ImportSelectedAsync(
+            [],
+            new KnownHostsPolicyEntries(
+                [new KnownHostsCertAuthorityEntry("*", "ssh-ed25519", fingerprint, blob, 1)],
+                [new KnownHostsRevokedEntry("*", "ssh-ed25519", fingerprint, 2)]));
+
+        Assert.Empty(store.GetCertAuthorities());
+        Assert.Equal(1, outcome.ImportedRules);
+    }
+
+    [Fact]
+    public async Task ACertAuthorityRevokedInTheStoreForAnotherHost_IsFlaggedAndNeverImported()
+    {
+        var importer = CreateImporter(out _, out var store);
+        var blob = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var fingerprint = HostKeyFormats.ComputeSha256Fingerprint(blob);
+        store.AddRevokedKey("other.example.com", fingerprint);
+        var path = Path.Combine(Path.GetTempPath(), $"heimdall-kh-storerev-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(path, $"@cert-authority *.corp ssh-ed25519 {Convert.ToBase64String(blob)}\n");
+
+        try
+        {
+            var preview = await importer.BuildPreviewAsync(await importer.ParseFileAsync(path));
+            var rule = Assert.Single(preview.Rules!);
+            Assert.Equal(KnownHostsRuleStatus.AlsoRevoked, rule.Status);
+
+            var outcome = await importer.ImportSelectedAsync(
+                [],
+                new KnownHostsPolicyEntries(
+                    [new KnownHostsCertAuthorityEntry("*.corp", "ssh-ed25519", fingerprint, blob, 1)],
+                    []));
+
+            Assert.Empty(store.GetCertAuthorities());
+            Assert.Equal(0, outcome.ImportedRules);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static string CreateHashedHost(string host, byte[] salt)

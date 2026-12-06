@@ -153,6 +153,12 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
     public Action<SessionTabViewModel>? CloseRequestedCallback { get; set; }
 
     /// <summary>
+    /// Optional callback invoked when the user drops local files onto a connected SSH terminal.
+    /// Parameters: (SessionTabViewModel tab, EmbeddedSshView view, IReadOnlyList&lt;string&gt; localPaths, string? remoteCwd).
+    /// </summary>
+    public Action<SessionTabViewModel, EmbeddedSshView, IReadOnlyList<string>, string?>? TerminalFilesDroppedCallback { get; set; }
+
+    /// <summary>
     /// Optional callback for cross-tool navigation. Allows tool views to open other tools.
     /// Parameters: (string toolId, string title, ToolContext? context).
     /// Wired by MainViewModel to delegate to <c>OpenToolTabAsync</c>.
@@ -180,6 +186,14 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
     /// view can fall back on it. Set by the session coordinator, which also reads it.
     /// </summary>
     internal TerminalSizeHints? SizeHints { get; set; }
+
+    /// <summary>
+    /// What keeps the text of an unsaved inline edit when a file pane is torn down without the
+    /// user's consent. A property, as <see cref="SizeHints"/> is, and set by the container that
+    /// builds the manager: the constructor is pinned, and a manager built without it (a test)
+    /// leaves every pane to tear down as it always did.
+    /// </summary>
+    internal InlineEditRecovery? EditRecovery { get; set; }
 
     public EmbeddedSessionManager(
         LocalizationManager localizer,
@@ -443,6 +457,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 localBundle.IsElevated,
                 endpoint: DescribeLocalShellEndpoint(localBundle.ShellExecutable),
                 sessionLoggingOverride: localBundle.SessionLoggingOverride);
+            termView.IsPowerShellShell = ClassifyLocalShell(localBundle.ShellExecutable);
 
             // Auto-attach local file browser panel in a vertical split
             var fileBrowser = new Views.LocalFileBrowserView(
@@ -670,7 +685,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 // Free-form on purpose, as on the other failure paths: the pane shows the reason,
                 // and the display converter passes it through unchanged.
                 WriteHostStatus(sessionTab, view.OwningPane, localizedMsg);
-                Core.Logging.FileLogger.Error($"VNC error for {serverId}: {errorMsg}");
+                Core.Logging.FileLogger.Error($"VNC error for {serverId}: length={errorMsg?.Length ?? 0}");
             };
             WireVncSplitRequested(view, sessionTab);
             WireVncReconnectRequested(view, sessionTab);
@@ -679,8 +694,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 {
                     if (t.Exception is not null)
                     {
+                        // The message can name a host: log type and HResult, keep the stack for diagnosis.
+                        var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"VNC init failed for {sessionTab.ServerId}: {t.Exception.GetBaseException()}");
+                            $"VNC init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -705,7 +722,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             {
                 _connectionSm.SetError(serverId, errorMsg);
                 WriteHostStatus(sessionTab, view.OwningPane, errorMsg);
-                Core.Logging.FileLogger.Warn($"Web console error for {serverId}: {errorMsg}");
+                Core.Logging.FileLogger.Warn($"Web console error for {serverId}: length={errorMsg?.Length ?? 0}");
             };
             view.SessionRetrying += (serverId) =>
             {
@@ -721,8 +738,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 {
                     if (t.Exception is not null)
                     {
+                        // The message can name a host: log type and HResult, keep the stack for diagnosis.
+                        var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"Web console init failed for {sessionTab.ServerId}: {t.Exception.GetBaseException()}");
+                            $"Web console init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -745,7 +764,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         if (string.Equals(connectionType, "WINRM", StringComparison.OrdinalIgnoreCase)
             && session is TerminalSessionResult winRmResult)
         {
-            return CreateTerminalSshView(
+            var winRmView = CreateTerminalSshView(
                 sessionTab,
                 winRmResult.Session,
                 displayName,
@@ -755,6 +774,8 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 connectedStatus: "RemoteSessionHandedOff",
                 sessionLoggingOverride: winRmResult.SessionLoggingOverride,
                 trackWinRmLifecycle: true);
+            winRmView.IsPowerShellShell = true;
+            return winRmView;
         }
 
         return new DisposablePlaceholderView(displayName, connectionType, session);
@@ -834,7 +855,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager.RdpMultimonFallback monitor enumeration failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager.RdpMultimonFallback monitor enumeration failed: {SshDialogFailureText.LogDetail(ex)}");
             return RdpDisplayCapabilities.FromMonitorBounds([]);
         }
     }
@@ -888,7 +909,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         ArgumentNullException.ThrowIfNull(pane);
 
         Core.Logging.FileLogger.Info(
-            $"EmbeddedSessionManager.DisconnectSession started paneId={pane.PaneId} title='{pane.Title}' connectionType={pane.ConnectionType} reason={reason}");
+            $"EmbeddedSessionManager.DisconnectSession started paneId={pane.PaneId} connectionType={pane.ConnectionType} reason={reason}");
 
         switch (pane.HostControl)
         {
@@ -910,9 +931,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.WarnDetailed(
-                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}",
-                        ex);
+                    // The stack is kept: this catch is the only record of a host teardown fault. The message is left
+                    // out because it can name a host or profile.
+                    Core.Logging.FileLogger.Warn(
+                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
                 }
                 break;
 
@@ -1030,6 +1052,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             SessionLogService = _sessionLogService
         };
         view.TerminalSizeReport.Hints = SizeHints;
+
+        // Before the view is initialized: the count it starts from is part of how it is built.
+        ApplyQueuedReconnectAttempt(view, tab);
         view.InitializeSession(session, tab, displayName, string.Empty, keepAliveIntervalSeconds);
         WireBroadcast(view);
         WireSaveToLibrary(view, tab);
@@ -1062,6 +1087,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         view.TerminalSizeReport.Hints = SizeHints;
         bool autoReconnectOnProcessExit = TerminalReconnectPolicy.ReconnectsOnProcessExit(
             tab.ConnectionType);
+        ApplyQueuedReconnectAttempt(view, tab);
         view.InitializeTerminalSession(
             terminalSession,
             tab,
@@ -1179,7 +1205,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager could not open the library with a capture: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSessionManager could not open the library with a capture: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1228,6 +1254,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             SessionLoggingOverride = sessionLoggingOverride,
             SftpSudoFallbackProvider = _sftpSudoFallbackProvider
         };
+
+        // What keeps the text of an unsaved edit when this pane is torn down without consent.
+        view.EditRecovery = EditRecovery;
+        EditRecovery?.Register(view);
         view.InitializeSession(
             browser, tab, displayName, string.Empty,
             _localizer, _dialogService, _hostKeyStore, sshParams, initialRemotePath);
@@ -1304,6 +1334,8 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         };
         view.CloseRequested += () => RequestHostClose(tab, TerminalRoutingPane(tab, view.OwningPane));
         view.CurrentDirectoryChanged += path => FollowSftpToCurrentDirectory(tab, path);
+        view.BellReceived += () => tab.NotifyBell();
+        view.FilesDroppedRequested += (paths, cwd) => TerminalFilesDroppedCallback?.Invoke(tab, view, paths, cwd);
     }
 
     /// <summary>
@@ -1423,6 +1455,45 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         lock (state.SyncRoot)
         {
             state.Attempt = attempt;
+        }
+    }
+
+    /// <summary>
+    /// Queues the attempt of an automatic reconnect for the view about to be created on the tab,
+    /// under the one rule every path shares: only an attempt past zero, and only for a session
+    /// the terminal view takes (a session whose kind is not known yet, null, is the pre-mounted
+    /// SSH tab, which always ends in such a view).
+    /// </summary>
+    internal static bool TryQueueReconnectSeed(
+        SessionTabViewModel tab,
+        int attempt,
+        ISessionResult? session)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (attempt <= 0 || session is not (null or TerminalSessionResult or SshSessionResult))
+        {
+            return false;
+        }
+
+        QueueReconnectAttempt(tab, attempt);
+        return true;
+    }
+
+    /// <summary>
+    /// Drops an attempt that was queued and not applied, so no later host of the tab (a pane
+    /// reconnect keeps the tab) starts from a count that belonged to a connect that did not land.
+    /// </summary>
+    internal static void ClearQueuedReconnectAttempt(SessionTabViewModel tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (!PendingReconnectStates.TryGetValue(tab, out PendingReconnectState? state))
+        {
+            return;
+        }
+
+        lock (state.SyncRoot)
+        {
+            state.Attempt = null;
         }
     }
 
@@ -2036,6 +2107,58 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             ? string.Empty
             : System.IO.Path.GetFileName(executable.Trim());
 
+    /// <summary>
+    /// What a local shell is, for the broadcast filter: <c>true</c> for PowerShell, <c>false</c>
+    /// for a shell the formatter positively recognises as cmd or a POSIX shell, <c>null</c> for
+    /// anything else (an elevation wrapper, an unknown program), which the broadcast then treats
+    /// as PowerShell.
+    /// </summary>
+    internal static bool? ClassifyLocalShell(string? shellExecutable)
+    {
+        if (string.IsNullOrWhiteSpace(shellExecutable))
+        {
+            return null;
+        }
+
+        if (Handlers.LocalShellHandler.IsPowerShellExecutable(shellExecutable))
+        {
+            return true;
+        }
+
+        return TerminalCommandFormatter.IsCmdOrPosixShell(shellExecutable) ? false : null;
+    }
+
+    /// <summary>
+    /// True when the pane is a PowerShell or WinRM terminal, judged from the pane's own
+    /// connection type and the tab's only when the pane has none.
+    /// </summary>
+    /// <remarks>
+    /// The pane, not the tab: a tab holds one connection type, but a split can put a WinRM
+    /// session beside an SSH one. A local shell is PowerShell unless its view says it is not.
+    /// </remarks>
+    internal static bool IsPowerShellBroadcastPane(SessionTabViewModel session, SessionPaneModel pane)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(pane);
+
+        string connectionType = string.IsNullOrWhiteSpace(pane.ConnectionType)
+            ? session.ConnectionType
+            : pane.ConnectionType;
+
+        if (string.Equals(connectionType, "WINRM", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(connectionType, "LOCAL", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        bool? shellIsPowerShell = (pane.HostControl as Views.EmbeddedSshView)?.IsPowerShellShell;
+        return shellIsPowerShell != false;
+    }
+
     internal static string DescribeBroadcastPane(
         SessionTabViewModel session, SessionPaneModel pane, bool sessionIsSplit)
     {
@@ -2163,7 +2286,10 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                     candidate.Pane.PaneId,
                     names[index],
                     candidate.Session.ConnectionType,
-                    ReferenceEquals(candidate.Pane, originPane)))
+                    ReferenceEquals(candidate.Pane, originPane))
+                {
+                    IsPowerShell = IsPowerShellBroadcastPane(candidate.Session, candidate.Pane)
+                })
             ];
         }
 

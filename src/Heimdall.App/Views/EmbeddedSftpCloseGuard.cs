@@ -27,6 +27,9 @@ public static class SftpCloseGuardLocaleKeys
 {
     public const string Title = "SftpCloseGuardTitle";
 
+    /// <summary>The title of the question about edits that were never saved.</summary>
+    public const string EditorDirtyTitle = "SftpCloseGuardEditorDirtyTitle";
+
     public const string TransferMessage = "SftpCloseGuardTransferMessage";
 
     public const string TransferBlocked = "SftpCloseGuardTransferBlocked";
@@ -37,6 +40,15 @@ public static class SftpCloseGuardLocaleKeys
 
     /// <summary>Asked when a file of this pane is open in an external editor.</summary>
     public const string ExternalEditMessage = "SftpCloseGuardExternalEditMessage";
+
+    /// <summary>
+    /// Asked instead of <see cref="ExternalEditMessage"/> when the last save of a file open in an
+    /// external editor has not reached the server.
+    /// </summary>
+    public const string ExternalEditUnsentMessage = "SftpCloseGuardExternalEditUnsentMessage";
+
+    /// <summary>The title of the question about a file open in an external editor.</summary>
+    public const string ExternalEditTitle = "SftpCloseGuardExternalEditTitle";
 
     /// <summary>Title of the offer the editor overlay makes when a save will not end.</summary>
     public const string EditorSaveEscapeTitle = "SftpCloseGuardEditorSaveEscapeTitle";
@@ -155,7 +167,7 @@ public sealed class EmbeddedSftpCloseGuard : ICloseGuard
         // from the server. A question, because the editor itself stays open.
         if (snapshot.HasExternalEdits)
         {
-            return CloseDecision.Defer(SftpCloseGuardLocaleKeys.ExternalEditMessage, snapshot.Epoch);
+            return CloseDecision.Defer(DescribeExternalEditQuestion(snapshot), snapshot.Epoch);
         }
 
         return CloseDecision.Allow(snapshot.Epoch);
@@ -184,10 +196,28 @@ public sealed class EmbeddedSftpCloseGuard : ICloseGuard
             ? SftpCloseGuardLocaleKeys.TransferMessage
             : snapshot.HasUnsavedEditorChanges
                 ? SftpCloseGuardLocaleKeys.EditorDirtyMessage
-                : SftpCloseGuardLocaleKeys.ExternalEditMessage;
+                : DescribeExternalEditQuestion(snapshot);
 
-        return await _confirmAsync(SftpCloseGuardLocaleKeys.Title, messageKey).ConfigureAwait(true);
+        string titleKey = messageKey switch
+        {
+            SftpCloseGuardLocaleKeys.EditorDirtyMessage => SftpCloseGuardLocaleKeys.EditorDirtyTitle,
+            SftpCloseGuardLocaleKeys.ExternalEditMessage => SftpCloseGuardLocaleKeys.ExternalEditTitle,
+            SftpCloseGuardLocaleKeys.ExternalEditUnsentMessage => SftpCloseGuardLocaleKeys.ExternalEditTitle,
+            _ => SftpCloseGuardLocaleKeys.Title,
+        };
+
+        return await _confirmAsync(titleKey, messageKey).ConfigureAwait(true);
     }
+
+    /// <summary>
+    /// The sentence of the question about a file open in an external editor: the stronger one when
+    /// its last save has not reached the server. The answer carries no consent token, so it never
+    /// excuses anything beyond the close it was given for.
+    /// </summary>
+    private static string DescribeExternalEditQuestion(SftpCloseGuardSnapshot snapshot)
+        => snapshot.HasUnsentExternalSave
+            ? SftpCloseGuardLocaleKeys.ExternalEditUnsentMessage
+            : SftpCloseGuardLocaleKeys.ExternalEditMessage;
 
     /// <summary>Pane label for a message, so the user knows which pane is being asked about.</summary>
     public string DescribePane() => _describePane();
@@ -204,12 +234,18 @@ public sealed class EmbeddedSftpCloseGuard : ICloseGuard
 /// Change stamp over the three flags above. Never read as a quantity: only equality across the
 /// protocol's two phases matters.
 /// </param>
+/// <param name="HasUnsentExternalSave">
+/// The last save of a file open in an external editor has not reached the server. Only worded
+/// differently: it does not change <see cref="SftpCloseGuardSnapshot.IsBusy"/>, which
+/// <paramref name="HasExternalEdits"/> already sets.
+/// </param>
 public readonly record struct SftpCloseGuardSnapshot(
     bool IsTransferInProgress,
     bool IsEditorSaveInProgress,
     bool HasUnsavedEditorChanges,
     bool HasExternalEdits,
-    long Epoch)
+    long Epoch,
+    bool HasUnsentExternalSave = false)
 {
     /// <summary>True when tearing the pane down right now would destroy work.</summary>
     public bool IsBusy => IsTransferInProgress || IsEditorSaveInProgress || HasUnsavedEditorChanges || HasExternalEdits;

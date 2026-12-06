@@ -49,11 +49,13 @@
                   Margin="0,12,0,0"
                   Content="{loc:Translate ChkImportAll}"
                   IsChecked="{Binding AllSelected, Mode=TwoWay}"
+                  IsEnabled="{Binding HasSelectableItems, Mode=OneWay}"
                   AutomationProperties.Name="{loc:Translate ChkImportAll}"/>
 
         <Grid Grid.Row="2" Margin="0,12,0,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -93,11 +95,19 @@
                     <DataGridTextColumn Header="{Binding HostColumnHeader, Mode=OneWay}"
                                         Binding="{Binding Host, Mode=OneWay}"
                                         IsReadOnly="True"
-                                        Width="*"/>
+                                        Width="*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                <Setter Property="ToolTip" Value="{Binding Host}"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                     <DataGridTextColumn Header="{Binding PortColumnHeader, Mode=OneWay}"
-                                        Binding="{Binding Port, Mode=OneWay}"
+                                        Binding="{Binding PortDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
-                                        Width="90"/>
+                                        MinWidth="90"
+                                        Width="Auto"/>
                     <DataGridTextColumn Header="{Binding FingerprintColumnHeader, Mode=OneWay}"
                                         Binding="{Binding FingerprintDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
@@ -115,11 +125,118 @@
                     <DataGridTextColumn Header="{Binding NotesColumnHeader, Mode=OneWay}"
                                         Binding="{Binding Notes, Mode=OneWay}"
                                         IsReadOnly="True"
-                                        Width="2*"/>
+                                        Width="2*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="TextWrapping" Value="Wrap"/>
+                                <Setter Property="ToolTip" Value="{Binding Notes}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Notes}" Value="">
+                                        <Setter Property="ToolTip" Value="{x:Null}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
 
-            <Expander Grid.Row="1"
+            <!-- Policy rules of the file. Each row is a decision: a revocation is ticked, a
+                 certificate authority is not, and its warning stays visible on the row. -->
+            <StackPanel Grid.Row="1"
+                        Margin="0,12,0,0"
+                        Visibility="{Binding HasRules, Converter={StaticResource BoolToVisibilityConverter}}">
+                <TextBlock Text="{Binding RulesTitle, Mode=OneWay}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Margin="0,4,0,0"
+                           Text="{Binding RulesIntro, Mode=OneWay}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"/>
+                <TextBlock Margin="0,4,0,0"
+                           Text="{Binding RulesSummaryText, Mode=OneWay}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <DataGrid Margin="0,8,0,0"
+                          MaxHeight="240"
+                          ItemsSource="{Binding Rules}"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False"
+                          CanUserDeleteRows="False"
+                          CanUserReorderColumns="False"
+                          CanUserResizeRows="False"
+                          HeadersVisibility="Column"
+                          IsReadOnly="False"
+                          SelectionMode="Single"
+                          SelectionUnit="FullRow"
+                          RowHeaderWidth="0"
+                          AutomationProperties.Name="{Binding RulesTitle, Mode=OneWay}">
+                    <DataGrid.RowStyle>
+                        <Style TargetType="{x:Type DataGridRow}"
+                               BasedOn="{StaticResource ThemedDataGridRowStyle}">
+                            <Setter Property="behaviors:ItemContainerAccessibilityBehavior.IsEnabled"
+                                    Value="True"/>
+                        </Style>
+                    </DataGrid.RowStyle>
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="{Binding ImportColumnHeader, Mode=OneWay}"
+                                                Width="80">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEnabled="{Binding IsSelectable, Mode=OneWay}"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="{Binding RuleKindColumnHeader, Mode=OneWay}"
+                                            Binding="{Binding KindDisplay, Mode=OneWay}"
+                                            IsReadOnly="True"
+                                            Width="120"/>
+                        <DataGridTextColumn Header="{Binding RulePatternsColumnHeader, Mode=OneWay}"
+                                            Binding="{Binding HostPatterns, Mode=OneWay}"
+                                            IsReadOnly="True"
+                                            Width="*"/>
+                        <DataGridTextColumn Header="{Binding RuleKeyTypeColumnHeader, Mode=OneWay}"
+                                            Binding="{Binding KeyType, Mode=OneWay}"
+                                            IsReadOnly="True"
+                                            Width="140"/>
+                        <DataGridTemplateColumn Header="{Binding FingerprintColumnHeader, Mode=OneWay}"
+                                                Width="2*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right"
+                                                Margin="6,0,0,0"
+                                                Padding="8,2"
+                                                Command="{Binding CopyFingerprintCommand}"
+                                                Content="{Binding DataContext.CopyFingerprintLabel, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                Style="{DynamicResource SecondaryButtonStyle}"
+                                                AutomationProperties.Name="{Binding DataContext.CopyFingerprintLabel, Mode=OneWay, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"/>
+                                        <TextBlock Text="{Binding Fingerprint, Mode=OneWay}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="{Binding StatusColumnHeader, Mode=OneWay}"
+                                            Binding="{Binding StatusDisplay, Mode=OneWay}"
+                                            IsReadOnly="True"
+                                            Width="160"/>
+                        <DataGridTemplateColumn Header="{Binding NotesColumnHeader, Mode=OneWay}"
+                                                Width="3*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Notes, Mode=OneWay}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+
+            <Expander Grid.Row="2"
                       Margin="0,12,0,0"
                       Header="{Binding DiagnosticsHeader, Mode=OneWay}"
                       IsExpanded="{Binding IsDiagnosticsExpanded, Mode=TwoWay}"

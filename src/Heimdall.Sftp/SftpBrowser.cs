@@ -30,7 +30,8 @@ namespace Heimdall.Sftp;
 /// <see cref="CancellationToken"/> is honoured at operation boundaries and by
 /// cancellation-aware file streams during transfers.
 /// </remarks>
-public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability
+public sealed class SftpBrowser
+    : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals
 {
     /// <inheritdoc/>
     /// <remarks>
@@ -298,7 +299,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     /// </summary>
     /// <remarks>
     /// Enough to locate the failure without disclosing anything about the payload: the operation, the
-    /// exception type, the protocol, and the endpoint when it is known. Never the remote path, a
+    /// exception type, the protocol, and its HResult. Never the remote path, a
     /// fingerprint, a credential, or file content.
     /// </remarks>
     /// <param name="operation">Short name of the failing step.</param>
@@ -306,15 +307,11 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     /// <param name="detail">Optional extra non-sensitive detail, such as an exit status.</param>
     private void LogNoClobberFailure(string operation, Exception failure, string? detail = null)
     {
-        SshConnectionParams? connectionParams = _connectionParams;
-        string endpoint = connectionParams is null
-            ? "an unknown endpoint"
-            : $"{connectionParams.Host}:{connectionParams.Port}";
         string suffix = detail is null ? string.Empty : $" {detail}";
 
         Heimdall.Core.Logging.FileLogger.Warn(
-            $"[SftpBrowser] {operation} failed over SFTP to {endpoint} "
-            + $"({failure.GetType().Name}).{suffix}");
+            $"[SftpBrowser] {operation} failed over SFTP "
+            + $"({failure.GetType().Name}, HResult 0x{failure.HResult:X8}).{suffix}");
     }
 
     /// <summary>
@@ -337,7 +334,32 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 "no pinned connection context was retained for an exec channel");
         }
 
-        return new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
+        return CreateExecRunner(connectionParams, pinnedVerifier);
+    }
+
+    private ISftpExecCommandRunner CreateExecRunner(
+        SshConnectionParams connectionParams,
+        PinnedFingerprintVerifier pinnedVerifier)
+    {
+        ISftpExecCommandRunner fallback = new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
+        Func<SshClient?>? sharedAccessor = Volatile.Read(ref _sharedSshClientAccessor);
+        ISftpExecCommandRunner runner = sharedAccessor is not null
+            ? new SharedSshClientExecCommandRunner(sharedAccessor, fallback)
+            : fallback;
+
+        // Every command built here goes through the account's login shell, whose quoting Heimdall
+        // writes for POSIX and csh shells only: a fish login shell is refused before the command.
+        return new LoginShellGuardedExecRunner(runner, _loginShellCheck);
+    }
+
+    /// <summary>
+    /// Attaches a companion <see cref="SshClient"/> accessor so SFTP helper exec channels
+    /// (server-side copy, no-clobber publish, recursive delete, metadata preflight) multiplex
+    /// directly over the already-authenticated SSH session without extra handshakes or MFA prompts.
+    /// </summary>
+    public void AttachSharedSshClient(Func<SshClient?>? clientAccessor)
+    {
+        Volatile.Write(ref _sharedSshClientAccessor, clientAccessor);
     }
 
     /// <summary>
@@ -371,7 +393,8 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     private static readonly TimeSpan DefaultDisconnectLockTimeout = TimeSpan.FromMilliseconds(250);
     private const int SuccessfulExitStatus = 0;
     private const int CommandNotFoundExitStatus = 127;
-    private const string PermissionDeniedDiagnostic = "permission denied";
+    private const string RmDiagnosticPrefix = "rm: ";
+    private const string PermissionDeniedLineSuffix = ": permission denied";
 
     private SftpClient? _client;
     private int _disposeState;
@@ -385,6 +408,11 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     // the SFTP client.
     private SshConnectionParams? _connectionParams;
     private PinnedFingerprintVerifier? _pinnedHostKeyVerifier;
+    private Func<SshClient?>? _sharedSshClientAccessor;
+
+    // What the first exec command of this connection found out about the login shell; reset with the
+    // connection context.
+    private readonly LoginShellCheck _loginShellCheck = new();
 
     // Generous bound on a server-side cp; a server-local copy is fast, but a large tree may take a
     // while. Reaching the bound refuses the copy: an unproductive exec channel is not a reason to
@@ -451,6 +479,67 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     /// <summary>Whether the SFTP client is connected to the remote host.</summary>
     public bool IsConnected => Volatile.Read(ref _client)?.IsConnected ?? false;
 
+    internal static PinnedFingerprintVerifier? TrySelectPinnedHostKeyVerifier(
+        SshConnectionParams connectionParams,
+        HostKeyStore hostKeyStore)
+    {
+        ArgumentNullException.ThrowIfNull(connectionParams);
+        ArgumentNullException.ThrowIfNull(hostKeyStore);
+
+        var verifyHost = connectionParams.HostKeyVerificationHost;
+        var verifyPort = connectionParams.HostKeyVerificationPort;
+
+        if (connectionParams.PreResolvedHostKeyVerifier is { } preResolved
+            && string.Equals(preResolved.Host, verifyHost, StringComparison.OrdinalIgnoreCase)
+            && preResolved.Port == verifyPort
+            && !string.IsNullOrEmpty(preResolved.Fingerprint)
+            && !hostKeyStore.IsRevoked(verifyHost, verifyPort, preResolved.Fingerprint))
+        {
+            if (preResolved.HostKeyBlob is { Length: > 0 } certBlob
+                && OpenSshCertificateParser.TryParseBlob(certBlob, out _))
+            {
+                var certStatus = OpenSshCertificateVerifier.VerifyHostCertificate(
+                    certBlob,
+                    verifyHost,
+                    verifyPort,
+                    hostKeyStore);
+                if (certStatus != HostCertificateVerificationStatus.TrustedByCertAuthority)
+                {
+                    return null;
+                }
+            }
+
+            return preResolved;
+        }
+
+        if (!connectionParams.SkipHostKeyProbeIfTrusted)
+        {
+            return null;
+        }
+
+        // Counted over every spelling of the host name (case, trailing dot, IPv6 spelling): two
+        // spellings holding keys can disagree, and then only a full verification may decide.
+        var hostPortKey = HostKeyHostName.CanonicalKey(verifyHost, verifyPort);
+        var hasMultipleAlgorithms = hostKeyStore.GetAllAlgorithmEntries()
+            .Count(item => string.Equals(
+                HostKeyHostName.CanonicalKeyOfStored(item.HostPort),
+                hostPortKey,
+                StringComparison.Ordinal)) > 1;
+        if (hasMultipleAlgorithms)
+        {
+            return null;
+        }
+
+        var candidate = hostKeyStore.GetSessionEntry(verifyHost, verifyPort)?.Fingerprint
+            ?? hostKeyStore.GetEntry(verifyHost, verifyPort)?.Fingerprint;
+        if (string.IsNullOrEmpty(candidate) || hostKeyStore.IsRevoked(verifyHost, verifyPort, candidate))
+        {
+            return null;
+        }
+
+        return new PinnedFingerprintVerifier(verifyHost, verifyPort, candidate);
+    }
+
     /// <summary>
     /// Connects to the remote host using the supplied SSH connection parameters.
     /// </summary>
@@ -476,12 +565,13 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             throw new InvalidOperationException("SFTP browser is already connected.");
         }
 
-        var pinnedVerifier = await SshConnectionFactory.ResolveHostKeyAsync(
-                connectionParams,
-                hostKeyStore,
-                hostKeyVerifier,
-                ct)
-            .ConfigureAwait(false);
+        PinnedFingerprintVerifier pinnedVerifier = TrySelectPinnedHostKeyVerifier(connectionParams, hostKeyStore)
+            ?? await SshConnectionFactory.ResolveHostKeyAsync(
+                    connectionParams,
+                    hostKeyStore,
+                    hostKeyVerifier,
+                    ct)
+                .ConfigureAwait(false);
 
         var client = SshConnectionFactory.CreateSftpClient(connectionParams);
         if (connectionParams.KeepAliveIntervalSeconds is > 0)
@@ -497,6 +587,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             pinnedVerifier);
 
         // Retain the resolved params + pinned verifier for later trusted SSH exec channels.
+        _loginShellCheck.Reset();
         _connectionParams = connectionParams;
         _pinnedHostKeyVerifier = pinnedVerifier;
 
@@ -509,7 +600,12 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             // and the attempt ran on to the connect timeout. This helper is the SSH side's,
             // it observes the token through the handshake, and its cancellation oracle
             // lives with it in Heimdall.Ssh.Tests.
-            await SshConnectionFactory.ConnectWithCancellationAsync(client, ct).ConfigureAwait(false);
+            await SshConnectionFactory.ConnectWithTransportBoundAsync(
+                    client,
+                    connectionParams,
+                    token => SshConnectionFactory.ConnectWithCancellationAsync(client, token),
+                    ct)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -537,6 +633,12 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     public async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryAsync(
         string? path = null,
         CancellationToken ct = default)
+        => (await ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false)).Entries;
+
+    /// <inheritdoc/>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(
+        string? path = null,
+        CancellationToken ct = default)
     {
         string targetPath = path ?? CurrentDirectory;
 
@@ -551,6 +653,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             }, ct).ConfigureAwait(false);
 
             var result = new List<SftpFileInfo>();
+            int refused = 0;
             foreach (ISftpFile entry in entries)
             {
                 if (entry.Name is "." or "..")
@@ -564,15 +667,20 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 // untrusted value enters, rather than by each consumer separately.
                 if (!IsListableEntryName(entry.Name))
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn(
-                        $"[SftpBrowser] listing of {targetPath} skipped an entry with an unsafe name");
+                    refused++;
                     continue;
                 }
 
                 result.Add(ToSftpFileInfo(entry));
             }
 
-            return result;
+            if (refused > 0)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[SftpBrowser] a directory listing skipped {refused} entries with an unsafe name");
+            }
+
+            return new RemoteListing(result, refused);
         }
         finally
         {
@@ -595,6 +703,40 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             }, ct).ConfigureAwait(false);
 
             return dir;
+        }
+        finally
+        {
+            _clientLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reads the size and modification time of one remote file with a single attribute query.
+    /// </summary>
+    /// <param name="path">Remote path of the file.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The stamp, or null when the server reports no such file.</returns>
+    public async Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        await _clientLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var client = GetConnectedClient();
+            return await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    SftpFileAttributes attributes = client.GetAttributes(path);
+                    return (RemoteFileStamp?)RemoteFileStamp.From(attributes.Size, attributes.LastWriteTimeUtc);
+                }
+                catch (Renci.SshNet.Common.SftpPathNotFoundException)
+                {
+                    return null;
+                }
+            }, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -873,24 +1015,24 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                                     return null;
                                 }
 
-                                // The destination's own stamps, taken here and nowhere else. Read
-                                // from the temporary they would simply be the upload's own clock.
+                                // The destination's own mode and group, taken here and nowhere
+                                // else. Timestamps are deliberately not read: the server dates the
+                                // overwritten file when the content lands.
                                 SftpFileAttributes targetAttributes = targetEntry.Attributes;
                                 return new SftpModePreservation.SftpPublicationAttributes(
                                     GetPermissionMode(targetAttributes),
-                                    targetAttributes.LastAccessTimeUtc,
-                                    targetAttributes.LastWriteTimeUtc,
                                     targetAttributes.GroupId);
                             },
                             // Mode still routed through the existing helper, so a mode that cannot
                             // be set refuses the commit rather than publishing wrong permissions.
-                            // Timestamps ride the same SetAttributes call: one round trip, and no
-                            // window in which the file carries the new mode but the old stamps.
+                            // Only mode and group are set. SSH.NET sends just the fields that were
+                            // changed, so no timestamp is written and the server's own write time
+                            // stands.
                             ApplyPublicationAttributes: desired =>
                             {
                                 SftpFileAttributes attributes = client.GetAttributes(tempRemotePath);
                                 // Changing group can clear special mode bits. Apply ownership first,
-                                // then fetch fresh attributes before restoring mode and timestamps.
+                                // then fetch fresh attributes before restoring the mode.
                                 if (desired.GroupId is { } groupId && attributes.GroupId != groupId)
                                 {
                                     attributes.GroupId = groupId;
@@ -901,15 +1043,9 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                                     remotePath,
                                     desired,
                                     GetPermissionMode(attributes),
-                                    (modeToApply, accessTime, writeTime) =>
+                                    modeToApply =>
                                     {
                                         ApplyPermissionMode(attributes, modeToApply);
-                                        if (accessTime is { } atime && writeTime is { } mtime)
-                                        {
-                                            attributes.LastAccessTimeUtc = atime;
-                                            attributes.LastWriteTimeUtc = mtime;
-                                        }
-
                                         client.SetAttributes(tempRemotePath, attributes);
                                     });
                             },
@@ -918,8 +1054,6 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                                 SftpFileAttributes applied = client.GetAttributes(tempRemotePath);
                                 return new SftpModePreservation.SftpPublicationAttributes(
                                     GetPermissionMode(applied),
-                                    applied.LastAccessTimeUtc,
-                                    applied.LastWriteTimeUtc,
                                     applied.GroupId);
                             },
                             Commit: () =>
@@ -1046,7 +1180,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                     remotePath);
             }
 
-            runner = new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
+            runner = CreateExecRunner(connectionParams, pinnedVerifier);
         }
 
         SftpExecResult result;
@@ -1081,6 +1215,10 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         SftpMetadataPreflightVerdict verdict = SftpMetadataPreflight.Classify(result.ExitStatus);
         if (!SftpMetadataPreflight.AllowsReplacement(verdict))
         {
+            // The verdict and the exit status only: no path, and never the remote stderr, which
+            // is unlocalized and can name accounts and files.
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"[SftpBrowser] metadata preflight refused the replacement: {verdict} (exit {result.ExitStatus})");
             throw new SftpMetadataPreservationException(verdict, remotePath);
         }
     }
@@ -1365,10 +1503,9 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 return ServerSideCopyOutcome.NoPinnedContext;
             }
 
-            runner = new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
+            runner = CreateExecRunner(connectionParams, pinnedVerifier);
         }
 
-        string host = connectionParams?.Host ?? "the remote host";
         string command = ServerSideCopyCommand.Build(sourcePath, destinationPath, recursive);
 
         // A generous cap on the command itself, distinct from the caller's token: reaching it means the
@@ -1390,8 +1527,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             // would be server-specific, and every one of them means the same thing to the caller: the
             // exclusive reservation did not happen, so no safe copy took place.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy on {host} exited {result.ExitStatus}; "
-                + $"refusing the copy. stderr: {result.StandardError}");
+                $"[SftpBrowser] SFTP server-side copy exited {result.ExitStatus}; refusing the copy.");
             return ServerSideCopyOutcome.NonZeroExit;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1401,17 +1537,17 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         catch (OperationCanceledException)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy on {host} exceeded "
+                $"[SftpBrowser] SFTP server-side copy exceeded "
                 + $"{ServerSideCopyCommandTimeout.TotalMinutes:0} minutes; refusing the copy.");
             return ServerSideCopyOutcome.CommandTimedOut;
         }
         catch (HostKeyRejectedException)
         {
             // A host-key mismatch on the freshly-opened exec connection is a potential MITM signal, so it
-            // gets its own explicit log line rather than being lumped in with routine failures. Host and
-            // protocol context only, no credentials.
+            // gets its own explicit log line rather than being lumped in with routine failures. The line
+            // is fixed text: no host, no port, no credentials.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] host-key mismatch on server-side copy exec channel for {host} "
+                "[SftpBrowser] host-key mismatch on the server-side copy exec channel "
                 + "(possible MITM); refusing the copy.");
             return ServerSideCopyOutcome.HostKeyRejected;
         }
@@ -1427,8 +1563,8 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             ct.ThrowIfCancellationRequested();
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SftpBrowser] SFTP server-side copy unavailable on {host} "
-                + $"({ex.GetType().Name}); refusing the copy. {ex.Message}");
+                $"[SftpBrowser] SFTP server-side copy unavailable ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); "
+                + "refusing the copy.");
             return ServerSideCopyOutcome.TransportFailed;
         }
     }
@@ -1504,7 +1640,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                 }
                 catch (Exception ex)
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] disconnect: {ex.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] disconnect failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
                 }
             }
 
@@ -1516,7 +1652,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             {
                 string teardownKind = lockTaken ? "dispose" : "forced dispose";
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[SftpBrowser] {teardownKind} during disconnect suppressed: {ex.Message}");
+                    $"[SftpBrowser] {teardownKind} during disconnect suppressed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             }
 
             disconnected = true;
@@ -1574,6 +1710,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     {
         Interlocked.Exchange(ref _connectionParams, null);
         Interlocked.Exchange(ref _pinnedHostKeyVerifier, null);
+        _loginShellCheck.Reset();
     }
 
     private static bool IsAtomicRenameCapabilityFailure(Exception exception)
@@ -1583,54 +1720,25 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
     }
 
     /// <summary>
-    /// Applies the mode and, for a replacement, the destination's timestamps to the staged file in
-    /// exactly one write.
+    /// Applies the mode to the staged file before it is published.
     /// </summary>
     /// <remarks>
-    /// The timestamps must NOT ride inside <see cref="ApplyUploadModeBeforeCommit"/>'s callback.
-    /// That helper returns without calling back when the target mode already equals the temporary
-    /// mode, which is not a rare case: the staging mode is owner read/write, so replacing any 0600
-    /// file matched exactly, no write was emitted, and the read-back then refused a commit that was
-    /// perfectly legitimate.
-    /// <para>
-    /// A replacement therefore writes unconditionally, mode and both stamps together, so there is
-    /// never a moment where the file carries the new mode and the old stamps. A creation keeps the
-    /// previous mode-only policy untouched, including its skip when nothing needs changing: there
-    /// is no destination whose timestamps could be inherited.
-    /// </para>
+    /// Only the mode travels here. The timestamps are never copied from the replaced file and never
+    /// written by Heimdall: the server dates the overwritten file with its own write time, and the
+    /// editors re-read that stamp after their own upload. A mode that already matches the staging
+    /// mode needs no write, and the read-back in <see cref="SftpModePreservation.RunStagedUpload"/>
+    /// still verifies what landed.
     /// </remarks>
     internal static void ApplyPublicationAttributesBeforeCommit(
         string finalRemotePath,
         SftpModePreservation.SftpPublicationAttributes desired,
         uint tempPermissions,
-        Action<uint, DateTime?, DateTime?> applyAll)
+        Action<uint> applyMode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
-        ArgumentNullException.ThrowIfNull(applyAll);
+        ArgumentNullException.ThrowIfNull(applyMode);
 
-        if (desired.LastAccessTimeUtc is not { } accessTime
-            || desired.LastWriteTimeUtc is not { } writeTime)
-        {
-            ApplyUploadModeBeforeCommit(
-                finalRemotePath,
-                desired.Mode,
-                tempPermissions,
-                mode => applyAll(mode, null, null));
-            return;
-        }
-
-        try
-        {
-            applyAll(desired.Mode, accessTime, writeTime);
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(
-                $"SFTP metadata preservation failed for '{finalRemotePath}': target mode "
-                + $"{FormatPermissionMode(desired.Mode)} with write time {writeTime:O} could not be "
-                + "applied to the staged file; commit refused because exact preservation is required.",
-                ex);
-        }
+        ApplyUploadModeBeforeCommit(finalRemotePath, desired.Mode, tempPermissions, applyMode);
     }
 
     internal static void ApplyUploadModeBeforeCommit(
@@ -1669,9 +1777,8 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
             }
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"SFTP mode preservation failed for '{finalRemotePath}' (target mode {targetMode}, "
-                + $"temporary mode {tempMode}); commit will continue because permissions are not widened: "
-                + ex.Message);
+                $"SFTP mode preservation failed (target mode {targetMode}, temporary mode {tempMode}); "
+                + $"commit will continue because permissions are not widened ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 
@@ -1846,7 +1953,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
                     RemoteRecursiveDeleteFailureReason.ExecUnavailable);
             }
 
-            runner = new SshNetSftpExecCommandRunner(connectionParams, pinnedVerifier);
+            runner = CreateExecRunner(connectionParams, pinnedVerifier);
         }
 
         string command = RemoteDeleteCommand.Build(path);
@@ -1896,19 +2003,40 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
 
         string standardError = result.StandardError ?? string.Empty;
         Heimdall.Core.Logging.FileLogger.Warn(
-            $"[SftpBrowser] recursive-delete command exited {result.ExitStatus}. "
-            + $"stderr: {standardError}");
+            $"[SftpBrowser] recursive-delete command exited {result.ExitStatus}.");
 
         RemoteRecursiveDeleteFailureReason reason = result.ExitStatus switch
         {
             CommandNotFoundExitStatus => RemoteRecursiveDeleteFailureReason.ShellOrRmUnavailable,
-            _ when standardError.Contains(
-                PermissionDeniedDiagnostic,
-                StringComparison.OrdinalIgnoreCase) => RemoteRecursiveDeleteFailureReason.PermissionDenied,
+            _ when IsRmPermissionDenied(standardError) => RemoteRecursiveDeleteFailureReason.PermissionDenied,
             _ => RemoteRecursiveDeleteFailureReason.CommandFailed,
         };
 
         throw new RemoteRecursiveDeleteException(reason);
+    }
+
+    /// <summary>
+    /// True when some stderr line is rm's own permission error: it starts with "rm: " and ends with
+    /// ": permission denied". The sudo fallback hangs on this answer, so the words alone anywhere in
+    /// stderr (an entry name, a login-shell message) must not count. GNU rm escapes control characters in
+    /// names and appends the reason last, so a name cannot forge the line ending. BusyBox
+    /// and toybox do not quote, so a nested name containing a newline could forge a matching line;
+    /// the impact is nil because the user is still asked for consent and the held script refuses
+    /// anything but GNU coreutils.
+    /// </summary>
+    private static bool IsRmPermissionDenied(string standardError)
+    {
+        foreach (string rawLine in standardError.Split('\n'))
+        {
+            string line = rawLine.TrimEnd('\r');
+            if (line.StartsWith(RmDiagnosticPrefix, StringComparison.Ordinal)
+                && line.EndsWith(PermissionDeniedLineSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static SftpFileInfo ToSftpFileInfo(ISftpFile entry)
@@ -1964,7 +2092,7 @@ public sealed class SftpBrowser : IRemoteBrowser, IRemoteNoClobberPublisher, IRe
         // it a file was the defect: it made an object nobody could classify transferable like any
         // other, and the file-only paths downstream had no way to tell the difference.
         Heimdall.Core.Logging.FileLogger.Debug(
-            $"SftpBrowser: remote entry type could not be determined: {entry.FullName}");
+            "SftpBrowser: remote entry type could not be determined.");
         return RemoteEntryKind.Unknown;
     }
 
@@ -1982,13 +2110,13 @@ internal static class SftpFileAttributesExtensions
     public static int GetOwnerIdOrDefault(this SftpFileAttributes attrs)
     {
         try { return attrs.UserId; }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read UserId: {ex.Message}"); return -1; }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read UserId ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})."); return -1; }
     }
 
     public static int GetGroupIdOrDefault(this SftpFileAttributes attrs)
     {
         try { return attrs.GroupId; }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read GroupId: {ex.Message}"); return -1; }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read GroupId ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})."); return -1; }
     }
 
     public static int GetPermissionsOrDefault(this SftpFileAttributes attrs)
@@ -2015,7 +2143,7 @@ internal static class SftpFileAttributesExtensions
         catch (Exception ex)
         {
             // These attributes are display-only; some servers omit or reject them.
-            Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read permissions: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[SftpBrowser] read permissions ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return 0;
         }
     }

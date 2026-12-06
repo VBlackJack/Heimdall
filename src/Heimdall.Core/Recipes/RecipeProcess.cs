@@ -57,37 +57,78 @@ internal interface IRecipeProcessLauncher
     IRecipeProcess Start(ProcessStartInfo startInfo);
 }
 
-/// <summary>The launcher that starts real operating system processes.</summary>
+/// <summary>
+/// The launcher that starts real operating system processes. The process is created suspended and
+/// placed in its job before its first instruction runs, so that no child it starts can be outside
+/// the job.
+/// </summary>
 internal sealed class SystemRecipeProcessLauncher : IRecipeProcessLauncher
 {
     /// <inheritdoc />
     public IRecipeProcess Start(ProcessStartInfo startInfo)
     {
-        Process process = new() { StartInfo = startInfo };
+        ArgumentNullException.ThrowIfNull(startInfo);
+        CheckSupported(startInfo);
+
+        string commandLine = RecipeCommandLine.Build(startInfo.FileName, startInfo.ArgumentList);
         RecipeJob? job = RecipeJob.TryCreate();
+        RecipeNativeProcess? native = null;
+        Process? process = null;
+        bool succeeded = false;
         try
         {
-            if (!process.Start())
-                throw new InvalidOperationException("The process did not start.");
+            // A failure to create the process is a Win32Exception, as with Process.Start.
+            native = RecipeNativeProcess.StartSuspended(startInfo.FileName, commandLine, startInfo.WorkingDirectory);
 
-            // The process is placed in the job right after it starts: Process.Start offers no way to
-            // start it suspended, so a child started in the few instants before this call is not in
-            // the job. A failure (a job that forbids nesting, a process already gone) is not an error
-            // of the run; it is reported as data, and only an interrupted run kills the children then.
-            bool contained = job is not null && job.TryAssign(process);
+            // The managed view of the process, taken while it is suspended: the process cannot be
+            // gone, and its handle is opened now rather than at a first use that could fail later.
+            process = Process.GetProcessById(native.ProcessId);
+            _ = process.SafeHandle;
+
+            // A refusal (a job that forbids nesting) is not an error of the run; it is reported as
+            // data, and only an interrupted run kills the children then.
+            bool contained = job is not null && job.TryAssign(native.Handle);
             if (!contained)
             {
                 job?.Dispose();
                 job = null;
             }
 
-            return new SystemRecipeProcess(process, job);
+            native.Resume();
+            SystemRecipeProcess started = new(process, native, job);
+            succeeded = true;
+            return started;
         }
-        catch
+        finally
         {
-            job?.Dispose();
-            process.Dispose();
-            throw;
+            if (!succeeded)
+            {
+                // Nothing that was created stays running or open: the process, its handles, the pipes and the job.
+                native?.Terminate();
+                process?.Dispose();
+                native?.Dispose();
+                job?.Dispose();
+            }
+        }
+    }
+
+    private static void CheckSupported(ProcessStartInfo startInfo)
+    {
+        if (string.IsNullOrWhiteSpace(startInfo.FileName))
+            throw new InvalidOperationException("The program is empty.");
+
+        if (!Path.IsPathFullyQualified(startInfo.FileName))
+            throw new NotSupportedException("The program path must be absolute.");
+
+        if (startInfo.UseShellExecute
+            || !string.IsNullOrEmpty(startInfo.Verb)
+            || !string.IsNullOrEmpty(startInfo.UserName)
+            || !string.IsNullOrEmpty(startInfo.Arguments)
+            || !startInfo.RedirectStandardInput
+            || !startInfo.RedirectStandardOutput
+            || !startInfo.RedirectStandardError)
+        {
+            throw new NotSupportedException("Only a direct start with the three standard streams redirected is supported.");
         }
     }
 
@@ -95,19 +136,22 @@ internal sealed class SystemRecipeProcessLauncher : IRecipeProcessLauncher
     {
         private readonly Process _process;
 
+        private readonly RecipeNativeProcess _native;
+
         private readonly RecipeJob? _job;
 
-        public SystemRecipeProcess(Process process, RecipeJob? job)
+        public SystemRecipeProcess(Process process, RecipeNativeProcess native, RecipeJob? job)
         {
             _process = process;
+            _native = native;
             _job = job;
         }
 
         public bool JobUnavailable => _job is null;
 
-        public Stream StandardOutput => _process.StandardOutput.BaseStream;
+        public Stream StandardOutput => _native.StandardOutput;
 
-        public Stream StandardError => _process.StandardError.BaseStream;
+        public Stream StandardError => _native.StandardError;
 
         public int ExitCode => _process.ExitCode;
 
@@ -115,7 +159,7 @@ internal sealed class SystemRecipeProcessLauncher : IRecipeProcessLauncher
         {
             try
             {
-                _process.StandardInput.Close();
+                _native.StandardInput.Close();
             }
             catch (IOException)
             {
@@ -141,9 +185,11 @@ internal sealed class SystemRecipeProcessLauncher : IRecipeProcessLauncher
         public void Dispose()
         {
             // Closing the job ends every process still in it, which is what keeps a child that
-            // outlived the program from running on after the run.
+            // outlived the program from running on after the run. The streams and our own process
+            // handle close after it, so nothing is left reading a pipe the job just emptied.
             _job?.Dispose();
             _process.Dispose();
+            _native.Dispose();
         }
     }
 }

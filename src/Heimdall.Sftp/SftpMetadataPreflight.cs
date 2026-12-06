@@ -98,13 +98,37 @@ public static class SftpMetadataPreflight
     public const int OwnershipStatus = 17;
 
     /// <summary>
+    /// The only places the probe looks for its tools: absolute, fixed, and never taken from the
+    /// remote user's environment.
+    /// </summary>
+    /// <remarks>
+    /// The probe runs under the login PATH of the connecting account, and on Debian an ordinary
+    /// user's PATH has no <c>sbin</c> directory, so <c>getcap</c> (installed in <c>/usr/sbin</c>)
+    /// was reported missing and every replacement was refused. The system directories come first
+    /// and <c>/usr/local</c> is appended, so a tool placed there can never shadow a system one.
+    /// No relative entry, no home directory and nothing read from the session environment: an
+    /// attacker-influenced directory in front of the probe would be able to answer "no
+    /// capabilities" for any file.
+    /// </remarks>
+    internal const string TrustedSearchPath = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin";
+
+    /// <summary>
     /// Builds the probe for one destination path.
     /// </summary>
     /// <remarks>
     /// Ordering is the contract, and it is ordered by severity rather than by cost: capabilities
-    /// first, because that is the class an unprivileged user can never restore, then the security
-    /// xattr namespace, then ACLs. A destination carrying several classes is reported by its worst
-    /// one, so the operator is told the reason that will not go away by changing tooling.
+    /// first, because that is the class an unprivileged user can never restore, then ownership,
+    /// then the security xattr namespace, then ACLs. A destination carrying several classes is
+    /// reported by its worst one, so the operator is told the reason that will not go away by
+    /// changing tooling.
+    /// <para>
+    /// Ownership comes before the xattr classes on purpose. It is the one refusal that
+    /// <see cref="IsLiftedByPrivilegedWrite"/> hands to the sudo question, and it must be
+    /// answered first so a file that belongs to another account is routed there even when it also
+    /// carries a security label. A file the connecting user owns and that carries a security
+    /// label (or capabilities) is still refused, whatever the sudo setting: it is never written as
+    /// root because of its label. Only numeric uids are compared and nothing is printed.
+    /// </para>
     /// <para>
     /// Absence of a tool is NOT read as absence of metadata. <c>getcap</c> missing means the
     /// question "does this file carry capabilities" is unanswered, and an unanswered question
@@ -117,13 +141,21 @@ public static class SftpMetadataPreflight
         ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
 
         string path = PathEscaper.EscapeForShell(remotePath);
+        string searchPath = PathEscaper.EscapeForShell(TrustedSearchPath);
 
         // env, not a leading assignment, and the login-shell escaper: this string is parsed by the
         // account's login shell, which may be csh, tcsh or zsh, before sh sees the script.
         return "env LC_ALL=C sh -c "
             + PathEscaper.EscapeForLoginShell(
+                // First statement: every tool below is looked up in the fixed directories, never in
+                // the session PATH. Inside the script rather than as an env argument, because the
+                // command must start with the env LC_ALL=C sh -c prefix. Exported shell functions
+                // (bash) are dropped too, so a function named like a tool cannot answer in its place.
+                $"PATH={searchPath}; export PATH; "
+                + "unset -f getcap getfattr getfacl stat id printf command 2>/dev/null; "
+
                 // A destination that is not there cannot lose anything.
-                $"if [ ! -e {path} ]; then exit {NoExistingTargetStatus}; fi; "
+                + $"if [ ! -e {path} ]; then exit {NoExistingTargetStatus}; fi; "
 
                 // Capabilities: refused first because CAP_SETFCAP is required to put them back,
                 // so no amount of remote tooling makes this recoverable for an ordinary user.
@@ -137,6 +169,24 @@ public static class SftpMetadataPreflight
                 // substitution strips trailing newlines, hence the sacrificial 'x'. Globbing is
                 // disabled while splitting so an entry containing '*' cannot expand to filenames.
                 + "oldifs=$IFS; IFS=$(printf '\\nx'); IFS=${IFS%x}; set -f; "
+
+                // Ownership. A replacement creates a new inode owned by the connecting user, and
+                // handing it back to another owner needs CAP_CHOWN, so a destination belonging to
+                // somebody else cannot be reproduced. Timestamps are not part of the check: a
+                // replacement is dated by the server's own write time, never restored.
+                + "if command -v stat >/dev/null 2>&1 && command -v id >/dev/null 2>&1; then "
+                // GNU stat first, BSD stat (macOS, FreeBSD) second: the probe used to exit as
+                // "tooling unavailable" on every non-GNU server, and a replacement there was refused
+                // for good. The extended-attribute and ACL tools stay required: without them the
+                // destination cannot be characterised, and an uncharacterised destination is not
+                // replaced.
+                + $"owner_uid=$(stat -c %u -- {path} 2>/dev/null || stat -f %u -- {path} 2>/dev/null) "
+                + $"|| {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
+                + $"self_uid=$(id -u 2>/dev/null) || {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
+                + "if [ -z \"$owner_uid\" ] || [ -z \"$self_uid\" ]; then "
+                + $"IFS=$oldifs; set +f; exit {UnreadableStatus}; fi; "
+                + $"if [ \"$owner_uid\" != \"$self_uid\" ]; then IFS=$oldifs; set +f; exit {OwnershipStatus}; fi; "
+                + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
 
                 // The security namespace is privileged; listing it is not. NAMES are inspected,
                 // never values: an attribute that exists with an empty value is still an attribute
@@ -152,25 +202,6 @@ public static class SftpMetadataPreflight
                 + "esac; done; "
                 + $"if [ \"$sec_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {SecurityXattrStatus}; fi; "
                 + $"if [ \"$xattr_found\" -eq 1 ]; then IFS=$oldifs; set +f; exit {ExtendedAttributeStatus}; fi; "
-                + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
-
-                // Ownership. A replacement creates a new inode owned by the connecting user, and
-                // handing it back to another owner needs CAP_CHOWN, so a destination belonging to
-                // somebody else cannot be reproduced. Timestamps are deliberately NOT refused
-                // here: the owner can restore mtime and atime, so they are an implementation gap
-                // rather than something this session is unable to reproduce.
-                + "if command -v stat >/dev/null 2>&1 && command -v id >/dev/null 2>&1; then "
-                // GNU stat first, BSD stat (macOS, FreeBSD) second: the probe used to exit as
-                // "tooling unavailable" on every non-GNU server, and a replacement there was refused
-                // for good. The extended-attribute and ACL tools stay required: without them the
-                // destination cannot be characterised, and an uncharacterised destination is not
-                // replaced.
-                + $"owner_uid=$(stat -c %u -- {path} 2>/dev/null || stat -f %u -- {path} 2>/dev/null) "
-                + $"|| {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
-                + $"self_uid=$(id -u 2>/dev/null) || {{ IFS=$oldifs; set +f; exit {UnreadableStatus}; }}; "
-                + "if [ -z \"$owner_uid\" ] || [ -z \"$self_uid\" ]; then "
-                + $"IFS=$oldifs; set +f; exit {UnreadableStatus}; fi; "
-                + $"if [ \"$owner_uid\" != \"$self_uid\" ]; then IFS=$oldifs; set +f; exit {OwnershipStatus}; fi; "
                 + $"else IFS=$oldifs; set +f; exit {ToolingStatus}; fi; "
 
                 // An ACL beyond the base entries cannot be reproduced by mode bits alone. The
@@ -233,6 +264,23 @@ public static class SftpMetadataPreflight
     {
         return verdict is SftpMetadataPreflightVerdict.Proceed
             or SftpMetadataPreflightVerdict.NoExistingTarget;
+    }
+
+    /// <summary>
+    /// Whether a refusal is one the privileged write path removes, so it may be offered to the sudo
+    /// question instead of ending as a refusal.
+    /// </summary>
+    /// <remarks>
+    /// Only <see cref="SftpMetadataPreflightVerdict.OwnershipNotReproducible"/>: the privileged
+    /// atomic write keeps the owner and group of the file it replaces, which an unprivileged
+    /// session cannot. Written as an allow-list with exactly one entry so a verdict added later
+    /// stays a plain refusal until somebody decides otherwise. Capabilities, security attributes,
+    /// extended attributes and ACLs are not in it: a file the user owns is never written as root
+    /// because of its metadata.
+    /// </remarks>
+    public static bool IsLiftedByPrivilegedWrite(SftpMetadataPreflightVerdict verdict)
+    {
+        return verdict is SftpMetadataPreflightVerdict.OwnershipNotReproducible;
     }
 
     /// <summary>

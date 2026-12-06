@@ -21,9 +21,12 @@ using Heimdall.Core.Security;
 namespace Heimdall.App.Services;
 
 /// <summary>
-/// Parsed host key presentation extracted from a <c>plink -batch -v</c> probe.
+/// Parsed host key presentation extracted from a pre-authentication host key probe.
 /// </summary>
-internal sealed record PlinkHostKeyPresentation(string Algorithm, string Fingerprint);
+internal sealed record PlinkHostKeyPresentation(
+    string Algorithm,
+    string Fingerprint,
+    string? PublicKeyBase64 = null);
 
 /// <summary>
 /// Shared plink host key probing helper used by embedded SSH and tunnel fallbacks.
@@ -64,9 +67,8 @@ internal static class PlinkHostKeyProbe
             var userPrefix = string.IsNullOrWhiteSpace(username) ? string.Empty : $"{username}@";
             var probeTarget = $"{userPrefix}{host}";
             var probeParts = BuildProbeArguments(port, probeTarget);
-            var probeArgs = string.Join(' ', probeParts);
 
-            Core.Logging.FileLogger.Info($"Host key probe: {plinkPath} {probeArgs}");
+            Core.Logging.FileLogger.Info("Host key probe started.");
 
             var psi = new ProcessStartInfo
             {
@@ -85,6 +87,12 @@ internal static class PlinkHostKeyProbe
 
             using var process = new Process { StartInfo = psi };
             process.Start();
+
+            // Accepted window: plink runs for a moment before it joins the job, and a Heimdall crash
+            // inside that window leaves this one probe behind. A suspended launch would close it
+            // and is deferred. The assign comes before StandardInput.Close() because it then happens
+            // while the probe is surely still alive.
+            Core.Ssh.PlinkProcessJob.TryAssign(process);
 
             // Nothing is ever typed into the probe: closing the input at once means a session that
             // did open would find its stream ended instead of waiting on us.
@@ -108,7 +116,7 @@ internal static class PlinkHostKeyProbe
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe kill: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe kill: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
 
                 stderr = string.Empty;
@@ -133,7 +141,7 @@ internal static class PlinkHostKeyProbe
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
 
         return null;
@@ -316,8 +324,7 @@ internal static class PlinkHostKeyProbe
         {
             string algorithm = fullMatch.Groups[1].Value;
             string fingerprint = fullMatch.Groups[2].Value;
-            Core.Logging.FileLogger.Info(
-                $"Extracted host key presentation: algorithm={algorithm} fingerprint={fingerprint}");
+            Core.Logging.FileLogger.Info("Extracted a host key presentation from the probe transcript.");
             return new PlinkHostKeyPresentation(algorithm, fingerprint);
         }
 
@@ -326,8 +333,7 @@ internal static class PlinkHostKeyProbe
         if (sha256Match.Success)
         {
             string fingerprint = $"SHA256:{sha256Match.Groups[1].Value}";
-            Core.Logging.FileLogger.Info(
-                $"Extracted host key fingerprint (fallback): {fingerprint}");
+            Core.Logging.FileLogger.Info("Extracted a host key fingerprint from the probe transcript (fallback).");
             return new PlinkHostKeyPresentation(UnknownAlgorithm, fingerprint);
         }
 

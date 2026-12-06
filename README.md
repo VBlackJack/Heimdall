@@ -17,7 +17,7 @@
 [![CI](https://github.com/VBlackJack/Heimdall/actions/workflows/ci.yml/badge.svg)](https://github.com/VBlackJack/Heimdall/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-10%2C000%2B%20passing-brightgreen.svg)]()
-[![Tools](https://img.shields.io/badge/tools-58%20sysops-blue.svg)]()
+[![Tools](https://img.shields.io/badge/tools-59%20sysops-blue.svg)]()
 [![.NET](https://img.shields.io/badge/.NET-10.0-purple.svg)]()
 
 **One window for every machine you look after.**
@@ -64,8 +64,9 @@ It is free, open source, and runs on Windows 10 and 11.
   a tree that opens where you left it. Remove active filters individually, act on several
   sessions from the selection toolbar, and undo the latest move, inline rename or reorder.
 - **Trust you can audit.** SSH host keys are pinned the first time you connect and shown for you
-  to compare; a key that changes is refused by default, and your `~/.ssh/known_hosts` can be
-  imported and exported so OpenSSH and Heimdall agree on who is who.
+  to compare; a key that changes is refused by default, OpenSSH host certificates (`@cert-authority`
+  and `@revoked`) are verified cryptographically, and your `~/.ssh/known_hosts` can be imported and
+  exported so OpenSSH and Heimdall agree on who is who.
 - **Nothing to install alongside it.** Both downloads are self-contained.
 - **Understand a failed connection.** Test each SSH gateway hop before connecting, edit a
   disconnected SSH or SFTP profile from its tab, and copy an anonymized RDP diagnostic for support.

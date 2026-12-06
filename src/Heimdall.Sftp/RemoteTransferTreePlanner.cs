@@ -51,7 +51,14 @@ public sealed record RemoteTransferOp(
 /// <param name="SkippedUnsupportedPaths">Source paths that are neither files nor directories.</param>
 public sealed record RemoteTransferPlan(
     IReadOnlyList<RemoteTransferOp> Ops,
-    IReadOnlyList<string> SkippedUnsupportedPaths);
+    IReadOnlyList<string> SkippedUnsupportedPaths)
+{
+    /// <summary>
+    /// How many source entries the listings refused for their name while this plan was built. They are
+    /// in no operation, so a plan that carries any must never authorise deleting its source.
+    /// </summary>
+    public int RefusedRemoteNameCount { get; init; }
+}
 
 /// <summary>
 /// Pure planner that flattens remote source files and directories into ordered cross-endpoint
@@ -69,11 +76,36 @@ public static class RemoteTransferTreePlanner
     /// <param name="roots">The captured source entries.</param>
     /// <param name="targetRemoteDir">The destination directory.</param>
     /// <param name="listDirectory">Lists immediate children of a remote source directory.</param>
+    /// <param name="ct">Cancellation token.</param>
     /// <exception cref="IOException">An entry name is unsafe, or recursion exceeds <see cref="MaxTransferDepth"/>.</exception>
     public static async Task<RemoteTransferPlan> PlanAsync(
         IReadOnlyList<SftpFileInfo> roots,
         string targetRemoteDir,
         Func<string, CancellationToken, Task<IReadOnlyList<SftpFileInfo>>> listDirectory,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(listDirectory);
+
+        return await PlanWithRefusalsAsync(
+            roots,
+            targetRemoteDir,
+            async (path, listCt) => new RemoteListing(await listDirectory(path, listCt).ConfigureAwait(false), 0),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Builds the plan like <see cref="PlanAsync"/>, and counts the entries the listings refused for
+    /// their name so the caller can tell that the plan is not the whole source.
+    /// </summary>
+    /// <param name="roots">The captured source entries.</param>
+    /// <param name="targetRemoteDir">The destination directory.</param>
+    /// <param name="listDirectory">Lists a remote source directory with its refused-name count.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="IOException">An entry name is unsafe, or recursion exceeds <see cref="MaxTransferDepth"/>.</exception>
+    public static async Task<RemoteTransferPlan> PlanWithRefusalsAsync(
+        IReadOnlyList<SftpFileInfo> roots,
+        string targetRemoteDir,
+        Func<string, CancellationToken, Task<RemoteListing>> listDirectory,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(roots);
@@ -82,6 +114,7 @@ public static class RemoteTransferTreePlanner
 
         var ops = new List<RemoteTransferOp>();
         var skippedUnsupportedPaths = new List<string>();
+        var refused = new RefusedCounter();
         foreach (SftpFileInfo root in roots)
         {
             await AppendEntryAsync(
@@ -91,20 +124,27 @@ public static class RemoteTransferTreePlanner
                 depth: 0,
                 ops,
                 skippedUnsupportedPaths,
+                refused,
                 ct)
                 .ConfigureAwait(false);
         }
 
-        return new RemoteTransferPlan(ops, skippedUnsupportedPaths);
+        return new RemoteTransferPlan(ops, skippedUnsupportedPaths) { RefusedRemoteNameCount = refused.Count };
+    }
+
+    private sealed class RefusedCounter
+    {
+        public int Count { get; set; }
     }
 
     private static async Task AppendEntryAsync(
         SftpFileInfo entry,
         string parentRemoteDir,
-        Func<string, CancellationToken, Task<IReadOnlyList<SftpFileInfo>>> listDirectory,
+        Func<string, CancellationToken, Task<RemoteListing>> listDirectory,
         int depth,
         List<RemoteTransferOp> ops,
         List<string> skippedUnsupportedPaths,
+        RefusedCounter refused,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -136,8 +176,9 @@ public static class RemoteTransferTreePlanner
 
         ops.Add(new RemoteTransferOp(RemoteTransferOpKind.MakeDirectory, entry.FullPath, remotePath));
 
-        IReadOnlyList<SftpFileInfo> children = await listDirectory(entry.FullPath, ct).ConfigureAwait(false);
-        foreach (SftpFileInfo child in children)
+        RemoteListing listing = await listDirectory(entry.FullPath, ct).ConfigureAwait(false);
+        refused.Count += listing.RefusedNameCount;
+        foreach (SftpFileInfo child in listing.Entries)
         {
             await AppendEntryAsync(
                 child,
@@ -146,6 +187,7 @@ public static class RemoteTransferTreePlanner
                 depth + 1,
                 ops,
                 skippedUnsupportedPaths,
+                refused,
                 ct)
                 .ConfigureAwait(false);
         }

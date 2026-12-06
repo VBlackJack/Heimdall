@@ -50,6 +50,19 @@ internal enum SftpSudoDecision
     BatchStopped,
 }
 
+/// <summary>Why a refused act asks whether root may be used; it only words the question.</summary>
+internal enum SftpSudoReason
+{
+    /// <summary>The server refused the act.</summary>
+    ServerRefused,
+
+    /// <summary>
+    /// Heimdall refused to replace a file that belongs to another account, because replacing it
+    /// without root would make it the connecting user's.
+    /// </summary>
+    ReplacementOwnedByAnotherAccount,
+}
+
 /// <summary>What a scope covers: one answer settles everything inside it.</summary>
 internal enum SftpSudoScopeKind
 {
@@ -118,18 +131,25 @@ internal sealed class SftpSudoConsentScope
 /// <param name="Scope">The scope the answer will settle.</param>
 /// <param name="Act">The act that was refused.</param>
 /// <param name="Path">What the act was about, as the server named it (not yet written out visibly).</param>
-internal sealed record SftpSudoQuestion(SftpSudoConsentScope Scope, SftpRootActKind Act, string Path);
+/// <param name="Reason">Why the act was refused, which words the question.</param>
+internal sealed record SftpSudoQuestion(
+    SftpSudoConsentScope Scope,
+    SftpRootActKind Act,
+    string Path,
+    SftpSudoReason Reason = SftpSudoReason.ServerRefused);
 
 /// <summary>One refused act asking whether sudo may be called.</summary>
 /// <param name="Act">What was refused.</param>
 /// <param name="Path">What it was about.</param>
 /// <param name="Initiator">Who started it.</param>
 /// <param name="PaneArmed">Whether the pane's sudo button is on; it consents to listings as root, and to nothing else.</param>
+/// <param name="Reason">Why the act was refused; it only words the question.</param>
 internal readonly record struct SftpSudoRequest(
     SftpRootActKind Act,
     string Path,
     SftpSudoInitiator Initiator = SftpSudoInitiator.User,
-    bool PaneArmed = false);
+    bool PaneArmed = false,
+    SftpSudoReason Reason = SftpSudoReason.ServerRefused);
 
 /// <summary>
 /// An act was refused by the server and root was not run for it: by the setting, by the user, or
@@ -177,13 +197,14 @@ internal sealed class SftpSudoFallbackGate
     }
 
     /// <summary>
-    /// The effective mode, read live on each call. A gate that was never wired runs Automatic, so a
-    /// view model built without a session keeps the behaviour it had before the setting existed.
+    /// The effective mode, read live on each call. A gate that was never wired runs Never: root is
+    /// used only where the application handed the gate the user's setting, so a pane built without
+    /// one can never escalate by omission.
     /// </summary>
     public SftpSudoFallbackMode Mode
-        => Volatile.Read(ref _modeProvider)?.Invoke() ?? SftpSudoFallbackMode.Automatic;
+        => Volatile.Read(ref _modeProvider)?.Invoke() ?? SftpSudoFallbackMode.Never;
 
-    /// <summary>Wires the live mode; null leaves the gate Automatic.</summary>
+    /// <summary>Wires the live mode; null leaves the gate on Never.</summary>
     public void SetModeProvider(Func<SftpSudoFallbackMode>? provider)
         => Volatile.Write(ref _modeProvider, provider);
 
@@ -242,7 +263,12 @@ internal sealed class SftpSudoFallbackGate
                 return settled ? SftpSudoDecision.Allowed : SftpSudoDecision.Declined;
             }
 
-            bool granted = await _ask(new SftpSudoQuestion(scope, request.Act, request.Path)).ConfigureAwait(false);
+            // The wait is abandoned when the caller cancels, so the gate's semaphore is released and a
+            // later question can be asked. Residual: the question's own dialog is synchronous and
+            // stays open until it is answered, so a later question can stack behind it.
+            bool granted = await _ask(new SftpSudoQuestion(scope, request.Act, request.Path, request.Reason))
+                .WaitAsync(ct)
+                .ConfigureAwait(false);
             scope.Answer = granted;
             return granted ? SftpSudoDecision.AllowedAfterQuestion : SftpSudoDecision.Declined;
         }

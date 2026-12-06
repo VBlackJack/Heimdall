@@ -238,7 +238,8 @@ public sealed class JsonSyncService : SyncServiceBase
                     Description = p.Description,
                     AllowedValues = p.AllowedValues is { Count: > 0 } ? p.AllowedValues.ToList() : null,
                     Quoting = p.Quoting?.ToString(),
-                    Flag = p.Flag
+                    Flag = p.Flag,
+                    RefuseOptionOrTraversal = p.RefuseOptionOrTraversal
                 }).ToList();
 
                 var model = new TemplateModel
@@ -1041,7 +1042,8 @@ public sealed class JsonSyncService : SyncServiceBase
                         Description = p.Description,
                         AllowedValues = p.AllowedValues is { Count: > 0 } ? p.AllowedValues.ToList() : null,
                         Quoting = Enum.TryParse<QuotingMode>(p.Quoting, ignoreCase: true, out var quoting) ? quoting : null,
-                        Flag = p.Flag
+                        Flag = p.Flag,
+                        RefuseOptionOrTraversal = p.RefuseOptionOrTraversal
                     }).ToList();
 
                 var existing = await _templateRepository.GetByPublicIdAsync(model.Id);
@@ -2066,6 +2068,12 @@ public sealed class JsonSyncService : SyncServiceBase
         /// declares none, which is every parameter of a file written before the field existed.
         /// </summary>
         public string? Flag { get; set; }
+
+        /// <summary>
+        /// True when the parameter refuses a value starting with a dash or holding two dots in a
+        /// row; false for every parameter of a file written before the field existed.
+        /// </summary>
+        public bool RefuseOptionOrTraversal { get; set; }
     }
 
     private sealed class ActionModel

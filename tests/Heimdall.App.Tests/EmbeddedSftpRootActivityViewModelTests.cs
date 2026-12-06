@@ -173,7 +173,7 @@ public sealed class EmbeddedSftpRootActivityViewModelTests
         // With no connection settings the privileged channel cannot even be opened: the listing is
         // attempted, fails at once, and must be counted as such.
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => (Task<IReadOnlyList<SftpFileInfo>>)listing.Invoke(harness.ViewModel, ["/root", CancellationToken.None])!);
+            () => (Task<RemoteListing>)listing.Invoke(harness.ViewModel, ["/root", CancellationToken.None])!);
 
         SftpRootActivitySnapshot snapshot = harness.ViewModel.RootActivity.Snapshot();
         Assert.Equal(1, snapshot.ListingCount);
@@ -501,6 +501,7 @@ public sealed class EmbeddedSftpRootActivityViewModelTests
                 viewModel,
                 "_sshParams",
                 new SshConnectionParams { Host = "example.test", Username = "tester" });
+            viewModel.SetSudoFallbackModeProvider(() => Heimdall.Core.Models.SftpSudoFallbackMode.Automatic);
             viewModel.SetDialogService(dialog);
             viewModel.SetSudoChmodCommandExecutor((command, ct) =>
             {

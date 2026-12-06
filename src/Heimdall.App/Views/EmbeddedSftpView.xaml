@@ -948,8 +948,9 @@
                                      AutomationProperties.Name="{loc:Translate A11yPrgTransfer}"/>
                     </StackPanel>
                 </DockPanel>
-                <!-- The queue: batches waiting, running, failed or cancelled. A finished batch leaves
-                     by itself; one that did not complete stays until it is retried or cleared. -->
+                <!-- The queue: batches waiting, running, failed, cancelled or completed with skips. A
+                     finished batch leaves by itself; one that did not complete, or that left out refused
+                     names, stays until it is retried or cleared. -->
                 <ScrollViewer x:Name="TransferJobScroll"
                               MaxHeight="{StaticResource SftpJobListMaxHeight}"
                               VerticalScrollBarVisibility="Auto"
@@ -1035,6 +1036,10 @@
                                         <Setter TargetName="JobGlyph" Property="Text" Value="&#xE73E;"/>
                                         <Setter TargetName="JobGlyph" Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding Status}" Value="CompletedWithSkips">
+                                        <Setter TargetName="JobGlyph" Property="Text" Value="&#xE7BA;"/>
+                                        <Setter TargetName="JobGlyph" Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                    </DataTrigger>
                                 </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -1072,6 +1077,17 @@
                            FontSize="{StaticResource FontSizeCaption}"
                            Margin="0,0,12,0"
                            Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <!-- Entries the listing refused for their names: counted, never named. -->
+                <TextBlock x:Name="RefusedEntriesText"
+                           DockPanel.Dock="Right"
+                           Text="{Binding RefusedEntriesText}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Margin="0,0,12,0"
+                           Foreground="{DynamicResource WarningTextBrush}"
+                           ToolTip="{Binding RefusedEntriesReason}"
+                           AutomationProperties.Name="{Binding RefusedEntriesText}"
+                           AutomationProperties.HelpText="{Binding RefusedEntriesReason}"
+                           Visibility="{Binding HasRefusedEntries, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <!-- Connection health dot -->
                 <Ellipse x:Name="HealthDot"
                          Width="{StaticResource SftpHealthDotSize}" Height="{StaticResource SftpHealthDotSize}"
@@ -1096,6 +1112,15 @@
                            VerticalAlignment="Center"
                            Margin="0,0,4,0"
                            Visibility="{Binding IsErrorStatus, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <TextBlock x:Name="StatusWarningIcon"
+                           Text="&#xE7BA;"
+                           FontFamily="{StaticResource FontFamilyIcons}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource WarningTextBrush}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,4,0"
+                           AutomationProperties.Name="{loc:Translate A11ySftpStatusWarning}"
+                           Visibility="{Binding IsWarningStatus, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <TextBlock x:Name="StatusBarText"
                            Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
                            ToolTip="{Binding StatusText}"
@@ -1107,6 +1132,9 @@
                         <Style TargetType="TextBlock">
                             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsWarningStatus}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsErrorStatus}" Value="True">
                                     <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                     <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>

@@ -157,6 +157,24 @@ public sealed class ContextMenuFactory
                 vm.Localize("TreeCtxCopySshCommand"),
                 vm.ServerList.CopySshCommandCommand,
                 server));
+            menu.Items.Add(CreateMenuItem(
+                vm.Localize("TreeCtxDeploySshKey"),
+                vm.ServerList.DeploySshPublicKeyCommand,
+                server));
+            menu.Items.Add(CreateMenuItem(
+                vm.Localize("TreeCtxManageAuthorizedKeys"),
+                vm.ServerList.ManageAuthorizedKeysCommand,
+                server));
+            menu.Items.Add(CreateMenuItem(
+                vm.Localize("TreeCtxFleetAuthorizedKeys"),
+                vm.ServerList.ManageFleetAuthorizedKeysCommand));
+            if (!Heimdall.Core.Configuration.SharedSessionIds.IsShared(server.Id))
+            {
+                menu.Items.Add(CreateMenuItem(
+                    vm.Localize("TreeCtxRotateSshKey"),
+                    vm.ServerList.RotateSshKeyCommand,
+                    server));
+            }
         }
         menu.Items.Add(CreateMenuItem(
             vm.Localize("TreeCtxTestReachability"),

@@ -48,6 +48,49 @@ public static class ImportedProfileValidator
         ValidateOptionalPort(errors, profile.SocksProxyPort, nameof(profile.SocksProxyPort));
         ValidateOptionalPort(errors, profile.RemoteBindPort, nameof(profile.RemoteBindPort));
         ValidateOptionalPort(errors, profile.RemoteLocalPort, nameof(profile.RemoteLocalPort));
+        ValidateOptionalPort(errors, profile.SshProxyPort, nameof(profile.SshProxyPort));
+
+        if (!Enum.IsDefined(profile.SshProxyType))
+        {
+            errors.Add(
+                $"{nameof(profile.SshProxyType)}: unsupported value '{(int)profile.SshProxyType}'.");
+        }
+        else if (profile.SshProxyType != Ssh.SshProxyType.None)
+        {
+            if (string.IsNullOrWhiteSpace(profile.SshProxyHost)
+                || CanonicalizeHost(profile.SshProxyHost) is null)
+            {
+                errors.Add($"{nameof(profile.SshProxyHost)}: not a usable host '{profile.SshProxyHost}'.");
+            }
+
+            if (profile.SshProxyPort is < MinPort or > MaxPort)
+            {
+                errors.Add($"{nameof(profile.SshProxyPort)}: must be between {MinPort} and {MaxPort} when an outbound proxy is enabled.");
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(profile.SshProxyHost)
+            && CanonicalizeHost(profile.SshProxyHost) is null)
+        {
+            errors.Add($"{nameof(profile.SshProxyHost)}: not a usable host '{profile.SshProxyHost}'.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile.SshStartupCommand)
+            && !Ssh.SshStartupCommandPolicy.TryNormalizeStartupCommand(profile.SshStartupCommand, out _))
+        {
+            errors.Add($"{nameof(profile.SshStartupCommand)}: invalid startup command.");
+        }
+
+        if (profile.SshEnvironmentVariables is { Count: > 0 })
+        {
+            foreach (string rawEnv in profile.SshEnvironmentVariables)
+            {
+                if (!Ssh.SshStartupCommandPolicy.TryParseEnvAssignment(rawEnv, out _, out _))
+                {
+                    errors.Add($"{nameof(profile.SshEnvironmentVariables)}: invalid KEY=VALUE assignment.");
+                    break;
+                }
+            }
+        }
 
         if (!Enum.IsDefined(profile.WinRmIdentityMode))
         {

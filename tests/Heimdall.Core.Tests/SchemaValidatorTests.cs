@@ -182,6 +182,40 @@ public class SchemaValidatorTests
     }
 
     [Fact]
+    public void ValidateSettingsAndServer_OpenSshMode_ValidForSshAndInvalidForRdp()
+    {
+        var sshSettings = new AppSettings { SshDefaultMode = "OpenSsh" };
+        Assert.True(SchemaValidator.ValidateSettings(sshSettings).IsValid);
+
+        var sshServer = new ServerProfileDto
+        {
+            Id = "ssh-openssh",
+            DisplayName = "OpenSSH Box",
+            RemoteServer = "box.example.com",
+            ConnectionType = "SSH",
+            SshMode = "OpenSsh"
+        };
+        Assert.True(SchemaValidator.ValidateServer(sshServer).IsValid);
+
+        var rdpSettings = new AppSettings { RdpDefaultMode = "OpenSsh" };
+        var rdpResult = SchemaValidator.ValidateSettings(rdpSettings);
+        Assert.False(rdpResult.IsValid);
+        Assert.Contains(rdpResult.Errors, e => e.Contains("RdpDefaultMode"));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(20, true)]
+    [InlineData(21, false)]
+    public void ValidateSettings_TunnelAutoReconnectMaxAttempts_EnforcesRange(int attempts, bool expectedValid)
+    {
+        var settings = new AppSettings { TunnelAutoReconnectMaxAttempts = attempts };
+        var result = SchemaValidator.ValidateSettings(settings);
+        Assert.Equal(expectedValid, result.IsValid);
+    }
+
+    [Fact]
     public void ValidateSettings_InvalidRdpDefaultMode_ReturnsError()
     {
         var settings = new AppSettings { RdpDefaultMode = "Detached" };

@@ -56,6 +56,7 @@ internal static class SftpSudoConsentLocaleKeys
     private const string UploadJobMessage = "SftpConfirmSudoUploadJob";
     private const string UploadAccept = "SftpConfirmSudoUploadAccept";
     private const string UploadDecline = "SftpConfirmSudoUploadDecline";
+    private const string UploadJobOwnerMessage = "SftpConfirmSudoUploadJobOwner";
 
     private const string DownloadTitle = "SftpConfirmSudoDownloadTitle";
     private const string DownloadJobMessage = "SftpConfirmSudoDownloadJob";
@@ -91,6 +92,7 @@ internal static class SftpSudoConsentLocaleKeys
     private const string InlineSaveMessage = "SftpConfirmSudoInlineSave";
     private const string InlineSaveAccept = "SftpConfirmSudoInlineSaveAccept";
     private const string InlineSaveDecline = "SftpConfirmSudoInlineSaveDecline";
+    private const string InlineSaveOwnerMessage = "SftpConfirmSudoInlineSaveOwner";
 
     /// <summary>Every key this file can hand out, for the guards that check each one is defined.</summary>
     internal static IReadOnlyList<string> All { get; } =
@@ -109,6 +111,7 @@ internal static class SftpSudoConsentLocaleKeys
         UploadJobMessage,
         UploadAccept,
         UploadDecline,
+        UploadJobOwnerMessage,
         DownloadTitle,
         DownloadJobMessage,
         DownloadAccept,
@@ -137,6 +140,7 @@ internal static class SftpSudoConsentLocaleKeys
         InlineSaveMessage,
         InlineSaveAccept,
         InlineSaveDecline,
+        InlineSaveOwnerMessage,
     ];
 
     /// <summary>The note that says why root was not run, or null when it was allowed.</summary>
@@ -147,6 +151,27 @@ internal static class SftpSudoConsentLocaleKeys
         SftpSudoDecision.NotAsked => NoteNotAsked,
         _ => null,
     };
+
+    /// <summary>
+    /// The texts of the question for an act refused for a given reason. Only a replacement refused
+    /// for its owner words its own question (an upload, an overwrite or an inline save); every other
+    /// act and reason reads as <see cref="For(SftpRootActKind)"/>.
+    /// </summary>
+    internal static SftpSudoQuestionKeys For(SftpRootActKind act, SftpSudoReason reason)
+    {
+        SftpSudoQuestionKeys keys = For(act);
+        if (reason != SftpSudoReason.ReplacementOwnedByAnotherAccount)
+        {
+            return keys;
+        }
+
+        return act switch
+        {
+            SftpRootActKind.Upload or SftpRootActKind.Overwrite => keys with { Message = UploadJobOwnerMessage },
+            SftpRootActKind.InlineSave => keys with { Message = InlineSaveOwnerMessage },
+            _ => keys,
+        };
+    }
 
     /// <summary>
     /// The texts of the question for an act. A job is worded for its direction (it asks once for

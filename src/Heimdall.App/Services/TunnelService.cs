@@ -18,6 +18,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Heimdall.App.Localization;
+using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
@@ -47,6 +48,10 @@ public sealed class TunnelService : ITunnelService
     private readonly Func<SshAgentPreference, SshAgentRegistry> _agentRegistryFactory;
     private readonly TunnelFailureLogCoalescer _failureLogCoalescer;
     private readonly TunnelFailureLogWriter _failureLogWriter;
+    private readonly IDialogService? _dialogService;
+    private readonly IPuttySessionRegistry _puttySessionRegistry;
+
+    private static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
 
     private AppSettings? _currentSettings;
     private readonly RecentForwardedPortFailureTracker _forwardedPortFailures = new();
@@ -58,7 +63,9 @@ public sealed class TunnelService : ITunnelService
         IHostKeyTrustService hostKeyTrustService,
         ConnectionStateMachine connectionSm,
         LocalizationManager localizer,
-        IHostKeyVerifier hostKeyVerifier)
+        IHostKeyVerifier hostKeyVerifier,
+        IDialogService? dialogService = null,
+        IPuttySessionRegistry? puttySessionRegistry = null)
         : this(
             tunnelManager,
             hostKeyStore,
@@ -67,7 +74,9 @@ public sealed class TunnelService : ITunnelService
             localizer,
             hostKeyVerifier,
             new DefaultPlinkHostKeyProbe(),
-            TimeProvider.System)
+            TimeProvider.System,
+            dialogService: dialogService,
+            puttySessionRegistry: puttySessionRegistry)
     {
     }
 
@@ -82,7 +91,9 @@ public sealed class TunnelService : ITunnelService
         TimeProvider? timeProvider = null,
         Func<SshAgentPreference, SshAgentRegistry>? agentRegistryFactory = null,
         TunnelFailureLogCoalescer? failureLogCoalescer = null,
-        TunnelFailureLogWriter? failureLogWriter = null)
+        TunnelFailureLogWriter? failureLogWriter = null,
+        IDialogService? dialogService = null,
+        IPuttySessionRegistry? puttySessionRegistry = null)
     {
         _tunnelManager = tunnelManager;
         _hostKeyStore = hostKeyStore;
@@ -95,10 +106,49 @@ public sealed class TunnelService : ITunnelService
         _agentRegistryFactory = agentRegistryFactory ?? SshAgentRegistry.CreateDefault;
         _failureLogCoalescer = failureLogCoalescer ?? new TunnelFailureLogCoalescer();
         _failureLogWriter = failureLogWriter ?? WriteTunnelFailureToFileLog;
+        _dialogService = dialogService;
+        _puttySessionRegistry = puttySessionRegistry ?? new WindowsPuttySessionRegistry();
 
         // TunnelService and TunnelManager are both DI singletons living for the
         // application lifetime, so this subscription needs no explicit teardown.
         _tunnelManager.ForwardedPortFailed += _forwardedPortFailures.Record;
+    }
+
+    /// <summary>
+    /// Whether the runner will get as far as launching plink for these inputs: the same input
+    /// validation it applies first, and no passphrase it would refuse.
+    /// </summary>
+    private static bool PlinkWillLaunch(
+        SshConnectionParams gatewayParams,
+        string remoteHost,
+        int remotePort,
+        int localPort,
+        string localBindHost)
+    {
+        if (!string.IsNullOrWhiteSpace(gatewayParams.KeyPath) && !string.IsNullOrEmpty(gatewayParams.KeyPassphrase))
+        {
+            return false;
+        }
+
+        try
+        {
+            PlinkTunnelRunner.ValidateConnectionInputs(
+                gatewayParams.Host,
+                gatewayParams.Port,
+                gatewayParams.Username,
+                gatewayParams.KeyPath,
+                remoteHost,
+                remotePort,
+                localPort,
+                localBindHost);
+            return true;
+        }
+        catch (Exception)
+        {
+            // Any failure here (an unreachable key share included) only means "do not prepare a
+            // session now": the runner validates again and, told to require the session, refuses.
+            return false;
+        }
     }
 
     public void UpdateSettings(AppSettings settings)
@@ -154,7 +204,8 @@ public sealed class TunnelService : ITunnelService
                 server.RemoteBindPort,
                 server.RemoteLocalPort,
                 preferDistinctLoopback,
-                useOsAssignedLocalPort)
+                useOsAssignedLocalPort,
+                BackgroundConnectGate.Peek(server))
             .ConfigureAwait(false);
 
         if (!tunnelResult.Success)
@@ -202,10 +253,17 @@ public sealed class TunnelService : ITunnelService
         int remoteBindPort = 0,
         int remoteLocalPort = 0,
         bool preferDistinctLoopback = false,
-        bool useOsAssignedLocalPort = false)
+        bool useOsAssignedLocalPort = false,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
+        // An automatic reconnect asks nothing at any hop: sign-in questions, agent confirmations
+        // and host keys are refused and noted for the caller.
+        IHostKeyVerifier hostKeyVerifier = backgroundPrompts is null
+            ? _hostKeyVerifier
+            : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
+
         Core.Logging.FileLogger.Info(
-            $"Establish tunnel: serverId={serverId} gatewayId={gatewayId} target={remoteHost}:{remotePort} requestedPort={localPort}");
+            $"Establish tunnel: requestedPort={localPort}");
 
         List<SshGatewayDto> chainDtos;
         List<SshConnectionParams> chain;
@@ -214,21 +272,32 @@ public sealed class TunnelService : ITunnelService
         try
         {
             chainDtos = GatewayChainResolver.ResolveChainDtos(gatewayId, settings.SshGateways);
-            chain = GatewayChainResolver.ToConnectionParams(
-                chainDtos,
-                ConnectionHelpers.DecryptPassword,
-                settings.SshAgentPreference);
-            gatewayChainKey = BuildGatewayChainKey(chainDtos, settings.SshAgentPreference);
+            chain = AttachInteractiveAuth(
+                GatewayChainResolver.ToConnectionParams(
+                    chainDtos,
+                    ConnectionHelpers.DecryptPassword,
+                    settings.SshAgentPreference,
+                    settings.SshCryptoPolicy),
+                settings,
+                ct,
+                backgroundPrompts);
+            gatewayChainKey = BuildGatewayChainKey(chainDtos, settings.SshAgentPreference, settings.SshCryptoPolicy);
         }
         catch (GatewayChainException chainEx)
         {
-            _connectionSm.SetError(serverId, chainEx.Message);
-            return new TunnelResult(false, null, chainEx.Message, chainEx.Code);
+            Core.Logging.FileLogger.Warn(
+                $"Establish tunnel: gateway chain rejected: {chainEx.GetType().Name} Code={chainEx.Code} HResult=0x{chainEx.HResult:X8}");
+            string chainMessage = TunnelFailureMessageResolver.DescribeException(chainEx, _localizer);
+            _connectionSm.SetError(serverId, chainMessage);
+            return new TunnelResult(false, null, chainMessage, chainEx.Code);
         }
         catch (Exception ex)
         {
-            _connectionSm.SetError(serverId, ex.Message);
-            return new TunnelResult(false, null, ex.Message, SshFailureCode.Unknown);
+            Core.Logging.FileLogger.Warn(
+                $"Establish tunnel: gateway chain setup failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            string setupMessage = TunnelFailureMessageResolver.DescribeException(ex, _localizer);
+            _connectionSm.SetError(serverId, setupMessage);
+            return new TunnelResult(false, null, setupMessage, SshFailureCode.Unknown);
         }
 
         // Composed here, from the settings instance the chain above was resolved from, because
@@ -270,7 +339,7 @@ public sealed class TunnelService : ITunnelService
                 ct.ThrowIfCancellationRequested();
             }
             Core.Logging.FileLogger.Info(
-                $"Reusing existing tunnel on port {existing.LocalPort} for {serverId}");
+                $"Reusing existing tunnel on port {existing.LocalPort}");
             _connectionSm.SetTunnelInfo(serverId, existing.LocalPort, 0, existing.LeaseId);
             _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.EstablishingTunnel);
             _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.TunnelEstablished);
@@ -313,8 +382,9 @@ public sealed class TunnelService : ITunnelService
         if (!preflight.Result.Success)
         {
             string msg = FormatChainPreflightMessage(preflight, chainDtos);
+            string preflightCode = preflight.Result.FailureCode?.ToString() ?? "Unclassified";
             Core.Logging.FileLogger.Warn(
-                $"Tunnel preflight refused {serverId} at gateway hop {preflight.FailedHopIndex + 1}/{chain.Count}: {msg}");
+                $"Tunnel preflight refused at gateway hop {preflight.FailedHopIndex + 1}/{chain.Count} ({preflightCode})");
             _connectionSm.SetError(serverId, msg);
             return new TunnelResult(false, null, msg, preflight.Result.FailureCode);
         }
@@ -330,7 +400,7 @@ public sealed class TunnelService : ITunnelService
         catch (InvalidOperationException ex)
         {
             string message = _localizer[SshLocalizationKeys.ErrorTunnelNoLoopbackAlias];
-            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for {serverId}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _connectionSm.SetError(serverId, message);
             return new TunnelResult(false, null, message, SshFailureCode.PortInUse);
         }
@@ -353,7 +423,7 @@ public sealed class TunnelService : ITunnelService
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: hostKeyVerifier,
                     cancellationToken: ct,
                     keepAliveIntervalSeconds: keepAlive,
                     socksProxyPort: socksProxyPort,
@@ -372,7 +442,7 @@ public sealed class TunnelService : ITunnelService
                     remotePort,
                     localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: hostKeyVerifier,
                     cancellationToken: ct,
                     socksProxyPort: socksProxyPort,
                     remoteBindPort: remoteBindPort,
@@ -407,11 +477,11 @@ public sealed class TunnelService : ITunnelService
         // quotes, and whether a Plink retry was attempted at all.
         if (!result.Success
             && chain.Count == 1
+            && !chain[0].AgentSigning.AnyDeclined
             && result.FailureCode is SshFailureCode.AuthRejected
                 or SshFailureCode.KeyRejected
                 or SshFailureCode.PassphraseRejected)
         {
-            string? refusedByServer = result.ErrorMessage;
             TunnelResult refusal = AppendAuthFailureContext(result, chain, agentAtDial);
             string refusalMessage = refusal.ErrorMessage
                 ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed];
@@ -419,7 +489,7 @@ public sealed class TunnelService : ITunnelService
             if (agentAtDial.HasPlinkCompatibleAgent)
             {
                 Core.Logging.FileLogger.Info(
-                    $"SSH.NET auth failed, falling back to Plink: {result.ErrorMessage}");
+                    "SSH.NET auth failed, falling back to Plink.");
 
                 int plinkLocalPort = useOsAssignedLocalPort
                     ? _tunnelManager.AllocatePort(0)
@@ -445,7 +515,8 @@ public sealed class TunnelService : ITunnelService
                         preferDistinctLoopback,
                         refusalMessage,
                         socksProxyPort,
-                        remoteBindPort)
+                        remoteBindPort,
+                        hostKeyVerifier)
                     .ConfigureAwait(false);
 
                 if (fallback.Success)
@@ -453,13 +524,20 @@ public sealed class TunnelService : ITunnelService
                     return fallback;
                 }
 
+                string? fallbackObservations = AgentObservationForLog(result.FailureCode, chain, agentAtDial);
+                if (fallback.FailureCode == SshFailureCode.HostKeyUnavailable)
+                {
+                    fallbackObservations = SshAuthFailureMessageComposer.AppendSentence(
+                        fallbackObservations,
+                        _localizer[SshLocalizationKeys.ErrorSshHostKeyUnavailable],
+                        SshLocalizationKeys.ErrorSshHostKeyUnavailable);
+                }
+
                 ReportTunnelFailure(
-                    serverId,
-                    gatewayId,
                     gatewayChainKey,
                     fallback,
                     fallback.ErrorMessage ?? refusalMessage,
-                    refusedByServer);
+                    fallbackObservations);
                 return fallback;
             }
 
@@ -474,12 +552,13 @@ public sealed class TunnelService : ITunnelService
                     SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported)
                     ?? refusalMessage;
                 ReportTunnelFailure(
-                    serverId,
-                    gatewayId,
                     gatewayChainKey,
                     refusal,
                     unusableAgentMessage,
-                    refusedByServer);
+                    SshAuthFailureMessageComposer.AppendSentence(
+                        AgentObservationForLog(refusal.FailureCode, chain, agentAtDial),
+                        _localizer[SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported],
+                        SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported));
                 _connectionSm.SetError(serverId, unusableAgentMessage);
                 return refusal with { ErrorMessage = unusableAgentMessage };
             }
@@ -498,7 +577,7 @@ public sealed class TunnelService : ITunnelService
                     establishedLeaseId)
                 .ConfigureAwait(false);
 
-            Core.Logging.FileLogger.Info($"Tunnel established for {serverId} on port {establishedLocalPort}");
+            Core.Logging.FileLogger.Info("Tunnel established.");
             _connectionSm.SetTunnelInfo(serverId, establishedLocalPort, 0, establishedLeaseId);
             _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.TunnelEstablished);
 
@@ -510,10 +589,23 @@ public sealed class TunnelService : ITunnelService
         }
         else
         {
-            string? relayedMessage = result.ErrorMessage;
+            string? observations = AgentObservationForLog(result.FailureCode, chain, agentAtDial);
             result = AppendAuthFailureContext(result, chain, agentAtDial);
+            if (SshAuthFailureDiagnoser.IsAuthRejection(result.FailureCode))
+            {
+                SshCertificateWarningHelper.EvaluationSummary chainCertSummary =
+                    SshCertificateWarningHelper.EvaluateChain(chain, _localizer);
+                string? enrichedMessage = SshCertificateWarningHelper.AppendInvalidWindowHint(
+                    result.ErrorMessage,
+                    chainCertSummary);
+                if (!string.Equals(enrichedMessage, result.ErrorMessage, StringComparison.Ordinal))
+                {
+                    result = result with { ErrorMessage = enrichedMessage };
+                }
+            }
+
             string message = result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed];
-            ReportTunnelFailure(serverId, gatewayId, gatewayChainKey, result, message, relayedMessage);
+            ReportTunnelFailure(gatewayChainKey, result, message, observations);
             _connectionSm.SetError(serverId, message);
         }
 
@@ -568,52 +660,77 @@ public sealed class TunnelService : ITunnelService
         };
     }
 
+    private string? AgentObservationForLog(
+        SshFailureCode? failureCode,
+        IReadOnlyList<SshConnectionParams> chain,
+        SshAgentObservation agentAtDial)
+    {
+        if (!SshAuthFailureDiagnoser.IsAuthRejection(failureCode))
+        {
+            return null;
+        }
+
+        // The same composer as the user message, with the gateway's own sentence left out: what
+        // remains is fixed locale text and a count of agent keys, and names no host or account.
+        return SshAuthFailureMessageComposer.AppendAgentObservation(
+            _localizer,
+            null,
+            chain,
+            agentAtDial.OfferableIdentityCount);
+    }
+
     /// <summary>
-    /// Writes one full diagnosis per (gateway chain, failure kind, message) per
+    /// Writes one full report per (gateway chain, failure kind, message) per
     /// window. Reconnecting a session set produces the same failure once per
-    /// profile; the repeats carry no new information and are recorded at Debug,
-    /// in full, so the line that mattered stays visible without any text being
-    /// lost.
+    /// profile; the repeats carry no new information and are recorded at Debug.
+    /// <para>
+    /// Neither line names a server, a gateway or a target, and neither quotes
+    /// the message: the message is the coalescer's comparison key and the text
+    /// shown to the user, and it can hold the gateway's own refusal wording, a
+    /// host name or a user name. A line carries the failure code and two per-run
+    /// numbers, one for the gateway chain and one for the diagnosis, which is
+    /// enough to tell which lines belong together, then Heimdall's own diagnosis
+    /// sentences when there are any.
+    /// </para>
     /// </summary>
+    /// <param name="gatewayChainKey">Identity of the gateway chain that failed.</param>
+    /// <param name="result">The failed result, read for its failure code only.</param>
+    /// <param name="message">The composed message, used as a comparison key and never written.</param>
+    /// <param name="observations">
+    /// Heimdall's own diagnosis sentences for this failure (agent observation, fallback
+    /// refusal), built from fixed locale text without the gateway's wording; written after the
+    /// identity part when present.
+    /// </param>
     private void ReportTunnelFailure(
-        string serverId,
-        string gatewayId,
         string gatewayChainKey,
         TunnelResult result,
         string message,
-        string? relayedMessage)
+        string? observations)
     {
         TunnelFailureReportDecision decision =
             _failureLogCoalescer.Evaluate(gatewayChainKey, result.FailureCode, message);
 
-        // The relayed wording is repeated only when the composed message does
-        // not already carry it, which it does whenever a context sentence was
-        // appended to it.
-        string relaySuffix = relayedMessage is not null
-            && !message.Contains(relayedMessage, StringComparison.Ordinal)
-            ? $" [server reported: {relayedMessage}]"
-            : string.Empty;
+        string code = result.FailureCode?.ToString() ?? "Unclassified";
+        string detail = string.IsNullOrWhiteSpace(observations) ? string.Empty : $": {observations}";
+        string identity =
+            $"Tunnel failed for gateway chain #{decision.ChainOrdinal} ({code}, diagnosis #{decision.DiagnosisOrdinal})";
 
         if (!decision.ShouldReport)
         {
-            // The message is part of the coalescer key, so "identical" is true
-            // by construction here. It is written out anyway: a Debug log that
-            // asserts sameness without showing the text cannot answer "why did
-            // attempt N fail" when the reader only has the file.
             _failureLogWriter(
                 false,
-                $"Tunnel failed for {serverId} via gateway {gatewayId}, identical to the failure already "
-                + $"reported ({result.FailureCode}); repeat {decision.SuppressedRepeats}: {message}{relaySuffix}");
+                $"{identity}, identical to the failure already reported; repeat {decision.SuppressedRepeats}{detail}");
             return;
         }
 
-        string repeatSuffix = decision.SuppressedRepeats > 0
-            ? $" [{decision.SuppressedRepeats} identical failure(s) since the previous report were logged at Debug]"
-            : string.Empty;
+        string repeatSuffix = decision.SuppressedRepeats switch
+        {
+            0 => string.Empty,
+            1 => " [1 identical failure since the previous report was logged at Debug]",
+            _ => $" [{decision.SuppressedRepeats} identical failures since the previous report were logged at Debug]",
+        };
 
-        _failureLogWriter(
-            true,
-            $"Tunnel failed for {serverId} via gateway {gatewayId}: {message}{relaySuffix}{repeatSuffix}");
+        _failureLogWriter(true, $"{identity}{detail}{repeatSuffix}");
     }
 
     private static void WriteTunnelFailureToFileLog(bool fullReport, string message)
@@ -683,7 +800,8 @@ public sealed class TunnelService : ITunnelService
         bool preferDistinctLoopback = false,
         string? precedingRefusal = null,
         int socksProxyPort = 0,
-        int remoteBindPort = 0)
+        int remoteBindPort = 0,
+        IHostKeyVerifier? hostKeyVerifier = null)
     {
         TunnelResult Refuse(string message, SshFailureCode? code, string? messageKey = null)
         {
@@ -702,10 +820,20 @@ public sealed class TunnelService : ITunnelService
         // without them reported success for a proxy that did not exist, and
         // registered it under a reuse identity (0, 0) that no later attempt
         // for the same profile could match.
+        if (gatewayParams.ProxyType != SshProxyType.None)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Plink fallback refused: gateway uses outbound proxy type {gatewayParams.ProxyType}, which Plink cannot route through.");
+            return Refuse(
+                _localizer[SshLocalizationKeys.TunnelErrorProxyUnsupportedOnPlink],
+                SshFailureCode.ForwardingFailed,
+                SshLocalizationKeys.TunnelErrorProxyUnsupportedOnPlink);
+        }
+
         if (socksProxyPort > 0 || remoteBindPort > 0)
         {
             Core.Logging.FileLogger.Warn(
-                $"Plink fallback refused for {serverId}: the profile needs socks={socksProxyPort} remoteBind={remoteBindPort}, which plink is not launched with.");
+                "Plink fallback refused: the profile needs a SOCKS proxy or a remote forward, which plink is not launched with.");
             return Refuse(
                 _localizer[SshLocalizationKeys.ErrorPlinkForwardingModeUnsupported],
                 SshFailureCode.ForwardingFailed,
@@ -730,7 +858,7 @@ public sealed class TunnelService : ITunnelService
                 settings.HostKeyProbeTimeoutMs,
                 storedFingerprint,
                 _plinkHostKeyProbe,
-                _hostKeyVerifier,
+                hostKeyVerifier ?? _hostKeyVerifier,
                 _hostKeyTrustService,
                 ct)
             .ConfigureAwait(false);
@@ -752,21 +880,51 @@ public sealed class TunnelService : ITunnelService
         }
         catch (InvalidOperationException ex)
         {
-            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for Plink tunnel {serverId}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Loopback alias allocation failed for Plink tunnel: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return Refuse(
                 _localizer[SshLocalizationKeys.ErrorTunnelNoLoopbackAlias],
                 SshFailureCode.PortInUse,
                 SshLocalizationKeys.ErrorTunnelNoLoopbackAlias);
         }
 
+        if (gatewayParams.CryptoPolicy == SshCryptoPolicy.StrictModern)
+        {
+            Core.Logging.FileLogger.Warn(
+                "Plink fallback tunnel cannot enforce SshCryptoPolicy.StrictModern; proceeding with Plink defaults.");
+        }
+
+        // A clean saved session, loaded with -load: nothing of the user's PuTTY "Default Settings"
+        // reaches this unattended tunnel. Fail closed: without it plink would run on settings this
+        // application never chose.
+        // Only for a launch the runner will really attempt: an input it refuses never touches the
+        // registry, and the runner then reports the refusal itself.
+        string? cleanSessionName = null;
+        if (PlinkWillLaunch(gatewayParams, remoteHost, remotePort, localPort, localBindHost))
+        {
+            cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
+            if (cleanSessionName is null)
+            {
+                _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
+                return Refuse(
+                    _localizer[SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable],
+                    SshFailureCode.Unknown,
+                    SshLocalizationKeys.ErrorPlinkCleanSessionUnavailable);
+            }
+        }
+
+        // The image is identified at the lease that will be launched, after every prompt: an attested
+        // bundled build receives the password through a named pipe and is started from the pinned
+        // path, any other launcher keeps the temporary password file. Held until this method ends.
+        using PlinkAttestationLease attestation = PlinkCompatibilityAttestation.Acquire(plinkPath);
+
         PlinkTunnelRunner runner = new PlinkTunnelRunner(
-            _currentSettings?.PlinkPortCheckIntervalMs ?? AppSettings.DefaultPlinkPortCheckIntervalMs,
-            _currentSettings?.PlinkKillGracePeriodMs ?? AppSettings.DefaultPlinkKillGracePeriodMs);
+            settings.PlinkPortCheckIntervalMs,
+            settings.PlinkKillGracePeriodMs);
         PlinkTunnelResult result;
         try
         {
             result = await runner.StartAsync(
-                    plinkPath,
+                    attestation.LaunchPath ?? plinkPath,
                     gatewayParams.Host,
                     gatewayParams.Port,
                     gatewayParams.Username,
@@ -779,7 +937,10 @@ public sealed class TunnelService : ITunnelService
                     ct,
                     gatewayParams.KeyPassphrase,
                     _localizer[SshLocalizationKeys.ErrorPlinkPassphraseUnsupported],
-                    localBindHost)
+                    localBindHost,
+                    cleanSessionName,
+                    requireCleanSession: true,
+                    usePasswordPipe: attestation.FirstByteProvesConsumption)
                 .ConfigureAwait(false);
         }
         catch
@@ -790,6 +951,22 @@ public sealed class TunnelService : ITunnelService
             _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
             runner.Dispose();
             throw;
+        }
+        finally
+        {
+            // Consumed once StartAsync returns or throws: plink read it at launch, and on any
+            // failure it has been stopped. Exactly one deletion, whichever way this ends.
+            if (cleanSessionName is not null)
+            {
+                PlinkCleanSession.Delete(_puttySessionRegistry, cleanSessionName);
+            }
+        }
+
+        // The start-failure sentence takes the exception text, which now carries the resolved launch
+        // path of the pinned image: show the configured path, as the ownership failures below do.
+        if (result.MessageKey == TunnelMessageKeys.MessageKeyPlinkProcessStartFailed)
+        {
+            result = result with { MessageArguments = [plinkPath] };
         }
 
         result = TunnelFailureMessageResolver.Localize(result, _localizer);
@@ -809,8 +986,8 @@ public sealed class TunnelService : ITunnelService
                 ? _localizer[SshLocalizationKeys.ErrorSshTunnelPortOwnershipUnattested] +
                     $" ({plinkPath})"
                 : result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed];
-            Core.Logging.FileLogger.Error(
-                $"Plink tunnel failed for {serverId} via {gatewayParams.Host}:{gatewayParams.Port}: {errorMsg}");
+            string plinkFailureCode = result.FailureCode?.ToString() ?? "Unclassified";
+            Core.Logging.FileLogger.Debug($"Plink fallback tunnel not opened ({plinkFailureCode})");
             runner.Dispose();
             return Refuse(errorMsg, result.FailureCode);
         }
@@ -856,7 +1033,7 @@ public sealed class TunnelService : ITunnelService
         _connectionSm.SetTunnelInfo(serverId, localPort, runner.ProcessId ?? 0, pLinkLeaseId);
         _connectionSm.TryTransition(serverId, Core.Models.ConnectionState.TunnelEstablished);
         Core.Logging.FileLogger.Info(
-            $"Plink tunnel established for {serverId} on port {localPort} (pid={runner.ProcessId?.ToString() ?? "unknown"})");
+            $"Plink tunnel established (pid={runner.ProcessId?.ToString() ?? "unknown"})");
 
         return new TunnelResult(true, tunnelInfo with { LeaseId = pLinkLeaseId }, null, null);
     }
@@ -971,8 +1148,10 @@ public sealed class TunnelService : ITunnelService
             (remoteBindPort <= 0 ? 0 : remoteLocalPort > 0 ? remoteLocalPort : remoteBindPort)
                 .ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    internal static string BuildGatewayChainKey(IReadOnlyList<SshGatewayDto> chainDtos,
-        SshAgentPreference agentPreference = SshAgentPreference.AutoOpenSshFirst)
+    internal static string BuildGatewayChainKey(
+        IReadOnlyList<SshGatewayDto> chainDtos,
+        SshAgentPreference agentPreference = SshAgentPreference.AutoOpenSshFirst,
+        SshCryptoPolicy cryptoPolicy = SshCryptoPolicy.Standard)
     {
         ArgumentNullException.ThrowIfNull(chainDtos);
         if (chainDtos.Count == 0)
@@ -982,6 +1161,10 @@ public sealed class TunnelService : ITunnelService
 
         using MemoryStream payload = new MemoryStream();
         WriteLengthPrefixedString(payload, agentPreference.ToString());
+        if (cryptoPolicy != SshCryptoPolicy.Standard)
+        {
+            WriteLengthPrefixedString(payload, cryptoPolicy.ToString());
+        }
         foreach (SshGatewayDto gateway in chainDtos)
         {
             WriteLengthPrefixedString(payload, gateway.Id ?? string.Empty);
@@ -993,6 +1176,25 @@ public sealed class TunnelService : ITunnelService
             // Null and empty have different legacy credential mapping semantics.
             WriteLengthPrefixedString(payload, gateway.SshKeyPassphraseEncrypted is null ? "legacy" : "explicit");
             WriteLengthPrefixedString(payload, gateway.SshKeyPassphraseEncrypted ?? string.Empty);
+            WriteLengthPrefixedString(payload, gateway.SshAgentKeyFingerprint ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(gateway.SshCertificatePath))
+            {
+                WriteLengthPrefixedString(payload, "cert:" + gateway.SshCertificatePath);
+            }
+
+            if (gateway.SshCryptoPolicy is { } gwPolicy)
+            {
+                WriteLengthPrefixedString(payload, "policy:" + gwPolicy);
+            }
+
+            if (gateway.SshProxyType != SshProxyType.None)
+            {
+                WriteLengthPrefixedString(payload, "proxy:" + gateway.SshProxyType);
+                WriteLengthPrefixedString(payload, gateway.SshProxyHost ?? string.Empty);
+                WriteLengthPrefixedString(payload, gateway.SshProxyPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                WriteLengthPrefixedString(payload, gateway.SshProxyUsername ?? string.Empty);
+                WriteLengthPrefixedString(payload, gateway.SshProxyPasswordEncrypted ?? string.Empty);
+            }
         }
 
         byte[] hash = SHA256.HashData(payload.ToArray());
@@ -1013,6 +1215,11 @@ public sealed class TunnelService : ITunnelService
 
     private string BuildPlinkHostKeyFailureMessage(PlinkHostKeyDecision decision)
     {
+        if (decision.FailureCode == SshFailureCode.HostKeyRevoked)
+        {
+            return SshFailureMessageBuilder.HostKeyRevoked(_localizer);
+        }
+
         if (decision.FailureCode == SshFailureCode.HostKeyMismatch
             && decision.StoredFingerprint is not null
             && decision.PresentedFingerprint is not null)
@@ -1038,4 +1245,72 @@ public sealed class TunnelService : ITunnelService
             : _localizer[decision.FailureMessageKey];
     }
 
+    private List<SshConnectionParams> AttachInteractiveAuth(
+        List<SshConnectionParams> chain,
+        AppSettings settings,
+        CancellationToken ct,
+        BackgroundPromptRecorder? backgroundPrompts = null)
+    {
+        Action<ISshAgentKey> beforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(
+            _localizer,
+            reportStatus: null);
+
+        return chain.Select(hop => new SshConnectionParams
+        {
+            Host = hop.Host,
+            Port = hop.Port,
+            LogicalHost = hop.LogicalHost,
+            LogicalPort = hop.LogicalPort,
+            Username = hop.Username,
+            KeyPath = hop.KeyPath,
+            CertificatePath = hop.CertificatePath,
+            Password = hop.Password,
+            KeyPassphrase = hop.KeyPassphrase,
+            UseLegacyPasswordAsKeyPassphrase = hop.UseLegacyPasswordAsKeyPassphrase,
+            LegacyCredentialName = hop.LegacyCredentialName,
+            SshAgentPreference = hop.SshAgentPreference,
+            AgentKeyFingerprint = hop.AgentKeyFingerprint,
+            OnBeforeAgentSign = beforeAgentSign,
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    hop.HostKeyVerificationHost,
+                    hop.HostKeyVerificationPort,
+                    _localizer,
+                    ct),
+            AgentForwarding = hop.AgentForwarding,
+            Compression = hop.Compression,
+            CryptoPolicy = hop.CryptoPolicy,
+            ProxyType = hop.ProxyType,
+            ProxyHost = hop.ProxyHost,
+            ProxyPort = hop.ProxyPort,
+            ProxyUsername = hop.ProxyUsername,
+            ProxyPassword = hop.ProxyPassword,
+            X11Forwarding = hop.X11Forwarding,
+            ConnectTimeout = hop.ConnectTimeout,
+            AuthenticationTimeout = _dialogService is not null && backgroundPrompts is null
+                ? InteractiveGatewayAuthTimeout
+                : hop.AuthenticationTimeout,
+            KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
+            KeyboardInteractive = hop.KeyboardInteractive,
+            AgentSigning = hop.AgentSigning,
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : _dialogService is null
+                ? hop.KeyboardInteractiveResponder
+                : request =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return _dialogService.ShowPasswordInputAsync(
+                        _localizer[SshLocalizationKeys.InteractivePromptTitle],
+                        string.Format(
+                            _localizer[SshLocalizationKeys.InteractivePromptMessage],
+                            hop.HostKeyVerificationHost,
+                            hop.Username,
+                            ServerPromptText.Sanitize(request)),
+                        ct).GetAwaiter().GetResult();
+                }
+        }).ToList();
+    }
 }

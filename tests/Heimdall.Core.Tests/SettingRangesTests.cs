@@ -59,6 +59,8 @@ public sealed class SettingRangesTests
         (nameof(AppSettings.RdpHostPoolCapacity), 0, 8, false),
         (nameof(AppSettings.RdpHostPoolIdleExpiryMinutes), 0, 1440, false),
         (nameof(AppSettings.SshKeepAliveIntervalSeconds), 5, 600, false),
+        (nameof(AppSettings.SshHealthMonitorIntervalSeconds), 5, 300, false),
+        (nameof(AppSettings.SshAgentLookupTimeoutMs), 250, 15000, false),
         (nameof(AppSettings.SftpCompanionWidthPercent), 25, 80, false),
         (nameof(AppSettings.PlinkPortCheckIntervalMs), 500, 30000, false),
         (nameof(AppSettings.PlinkKillGracePeriodMs), 500, 30000, false),
@@ -76,6 +78,8 @@ public sealed class SettingRangesTests
         (nameof(AppSettings.EphemeralHttpPort), 1, 65535, false),
         (nameof(AppSettings.EphemeralTftpPort), 1, 65535, false),
         (nameof(AppSettings.TerminalFontSize), 8, 72, false),
+        (nameof(AppSettings.TerminalScrollbackLines), AppSettings.MinTerminalScrollbackLines, AppSettings.MaxTerminalScrollbackLines, false),
+        (nameof(AppSettings.TunnelAutoReconnectMaxAttempts), 1, 20, false),
         // Arbitrated 2026-09-04: 0 turns the timer off at the use site and used to be warned
         // about; 3600 is the ceiling the settings screen always accepted, the loader said 600.
         (nameof(AppSettings.AntiIdleIntervalSeconds), 10, 3600, true),

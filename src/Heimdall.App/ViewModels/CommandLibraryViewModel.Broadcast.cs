@@ -81,6 +81,21 @@ public sealed partial class CommandLibraryViewModel
     /// </summary>
     public bool HasBroadcastStatus => !string.IsNullOrEmpty(BroadcastStatus);
 
+    /// <summary>
+    /// How many open terminals the last refresh left out because they run PowerShell or WinRM
+    /// while the active template is not a Windows one. Shown, so a terminal that is open but
+    /// absent from the list is explained rather than looking like a failure to load.
+    /// </summary>
+    public int BroadcastSkippedCount { get; private set; }
+
+    /// <summary>True when the refresh left at least one PowerShell or WinRM terminal out.</summary>
+    public bool HasBroadcastSkipped => BroadcastSkippedCount > 0;
+
+    /// <summary>The line that says how many terminals were left out, empty when none were.</summary>
+    public string BroadcastSkippedText => HasBroadcastSkipped
+        ? _localizer.Format("ToolCmdLibBroadcastSkippedPowerShell", BroadcastSkippedCount)
+        : string.Empty;
+
     /// <summary>True when at least one open terminal can receive.</summary>
     public bool HasBroadcastTargets => BroadcastTargets.Count > 0;
 
@@ -129,6 +144,7 @@ public sealed partial class CommandLibraryViewModel
         if (CommandBroadcaster is null)
         {
             ClearBroadcastEntries();
+            BroadcastSkippedCount = 0;
             NotifyBroadcastState();
             return;
         }
@@ -144,8 +160,15 @@ public sealed partial class CommandLibraryViewModel
 
         ClearBroadcastEntries();
 
+        int skipped = 0;
         foreach (var target in CommandBroadcaster.GetTargets())
         {
+            if (IsWithheldFromBroadcast(target))
+            {
+                skipped++;
+                continue;
+            }
+
             bool selected = firstRead
                 ? target.IsOrigin
                 : previouslySelected.Contains(target.Id);
@@ -155,8 +178,18 @@ public sealed partial class CommandLibraryViewModel
             BroadcastTargets.Add(entry);
         }
 
+        BroadcastSkippedCount = skipped;
         NotifyBroadcastState();
     }
+
+    /// <summary>
+    /// A PowerShell or WinRM terminal is not offered a command that is not a Windows one: the
+    /// Linux text would be parsed as PowerShell, which turns a harmless line into a different
+    /// one. Offering it when the active template is a Windows template is the point of that
+    /// template, so the rule is about the template, not about the terminal alone.
+    /// </summary>
+    private bool IsWithheldFromBroadcast(CommandBroadcastTarget target)
+        => target.IsPowerShell && _activeTemplate?.Platform != Platform.Windows;
 
     /// <summary>
     /// Opening the panel re-reads the terminals, so what it lists is what is open now.
@@ -212,10 +245,27 @@ public sealed partial class CommandLibraryViewModel
         // The ids are taken before the confirmation and re-resolved by the broadcaster after it,
         // so a tab closed while the dialog was up reports as unreached instead of sending to
         // whichever tab has since taken its place.
+        // Checked against the live terminals once more: the list can be older than the active
+        // template, and a PowerShell terminal ticked under a Windows template must not receive
+        // the text of a Linux one the operator has since switched to.
+        var withheldIds = CommandBroadcaster!.GetTargets()
+            .Where(IsWithheldFromBroadcast)
+            .Select(target => target.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
         var chosen = BroadcastTargets
-            .Where(entry => entry.IsSelected)
+            .Where(entry => entry.IsSelected && !withheldIds.Contains(entry.Id))
             .Select(entry => (entry.Id, entry.DisplayName))
             .ToList();
+
+        if (chosen.Count == 0)
+        {
+            // Every ticked row was withheld: say so instead of doing nothing.
+            RefreshBroadcastTargets();
+            BroadcastStatus = BroadcastSkippedText;
+            OnPropertyChanged(nameof(HasBroadcastStatus));
+            return;
+        }
 
         // The level guard the single-target Send applies. An example bypasses parameter validation
         // and escaping, so example-originated text is treated as dangerous whatever the action
@@ -330,6 +380,9 @@ public sealed partial class CommandLibraryViewModel
     {
         OnPropertyChanged(nameof(HasBroadcastTargets));
         OnPropertyChanged(nameof(HasNoBroadcastTargets));
+        OnPropertyChanged(nameof(BroadcastSkippedCount));
+        OnPropertyChanged(nameof(HasBroadcastSkipped));
+        OnPropertyChanged(nameof(BroadcastSkippedText));
         OnPropertyChanged(nameof(CanOfferBroadcast));
         OnPropertyChanged(nameof(SelectedBroadcastCount));
         OnPropertyChanged(nameof(BroadcastButtonText));

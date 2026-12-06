@@ -131,15 +131,10 @@ public static class SshConnectionFactory
 
         var authMethods = BuildAuthMethods(connectionParams, agentRegistry);
 
-        var info = new ConnectionInfo(
-            connectionParams.Host,
-            connectionParams.Port,
-            connectionParams.Username,
-            [.. authMethods])
-        {
-            Timeout = ClientTimeout(connectionParams)
-        };
+        var info = BuildConnectionInfo(connectionParams, [.. authMethods]);
+        info.Timeout = ClientTimeout(connectionParams);
 
+        ConfigureTransportOptions(info, connectionParams);
         return info;
     }
 
@@ -235,21 +230,133 @@ public static class SshConnectionFactory
         {
             var authMethods = BuildAuthMethods(connectionParams, agentRegistry, ownedResources);
 
-            var info = new ConnectionInfo(
-                connectionParams.Host,
-                connectionParams.Port,
-                connectionParams.Username,
-                [.. authMethods])
-            {
-                Timeout = ClientTimeout(connectionParams)
-            };
+            var info = BuildConnectionInfo(connectionParams, [.. authMethods]);
+            info.Timeout = ClientTimeout(connectionParams);
 
+            ConfigureTransportOptions(info, connectionParams);
             return new OwnedConnectionInfo(info, ownedResources);
         }
         catch
         {
             DisposeOwnedResources(ownedResources);
             throw;
+        }
+    }
+
+    private const string DelayedZlibCompression = "zlib@openssh.com";
+
+    /// <summary>
+    /// Builds an SSH.NET <see cref="ConnectionInfo"/> applying optional HTTP CONNECT, SOCKS5, or SOCKS4
+    /// outbound proxy configuration when enabled and valid.
+    /// </summary>
+    internal static ConnectionInfo BuildConnectionInfo(
+        SshConnectionParams connectionParams,
+        AuthenticationMethod[] authMethods,
+        string? usernameOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(connectionParams);
+        ArgumentNullException.ThrowIfNull(authMethods);
+
+        string effectiveUser = usernameOverride ?? connectionParams.Username;
+
+        if (connectionParams.ProxyType != SshProxyType.None)
+        {
+            if (string.IsNullOrWhiteSpace(connectionParams.ProxyHost)
+                || connectionParams.ProxyPort is < 1 or > 65535)
+            {
+                throw new ArgumentException(
+                    $"Outbound SSH proxy type '{connectionParams.ProxyType}' requires a valid host and port (1-65535).",
+                    nameof(connectionParams));
+            }
+
+            ProxyTypes proxyType = connectionParams.ProxyType switch
+            {
+                SshProxyType.Http => ProxyTypes.Http,
+                SshProxyType.Socks5 => ProxyTypes.Socks5,
+                SshProxyType.Socks4 => ProxyTypes.Socks4,
+                _ => ProxyTypes.None
+            };
+            if (proxyType == ProxyTypes.None)
+            {
+                throw new ArgumentException(
+                    $"Unsupported outbound SSH proxy type '{connectionParams.ProxyType}'.",
+                    nameof(connectionParams));
+            }
+
+            return new ConnectionInfo(
+                connectionParams.Host,
+                connectionParams.Port,
+                effectiveUser,
+                proxyType,
+                connectionParams.ProxyHost.Trim(),
+                connectionParams.ProxyPort,
+                connectionParams.ProxyUsername ?? string.Empty,
+                connectionParams.ProxyPassword ?? string.Empty,
+                authMethods);
+        }
+
+        return new ConnectionInfo(
+            connectionParams.Host,
+            connectionParams.Port,
+            effectiveUser,
+            authMethods);
+    }
+
+    /// <summary>
+    /// Applies transport-level compression preference (<c>zlib@openssh.com</c>) and
+    /// <see cref="SshCryptoPolicy"/> algorithm filtering onto an SSH.NET <see cref="ConnectionInfo"/>.
+    /// </summary>
+    internal static void ConfigureTransportOptions(ConnectionInfo info, SshConnectionParams connectionParams)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+        ArgumentNullException.ThrowIfNull(connectionParams);
+
+        if (connectionParams.Compression
+            && info.CompressionAlgorithms.TryGetValue(DelayedZlibCompression, out var zlibFactory))
+        {
+            var existing = info.CompressionAlgorithms.ToList();
+            info.CompressionAlgorithms.Clear();
+            info.CompressionAlgorithms[DelayedZlibCompression] = zlibFactory;
+            foreach (var kvp in existing)
+            {
+                if (!string.Equals(kvp.Key, DelayedZlibCompression, StringComparison.Ordinal))
+                {
+                    info.CompressionAlgorithms[kvp.Key] = kvp.Value;
+                }
+            }
+        }
+
+        ApplyCryptoPolicy(info, connectionParams.CryptoPolicy);
+    }
+
+    /// <summary>
+    /// Filters the negotiated algorithm lists of <paramref name="info"/> according to <paramref name="policy"/>.
+    /// In <see cref="SshCryptoPolicy.StrictModern"/>, every deprecated/weak KEX, host key, cipher, and MAC
+    /// is removed so the handshake refuses downgrade to SHA-1, CBC, 3DES, RC4, Blowfish, DSS, or legacy ssh-rsa.
+    /// </summary>
+    internal static void ApplyCryptoPolicy(ConnectionInfo info, SshCryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(info);
+
+        if (policy != SshCryptoPolicy.StrictModern)
+        {
+            return;
+        }
+
+        RemoveKeysMatching(info.KeyExchangeAlgorithms, SshSessionDiagnostics.IsWeakKex);
+        RemoveKeysMatching(info.HostKeyAlgorithms, SshSessionDiagnostics.IsWeakHostKey);
+        RemoveKeysMatching(info.Encryptions, SshSessionDiagnostics.IsWeakCipher);
+        RemoveKeysMatching(info.HmacAlgorithms, SshSessionDiagnostics.IsWeakMac);
+    }
+
+    private static void RemoveKeysMatching<TValue>(
+        IDictionary<string, TValue> algorithms,
+        Func<string?, bool> predicate)
+    {
+        var toRemove = algorithms.Keys.Where(key => predicate(key)).ToList();
+        foreach (var key in toRemove)
+        {
+            algorithms.Remove(key);
         }
     }
 
@@ -367,13 +474,18 @@ public static class SshConnectionFactory
                 cancellationToken)
             .ConfigureAwait(false);
 
+        bool isViaGateway = !string.Equals(connectionParams.Host, verificationHost, StringComparison.OrdinalIgnoreCase)
+            || connectionParams.Port != verificationPort
+            || connectionParams.ProxyType != SshProxyType.None;
+
         return await ResolvePresentedHostKeyAsync(
                 verificationHost,
                 verificationPort,
                 presentation,
                 hostKeyStore,
                 verifier,
-                cancellationToken)
+                cancellationToken,
+                isViaGateway)
             .ConfigureAwait(false);
     }
 
@@ -392,14 +504,12 @@ public static class SshConnectionFactory
         var username = string.IsNullOrWhiteSpace(connectionParams.Username)
             ? ProbeUsername
             : connectionParams.Username;
-        var connectionInfo = new ConnectionInfo(
-            connectionParams.Host,
-            connectionParams.Port,
-            username,
-            new NoneAuthenticationMethod(username))
-        {
-            Timeout = connectionParams.ConnectTimeout
-        };
+        var connectionInfo = BuildConnectionInfo(
+            connectionParams,
+            [new NoneAuthenticationMethod(username)],
+            usernameOverride: username);
+        connectionInfo.Timeout = connectionParams.ConnectTimeout;
+        ApplyCryptoPolicy(connectionInfo, connectionParams.CryptoPolicy);
 
         HostKeyPresentation? presentation = null;
         Exception? connectFailure = null;
@@ -434,7 +544,7 @@ public static class SshConnectionFactory
             if (client.IsConnected)
             {
                 try { client.Disconnect(); }
-                catch (Exception ex) { Core.Logging.FileLogger.Debug("SSH host key probe cleanup suppressed", ex); }
+                catch (Exception ex) { Core.Logging.FileLogger.Debug($"SSH host key probe cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})"); }
             }
         }
 
@@ -495,8 +605,18 @@ public static class SshConnectionFactory
     /// <summary>
     /// The timeout SSH.NET applies to every wait of an authenticating client.
     /// </summary>
-    private static TimeSpan ClientTimeout(SshConnectionParams connectionParams) =>
-        connectionParams.AuthenticationTimeout ?? connectionParams.ConnectTimeout;
+    private static readonly TimeSpan InteractiveAgentSignMinTimeout = TimeSpan.FromSeconds(60);
+
+    private static TimeSpan ClientTimeout(SshConnectionParams connectionParams)
+    {
+        var baseTimeout = connectionParams.AuthenticationTimeout ?? connectionParams.ConnectTimeout;
+        if (connectionParams.ConfirmAgentSign is not null && baseTimeout < InteractiveAgentSignMinTimeout)
+        {
+            return InteractiveAgentSignMinTimeout;
+        }
+
+        return baseTimeout;
+    }
 
     /// <summary>
     /// Runs <paramref name="connect"/> for <paramref name="client"/> so that the phase before the
@@ -585,12 +705,53 @@ public static class SshConnectionFactory
         HostKeyPresentation presentation,
         HostKeyStore hostKeyStore,
         IHostKeyVerifier verifier,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool isViaGateway = false)
     {
         ArgumentNullException.ThrowIfNull(verificationHost);
         ArgumentNullException.ThrowIfNull(presentation);
         ArgumentNullException.ThrowIfNull(hostKeyStore);
         ArgumentNullException.ThrowIfNull(verifier);
+
+        if (hostKeyStore.IsRevoked(verificationHost, verificationPort, presentation.Fingerprint))
+        {
+            throw new HostKeyRejectedException(
+                verificationHost,
+                verificationPort,
+                presentation.Algorithm,
+                presentation.Fingerprint,
+                storedFingerprint: null,
+                HostKeyRejectionReason.Revoked);
+        }
+
+        var certStatus = OpenSshCertificateVerifier.VerifyHostCertificate(
+            presentation.HostKey,
+            verificationHost,
+            verificationPort,
+            hostKeyStore);
+        if (certStatus is HostCertificateVerificationStatus.Revoked
+            or HostCertificateVerificationStatus.InvalidForTrustedCertAuthority)
+        {
+            var reason = certStatus == HostCertificateVerificationStatus.Revoked
+                ? HostKeyRejectionReason.Revoked
+                : HostKeyRejectionReason.CertificateInvalid;
+            throw new HostKeyRejectedException(
+                verificationHost,
+                verificationPort,
+                presentation.Algorithm,
+                presentation.Fingerprint,
+                storedFingerprint: null,
+                reason);
+        }
+
+        if (certStatus == HostCertificateVerificationStatus.TrustedByCertAuthority)
+        {
+            return new PinnedFingerprintVerifier(
+                verificationHost,
+                verificationPort,
+                presentation.Fingerprint,
+                presentation.HostKey);
+        }
 
         var trustService = new HostKeyTrustService(hostKeyStore);
         var result = trustService.Verify(
@@ -603,14 +764,62 @@ public static class SshConnectionFactory
             return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
         }
 
-        var decision = await verifier.VerifyAsync(
-                verificationHost,
-                verificationPort,
-                presentation.Algorithm,
-                result.Fingerprint,
-                result.StoredFingerprint,
-                cancellationToken)
-            .ConfigureAwait(false);
+        bool isNewAlgorithm = result.IsNewAlgorithm && result.StoredFingerprint is not null;
+        var decision = isNewAlgorithm
+            ? await verifier.VerifyNewAlgorithmAsync(
+                    verificationHost,
+                    verificationPort,
+                    presentation.Algorithm,
+                    result.Fingerprint,
+                    result.KnownAlgorithms!,
+                    result.StoredFingerprint!,
+                    presentation.HostKey,
+                    isViaGateway,
+                    cancellationToken)
+                .ConfigureAwait(false)
+            : await verifier.VerifyAsync(
+                    verificationHost,
+                    verificationPort,
+                    presentation.Algorithm,
+                    result.Fingerprint,
+                    result.StoredFingerprint,
+                    presentation.HostKey,
+                    isViaGateway,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+        if (decision == HostKeyDecision.Accept && isNewAlgorithm)
+        {
+            // Adds the key beside the stored ones; never the replace-and-forget path of Trust().
+            if (!trustService.TrustNewAlgorithm(
+                    verificationHost,
+                    verificationPort,
+                    result.Fingerprint,
+                    presentation.Algorithm,
+                    HostKeySource.UserConfirmed,
+                    Convert.ToBase64String(presentation.HostKey)))
+            {
+                // The type was added meanwhile (or the store changed): trust only what a fresh
+                // verdict still accepts.
+                var recheck = trustService.Verify(
+                    verificationHost,
+                    verificationPort,
+                    result.Fingerprint,
+                    presentation.Algorithm);
+                if (!recheck.Trusted || recheck.FirstUse)
+                {
+                    throw new HostKeyRejectedException(
+                        verificationHost,
+                        verificationPort,
+                        presentation.Algorithm,
+                        result.Fingerprint,
+                        storedFingerprint: null,
+                        HostKeyRejectionReason.UserRejected);
+                }
+            }
+
+            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+        }
 
         if (decision == HostKeyDecision.Accept)
         {
@@ -635,12 +844,14 @@ public static class SshConnectionFactory
             return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
         }
 
+        // Declining to add a new key type is a refusal, not a changed key.
         throw new HostKeyRejectedException(
             verificationHost,
             verificationPort,
             presentation.Algorithm,
             result.Fingerprint,
-            result.StoredFingerprint);
+            result.StoredFingerprint,
+            isNewAlgorithm ? HostKeyRejectionReason.UserRejected : null);
     }
 
     internal static HostKeyPinEvaluation EvaluatePinnedHostKey(
@@ -720,14 +931,18 @@ public static class SshConnectionFactory
         // A session that names one agent key is refused here, before any method is built or any
         // key file is read, so a configured password or key file cannot let the connection
         // proceed without the key the session asked for. Nothing below catches this exception.
+        // Once built, that one key is declined like any other: the user may refuse to let it sign,
+        // and the connection then moves on to any method of the profile that has not run yet and
+        // that the server still accepts (the agent method is added last, so usually there is none).
         ISshAgentKey? chosenAgentKey = ResolveChosenAgentKey(connectionParams, agentRegistry);
 
         var methods = new List<AuthenticationMethod>();
+        var recorder = new SshAuthenticationRecorder();
 
         // Private key authentication (with optional passphrase)
         if (!string.IsNullOrWhiteSpace(connectionParams.KeyPath))
         {
-            AddPrivateKeyMethod(methods, connectionParams, ownedResources);
+            AddPrivateKeyMethod(methods, connectionParams, ownedResources, recorder);
         }
 
         // Password authentication.
@@ -738,24 +953,50 @@ public static class SshConnectionFactory
         //      hardened Linux). SSH.NET tries the next method automatically on rejection.
         if (!string.IsNullOrEmpty(connectionParams.Password))
         {
-            AddPasswordMethods(methods, connectionParams);
+            AddPasswordMethods(methods, connectionParams, recorder);
         }
         else if (connectionParams.KeyboardInteractiveResponder is not null)
         {
-            AddKeyboardInteractiveMethod(methods, connectionParams);
+            AddKeyboardInteractiveMethod(methods, connectionParams, recorder);
+        }
+
+        // The methods that run before the agent's are the ones a declined agent key can still
+        // fall back to: the agent method asks the recorder whether any of them is left.
+        foreach (AuthenticationMethod method in methods)
+        {
+            recorder.Track(method);
         }
 
         // SSH agent key authentication. Always add agent keys as supplementary
-        // auth methods when available, so SSH.NET can fall back to an agent if
-        // key file or password auth is rejected.
+        // auth methods when available (unless explicitly disabled, e.g. isolated key-rotation verification),
+        // so SSH.NET can fall back to an agent if key file or password auth is rejected.
+        if (!connectionParams.DisableAgentAuthentication)
         {
+            var declineLedger = new SshAgentDeclineLedger(connectionParams.AgentSigning);
             var agentMethod = chosenAgentKey is not null
-                ? new PrivateKeyAuthenticationMethod(
+                ? new SshAgentAuthenticationMethod(
                     connectionParams.Username,
-                    SshAgentAlgorithmSource.BuildSources([chosenAgentKey]))
+                    SshAgentAlgorithmSource.BuildSources(
+                        [chosenAgentKey],
+                        onSigned: null,
+                        onBeforeSign: connectionParams.OnBeforeAgentSign,
+                        confirmSign: connectionParams.ConfirmAgentSign,
+                        targetHost: connectionParams.HostKeyVerificationHost,
+                        targetPort: connectionParams.HostKeyVerificationPort,
+                        declineLedger: declineLedger),
+                    declineLedger,
+                    recorder,
+                    connectionParams.HostKeyVerificationHost,
+                    connectionParams.HostKeyVerificationPort)
                 : TryCreateAgentAuth(
                     connectionParams.Username,
-                    agentRegistry);
+                    agentRegistry,
+                    connectionParams.HostKeyVerificationHost,
+                    connectionParams.HostKeyVerificationPort,
+                    connectionParams.OnBeforeAgentSign,
+                    connectionParams.ConfirmAgentSign,
+                    declineLedger,
+                    recorder);
             if (agentMethod is not null)
             {
                 methods.Add(agentMethod);
@@ -795,11 +1036,11 @@ public static class SshConnectionFactory
         if (match is null)
         {
             Core.Logging.FileLogger.Warn(
-                $"SSH agent key {fingerprint} chosen for {connectionParams.Host}:{connectionParams.Port} is not loaded; connection refused.");
+                "The chosen SSH agent key is not loaded; connection refused.");
             throw new SshAgentKeyNotLoadedException(fingerprint);
         }
 
-        Core.Logging.FileLogger.Info($"SSH agent {match.AgentName}: offering only the chosen key {fingerprint}");
+        Core.Logging.FileLogger.Info($"SSH agent {match.AgentName}: offering only the chosen key");
         return match.Key;
     }
 
@@ -815,7 +1056,7 @@ public static class SshConnectionFactory
             && !string.IsNullOrWhiteSpace(connectionParams.KeyPath))
         {
             var name = string.IsNullOrWhiteSpace(connectionParams.LegacyCredentialName)
-                ? $"{connectionParams.Username}@{connectionParams.Host}:{connectionParams.Port}"
+                ? $"{connectionParams.Host}:{connectionParams.Port}"
                 : connectionParams.LegacyCredentialName;
             Core.Logging.FileLogger.Info(
                 $"Legacy credential mapping for server {name} - configure KeyPassphrase explicitly.");
@@ -825,10 +1066,31 @@ public static class SshConnectionFactory
         return null;
     }
 
+    /// <summary>
+    /// Resolves the OpenSSH user certificate path for <paramref name="keyPath"/>: uses an explicit
+    /// path when configured, otherwise auto-discovers a sibling <c>{keyPath}-cert.pub</c> file.
+    /// </summary>
+    internal static string? ResolveUserCertificatePath(string keyPath, string? explicitCertificatePath)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitCertificatePath))
+        {
+            return explicitCertificatePath.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(keyPath))
+        {
+            return null;
+        }
+
+        var autoCertPath = keyPath + "-cert.pub";
+        return File.Exists(autoCertPath) ? autoCertPath : null;
+    }
+
     private static void AddPrivateKeyMethod(
         ICollection<AuthenticationMethod> methods,
         SshConnectionParams connectionParams,
-        ICollection<IDisposable>? ownedResources)
+        ICollection<IDisposable>? ownedResources,
+        SshAuthenticationRecorder recorder)
     {
         var keyPath = connectionParams.KeyPath
             ?? throw new InvalidOperationException("KeyPath is required for private key authentication.");
@@ -837,11 +1099,21 @@ public static class SshConnectionFactory
         try
         {
             var keyPassphrase = ResolveKeyPassphrase(connectionParams);
-            keyFile = string.IsNullOrEmpty(keyPassphrase)
-                ? new PrivateKeyFile(keyPath)
-                : new PrivateKeyFile(keyPath, keyPassphrase);
+            var certPath = ResolveUserCertificatePath(keyPath, connectionParams.CertificatePath);
+            if (!string.IsNullOrWhiteSpace(certPath))
+            {
+                keyFile = new PrivateKeyFile(keyPath, keyPassphrase, certPath);
+                Core.Logging.FileLogger.Info(
+                    "SSH user certificate attached");
+            }
+            else
+            {
+                keyFile = string.IsNullOrEmpty(keyPassphrase)
+                    ? new PrivateKeyFile(keyPath)
+                    : new PrivateKeyFile(keyPath, keyPassphrase);
+            }
 
-            methods.Add(new PrivateKeyAuthenticationMethod(connectionParams.Username, keyFile));
+            methods.Add(new ObservedPrivateKeyAuthenticationMethod(connectionParams.Username, keyFile, recorder));
             ownedResources?.Add(keyFile);
             keyFile = null;
         }
@@ -849,7 +1121,7 @@ public static class SshConnectionFactory
         {
             keyFile?.Dispose();
             Core.Logging.FileLogger.Warn(
-                $"SSH key file could not be loaded for {connectionParams.Host}:{connectionParams.Port}; trying password fallback. {ex.GetType().Name}: {ex.Message}");
+                $"SSH key file could not be loaded; trying password fallback ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
         }
         catch
         {
@@ -890,24 +1162,26 @@ public static class SshConnectionFactory
 
     private static void AddPasswordMethods(
         ICollection<AuthenticationMethod> methods,
-        SshConnectionParams connectionParams)
+        SshConnectionParams connectionParams,
+        SshAuthenticationRecorder recorder)
     {
         string username = connectionParams.Username;
         string password = connectionParams.Password!;
         methods.Add(new ObservedPasswordAuthenticationMethod(
-            username, password, connectionParams.KeyboardInteractive));
+            username, password, connectionParams.KeyboardInteractive, recorder));
 
-        AddKeyboardInteractiveMethod(methods, connectionParams);
+        AddKeyboardInteractiveMethod(methods, connectionParams, recorder);
     }
 
     private static void AddKeyboardInteractiveMethod(
         ICollection<AuthenticationMethod> methods,
-        SshConnectionParams connectionParams)
+        SshConnectionParams connectionParams,
+        SshAuthenticationRecorder recorder)
     {
         string capturedPassword = connectionParams.Password ?? string.Empty;
         KeyboardInteractiveObservation observation = connectionParams.KeyboardInteractive;
         observation.Reset();
-        KeyboardInteractiveAuthenticationMethod kbdInteractive = new(connectionParams.Username);
+        ObservedKeyboardInteractiveAuthenticationMethod kbdInteractive = new(connectionParams.Username, recorder);
         kbdInteractive.AuthenticationPrompt += (_, e) =>
             AnswerKeyboardInteractivePrompts(
                 e.Prompts, capturedPassword, observation, connectionParams.KeyboardInteractiveResponder);
@@ -989,20 +1263,88 @@ public static class SshConnectionFactory
     internal sealed class ObservedPasswordAuthenticationMethod : PasswordAuthenticationMethod
     {
         private readonly KeyboardInteractiveObservation _observation;
+        private readonly SshAuthenticationRecorder? _recorder;
 
         public ObservedPasswordAuthenticationMethod(
             string username,
             string password,
-            KeyboardInteractiveObservation observation)
+            KeyboardInteractiveObservation observation,
+            SshAuthenticationRecorder? recorder = null)
             : base(username, password)
         {
             _observation = observation ?? throw new ArgumentNullException(nameof(observation));
+            _recorder = recorder;
         }
 
         public override AuthenticationResult Authenticate(Session session)
         {
+            _recorder?.MarkInvoked(this);
             AuthenticationResult result = base.Authenticate(session);
             RecordPasswordMethodOutcome(result, _observation);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder?.RecordAllowed(AllowedAuthentications);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The SSH.NET key file method, reporting the server's answer to the connection's recorder
+    /// so the agent method knows what the server still accepts.
+    /// </summary>
+    internal sealed class ObservedPrivateKeyAuthenticationMethod : PrivateKeyAuthenticationMethod
+    {
+        private readonly SshAuthenticationRecorder _recorder;
+
+        public ObservedPrivateKeyAuthenticationMethod(
+            string username,
+            PrivateKeyFile keyFile,
+            SshAuthenticationRecorder recorder)
+            : base(username, keyFile)
+        {
+            _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        }
+
+        public override AuthenticationResult Authenticate(Session session)
+        {
+            _recorder.MarkInvoked(this);
+            AuthenticationResult result = base.Authenticate(session);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder.RecordAllowed(AllowedAuthentications);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The SSH.NET keyboard-interactive method, reporting the server's answer to the
+    /// connection's recorder so the agent method knows what the server still accepts.
+    /// </summary>
+    internal sealed class ObservedKeyboardInteractiveAuthenticationMethod : KeyboardInteractiveAuthenticationMethod
+    {
+        private readonly SshAuthenticationRecorder _recorder;
+
+        public ObservedKeyboardInteractiveAuthenticationMethod(
+            string username,
+            SshAuthenticationRecorder recorder)
+            : base(username)
+        {
+            _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        }
+
+        public override AuthenticationResult Authenticate(Session session)
+        {
+            _recorder.MarkInvoked(this);
+            AuthenticationResult result = base.Authenticate(session);
+            if (result != AuthenticationResult.Success)
+            {
+                _recorder.RecordAllowed(AllowedAuthentications);
+            }
+
             return result;
         }
     }
@@ -1072,9 +1414,17 @@ public static class SshConnectionFactory
     /// </summary>
     private static AuthenticationMethod? TryCreateAgentAuth(
         string username,
-        SshAgentRegistry agentRegistry)
+        SshAgentRegistry agentRegistry,
+        string? targetHost = null,
+        int targetPort = 0,
+        Action<ISshAgentKey>? onBeforeSign = null,
+        Func<ISshAgentKey, bool>? confirmSign = null,
+        SshAgentDeclineLedger? declineLedger = null,
+        SshAuthenticationRecorder? recorder = null)
     {
         ArgumentNullException.ThrowIfNull(agentRegistry);
+        declineLedger ??= new SshAgentDeclineLedger();
+        recorder ??= new SshAuthenticationRecorder();
 
         foreach (var agent in agentRegistry.GetAvailableAgents())
         {
@@ -1088,19 +1438,44 @@ public static class SshConnectionFactory
                     continue;
                 }
 
+                if (!string.IsNullOrWhiteSpace(targetHost) && targetPort > 0)
+                {
+                    keys = SshAgentKeyMemory.Default.Prioritize(targetHost, targetPort, keys);
+                }
+
                 Heimdall.Core.Logging.FileLogger.Info(
                     $"SSH agent {agent.Name}: using {keys.Count} key(s): {string.Join(", ", keys.Select(k => k.KeyType))}");
 
+                Action<ISshAgentKey>? onSigned = !string.IsNullOrWhiteSpace(targetHost) && targetPort > 0
+                    ? signedKey => SshAgentKeyMemory.Default.Remember(
+                        targetHost,
+                        targetPort,
+                        SshAgentKeyFingerprints.Compute(signedKey.PublicKeyBlob))
+                    : null;
+
                 // Algorithm-major order: a refused key costs one attempt per pass, not
                 // three in a row, so a server that counts attempts reaches the later keys.
-                var keySources = SshAgentAlgorithmSource.BuildSources(keys);
+                var keySources = SshAgentAlgorithmSource.BuildSources(
+                    keys,
+                    onSigned,
+                    onBeforeSign,
+                    confirmSign,
+                    targetHost,
+                    targetPort > 0 ? targetPort : 22,
+                    declineLedger);
 
-                return new PrivateKeyAuthenticationMethod(username, keySources);
+                return new SshAgentAuthenticationMethod(
+                    username,
+                    keySources,
+                    declineLedger,
+                    recorder,
+                    targetHost ?? string.Empty,
+                    targetPort > 0 ? targetPort : 22);
             }
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"SSH agent {agent.Name}: auth setup failed: {ex.Message}");
+                    $"SSH agent {agent.Name}: auth setup failed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
 
@@ -1117,7 +1492,7 @@ public static class SshConnectionFactory
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Debug("SSH authentication resource cleanup suppressed", ex);
+                Core.Logging.FileLogger.Debug($"SSH authentication resource cleanup suppressed ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
             }
         }
     }

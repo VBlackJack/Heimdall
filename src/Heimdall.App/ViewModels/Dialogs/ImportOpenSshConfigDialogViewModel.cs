@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services.Import;
 using Heimdall.Core.Import;
 using Heimdall.Core.Localization;
@@ -79,13 +80,30 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IdentityFileTildeExpanded => "DiagIdentityFileTildeExpanded",
             OpenSshDiagnosticCode.HostNameFallbackToAlias => "DiagHostNameFallbackToAlias",
             OpenSshDiagnosticCode.HostNameTokenSubstitution => "WarnHostNameTokenSubstitution",
+            OpenSshDiagnosticCode.RemoteForwardNotImported => "DiagRemoteForwardNotImported",
+            OpenSshDiagnosticCode.RemoteForwardExtraIgnored => "DiagRemoteForwardExtraIgnored",
+            OpenSshDiagnosticCode.LocalForwardNotImported => "DiagLocalForwardNotImported",
+            OpenSshDiagnosticCode.DynamicForwardNotImported => "DiagDynamicForwardNotImported",
+            OpenSshDiagnosticCode.DynamicForwardBindAddressIgnored => "DiagDynamicForwardBindAddressIgnored",
+            OpenSshDiagnosticCode.DynamicForwardExtraIgnored => "DiagDynamicForwardExtraIgnored",
+            OpenSshDiagnosticCode.IdentityFileTokenNotExpanded => "DiagIdentityFileTokenNotExpanded",
+            OpenSshDiagnosticCode.IncludeRefused => "DiagIncludeRefused",
+            OpenSshDiagnosticCode.IncludeNoMatch => "DiagIncludeNoMatch",
+            OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened => "WarnProxyJumpNestedHopFlattened",
+            OpenSshDiagnosticCode.RemoteForwardNeedsConsent => "DiagRemoteForwardNeedsConsent",
             _ => null
         };
 
         var diagnosticText = key is null
             ? diagnostic.Code.ToString()
             : Localizer.Format(key, diagnostic.Context ?? string.Empty);
-        var message = Localizer.Format("LabelImportDiagnosticLine", diagnostic.LineNumber, diagnosticText);
+        var message = string.IsNullOrEmpty(diagnostic.SourceFile)
+            ? Localizer.Format("LabelImportDiagnosticLine", diagnostic.LineNumber, diagnosticText)
+            : Localizer.Format(
+                "LabelImportDiagnosticFileLine",
+                Path.GetFileName(diagnostic.SourceFile),
+                diagnostic.LineNumber,
+                diagnosticText);
 
         return new ImportSessionDiagnosticViewModel(
             diagnostic.Level == OpenSshDiagnosticLevel.Warning,

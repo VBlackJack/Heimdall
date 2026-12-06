@@ -7,12 +7,12 @@
       "files": [
         {
           "path": "package-lock.json",
-          "sha256": "67faadf0acc6dc7086787e17d66ea81a642dd287ccf0022b24970677f117e801",
+          "sha256": "a3986fd7e699faeb31df68b4d48f7c951fb54954e8385f05fa3e2aace06c7d33",
           "versionMarker": "\"resolved\": \"https://registry.npmjs.org/@milkdown/core/-/core-7.23.0.tgz\""
         },
         {
           "path": "dist/index.html",
-          "sha256": "3ba6283da93b2ff789f85fe85901b5b6cf03d855d3fcf459a8ec7983195ffbca"
+          "sha256": "9625af86b4e8ed9393e41d3bf10ce524c5966516edec51078c306fb6c10c5093"
         }
       ]
     }

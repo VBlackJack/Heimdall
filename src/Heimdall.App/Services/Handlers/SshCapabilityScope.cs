@@ -15,6 +15,7 @@
  */
 
 using Heimdall.App.Localization;
+using Heimdall.Core.Ssh;
 
 namespace Heimdall.App.Services.Handlers;
 
@@ -30,7 +31,10 @@ internal enum SshResolvedPath
     ExternalPutty,
 
     /// <summary>An interactive Plink process connected through pipes.</summary>
-    PlinkPipe
+    PlinkPipe,
+
+    /// <summary>Native Windows OpenSSH (<c>ssh.exe</c>) running inside ConPTY.</summary>
+    NativeOpenSsh
 }
 
 /// <summary>
@@ -43,7 +47,19 @@ internal enum SshUnavailableCapability
     X11Forwarding = 1,
 
     /// <summary>SSH compression is unavailable.</summary>
-    Compression = 2
+    Compression = 2,
+
+    /// <summary>StrictModern cryptographic policy cannot be enforced on external Plink/PuTTY transports.</summary>
+    StrictCryptoPolicy = 4,
+
+    /// <summary>Startup commands and SetEnv variables are unavailable on external Plink/PuTTY transports.</summary>
+    StartupCommandOrEnv = 8,
+
+    /// <summary>Native OpenSSH sends variables with SetEnv, which sshd only accepts when listed in its AcceptEnv.</summary>
+    ServerAcceptEnvRequired = 16,
+
+    /// <summary>Native OpenSSH offers the agent keys itself and cannot honour the profile's chosen agent key.</summary>
+    AgentKeyChoiceIgnored = 32
 }
 
 /// <summary>
@@ -61,6 +77,14 @@ internal sealed record SshCapabilityNotice(SshUnavailableCapability UnavailableC
         SshUnavailableCapability.Compression => "compression",
         SshUnavailableCapability.X11Forwarding | SshUnavailableCapability.Compression =>
             "X11 forwarding, compression",
+        SshUnavailableCapability.StrictCryptoPolicy => "strict modern cryptography policy",
+        SshUnavailableCapability.StartupCommandOrEnv => "startup command / SetEnv",
+        SshUnavailableCapability.StrictCryptoPolicy | SshUnavailableCapability.StartupCommandOrEnv =>
+            "strict modern cryptography policy, startup command / SetEnv",
+        SshUnavailableCapability.ServerAcceptEnvRequired => "SetEnv subject to the server AcceptEnv list",
+        SshUnavailableCapability.AgentKeyChoiceIgnored => "agent key choice",
+        SshUnavailableCapability.ServerAcceptEnvRequired | SshUnavailableCapability.AgentKeyChoiceIgnored =>
+            "SetEnv subject to the server AcceptEnv list, agent key choice",
         _ => throw new InvalidOperationException("The capability notice must identify at least one unavailable capability.")
     };
 
@@ -73,6 +97,14 @@ internal sealed record SshCapabilityNotice(SshUnavailableCapability UnavailableC
         SshUnavailableCapability.Compression => SshLocalizationKeys.StatusSshDirectCompressionUnavailable,
         SshUnavailableCapability.X11Forwarding | SshUnavailableCapability.Compression =>
             SshLocalizationKeys.StatusSshDirectX11AndCompressionUnavailable,
+        SshUnavailableCapability.StrictCryptoPolicy => SshLocalizationKeys.StatusSshPlinkStrictCryptoUnavailable,
+        SshUnavailableCapability.StartupCommandOrEnv => SshLocalizationKeys.StatusSshPlinkStartupCommandUnavailable,
+        SshUnavailableCapability.StrictCryptoPolicy | SshUnavailableCapability.StartupCommandOrEnv =>
+            SshLocalizationKeys.StatusSshPlinkStrictCryptoAndStartupUnavailable,
+        SshUnavailableCapability.ServerAcceptEnvRequired => SshLocalizationKeys.StatusOpenSshAcceptEnvOnly,
+        SshUnavailableCapability.AgentKeyChoiceIgnored => SshLocalizationKeys.StatusOpenSshAgentKeyNotHonoured,
+        SshUnavailableCapability.ServerAcceptEnvRequired | SshUnavailableCapability.AgentKeyChoiceIgnored =>
+            SshLocalizationKeys.StatusOpenSshAcceptEnvAndAgentKey,
         _ => throw new InvalidOperationException("The capability notice must identify at least one unavailable capability.")
     };
 }
@@ -92,6 +124,7 @@ internal static class SshCapabilityScope
             SshResolvedPath.Direct => false,
             SshResolvedPath.ExternalPutty => true,
             SshResolvedPath.PlinkPipe => true,
+            SshResolvedPath.NativeOpenSsh => true,
             _ => throw new ArgumentOutOfRangeException(nameof(path), path, "Unknown SSH resolved path.")
         };
     }
@@ -103,11 +136,49 @@ internal static class SshCapabilityScope
     public static SshCapabilityNotice? Evaluate(
         SshResolvedPath path,
         bool x11Forwarding,
-        bool compression)
+        bool compression,
+        SshCryptoPolicy cryptoPolicy = SshCryptoPolicy.Standard,
+        bool hasStartupCommandOrEnv = false,
+        bool sendsEnvironmentVariables = false,
+        bool agentKeyChosen = false)
     {
+        if (path == SshResolvedPath.NativeOpenSsh)
+        {
+            // Native OpenSSH honors X11 forwarding (-X), compression (-C), StrictModern
+            // algorithm options (-o), and startup command directly. Two limits remain: sshd drops
+            // SetEnv variables missing from its AcceptEnv list, and ssh picks the agent key itself.
+            SshUnavailableCapability nativeLimits = 0;
+            if (sendsEnvironmentVariables)
+            {
+                nativeLimits |= SshUnavailableCapability.ServerAcceptEnvRequired;
+            }
+
+            if (agentKeyChosen)
+            {
+                nativeLimits |= SshUnavailableCapability.AgentKeyChoiceIgnored;
+            }
+
+            return nativeLimits == 0
+                ? null
+                : new SshCapabilityNotice(nativeLimits);
+        }
+
         if (SupportsForwarding(path))
         {
-            return null;
+            SshUnavailableCapability externalUnavailable = 0;
+            if (cryptoPolicy == SshCryptoPolicy.StrictModern)
+            {
+                externalUnavailable |= SshUnavailableCapability.StrictCryptoPolicy;
+            }
+
+            if (hasStartupCommandOrEnv)
+            {
+                externalUnavailable |= SshUnavailableCapability.StartupCommandOrEnv;
+            }
+
+            return externalUnavailable == 0
+                ? null
+                : new SshCapabilityNotice(externalUnavailable);
         }
 
         SshUnavailableCapability unavailableCapabilities = 0;
@@ -116,11 +187,8 @@ internal static class SshCapabilityScope
             unavailableCapabilities |= SshUnavailableCapability.X11Forwarding;
         }
 
-        if (compression)
-        {
-            unavailableCapabilities |= SshUnavailableCapability.Compression;
-        }
-
+        // Direct SSH.NET transport natively negotiates delayed zlib@openssh.com compression
+        // via SshConnectionFactory.ConfigureTransportOptions; only X11 remains unavailable.
         return unavailableCapabilities == 0
             ? null
             : new SshCapabilityNotice(unavailableCapabilities);

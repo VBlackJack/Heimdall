@@ -1268,7 +1268,8 @@ public sealed class SplitServiceTests : IDisposable
         Assert.Null(pane.HostControl);
         Assert.True(host.Disposed);
         Assert.NotNull(capturedStatus);
-        Assert.Contains("boom", capturedStatus);
+        Assert.Equal(_localizer["ErrorSplitSessionFailed"], capturedStatus);
+        Assert.DoesNotContain("boom", capturedStatus);
         Assert.Equal(ConnectionState.Disconnected, _connectionSm.GetState("old-session"));
         Assert.Null(_connectionSm.GetStateData("old-session")?.TunnelLocalPort);
         Assert.True(pane.HasFailureDetails);

@@ -51,6 +51,83 @@ public sealed class KnownHostsImportExportTests : IDisposable
     }
 
     [Fact]
+    public void ImportFile_CertAuthorityLine_IsNeverTrusted_AndIsCountedAsIgnored()
+    {
+        var caKey = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var path = WriteKnownHosts(
+            $"@cert-authority *.corp.example ssh-ed25519 {ToKey(caKey)}\n" +
+            $"@cert-authority * ssh-ed25519 {ToKey(caKey)}\n");
+        var (store, service) = CreateService();
+
+        var report = new KnownHostsImporter(service).ImportFile(path);
+
+        Assert.Equal(2, report.IgnoredCertAuthorities);
+        Assert.Empty(store.GetCertAuthorities());
+        Assert.False(store.IsTrustedCertAuthority("web.corp.example", 22, HostKeyFormats.ComputeSha256Fingerprint(caKey)));
+    }
+
+    [Fact]
+    public void ImportFile_RevokedLine_IsLoaded_NextToTheHostKeys()
+    {
+        var hostKey = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var revokedKey = Enumerable.Range(50, 32).Select(i => (byte)i).ToArray();
+        var path = WriteKnownHosts(
+            $"web.example.com ssh-ed25519 {ToKey(hostKey)}\n" +
+            $"@revoked bad.example.com ssh-ed25519 {ToKey(revokedKey)}\n" +
+            $"@cert-authority * ssh-ed25519 {ToKey(hostKey)}\n");
+        var (store, service) = CreateService();
+
+        var report = new KnownHostsImporter(service).ImportFile(path);
+
+        Assert.Equal(1, report.Imported);
+        Assert.Equal(1, report.IgnoredCertAuthorities);
+        Assert.True(store.IsRevoked("bad.example.com", 22, HostKeyFormats.ComputeSha256Fingerprint(revokedKey)));
+        Assert.Empty(store.GetCertAuthorities());
+    }
+
+    [Fact]
+    public void LoadRevokedFromKnownHosts_LoadsRevocations_AndNeverACertAuthority()
+    {
+        var key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var store = new HostKeyStore();
+        var raised = 0;
+        store.PolicyChanged += () => raised++;
+
+        var ignored = store.LoadRevokedFromKnownHosts(
+            $"@cert-authority * ssh-ed25519 {ToKey(key)}\n" +
+            $"@revoked bad.example.com ssh-ed25519 {ToKey(key)}\n",
+            raiseEvent: false);
+
+        Assert.Equal(1, ignored);
+        Assert.Empty(store.GetCertAuthorities());
+        Assert.Single(store.GetRevokedKeys());
+        Assert.Equal(0, raised);
+
+        // A second, event-raising load of a new rule notifies; a repeat of a known one does not.
+        var other = Enumerable.Range(60, 32).Select(i => (byte)i).ToArray();
+        store.LoadRevokedFromKnownHosts($"@revoked other.example.com ssh-ed25519 {ToKey(other)}\n", raiseEvent: true);
+        store.LoadRevokedFromKnownHosts($"@revoked other.example.com ssh-ed25519 {ToKey(other)}\n", raiseEvent: true);
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void LoadRevokedFromKnownHosts_DoesNotCountACertAuthorityThatIsAlreadyTrusted()
+    {
+        var trusted = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
+        var untrusted = Enumerable.Range(60, 32).Select(i => (byte)i).ToArray();
+        var store = new HostKeyStore();
+        store.AddCertAuthority("*.corp", HostKeyFormats.ComputeSha256Fingerprint(trusted));
+
+        var ignored = store.LoadRevokedFromKnownHosts(
+            $"@cert-authority *.corp ssh-ed25519 {ToKey(trusted)}\n" +
+            $"@cert-authority *.lab ssh-ed25519 {ToKey(untrusted)}\n",
+            raiseEvent: false);
+
+        Assert.Equal(1, ignored);
+        Assert.Single(store.GetCertAuthorities());
+    }
+
+    [Fact]
     public void Import_NewEntries_StoresImportedMetadataAndPublicKey()
     {
         var keyBlob = new byte[] { 0x01, 0x02, 0x03 };
@@ -418,6 +495,26 @@ public sealed class KnownHostsImportExportTests : IDisposable
         Assert.True(bytes.Length > 3);
         Assert.NotEqual(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
         Assert.Equal((byte)'h', bytes[0]);
+    }
+
+    [Fact]
+    public void Import_MultiAlgorithmEntriesForNewHost_StoresAdditionalAlgorithmWithoutConflict()
+    {
+        var edBlob = new byte[] { 0x21, 0x22, 0x23, 0x24 };
+        var rsaBlob = new byte[] { 0x31, 0x32, 0x33, 0x34 };
+        var path = WriteKnownHosts(
+            $"multi.example.com ssh-ed25519 {ToKey(edBlob)}\n" +
+            $"multi.example.com ssh-rsa {ToKey(rsaBlob)}\n");
+        var (store, service) = CreateService();
+        var importer = new KnownHostsImporter(service);
+
+        var report = importer.ImportFile(path, DateTimeOffset.Parse("2026-11-28T07:00:00Z"));
+
+        Assert.Equal(2, report.Imported);
+        Assert.Empty(report.Conflicts);
+        Assert.True(service.Verify("multi.example.com", 22, HostKeyFormats.ComputeSha256Fingerprint(edBlob), "ssh-ed25519").Trusted);
+        Assert.True(service.Verify("multi.example.com", 22, HostKeyFormats.ComputeSha256Fingerprint(rsaBlob), "ssh-rsa").Trusted);
+        Assert.Single(store.GetAllAdditionalEntries());
     }
 
     private string WriteKnownHosts(string content)

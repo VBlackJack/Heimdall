@@ -223,7 +223,7 @@ public sealed class FileLogger : IDisposable
     {
         if (!_enabled) return;
 
-        var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {message}";
+        var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {LogPathMasker.Mask(message)}";
         _instance?.EnqueueBounded(entry);
 
         // Also write to debug output for development

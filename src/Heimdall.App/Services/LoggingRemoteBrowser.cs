@@ -46,7 +46,7 @@ namespace Heimdall.App.Services;
 /// </para>
 /// </remarks>
 public sealed class LoggingRemoteBrowser
-    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity
+    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -157,12 +157,29 @@ public sealed class LoggingRemoteBrowser
         => _inner.ListDirectoryAsync(path, ct);
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Forwards to the inner browser when it can count refused names. An inner browser that cannot
+    /// answers with its plain listing and a count of zero, so nothing is claimed that was not measured.
+    /// </remarks>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(string? path = null, CancellationToken ct = default)
+        => _inner is IRemoteListingWithRefusals counting
+            ? await counting.ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false)
+            : new RemoteListing(await _inner.ListDirectoryAsync(path, ct).ConfigureAwait(false), 0);
+
+    /// <inheritdoc />
     public Task<string> GetCurrentDirectoryAsync(CancellationToken ct = default)
         => _inner.GetCurrentDirectoryAsync(ct);
 
     /// <inheritdoc />
     public Task ChangeDirectoryAsync(string path, CancellationToken ct = default)
         => _inner.ChangeDirectoryAsync(path, ct);
+
+    /// <inheritdoc />
+    /// <remarks>Forwarded, not logged: reading a stamp is not an operation the user asked for. Left to the
+    /// interface default, the decorator would list the folder through itself instead of asking the inner
+    /// browser, which answers with one attribute query.</remarks>
+    public Task<RemoteFileStamp?> GetFileStampAsync(string path, CancellationToken ct = default)
+        => _inner.GetFileStampAsync(path, ct);
 
     /// <inheritdoc />
     public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken ct = default)

@@ -16,6 +16,7 @@
 
 using System.IO;
 using System.Text;
+using Heimdall.Core.Utilities;
 using Heimdall.Sftp;
 
 namespace Heimdall.App.Services;
@@ -71,6 +72,12 @@ internal static class RemoteTextFileCodec
         Utf16BigEndian
     ];
 
+    /// <summary>
+    /// Latin-1 that throws on a character it has no place for, where the shared instance writes a
+    /// question mark. Only the recovered-edit writer uses it.
+    /// </summary>
+    private static readonly Encoding StrictLatin1 = CreateStrictLatin1();
+
     internal static async Task<RemoteTextDocument> ReadAsync(
         string filePath,
         CancellationToken cancellationToken = default)
@@ -101,6 +108,59 @@ internal static class RemoteTextFileCodec
         return new RemoteTextDocument(text, encoding, preamble) { DecodedWithFallback = decodedWithFallback };
     }
 
+    /// <summary>
+    /// Decodes the bytes of a staged copy so that writing the result back with
+    /// <see cref="DocumentFor"/> gives exactly the same bytes. Strict decoders only: a copy that does
+    /// not survive that round trip (a byte order mark with an invalid tail, an odd-length UTF-16
+    /// body, bytes the editor wrote in some other encoding) is read as Latin-1 over every byte,
+    /// which maps each byte to one character and back, with no preamble.
+    /// </summary>
+    /// <param name="bytes">The staged copy.</param>
+    /// <param name="text">The decoded text.</param>
+    /// <param name="kind">The encoding kind to store.</param>
+    /// <param name="preamble">The byte order mark to store, possibly empty.</param>
+    /// <param name="decodedWithFallback">True when the bytes were read as Latin-1 because the strict decode did not round trip.</param>
+    internal static void DecodeExact(
+        byte[] bytes,
+        out string text,
+        out RecoveredEditEncodingKind kind,
+        out ReadOnlyMemory<byte> preamble,
+        out bool decodedWithFallback)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+
+        try
+        {
+            (Encoding Encoding, int PreambleLength) detected = DetectEncoding(bytes);
+            string decoded = detected.Encoding.GetString(
+                bytes,
+                detected.PreambleLength,
+                bytes.Length - detected.PreambleLength);
+            byte[] candidatePreamble = bytes[..detected.PreambleLength];
+            RemoteTextDocument document = new(decoded, detected.Encoding, candidatePreamble);
+            RecoveredEditEncodingKind candidateKind = KindOf(document);
+            RemoteTextDocument stored = DocumentFor(candidateKind, candidatePreamble);
+            byte[] roundTrip = Combine(candidatePreamble, stored.Encoding.GetBytes(decoded));
+            if (roundTrip.AsSpan().SequenceEqual(bytes))
+            {
+                text = decoded;
+                kind = candidateKind;
+                preamble = candidatePreamble;
+                decodedWithFallback = false;
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is DecoderFallbackException or EncoderFallbackException or ArgumentException)
+        {
+            // Not exact in its own encoding: the Latin-1 reading below is exact by construction.
+        }
+
+        text = Encoding.Latin1.GetString(bytes);
+        kind = RecoveredEditEncodingKind.Latin1;
+        preamble = ReadOnlyMemory<byte>.Empty;
+        decodedWithFallback = true;
+    }
+
     internal static async Task WriteAsync(
         string filePath,
         string text,
@@ -126,6 +186,116 @@ internal static class RemoteTextFileCodec
             AtomicLocalFile.Rollback(tempPath);
             throw;
         }
+    }
+
+    /// <summary>
+    /// The closed kind a recovered edit stores for this document. It is read from the codec's own
+    /// strict instances and, for an instance this codec did not produce, from the preamble: never
+    /// from a code page number, which would accept encodings the editor never produces.
+    /// </summary>
+    internal static RecoveredEditEncodingKind KindOf(RemoteTextDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+
+        if (document.DecodedWithFallback || ReferenceEquals(document.Encoding, Encoding.Latin1))
+        {
+            return RecoveredEditEncodingKind.Latin1;
+        }
+
+        (Encoding Instance, RecoveredEditEncodingKind Kind)[] known =
+        [
+            (Utf32LittleEndian, RecoveredEditEncodingKind.Utf32LittleEndian),
+            (Utf32BigEndian, RecoveredEditEncodingKind.Utf32BigEndian),
+            (Utf8Bom, RecoveredEditEncodingKind.Utf8Bom),
+            (Utf16LittleEndian, RecoveredEditEncodingKind.Utf16LittleEndian),
+            (Utf16BigEndian, RecoveredEditEncodingKind.Utf16BigEndian),
+            (Utf8NoBom, RecoveredEditEncodingKind.Utf8)
+        ];
+
+        foreach ((Encoding instance, RecoveredEditEncodingKind kind) in known)
+        {
+            if (ReferenceEquals(document.Encoding, instance))
+            {
+                return kind;
+            }
+        }
+
+        foreach ((Encoding instance, RecoveredEditEncodingKind kind) in known)
+        {
+            byte[] preamble = instance.GetPreamble();
+            if (preamble.Length > 0 && document.Preamble.Span.SequenceEqual(preamble))
+            {
+                return kind;
+            }
+        }
+
+        return RecoveredEditEncodingKind.Utf8;
+    }
+
+    /// <summary>
+    /// The bytes of a copy of <paramref name="text"/> kept beside a file's working copy: in the
+    /// document's own encoding with its own preamble, and in UTF-8 with a byte order mark when the
+    /// text cannot be written in that encoding (a character the file's encoding has no place for).
+    /// </summary>
+    internal static byte[] EncodeForRecoveredCopy(string text, RemoteTextDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(document);
+
+        try
+        {
+            // A strict copy of the document's encoding: Latin-1 would otherwise turn every
+            // character it has no place for into a question mark and keep a different text.
+            Encoding strict = (Encoding)document.Encoding.Clone();
+            strict.EncoderFallback = EncoderFallback.ExceptionFallback;
+            return Combine(document.Preamble.Span, strict.GetBytes(text));
+        }
+        catch (EncoderFallbackException)
+        {
+            UTF8Encoding utf8WithMark = new(encoderShouldEmitUTF8Identifier: true);
+            return Combine(utf8WithMark.GetPreamble(), utf8WithMark.GetBytes(text));
+        }
+    }
+
+    /// <summary>
+    /// The document a recovered edit is written back with: the strict instance of the stored
+    /// encoding kind and the stored byte order mark. A character the encoding has no place for
+    /// throws <see cref="EncoderFallbackException"/> when written, never becomes a question mark.
+    /// </summary>
+    /// <param name="kind">The stored encoding kind.</param>
+    /// <param name="preamble">The stored byte order mark, possibly empty.</param>
+    internal static RemoteTextDocument DocumentFor(RecoveredEditEncodingKind kind, ReadOnlyMemory<byte> preamble)
+    {
+        Encoding encoding = kind switch
+        {
+            RecoveredEditEncodingKind.Utf8Bom => Utf8Bom,
+            RecoveredEditEncodingKind.Utf16LittleEndian => Utf16LittleEndian,
+            RecoveredEditEncodingKind.Utf16BigEndian => Utf16BigEndian,
+            RecoveredEditEncodingKind.Utf32LittleEndian => Utf32LittleEndian,
+            RecoveredEditEncodingKind.Utf32BigEndian => Utf32BigEndian,
+            RecoveredEditEncodingKind.Latin1 => StrictLatin1,
+            _ => Utf8NoBom
+        };
+
+        return new RemoteTextDocument(string.Empty, encoding, preamble)
+        {
+            DecodedWithFallback = kind == RecoveredEditEncodingKind.Latin1
+        };
+    }
+
+    private static Encoding CreateStrictLatin1()
+    {
+        Encoding strict = (Encoding)Encoding.Latin1.Clone();
+        strict.EncoderFallback = EncoderFallback.ExceptionFallback;
+        return strict;
+    }
+
+    private static byte[] Combine(ReadOnlySpan<byte> preamble, byte[] content)
+    {
+        byte[] bytes = new byte[preamble.Length + content.Length];
+        preamble.CopyTo(bytes);
+        content.CopyTo(bytes, preamble.Length);
+        return bytes;
     }
 
     private static (Encoding Encoding, int PreambleLength) DetectEncoding(byte[] bytes)

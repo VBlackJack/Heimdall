@@ -174,7 +174,7 @@ public sealed class ExternalToolLaunchService
         }
 
         FileLogger.Warn(
-            $"Blocked external tool '{toolName}': executable is a shell target ({executablePath}).");
+            $"Blocked external tool '{toolName}': its executable is a shell target.");
         _dialogService.ShowWarning(
             localize("AppName"),
             string.Format(

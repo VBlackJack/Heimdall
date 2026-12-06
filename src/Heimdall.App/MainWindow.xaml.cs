@@ -375,6 +375,9 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 }
             };
 
+            // Offered before the update work below, which never completes; posted, not awaited.
+            _ = StartRecoveredEditsLaunchOfferAsync();
+
             await FinishStartupUpdatesAsync(viewModel);
         };
 
@@ -449,6 +452,29 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
         // The tools tree is built with its words, so it is rebuilt in the new language.
         vm.Sidebar.RefreshLocalization();
+    }
+
+    /// <summary>
+    /// Starts the offer of the unsaved edits an earlier session kept. It lists them off the UI
+    /// thread and opens its dialog when the dispatcher is idle, so the Loaded handler does not wait
+    /// for it. Never throws.
+    /// </summary>
+    private static async Task StartRecoveredEditsLaunchOfferAsync()
+    {
+        try
+        {
+            RecoveredEditsLaunchOffer? offer =
+                ((App)Application.Current).Services?.GetService<RecoveredEditsLaunchOffer>();
+            if (offer is not null)
+            {
+                await offer.StartAsync();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"Recovered edits launch offer could not start: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
@@ -3602,6 +3628,24 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             vm.Settings.PuttyPath = dlg.FileName;
     }
 
+    private void OnBrowseOpenSshPathClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = vm.Localize("BrowseOpenSshTitle"),
+            Filter = vm.Localize("BrowseOpenSshFilter")
+        };
+        if (!string.IsNullOrEmpty(vm.Settings.OpenSshPath))
+        {
+            var dir = System.IO.Path.GetDirectoryName(vm.Settings.OpenSshPath);
+            if (!string.IsNullOrEmpty(dir) && System.IO.Directory.Exists(dir))
+                dlg.InitialDirectory = dir;
+        }
+        if (dlg.ShowDialog(this) == true)
+            vm.Settings.OpenSshPath = dlg.FileName;
+    }
+
     private void OnBrowseX11PathClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
@@ -4835,11 +4879,15 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             else
             {
                 _closeConfirmed = false;
+
+                // The exit does not go ahead: no consent the sweep confirmed stands any more.
+                vm.Connection.RevokeExitConsent();
             }
         }
         catch (Exception ex)
         {
             _closeConfirmed = false;
+            vm.Connection.RevokeExitConsent();
             Core.Logging.FileLogger.Error("Guarded main window close failed", ex);
             vm.DialogService.ShowWarning(
                 vm.Localize("SettingsCloseSaveFailedTitle"),

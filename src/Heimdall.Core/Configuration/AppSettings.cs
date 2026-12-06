@@ -66,6 +66,7 @@ public sealed class AppSettings
     public string PlinkPath { get; set; } = LegacyPlinkPath;
     public string? PuttyPath { get; set; }
     public string? PsftpPath { get; set; }
+    public string OpenSshPath { get; set; } = string.Empty;
 
     // Updates
     public bool UpdateCheckEnabled { get; set; } = true;
@@ -167,6 +168,36 @@ public sealed class AppSettings
     public const int DefaultSshKeepAliveIntervalSeconds = 30;
     [SettingRange(5, 600)]
     public int SshKeepAliveIntervalSeconds { get; set; } = DefaultSshKeepAliveIntervalSeconds;
+    public const int DefaultSshHealthMonitorIntervalSeconds = 15;
+    [SettingRange(5, 300)]
+    public int SshHealthMonitorIntervalSeconds { get; set; } = DefaultSshHealthMonitorIntervalSeconds;
+    public const int DefaultSshAgentLookupTimeoutMs = 750;
+    [SettingRange(250, 15000)]
+    public int SshAgentLookupTimeoutMs { get; set; } = DefaultSshAgentLookupTimeoutMs;
+
+    /// <summary>
+    /// When true, prompts the user for interactive confirmation before an SSH agent signs a sign-in
+    /// made by the built-in SSH client. Connections that run through plink (including the plink retry
+    /// of a single SSH gateway), external PuTTY or Windows OpenSSH (ssh.exe) are signed by the agent
+    /// without this confirmation.
+    /// </summary>
+    public bool SshConfirmAgentSigning { get; set; }
+
+    /// <summary>
+    /// When true, performs an advisory DNS SSHFP (RFC 4255) lookup on direct SSH host-key prompts.
+    /// Disable in air-gapped or strictly split-horizon environments to avoid outbound port 53 lookups.
+    /// </summary>
+    public bool SshVerifyHostKeyDnsSshfp { get; set; } = true;
+
+    /// <summary>
+    /// Internal marker set once the user has modified <c>@cert-authority</c> or <c>@revoked</c>
+    /// host-key policies inside Heimdall. It no longer gates the startup load: <c>@revoked</c> rules
+    /// of the default known_hosts file are applied at every startup whatever its value (a revocation
+    /// only narrows trust), and <c>@cert-authority</c> rules are never loaded without an explicit
+    /// decision. A file-sourced revocation is lifted by deleting the rule from known_hosts and from
+    /// the Trusted Host Keys list (it is reloaded at the next startup while the file still has it).
+    /// </summary>
+    public bool KnownHostsPoliciesManagedByHeimdall { get; set; }
     public const int DefaultPlinkPortCheckIntervalMs = 2000;
     [SettingRange(500, 30000)]
     public int PlinkPortCheckIntervalMs { get; set; } = DefaultPlinkPortCheckIntervalMs;
@@ -215,10 +246,18 @@ public sealed class AppSettings
     // Terminal appearance
     public const string DefaultTerminalFontFamily = "Consolas";
     public const int DefaultTerminalFontSize = 14;
+    public const int DefaultTerminalScrollbackLines = 10000;
+    public const int MinTerminalScrollbackLines = 1000;
+    public const int MaxTerminalScrollbackLines = 100000;
     public const string DefaultTerminalColorScheme = "Dracula";
     public string TerminalFontFamily { get; set; } = DefaultTerminalFontFamily;
     [SettingRange(8, 72)]
     public int TerminalFontSize { get; set; } = DefaultTerminalFontSize;
+    [SettingRange(MinTerminalScrollbackLines, MaxTerminalScrollbackLines)]
+    public int TerminalScrollbackLines { get; set; } = DefaultTerminalScrollbackLines;
+    public bool TerminalHighlightsEnabled { get; set; }
+    public List<TerminalHighlightRuleDto> TerminalHighlightRules { get; set; } = [];
+    public bool TerminalAllowOsc52Clipboard { get; set; }
     public string TerminalColorScheme { get; set; } = DefaultTerminalColorScheme;
     public string PowerShellExecutionPolicy { get; set; } = "Default";
 
@@ -226,6 +265,8 @@ public sealed class AppSettings
     public string SshDefaultMode { get; set; } = "Embedded";
     [JsonConverter(typeof(SshAgentPreferenceJsonConverter))]
     public SshAgentPreference SshAgentPreference { get; set; } = SshAgentPreference.AutoOpenSshFirst;
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public SshCryptoPolicy SshCryptoPolicy { get; set; } = SshCryptoPolicy.Standard;
     public bool SyncKnownHostsAtStartup { get; set; }
     [SettingRange(10, 3600, ZeroMeansOff = true)]
     public int AntiIdleIntervalSeconds { get; set; } = 60;
@@ -249,6 +290,8 @@ public sealed class AppSettings
     public int SshAutoReconnectSubsequentDelaySeconds { get; set; } = DefaultSshAutoReconnectSubsequentDelaySeconds;
     [SettingRange(0, 600)]
     public int SshConnectTimeExitWindowSeconds { get; set; } = 15;
+    [SettingRange(1, 20)]
+    public int TunnelAutoReconnectMaxAttempts { get; set; } = 5;
 
     // RDP defaults
     public string RdpDefaultMode { get; set; } = "Embedded";
@@ -465,6 +508,7 @@ public sealed class AppSettings
 
     // Collections
     public List<SshGatewayDto> SshGateways { get; set; } = new();
+    public List<SavedTunnelPresetDto> SavedTunnelPresets { get; set; } = new();
     public List<ProjectDto> Projects { get; set; } = new();
 
     /// <summary>
@@ -565,6 +609,16 @@ public sealed class AppSettings
     // SSH host key trust store v2 with metadata.
     // Key: "host:port" or "[ipv6]:port"; Value: fingerprint + provenance.
     public Dictionary<string, HostKeyEntry> TrustedHostKeysV2 { get; set; } = new();
+
+    // Additional SSH host key algorithms trusted for multi-key hosts (e.g. RSA + Ed25519).
+    // Key: "host:port|canonicalAlgorithm"; Value: fingerprint + provenance.
+    public Dictionary<string, HostKeyEntry> TrustedHostKeysAdditional { get; set; } = new();
+
+    // Persisted OpenSSH @cert-authority rules (host patterns + CA SHA256 fingerprint).
+    public List<KnownHostsPolicyRuleDto> TrustedCertAuthorities { get; set; } = new();
+
+    // Persisted OpenSSH @revoked rules (host patterns + revoked key/CA SHA256 fingerprint).
+    public List<KnownHostsPolicyRuleDto> RevokedHostKeys { get; set; } = new();
 
     // FTPS certificate trust store with metadata.
     // Key: "host:port" or "[ipv6]:port"; Value: certificate fingerprint + provenance.

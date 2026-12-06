@@ -91,8 +91,16 @@ machine que vous vous attendez à joindre ; Heimdall s'en souvient ensuite.
 Si cette même demande réapparaît plus tard pour une machine déjà acceptée, **arrêtez-vous et
 demandez conseil.** Cela peut signifier que la machine a été réinstallée, ou que quelque chose se
 fait passer pour elle. Sur cette demande, le bouton mis en avant est **Rejeter** : appuyer sur
-Entrée refuse la connexion. Accepter la nouvelle clé, ou ne lui faire confiance que pour cette
-session, demande un clic délibéré.
+Entrée refuse la connexion. Accepter la nouvelle clé, ou ne lui faire confiance que jusqu'à la
+fermeture de Heimdall (**Faire confiance jusqu'à la fermeture de Heimdall**), demande un clic
+délibéré.
+
+Une machine déjà approuvée peut aussi présenter une clé d'un type que Heimdall n'a pas encore
+mémorisé pour elle (par exemple une clé RSA alors que seule sa clé Ed25519 est mémorisée). Ce
+n'est pas une clé qui a changé : la demande s'intitule **Nouveau type de clé d'hôte SSH**, nomme
+les types de clé déjà approuvés, et le bouton est **Ajouter cette clé**. L'ajout conserve les
+clés que vous approuvez déjà. **Rejeter** est aussi le bouton mis en avant ici : vérifiez
+l'empreinte auprès de l'administrateur du serveur avant d'ajouter la clé.
 
 ### Choisir la clé d'agent SSH qu'une session présente
 
@@ -109,12 +117,29 @@ Par défaut, une session présente au serveur toutes les clés de votre agent SS
 - Le choix s'applique au terminal SSH, aux sessions SFTP et au panneau latéral SFTP d'une session. Il ne s'applique pas aux sauts de passerelle ni aux tunnels : ils présentent toujours toutes les clés de l'agent.
 - Le choix reste sur cette machine. Il n'est pas écrit dans les fichiers de sessions partagés, tout import l'efface, et l'export des réglages l'omet. Une version plus ancienne de Heimdall l'ignore et présente toutes les clés.
 - Avec le transfert d'agent activé, l'hôte distant peut quand même utiliser toutes les clés de l'agent. La fenêtre vous en avertit.
+- Quand "Confirmer avant chaque signature de l'agent SSH" est activé et que vous refusez la clé choisie, la tentative se termine comme une signature refusée, sauf si une méthode de connexion que le serveur accepte encore n'a pas été essayée ; le fichier de clé et le mot de passe sont essayés avant la clé de l'agent. La clé choisie n'est pas redemandée, et aucun nouvel essai ne la signe sans demander.
+- Quand "Confirmer avant chaque signature de l'agent SSH" est activé, il ne s'applique qu'au client SSH intégré. Un profil qui utilise Plink, PuTTY externe, OpenSSH de Windows (`ssh.exe`) ou le transfert d'agent est signé par l'agent sans cette confirmation : la fenêtre vous en avertit, et la barre d'état le répète une fois connecté.
+- Durée de vie d'une clé dans l'agent SSH : avec "Sans limite de durée", l'agent OpenSSH de Windows garde la clé jusqu'à son retrait, même après un redémarrage, et Pageant la garde jusqu'à sa fermeture. Une limite de durée n'est respectée que par un agent qui la gère ; si l'agent la refuse, Heimdall le dit et n'ajoute pas la clé sans la limite.
 - Une session qui passe par Plink (transfert d'agent avec Pageant, ou nouvel essai après un échec du client intégré) exige que la clé soit dans Pageant, d'un type auquel Plink peut être limité (pas une clé matérielle "sk"), et qu'aucun fichier de clé ne soit configuré sur la session. Voir le [dépannage](TROUBLESHOOTING.md#ssh-agent-key-plink-refused).
 - Le mode PuTTY externe ne peut pas être limité à une clé : une session qui en désigne une y est refusée.
 
 ### Se connecter par Plink avec Kerberos ou une clé Pageant
 
-Quand une session a un nom d'utilisateur, aucun mot de passe enregistré et aucun fichier de clé, et que la connexion passe par Plink (après un échec d'authentification du client intégré, ou avec le transfert d'agent et Pageant), Heimdall demande "Mot de passe SSH requis". Laissez-le vide pour vous connecter avec Kerberos (votre session Windows) ou une clé chargée dans Pageant. Heimdall lance alors Plink sans fichier de mot de passe et en mode batch : aucun fichier de mot de passe n'est écrit et aucun mot de passe n'est envoyé. Si le serveur n'accepte ni l'un ni l'autre, le terminal le dit ; reconnectez-vous et saisissez votre mot de passe, ou enregistrez-le dans la session. Annuler annule toujours. Un serveur qui demande un second facteur après Kerberos n'est pas pris en charge sur ce chemin, et le panneau latéral SFTP ne peut pas s'authentifier ainsi (il utilise le même client intégré et ne peut rien demander). Quand le nouvel essai par Plink démarre, le panneau SFTP que "Ouvrir le panneau SFTP automatiquement lors d'une connexion SSH" aurait ouvert n'est pas ouvert et le terminal utilise toute la largeur de l'onglet quand l'onglet est affiché ; la barre d'état vous le dit une fois connecté. Une session SFTP peut toujours être ouverte à la main, dans son propre onglet ou à côté du terminal ; avec Kerberos, elle ne peut pas non plus s'authentifier. Une session qui passe par Plink uniquement pour le transfert d'agent avec Pageant garde son panneau SFTP. Voir le [dépannage](TROUBLESHOOTING.md#ssh-plink-kerberos-pageant).
+Quand une session a un nom d'utilisateur, aucun mot de passe enregistré et aucun fichier de clé, et que la connexion passe par Plink (après un échec d'authentification du client intégré, ou avec le transfert d'agent et Pageant), Heimdall demande "Mot de passe SSH requis". Laissez-le vide pour vous connecter avec Kerberos (votre session Windows) ou une clé chargée dans Pageant. Heimdall lance alors Plink sans fichier de mot de passe et en mode batch : aucun fichier de mot de passe n'est écrit et aucun mot de passe n'est envoyé. Si le serveur n'accepte ni l'un ni l'autre, le terminal le dit ; reconnectez-vous et saisissez votre mot de passe, ou enregistrez-le dans la session. Annuler annule toujours. Plink tourne toujours en mode batch : sur ce chemin, un serveur qui demande un second facteur, une phrase secrète de clé ou un nouveau mot de passe n'est pas pris en charge, la connexion s'arrête aussitôt avec un message, et le panneau latéral SFTP ne peut pas s'authentifier ainsi (il utilise le même client intégré et ne peut rien demander). Quand le nouvel essai par Plink démarre, le panneau SFTP que "Ouvrir le panneau SFTP automatiquement lors d'une connexion SSH" aurait ouvert n'est pas ouvert et le terminal utilise toute la largeur de l'onglet quand l'onglet est affiché ; la barre d'état vous le dit une fois connecté. Une session SFTP peut toujours être ouverte à la main, dans son propre onglet ou à côté du terminal ; avec Kerberos, elle ne peut pas non plus s'authentifier. Une session qui passe par Plink uniquement pour le transfert d'agent avec Pageant garde son panneau SFTP. Voir le [dépannage](TROUBLESHOOTING.md#ssh-plink-kerberos-pageant).
+
+Quand Plink ne peut pas être identifié comme le build fourni et qu'un mot de passe (enregistré ou saisi) passe par son fichier de mot de passe temporaire, la barre d'état le dit une fois connecté : le fichier reste jusqu'à la fin de la session.
+
+### Redirections à chaud, glisser-déposer SFTP, OSC 133 et enregistrement `.cast`
+
+- **Redirections de ports à chaud (`-L` / `-D` / `-R`) et reconnexion automatique opt-in** : cliquez sur le bouton **+** de redirection dans la barre d'outils d'un terminal SSH connecté pour ouvrir une redirection locale, SOCKS5 ou distante sans vous reconnecter. Les redirections actives apparaissent dans le panneau **Tunnels** avec leur état et leur compteur de connexions, peuvent être fermées individuellement et enregistrées par clic droit (**Enregistrer en préréglage / profil**) sur le profil SSH local ou les préréglages de tunnels (redirections `-R` comprises). Les tunnels manuels et préréglages prennent en charge la reconnexion automatique opt-in à backoff borné (`Paramètres > SSH & SFTP`, 1 à 20 tentatives), avec interruption fail-closed sur échec de clé d'hôte, authentification, révocation ou annulation. Cela couvre les tunnels `-L`, `-D` et `-R`. Une reconnexion en arrière-plan ne pose jamais de question sur une clé d'hôte : si la clé n'est pas déjà approuvée, elle s'arrête et vous rouvrez le tunnel pour l'examiner. Elle n'ouvre pas non plus de question d'authentification (code à usage unique) ni de confirmation de signature de l'agent SSH : quand la passerelle en a besoin, le tunnel s'arrête et est marqué interrompu (croix rouge, info-bulle **Interrompu**), la barre d'état en donne la raison, et le bouton **Reconnecter le tunnel** de sa ligne fait une tentative où ces invites peuvent s'ouvrir.
+- **Glisser-déposer de fichiers vers le terminal** : déposez un ou plusieurs fichiers locaux directement sur un terminal SSH connecté. Heimdall demande confirmation, cible le répertoire courant du terminal (signalé par le shell via OSC 7, ou le panneau SFTP compagnon, sinon `~`), demande confirmation avant d'écraser un fichier distant existant et actualise le panneau SFTP compagnon.
+- **Gestionnaire `authorized_keys` distant et de parc, et rotation guidée de clé SSH** : faites un clic droit sur un profil SSH dans l'arbre et choisissez **Gérer authorized_keys...** pour lister, ajouter (avec options OpenSSH facultatives) ou retirer en toute sécurité les clés distantes (avec protection anti-symlink et anti-verrouillage de dernière clé), utilisez le gestionnaire de parc `authorized_keys` pour rechercher une clé sur tous vos profils SSH enregistrés, révoquer sélectivement des entrées multi-hôtes et exporter en CSV/Markdown, ou choisissez **Faire tourner la clé SSH...** sur un profil local pour générer une nouvelle paire de clés vers un nouveau chemin, la déployer, vérifier la connexion en isolation avec la nouvelle clé seule, demander que faire des autres profils et passerelles qui utilisent la même clé sur le même serveur et le même compte (les mettre à jour aussi, ou garder l'ancienne clé sur le serveur), enregistrer les profils puis retirer optionnellement l'ancienne clé de `~/.ssh/authorized_keys`. Le gestionnaire liste les fichiers que le serveur lit réellement (affichés au-dessus de la liste et dans une colonne **Fichier** ; le gestionnaire de parc affiche la même colonne et les fichiers inspectés par hôte dans ses exports). Si la configuration effective ne peut pas être lue, `~/.ssh/authorized_keys` et `~/.ssh/authorized_keys2` sont inspectés et les lignes du second fichier sont signalées comme pouvant être ignorées par le serveur ; dans ce repli, la dernière clé de `~/.ssh/authorized_keys2` n'est pas traitée comme la dernière clé tant que `~/.ssh/authorized_keys` en contient une (l'inverse n'est pas vrai) ; un serveur configuré avec `AuthorizedKeysFile none` n'a aucune liste à gérer. Ajouter une clé déjà présente avec d'autres options demande s'il faut remplacer la ligne existante par la ligne restreinte. Si une ligne ne peut pas être retirée parce qu'elle contient un octet qui n'est pas de l'UTF-8 valide, le gestionnaire propose, après une confirmation qui indique le nombre de lignes, de retirer toutes les lignes qui portent la clé. Dans le gestionnaire de parc, annuler l'avertissement de dernière clé annule toute la révocation. Les clés fournies par `AuthorizedKeysCommand` ne sont pas inspectées. Un `sshd -T` sans privilège échoue en général (les clés d'hôte et, sous RHEL, la configuration de sshd ne sont lisibles que par root) : pour une connexion non root, le repli sur les fichiers par défaut est donc le cas courant, et les boîtes de dialogue le signalent.
+- **Marqueurs de prompt et alertes OSC 133** : lorsque votre shell émet les séquences FinalTerm OSC 133, Heimdall affiche des marqueurs vert/rouge, permet de naviguer entre commandes avec **Ctrl+Maj+Haut** / **Ctrl+Maj+Bas**, propose **Copier la sortie de la dernière commande (secrets masqués)** dans le menu contextuel Maj+clic droit et affiche la durée (avec cloche d'onglet en arrière-plan) dès qu'une commande dure 10 secondes ou plus.
+- **Enregistrement et lecture enrichie asciinema `.cast` v2** : cliquez sur le bouton d'enregistrement dans la barre d'outils SSH pour capturer la sortie et les redimensionnements au format asciinema v2 (les secrets sont masqués par défaut, horodatages préservés ; seule la réponse explicite "Exporter sans masquage" les conserve, et Annuler ou Échap abandonne l'enregistrement sans l'exporter). Quand une session se déconnecte ou que son onglet se ferme pendant l'enregistrement, l'enregistrement arrêté n'est pas perdu : Heimdall conserve le plus récent en mémoire, sans dialogue, jusqu'à ce que vous choisissiez "Exporter le dernier enregistrement" (menu de débordement de la barre latérale ou palette de commandes), qui pose la même question de masquage ; annuler cette question conserve l'enregistrement, qui est abandonné une fois exporté, quand un autre enregistrement le remplace ou quand Heimdall se ferme. Cliquez sur le bouton de lecture à côté pour relire tout fichier `.cast` v2 directement dans Heimdall (chargement asynchrone, lecture/pause, vitesse `0.5x`-`4x`, limitation des pauses `<= 2s`, curseur temporel réactif, chapitres de commandes OSC 133, recherche sans ANSI et export de transcription masquée fail-closed).
+- **Proxy sortant SSH, `RemoteCommand`, `SetEnv`, `ForwardX11` et alertes de certificat** : configurez un proxy HTTP CONNECT / SOCKS4 / SOCKS5 fail-closed sur tout profil SSH ou passerelle (supprimant les requêtes DNS `SSHFP` côté client lorsqu'un proxy est actif), définissez au besoin une commande de démarrage (ex. `tmux new -As ops`) et des variables `CLE=VALEUR` dans la fenêtre du profil SSH ou importez les directives OpenSSH `RemoteCommand`/`SetEnv` (confirmation explicite requise sur profils importés ; `ForwardX11` est lu mais désactivé à l'import). Une redirection distante (`-R`) d'un profil venu d'un fichier demande elle aussi d'abord dans tous les modes SSH : **Ouvrir la redirection distante ?**, en nommant le port du serveur et le port local qu'il atteint, ou, quand le profil porte aussi des commandes à approuver, une ligne de cette même confirmation. Refuser connecte sans la redirection et le signale dans la barre d'état, et une session partagée le demande à chaque connexion. Une reconnexion automatique ne pose jamais la question : elle s'arrête, et la barre d'état invite à utiliser Reconnecter. Vous recevez aussi un avertissement non bloquant à la connexion si un certificat utilisateur OpenSSH sur un profil ou une passerelle est expiré, pas encore valide ou expire sous 30 jours.
+- **Les macros ignorent les mots de passe, et les variables d'environnement de démarrage restent hors de l'historique du shell** : pendant l'enregistrement d'une macro, ce que vous tapez à une invite de mot de passe (`sudo`, `ssh`, phrase secrète d'une clé) est écarté, et le fichier de macro n'est lisible que par votre compte Windows. Une invite sans écho qui n'a pas de mot d'invite, comme un code PIN, n'est pas détectée. Dans le client SSH intégré, les variables `CLE=VALEUR` de démarrage d'un profil sont envoyées sur une ligne qui commence par une espace, que bash (avec `ignorespace`) et zsh (avec `HIST_IGNORE_SPACE`) gardent hors de leur historique ; le canal d'environnement SSH n'est pas encore utilisé, et la ligne reste visible dans le terminal, dans une transcription et dans un enregistrement `.cast` en cours.
+- **Mode natif Windows OpenSSH (`ssh.exe`, opt-in)** : basculez un profil SSH ou le mode par défaut dans **Paramètres > SSH & SFTP** sur `OpenSsh` pour exécuter `ssh.exe` sous ConPTY après que Heimdall a lui-même vérifié la clé d'hôte du serveur (clés révoquées refusées, épingle stockée comparée, autorités de certification approuvées respectées, sinon boîte de dialogue de clé d'hôte de Heimdall). `ssh.exe` ne pose jamais de question sur les clés d'hôte dans le terminal : il n'accepte que la clé décidée par Heimdall, via un fichier `known_hosts` temporaire réservé au propriétaire, supprimé à la fin de la session. Votre `~/.ssh/known_hosts` n'est pas utilisé.
+- **Audit serveur SSH et conformité du parc** : utilisez l'outil **Audit serveur SSH** (pack `Audit`) pour sonder un serveur (avec copie en un clic du drop-in `sshd_config.d`) ou cliquez sur **Auditer le parc SSH** pour analyser en lot tous vos profils SSH enregistrés sans authentification et suivre la dérive par rapport à l'audit précédent (ANSSI/SecNumCloud, Strict-KEX Terrapin, post-quantique, export HTML/CSV), ou cliquez sur **Analyser le parc** dans **Auditeur de clé SSH** pour auditer hors-ligne vos profils, passerelles, certificats, clés PPK/FIDO2 et clés d'hôte locaux.
 
 ### Consoles web
 
@@ -274,13 +299,26 @@ machine d'un côté, la machine distante de l'autre.
 - **Télécharger** (bouton de la barre d'outils, menu du clic droit, ou **Ctrl+Shift+D**) enregistre
   les fichiers et dossiers sélectionnés dans un dossier de votre choix. Un dossier vient avec tout
   ce qu'il contient ; les liens, tubes et périphériques sont laissés de côté, et le panneau dit
-  combien l'ont été.
+  combien l'ont été. Chaque fichier téléchargé garde la date de modification que le serveur a listée
+  pour lui ; un dossier, ou un fichier dont la date listée est inconnue ou dans le futur, reçoit
+  l'heure du téléchargement. Sur un serveur FTP sans MLSD, cette date n'est précise qu'autant que la
+  liste du serveur (à la minute ou au jour).
+- **Supprimer** sur un dossier distant demande d'abord confirmation, et dit que le dossier est
+  supprimé sur le serveur avec tout ce qu'il contient, y compris les entrées que Heimdall
+  n'affiche pas, comme les fichiers cachés et les noms qu'il ne peut pas afficher. Cette action
+  est irréversible. Sur un serveur FTP sans MLSD, les fichiers cachés ne sont pas listés : la
+  première tentative de suppression d'un tel dossier peut échouer ; Heimdall réessaie alors une
+  fois avec un listing complet (LIST -a), qui supprime aussi les fichiers cachés. Testé en réel sur
+  proftpd avec MLSD désactivé ; IIS et vsftpd n'ont pas été testés en réel.
+- **Entrées non affichées.** Quand un dossier distant contient des entrées dont Heimdall refuse d'afficher le nom (par exemple un nom avec une barre oblique inverse ou un caractère de contrôle), la barre d'état dit combien, sous la forme "N entrées non affichées", avec une explication dans l'infobulle. Un dossier qui ne contient que de telles entrées le dit au lieu de paraître vide. Supprimer le dossier les supprime quand même.
+- **Avertissements dans la barre d'état.** Quand une opération se termine mais laisse de côté ou garde quelque chose (par exemple des noms que Heimdall a refusés et ignorés pendant un collage, un transfert ou une suppression), la barre d'état affiche le message avec une icône d'avertissement et dans la couleur d'avertissement, pour qu'il ne passe pas pour un succès. Changer de dossier ou actualiser ne le retire pas ; la prochaine opération que vous lancez le remplace.
 - **Glissez des éléments distants sur la ligne d'un dossier** pour les y déplacer, sur le même
   serveur. Un nom déjà pris reçoit un nouveau nom ; rien n'est remplacé.
 - **Un seul transfert à la fois.** Un lot lancé pendant qu'un autre tourne attend dans la **File
   d'attente des transferts** sous la liste. Chaque lot peut y être arrêté avec **Annuler ce
   transfert** ; un lot en échec ou annulé reste listé avec sa raison et repart avec **Réessayer**,
-  et **Effacer les terminés** les retire. La barre mesure le lot entier, et affiche le débit et le
+  et un téléchargement qui a laissé de côté des entrées au nom refusé reste aussi listé, marqué
+  terminé avec omissions, sans **Réessayer**. **Effacer les terminés** les retire. La barre mesure le lot entier, et affiche le débit et le
   temps restant dès qu'il y a de quoi les mesurer.
 - Quand un fichier existe déjà, la fenêtre de conflit montre la taille et la date des deux copies
   et laquelle est la plus récente, et peut ne remplacer que les plus récentes. Annuler arrête le
@@ -291,21 +329,72 @@ machine d'un côté, la machine distante de l'autre.
   tapez dans la zone de filtre.
 - **Clic droit** sur une ligne pour agir dessus : la ligne sous le pointeur est sélectionnée avant
   l'ouverture du menu.
-- **Modifier dans l'éditeur externe** utilise l'éditeur choisi dans les réglages, pour les fichiers
+- **Éditer avec un éditeur externe** utilise l'éditeur choisi dans les réglages, pour les fichiers
   distants aussi. Heimdall garde une copie locale tant que cet éditeur est ouvert et renvoie chaque
   enregistrement ; fermer le volet pendant qu'un fichier y est encore ouvert vous demande d'abord.
   Si le serveur refuse un envoi (permission refusée, par exemple), le volet le dit une fois et
   réessaie au prochain enregistrement.
+- **Quand le fichier a changé sur le serveur depuis son ouverture**, un enregistrement demande avant
+  d'envoyer quoi que ce soit : **Écraser** remplace la version du serveur par la vôtre, **Recharger**
+  abandonne votre modification et rouvre la version du serveur (dans l'éditeur externe, comme une
+  nouvelle fenêtre ; un enregistrement fait dans l'ancienne pendant que Heimdall tourne n'est pas
+  envoyé ; il est conservé dans **Modifications récupérées**), et **Annuler** n'envoie rien et laisse
+  votre modification où elle est. **Entrée** recharge, n'écrase jamais. Heimdall compare la taille et la date
+  de modification, lues à l'ouverture puis après chacun de vos enregistrements. Limites : un
+  changement qui garde la taille et la date est invisible ; la date a une granularité d'une seconde (une
+  minute en FTP) ; et un changement qui tombe entre la vérification et l'envoi ne peut pas être
+  rattrapé, car SFTP n'a pas de compare-and-swap.
+- **Un fichier modifié en root (sudo)** relit le réglage à chaque enregistrement : s'il est passé à
+  Jamais depuis l'ouverture, l'enregistrement est refusé avec un message et rien n'est envoyé ; s'il est
+  passé à Demander d'abord, la question est posée une fois. Un nouveau fichier créé via sudo garde le mode 0644,
+  par conception.
 - Quand le serveur refuse une action, Heimdall demande avant de la relancer en root (sudo). La
   question nomme l'acte et le chemin, et **Entrée** refuse. Un transfert, une suppression multiple
   ou une session d'édition demande une fois. Paramètres, SFTP, **réessayer en root les opérations
   refusées** propose **Demander d'abord** (par défaut), **Automatique (sans question)** (une
   suppression demande toujours) et **Jamais**. Votre organisation a pu limiter ce choix.
+- Remplacer un fichier qui appartient à un autre compte (un envoi, ou un enregistrement dans
+  l'éditeur intégré) est d'abord refusé, car une copie écrite sans root vous appartiendrait. Il suit
+  ensuite le même réglage : avec **Demander d'abord**, la question demande s'il faut l'écrire en root
+  en gardant son propriétaire. Un fichier dont vous êtes propriétaire n'est jamais écrit en root à cause de son étiquette de sécurité,
+  de ses capacités, de ses attributs étendus ou de son ACL.
+- Le shell de connexion du compte distant ne doit pas être fish. Quand il l'est, Heimdall refuse,
+  avec un message, les opérations qui envoient un chemin par ce shell (copie côté serveur,
+  suppression récursive, téléversements qui remplacent ou sans écrasement, et toute action faite
+  en root) ; la navigation, les téléversements et téléchargements simples continuent de fonctionner.
 - Quand Heimdall fait une action en root, un badge **root**
   apparaît à côté de la bascule **sudo** et reste jusqu'à la fermeture du volet. Cliquez dessus,
   ou appuyez sur Entrée, pour voir les dernières actions tentées en root et si elles ont réussi.
 - Dans l'éditeur intégré, **Ctrl+S** enregistre et **Ctrl+W** ferme. Un fichier qui n'est pas en
   UTF-8 s'ouvre en Latin-1 et le dit dans la barre d'état de l'éditeur.
+- **Les modifications non enregistrées sont conservées.** Quand un volet est détruit alors que son
+  éditeur intégré contient des changements que vous n'avez ni enregistrés ni acceptés de perdre
+  (une reconnexion, un verrouillage de l'espace de travail, une fermeture de l'application,
+  une fermeture de session ou un arrêt de Windows), Heimdall garde le texte sur cet ordinateur
+  pendant 7 jours, chiffré pour votre compte Windows et lisible par lui seul. Ouvrez **Modifications récupérées...** dans le menu de la barre latérale,
+  ou **Ouvrir les modifications récupérées** dans la palette de commandes (**Ctrl+K**) ; l'entrée
+  n'est disponible que lorsque quelque chose est conservé et que l'espace de travail est déverrouillé. La
+  fenêtre liste chaque modification avec son fichier, son serveur, son dossier, la date de
+  conservation et le motif, et affiche le texte sélectionné en lecture seule (vous pouvez toujours
+  le copier depuis l'aperçu). **Enregistrer sous...** l'écrit dans un fichier de votre choix, dans
+  l'encodage et avec la marque d'ordre des octets du fichier d'origine, et ne supprime la copie
+  conservée qu'une fois le fichier écrit ; si l'écriture échoue, la modification reste conservée.
+  **Supprimer** demande d'abord confirmation, puis la supprime. **Fermer** conserve tout. La
+  fenêtre se ferme toute seule quand l'espace de travail se verrouille. Une modification conservée
+  qui ne peut pas être lue est comptée mais pas listée. Fermer un volet ou quitter après avoir
+  répondu à la question sur les modifications non enregistrées ne conserve rien. Les
+  modifications conservées par une session précédente parce que l'application se fermait ou que
+  l'espace de travail était verrouillé sont proposées une seule fois, au démarrage suivant : la
+  fenêtre s'ouvre toute seule, sur tout ce qui est conservé, puis ces modifications ne sont plus
+  que dans le menu jusqu'à ce que vous les enregistriez ou les supprimiez. La proposition ne
+  s'ouvre jamais sur un écran de verrouillage ni sur une autre fenêtre : quand l'espace de travail
+  est verrouillé, elle attend le déverrouillage, et quand une autre fenêtre est ouverte, ce
+  démarrage la saute et le suivant la propose de nouveau. Un enregistrement fait dans la fenêtre d'un
+  éditeur externe dont la copie a déjà été libérée (après la reconnexion ou la fermeture de son volet,
+  le verrouillage de l'espace de travail ou la réouverture du fichier) est conservé de la même façon
+  tant que Heimdall tourne : une entrée par copie, remplacée par l'enregistrement suivant, et la ligne
+  d'état le dit une seule fois, avec le nom du fichier. Rien n'est envoyé au serveur, et une copie
+  libérée par un lancement précédent n'est pas couverte.
 
 > La suppression dans l'explorateur de fichiers local est **définitive**. Elle n'utilise pas la
 > Corbeille, et un dossier part avec tout ce qu'il contient. La confirmation le dit ; lisez-la
@@ -332,6 +421,28 @@ Une session RDP qui se déconnecte toute seule tentera de se reconnecter d'elle-
 montrant ce qu'elle fait. Vous pouvez annuler depuis la barre d'outils. **Echap** ferme un message
 de déconnexion sans fermer l'onglet, et **Reconnecter** dans l'en-tête de la session réessaie
 ensuite.
+
+Une session SSH réglée pour se reconnecter automatiquement n'ouvre jamais de question d'elle-même.
+Si le serveur demande un code de vérification ou une réponse d'authentification, si votre agent SSH
+a besoin d'une confirmation de signature, ou si la clé d'hôte du serveur n'est pas encore approuvée
+ou a changé, les tentatives automatiques s'arrêtent, l'onglet reste ouvert et dit laquelle vous
+attend. Cliquez sur **Reconnecter** : cette tentative pose la question comme une connexion normale.
+Une clé d'hôte modifiée est nommée comme telle, pour la distinguer d'une première connexion à un
+nouveau serveur.
+
+Le nombre de tentatives automatiques ne repart de zéro qu'une fois qu'une session a atteint le
+shell distant, et non au démarrage de la connexion ou du processus. Pour le client intégré et pour
+Plink, c'est la première sortie du shell distant ; pour OpenSSH natif et Telnet, où un refus de
+connexion s'affiche sur le même écran qu'un shell, c'est la première touche que vous tapez. Une
+connexion qui n'y arrive jamais s'arrête après le nombre de tentatives que vous avez réglé, et
+l'onglet affiche alors **Reconnecter**.
+
+Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv`, les
+commandes post-connexion ou la redirection distante ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
+l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur
+**Reconnecter** et la question vous est posée, comme à toute connexion. Un profil que vous avez déjà
+approuvé se reconnecte tout seul, et l'ouverture de vos sessions enregistrées au lancement pose
+toujours la question.
 
 Si la raison affichée ne suffit pas, le journal en dira davantage.
 
@@ -419,10 +530,9 @@ la plus utile que vous puissiez joindre.
 
 **Pour le trouver :**
 
-1. Allez dans les **Réglages** (l'engrenage), puis l'onglet **Avancé**, puis **Outils et
-   intégrations**.
-2. Descendez jusqu'à la rubrique **À propos**. Elle affiche à l'écran le chemin complet du dossier
-   des journaux, en face de **Logs**, avec un bouton **Ouvrir le dossier des journaux** à côté.
+1. Cliquez sur **À propos** dans la barre en haut de la fenêtre, à côté de **Paramètres**.
+2. La rubrique **Données** affiche le chemin complet du dossier des journaux en face de **Logs**,
+   et la rubrique **Accès rapide** en dessous a un bouton **Ouvrir le dossier logs**.
 3. Le fichier porte la date du jour, par exemple `heimdall_20260821.log`.
 
 Si le bouton ne fait rien, copiez le chemin affiché à côté et collez-le dans la barre d'adresse de
@@ -439,7 +549,7 @@ vous ne souhaitez peut-être pas publier.
 
 Heimdall vérifie les mises à jour de lui-même et vous prévient quand il y en a une.
 
-Pour vérifier vous-même : **Réglages** -> **Général** -> **Vérifier maintenant**.
+Pour vérifier vous-même : **Paramètres** -> **Général** -> **Mises à jour** -> **Vérifier maintenant**.
 
 Si une mise à jour existe, Heimdall peut généralement la télécharger et l'installer pour vous.
 Certaines versions ne savent pas s'installer elles-mêmes ; dans ce cas, il vous le dit et vous
@@ -451,7 +561,7 @@ ne sont pas touchés. Heimdall reconnaît une telle copie et ne propose pas de l
 la page de publication à la place.
 
 Si vous avez choisi **Ignorer cette version** sur la bannière et changez d'avis, la version ignorée
-est listée dans **Réglages** -> **Mises à jour** avec un bouton qui la propose à nouveau.
+est listée dans **Paramètres** -> **Général** -> **Mises à jour** avec un bouton qui la propose à nouveau.
 
 Installer une mise à jour enregistre vos réglages non sauvegardés, l'état de dépliage de l'arbre et
 la position de la fenêtre avant la sortie de Heimdall, exactement comme la fermeture de la fenêtre.
@@ -535,6 +645,11 @@ Appuyez sur **F1** à tout moment pour la liste complète. Ceux qui se rentabili
 | `Ctrl+A` | Dans l'arborescence, sélectionner toutes les sessions des dossiers ouverts |
 | `Alt+Haut` / `Alt+Bas` | Déplacer d'un cran la session ou le dossier en surbrillance parmi ses voisins |
 | `F2` | Renommer la session ou le dossier sélectionné |
+
+**Problème connu : `Alt+R` n'atteint pas Reconnecter.** Les logiciels de surcouche GPU associent `Alt+R` à une
+action globale par défaut (AMD Software: Adrenalin l'appelle "Toggle Radeon Software", et la surcouche NVIDIA
+l'utilise aussi) : la frappe n'arrive donc jamais jusqu'à Heimdall. Supprimez ce raccourci dans ce logiciel, ou
+cliquez sur **Reconnecter**.
 
 ---
 

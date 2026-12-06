@@ -88,7 +88,14 @@ public sealed record RdpSessionResult(
 /// <summary>Wraps an SSH.NET shell session.</summary>
 public sealed record SshSessionResult(
     SshShellSession Session,
-    bool? SessionLoggingOverride = null) : ISessionResult;
+    bool? SessionLoggingOverride = null) : ISessionResult
+{
+    /// <summary>
+    /// True when the connect-time execution trust prompt already ran and declined SSH startup
+    /// payloads for this session so the post-connect sequence does not prompt a second time.
+    /// </summary>
+    public bool StartupTrustDeclined { get; init; }
+}
 
 /// <summary>Wraps a terminal session (Plink pipe mode, Telnet, or ConPTY).</summary>
 public sealed record TerminalSessionResult(
@@ -97,8 +104,9 @@ public sealed record TerminalSessionResult(
     bool? SessionLoggingOverride = null) : ISessionResult
 {
     /// <summary>
-    /// True when plink was launched with no password file and no private key file, in batch mode, so
-    /// Kerberos or an agent key decides the sign-in.
+    /// True when plink was launched with no password file and no private key file, so Kerberos or an
+    /// agent key decides the sign-in. Plink always runs in batch mode; this drives the
+    /// passwordless hint and the wording of a refused batch prompt.
     /// </summary>
     public bool CredentialFreeLaunch { get; init; }
 }

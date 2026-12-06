@@ -16,7 +16,7 @@
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Heimdall.Ssh.Plink;
+using Heimdall.Core.Ssh;
 using Microsoft.Win32.SafeHandles;
 
 namespace Heimdall.Ssh.Tests;

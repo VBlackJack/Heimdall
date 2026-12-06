@@ -23,10 +23,12 @@ using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Localization;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Dialogs;
+using Heimdall.App.Views;
 using Heimdall.App.Views.Dialogs;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
+using Heimdall.Core.Models;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
@@ -84,12 +86,42 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     private readonly IHostKeyVerifier _hostKeyVerifier;
     private readonly IConfigManager _configManager;
     private readonly Func<SshAgentPreference, SshAgentRegistry> _agentRegistryFactory;
+    private readonly IDialogService? _dialogService;
+    private static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
     private readonly PropertyChangedEventHandler _connectionPropertyChangedHandler;
     private readonly NotifyCollectionChangedEventHandler _activeSessionsCollectionChangedHandler;
     private readonly PropertyChangedEventHandler _tabPropertyChangedHandler;
     private readonly HashSet<SessionTabViewModel> _trackedTabs = [];
+    private readonly HashSet<EmbeddedSshView> _trackedSshViews = [];
+    private readonly Dictionary<int, SupervisedTunnelEntry> _supervisedTunnels = new();
     private ObservableCollection<SessionTabViewModel>? _activeSessionsSubscription;
+
+    private sealed class SupervisedTunnelEntry
+    {
+        public int TrackingKey { get; set; }
+        public required string GatewayId { get; init; }
+        public required string GatewayName { get; init; }
+        public string? GatewayRoute { get; set; }
+        public string LocalBindHost { get; set; } = LoopbackBinding.DefaultHost;
+        public TunnelForwardMode Mode { get; init; }
+        public required string RemoteHost { get; init; }
+        public int RemotePort { get; init; }
+        public int LocalPort { get; init; }
+        public required string Label { get; init; }
+        public CancellationTokenSource? ReconnectCts { get; set; }
+        public TunnelLifecycleState State { get; set; } = TunnelLifecycleState.Active;
+        public int Attempts { get; set; }
+        public string? LastError { get; set; }
+        public DateTime StartedAt { get; set; } = DateTime.UtcNow;
+    }
     private AppSettings? _settingsSnapshot;
+
+    /// <summary>
+    /// Wait before reconnect attempt <c>n</c> (1-based). A seam so a test need not sit through the
+    /// real backoff; production keeps <see cref="TunnelReconnectPolicy.GetBackoffDelay"/>.
+    /// </summary>
+    internal Func<int, TimeSpan> ReconnectDelay { get; set; } = TunnelReconnectPolicy.GetBackoffDelay;
+
     private long _panelResolveVersion;
     private bool _disposed;
 
@@ -134,7 +166,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         HostKeyStore hostKeyStore,
         IHostKeyVerifier hostKeyVerifier,
         IConfigManager configManager,
-        Func<SshAgentPreference, SshAgentRegistry>? agentRegistryFactory = null)
+        Func<SshAgentPreference, SshAgentRegistry>? agentRegistryFactory = null,
+        IDialogService? dialogService = null)
     {
         _host = host;
         _localizer = localizer;
@@ -144,6 +177,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         _hostKeyVerifier = hostKeyVerifier;
         _configManager = configManager;
         _agentRegistryFactory = agentRegistryFactory ?? SshAgentRegistry.CreateDefault;
+        _dialogService = dialogService;
         _settingsSnapshot = host.CurrentSettings;
         _connectionPropertyChangedHandler = OnConnectionPropertyChanged;
         _activeSessionsCollectionChangedHandler = OnActiveSessionsCollectionChanged;
@@ -151,11 +185,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
         _tunnelManager.TunnelOpened += OnTunnelOpened;
         _tunnelManager.TunnelClosed += OnTunnelClosed;
-        _tunnelManager.TunnelLost += OnTunnelLost;
+        _tunnelManager.TunnelLossNoticed += OnTunnelLossNoticed;
         _localizer.LocaleChanged += OnLocaleChanged;
         _configManager.SettingsChanged += OnSettingsChanged;
         _host.Connection.PropertyChanged += _connectionPropertyChangedHandler;
         SubscribeToActiveSessions(_host.Connection.ActiveSessions);
+        SyncSavedPresets(_settingsSnapshot);
     }
 
     // ── Observable state ─────────────────────────────────────────────
@@ -167,6 +202,14 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     /// <summary>Live snapshot of active tunnels - bound by the DataGrid.</summary>
     [ObservableProperty]
     private ObservableCollection<TunnelInfo> _list = new();
+
+    /// <summary>Saved tunnel favorites / presets persisted in settings.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSavedPresets))]
+    private ObservableCollection<SavedTunnelPresetDto> _savedPresets = new();
+
+    /// <summary>True when at least one tunnel preset is saved.</summary>
+    public bool HasSavedPresets => SavedPresets.Count > 0;
 
     /// <summary>Row currently selected in the tunnels DataGrid.</summary>
     [ObservableProperty]
@@ -290,7 +333,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] load profile panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] load profile panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -329,7 +372,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] persist profile panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] persist profile panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -350,7 +393,35 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        int sessions = CountSessionsOnTunnel(tunnel.LocalPort);
+        if (tunnel.IsSessionBound)
+        {
+            if (string.IsNullOrWhiteSpace(tunnel.SessionForwardId))
+            {
+                return;
+            }
+
+            foreach (var tab in _host.Connection.ActiveSessions)
+            {
+                foreach (var pane in SplitTreeHelper.EnumerateLeaves(tab.RootContent))
+                {
+                    if (pane.HostControl is EmbeddedSshView sshView
+                        && sshView.TryRemoveSessionForward(tunnel.SessionForwardId))
+                    {
+                        RefreshList();
+                        int portDisplay = tunnel.IsRemoteOnly && tunnel.RemoteBindPort > 0
+                            ? tunnel.RemoteBindPort
+                            : tunnel.LocalPort;
+                        _host.StatusText = _localizer.Format("HotForwardStatusRemoved", portDisplay);
+                        return;
+                    }
+                }
+            }
+
+            return;
+        }
+
+        int trackingKey = tunnel.EffectiveTrackingKey;
+        int sessions = CountSessionsOnTunnel(trackingKey);
         if (sessions > 0
             && !await _host.ConfirmAsync(
                 _localizer["ConfirmCloseTunnelInUseTitle"],
@@ -364,9 +435,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // User-initiated close disables any opt-in auto-reconnect supervision for this tunnel.
+        CancelAndRemoveSupervision(trackingKey);
+
         // The close event reports the result, teardown error included; writing the plain
         // message here as well used to hide that error.
-        _tunnelManager.ForceCloseTunnel(tunnel.LocalPort);
+        _tunnelManager.ForceCloseTunnel(trackingKey);
         RefreshList();
     }
 
@@ -390,6 +464,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        CancelAllSupervisions();
         _tunnelManager.CloseAllTunnels();
         Count = 0;
         RefreshList();
@@ -410,12 +485,227 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
         try
         {
-            System.Windows.Clipboard.SetText(tunnel.LocalPort.ToString());
-            _host.StatusText = _localizer.Format("StatusPortCopied", tunnel.LocalPort);
+            int portToCopy = tunnel.IsRemoteOnly && tunnel.EffectiveRemoteLocalPort > 0
+                ? tunnel.EffectiveRemoteLocalPort
+                : tunnel.LocalPort;
+            System.Windows.Clipboard.SetText(portToCopy.ToString());
+            _host.StatusText = _localizer.Format("StatusPortCopied", portToCopy);
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] clipboard copy: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] clipboard copy: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+        }
+    }
+
+    /// <summary>
+    /// Promotes an active tunnel to a persistent favorite: session-bound hot forwards are saved
+    /// onto their owning local SSH server profile, while gateway tunnels are saved as reusable
+    /// <see cref="SavedTunnelPresetDto"/> entries.
+    /// </summary>
+    [RelayCommand]
+    private async Task SaveAsPresetAsync(TunnelInfo? tunnel)
+    {
+        if (tunnel is null)
+        {
+            return;
+        }
+
+        if (tunnel.IsSessionBound || !string.IsNullOrWhiteSpace(tunnel.SessionForwardId))
+        {
+            await SaveSessionForwardToProfileAsync(tunnel).ConfigureAwait(true);
+            return;
+        }
+
+        var settings = _settingsSnapshot ?? _host.CurrentSettings;
+        var preset = TryBuildPresetFromTunnel(tunnel, settings?.SshGateways ?? []);
+        if (preset is null)
+        {
+            _host.StatusText = _localizer["StatusTunnelPromoteUnsupported"];
+            return;
+        }
+
+        await SaveTunnelPresetAsync(preset).ConfigureAwait(true);
+    }
+
+    internal static SavedTunnelPresetDto? TryBuildPresetFromTunnel(
+        TunnelInfo tunnel,
+        IReadOnlyList<SshGatewayDto> gateways)
+    {
+        ArgumentNullException.ThrowIfNull(tunnel);
+        ArgumentNullException.ThrowIfNull(gateways);
+
+        if (tunnel.IsSessionBound || !string.IsNullOrWhiteSpace(tunnel.SessionForwardId)
+            || gateways.Count == 0 || string.IsNullOrWhiteSpace(tunnel.ServerName))
+        {
+            return null;
+        }
+
+        var gateway = gateways.FirstOrDefault(g =>
+            string.Equals(g.Name, tunnel.ServerName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(g.Host, tunnel.ServerName, StringComparison.OrdinalIgnoreCase));
+        if (gateway is null)
+        {
+            return null;
+        }
+
+        var name = !string.IsNullOrWhiteSpace(tunnel.Label) ? tunnel.Label.Trim() : gateway.Name;
+
+        if (tunnel.RemoteBindPort > 0
+            && tunnel.SocksProxyPort <= 0
+            && (string.IsNullOrEmpty(tunnel.RemoteHost) || tunnel.RemotePort <= 0))
+        {
+            int localTarget = tunnel.EffectiveRemoteLocalPort > 0 ? tunnel.EffectiveRemoteLocalPort : tunnel.LocalPort;
+            if (localTarget <= 0)
+            {
+                return null;
+            }
+
+            return new SavedTunnelPresetDto
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                GatewayId = gateway.Id,
+                Mode = SavedTunnelPresetDto.ModeRemote,
+                LocalPort = localTarget,
+                RemoteBindPort = tunnel.RemoteBindPort,
+                RemoteLocalPort = localTarget
+            };
+        }
+
+        if (tunnel.SocksProxyPort > 0)
+        {
+            return new SavedTunnelPresetDto
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                GatewayId = gateway.Id,
+                Mode = SavedTunnelPresetDto.ModeDynamicSocks5,
+                LocalPort = tunnel.SocksProxyPort
+            };
+        }
+
+        if (tunnel.LocalPort > 0 && !string.IsNullOrWhiteSpace(tunnel.RemoteHost) && tunnel.RemotePort > 0)
+        {
+            return new SavedTunnelPresetDto
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = name,
+                GatewayId = gateway.Id,
+                Mode = SavedTunnelPresetDto.ModeLocal,
+                LocalPort = tunnel.LocalPort,
+                RemoteHost = tunnel.RemoteHost.Trim(),
+                RemotePort = tunnel.RemotePort
+            };
+        }
+
+        return null;
+    }
+
+    internal static bool ApplyTunnelToServerProfile(ServerProfileDto profile, TunnelInfo tunnel)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(tunnel);
+
+        if (tunnel.RemoteBindPort > 0
+            && tunnel.SocksProxyPort <= 0
+            && (string.IsNullOrEmpty(tunnel.RemoteHost) || tunnel.RemotePort <= 0))
+        {
+            int localTarget = tunnel.EffectiveRemoteLocalPort > 0 ? tunnel.EffectiveRemoteLocalPort : tunnel.LocalPort;
+            if (localTarget <= 0)
+            {
+                return false;
+            }
+
+            profile.RemoteBindPort = tunnel.RemoteBindPort;
+            profile.RemoteLocalPort = localTarget;
+            return true;
+        }
+
+        if (tunnel.SocksProxyPort > 0)
+        {
+            profile.SocksProxyPort = tunnel.SocksProxyPort;
+            return true;
+        }
+
+        if (tunnel.LocalPort > 0 && !string.IsNullOrWhiteSpace(tunnel.RemoteHost) && tunnel.RemotePort > 0)
+        {
+            var spec = new SshLocalForwardSpec(SshLocalForwardSpec.NormalizeLoopbackBindAddress(tunnel.LocalBindHost), tunnel.LocalPort, tunnel.RemoteHost.Trim(), tunnel.RemotePort);
+            var canonical = spec.ToCanonicalString();
+            profile.SshLocalForwards ??= [];
+            bool alreadyExists = profile.SshLocalForwards.Any(existing =>
+                (SshLocalForwardSpec.TryParse(existing, out var parsed) && parsed is not null
+                    && string.Equals(parsed.ToCanonicalString(), canonical, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(existing?.Trim(), canonical, StringComparison.OrdinalIgnoreCase));
+            if (!alreadyExists)
+            {
+                profile.SshLocalForwards.Add(canonical);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task SaveSessionForwardToProfileAsync(TunnelInfo tunnel)
+    {
+        string? profileId = null;
+        foreach (var tab in _host.Connection.ActiveSessions)
+        {
+            if (tab.IsAdHoc)
+            {
+                continue;
+            }
+
+            foreach (var pane in SplitTreeHelper.EnumerateLeaves(tab.RootContent))
+            {
+                if (pane.HostControl is EmbeddedSshView sshView
+                    && sshView.GetActiveSessionForwards().Any(f =>
+                        string.Equals(f.SessionForwardId, tunnel.SessionForwardId, StringComparison.Ordinal)))
+                {
+                    profileId = tab.ProfileLookupServerIdFor(pane);
+                    break;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(profileId))
+            {
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(profileId))
+        {
+            _host.StatusText = _localizer["StatusTunnelPromoteUnsupported"];
+            return;
+        }
+
+        try
+        {
+            string? savedDisplayName = await _configManager.MutateServersAsync(servers =>
+            {
+                var profile = servers.FirstOrDefault(s =>
+                    string.Equals(s.Id, profileId, StringComparison.Ordinal));
+                if (profile is null || !ApplyTunnelToServerProfile(profile, tunnel))
+                {
+                    return null;
+                }
+
+                return string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.RemoteServer : profile.DisplayName;
+            }).ConfigureAwait(true);
+
+            if (string.IsNullOrWhiteSpace(savedDisplayName))
+            {
+                _host.StatusText = _localizer["StatusTunnelPromoteUnsupported"];
+                return;
+            }
+
+            _host.StatusText = _localizer.Format("StatusHotForwardSavedToProfile", savedDisplayName);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"[TunnelsViewModel] promote hot forward to profile failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            _host.StatusText = _localizer["StatusTunnelPromoteUnsupported"];
         }
     }
 
@@ -437,10 +727,16 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
 
         var gateways = settings.SshGateways;
-        var activePorts = _tunnelManager.GetActiveTunnels()
+        var activeTunnels = _tunnelManager.GetActiveTunnels();
+        var activePorts = activeTunnels
+            .Where(t => !t.IsRemoteOnly)
             .Select(t => t.LocalPort)
             .ToHashSet();
-        var vm = new NewTunnelDialogViewModel(gateways, _localizer, activePorts);
+        var activeRemoteBinds = activeTunnels
+            .Where(t => t.RemoteBindPort > 0)
+            .Select(t => (t.ServerName, t.RemoteBindPort))
+            .ToHashSet();
+        var vm = new NewTunnelDialogViewModel(gateways, _localizer, activePorts, activeRemoteBinds);
         var dialog = new NewTunnelDialog
         {
             Owner = Application.Current?.MainWindow,
@@ -452,6 +748,155 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (vm.SaveAsPreset)
+        {
+            await SaveTunnelPresetAsync(BuildPresetFromDialog(vm)).ConfigureAwait(true);
+        }
+
+        await LaunchManualTunnelViewModelAsync(vm, settings).ConfigureAwait(true);
+    }
+
+    internal static SavedTunnelPresetDto BuildPresetFromDialog(NewTunnelDialogViewModel vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        return new SavedTunnelPresetDto
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = string.IsNullOrWhiteSpace(vm.Label) ? vm.SelectedGateway?.Name ?? string.Empty : vm.Label.Trim(),
+            GatewayId = vm.SelectedGateway?.Id ?? string.Empty,
+            Mode = vm.ForwardMode switch
+            {
+                TunnelForwardMode.DynamicSocks5 => SavedTunnelPresetDto.ModeDynamicSocks5,
+                TunnelForwardMode.Remote => SavedTunnelPresetDto.ModeRemote,
+                _ => SavedTunnelPresetDto.ModeLocal
+            },
+            LocalPort = vm.LocalPort,
+            RemoteHost = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemoteHost.Trim() : string.Empty,
+            RemotePort = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemotePort : 0,
+            RemoteBindPort = vm.ForwardMode == TunnelForwardMode.Remote ? vm.RemotePort : 0,
+            RemoteLocalPort = vm.ForwardMode == TunnelForwardMode.Remote ? vm.LocalPort : 0,
+            AutoReconnect = vm.AutoReconnect
+        };
+    }
+
+    internal async Task SaveTunnelPresetAsync(SavedTunnelPresetDto preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        try
+        {
+            await _configManager.MergeSettingAsync(s => s.SavedTunnelPresets.Add(preset))
+                .ConfigureAwait(true);
+            if (!SavedPresets.Any(p => string.Equals(p.Id, preset.Id, StringComparison.Ordinal)))
+            {
+                SavedPresets.Add(preset);
+            }
+
+            OnPropertyChanged(nameof(HasSavedPresets));
+            _host.StatusText = _localizer.Format("StatusTunnelPresetSaved", preset.DisplayLabel);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"[TunnelsViewModel] save preset failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task StartPresetAsync(SavedTunnelPresetDto? preset)
+    {
+        if (preset is null)
+        {
+            return;
+        }
+
+        var settings = _settingsSnapshot ?? _host.CurrentSettings;
+        if (settings is null)
+        {
+            _host.StatusText = string.Format(
+                System.Globalization.CultureInfo.CurrentCulture,
+                _localizer["StatusManualTunnelFailed"],
+                _localizer["NewTunnelSettingsUnavailable"]);
+            return;
+        }
+
+        var gateway = settings.SshGateways.FirstOrDefault(
+            g => string.Equals(g.Id, preset.GatewayId, StringComparison.OrdinalIgnoreCase));
+        if (gateway is null)
+        {
+            _host.StatusText = _localizer.Format("StatusTunnelPresetGatewayMissing", preset.DisplayLabel);
+            return;
+        }
+
+        var activeTunnels = _tunnelManager.GetActiveTunnels();
+        var activePorts = activeTunnels
+            .Where(t => !t.IsRemoteOnly)
+            .Select(t => t.LocalPort)
+            .ToHashSet();
+        var activeRemoteBinds = activeTunnels
+            .Where(t => t.RemoteBindPort > 0)
+            .Select(t => (t.ServerName, t.RemoteBindPort))
+            .ToHashSet();
+        var vm = new NewTunnelDialogViewModel(settings.SshGateways, _localizer, activePorts, activeRemoteBinds)
+        {
+            SelectedGateway = gateway,
+            ForwardMode = preset.Mode switch
+            {
+                SavedTunnelPresetDto.ModeDynamicSocks5 => TunnelForwardMode.DynamicSocks5,
+                SavedTunnelPresetDto.ModeRemote => TunnelForwardMode.Remote,
+                _ => TunnelForwardMode.Local
+            },
+            Label = preset.Name,
+            AutoReconnect = preset.AutoReconnect
+        };
+
+        if (vm.ForwardMode == TunnelForwardMode.Remote)
+        {
+            vm.RemotePort = preset.RemoteBindPort;
+            vm.LocalPort = preset.RemoteLocalPort > 0 ? preset.RemoteLocalPort : preset.LocalPort;
+        }
+        else if (vm.ForwardMode == TunnelForwardMode.DynamicSocks5)
+        {
+            vm.LocalPort = preset.LocalPort;
+        }
+        else
+        {
+            vm.RemoteHost = preset.RemoteHost;
+            vm.RemotePort = preset.RemotePort;
+            vm.LocalPort = preset.LocalPort;
+        }
+
+        await LaunchManualTunnelViewModelAsync(vm, settings).ConfigureAwait(true);
+    }
+
+    [RelayCommand]
+    private async Task DeletePresetAsync(SavedTunnelPresetDto? preset)
+    {
+        if (preset is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _configManager.MergeSettingAsync(s =>
+                s.SavedTunnelPresets.RemoveAll(p => string.Equals(p.Id, preset.Id, StringComparison.Ordinal)))
+                .ConfigureAwait(true);
+            SavedPresets.Remove(preset);
+            OnPropertyChanged(nameof(HasSavedPresets));
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"[TunnelsViewModel] delete preset failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+        }
+    }
+
+    private void SyncSavedPresets(AppSettings? settings)
+    {
+        var items = settings?.SavedTunnelPresets ?? [];
+        SavedPresets = new ObservableCollection<SavedTunnelPresetDto>(items);
+    }
+
+    private async Task LaunchManualTunnelViewModelAsync(NewTunnelDialogViewModel vm, AppSettings settings)
+    {
         try
         {
             var result = await OpenManualTunnelAsync(vm, settings, CancellationToken.None)
@@ -466,20 +911,38 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _host.StatusText = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                _localizer["StatusManualTunnelOpened"],
-                vm.LocalPort,
-                vm.RemoteHost.Trim(),
-                vm.RemotePort);
+            if (vm.AutoReconnect && vm.SelectedGateway is not null && result.Tunnel is { } opened)
+            {
+                RegisterSupervision(vm, opened);
+                RefreshList();
+            }
+
+            _host.StatusText = vm.ForwardMode switch
+            {
+                TunnelForwardMode.DynamicSocks5 => string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    _localizer["StatusManualSocksTunnelOpened"],
+                    vm.LocalPort),
+                TunnelForwardMode.Remote => string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    _localizer["StatusManualRemoteTunnelOpened"],
+                    vm.RemotePort,
+                    vm.LocalPort),
+                _ => string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    _localizer["StatusManualTunnelOpened"],
+                    vm.LocalPort,
+                    vm.RemoteHost.Trim(),
+                    vm.RemotePort)
+            };
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] manual open: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] manual open: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             _host.StatusText = string.Format(
                 System.Globalization.CultureInfo.CurrentCulture,
                 _localizer["StatusManualTunnelFailed"],
-                ex.Message);
+                TunnelFailureMessageResolver.DescribeException(ex, _localizer));
         }
     }
 
@@ -493,11 +956,26 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     /// this returns is the one the status bar shows, so it is the thing worth
     /// pinning.
     /// </remarks>
+    /// <param name="vm">The tunnel to dial.</param>
+    /// <param name="settings">Settings the gateway chain is resolved from.</param>
+    /// <param name="ct">Cancels the dial.</param>
+    /// <param name="hostKeyVerifier">
+    /// Who is asked about a host key that is not already trusted. Null means the interactive
+    /// verifier; a background reconnect passes one that never asks the user.
+    /// </param>
+    /// <param name="backgroundPrompts">
+    /// Set by a background reconnect only. Every hop then answers no sign-in question and refuses
+    /// every agent signature the confirmation setting guards, and says so here instead of opening
+    /// a dialog nobody asked for. Null (a user-started open) keeps the dialogs.
+    /// </param>
     internal async Task<TunnelResult> OpenManualTunnelAsync(
         NewTunnelDialogViewModel vm,
         AppSettings settings,
-        CancellationToken ct)
+        CancellationToken ct,
+        IHostKeyVerifier? hostKeyVerifier = null,
+        BackgroundPromptRecorder? backgroundPrompts = null)
     {
+        IHostKeyVerifier activeVerifier = hostKeyVerifier ?? _hostKeyVerifier;
         List<SshConnectionParams> chain;
         try
         {
@@ -505,11 +983,74 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 vm.SelectedGateway!.Id,
                 settings.SshGateways,
                 ConnectionHelpers.DecryptPassword,
-                sshAgentPreference: settings.SshAgentPreference);
+                sshAgentPreference: settings.SshAgentPreference,
+                sshCryptoPolicy: settings.SshCryptoPolicy);
+            chain = chain.Select(hop => new SshConnectionParams
+            {
+                Host = hop.Host,
+                Port = hop.Port,
+                LogicalHost = hop.LogicalHost,
+                LogicalPort = hop.LogicalPort,
+                Username = hop.Username,
+                KeyPath = hop.KeyPath,
+                CertificatePath = hop.CertificatePath,
+                Password = hop.Password,
+                KeyPassphrase = hop.KeyPassphrase,
+                UseLegacyPasswordAsKeyPassphrase = hop.UseLegacyPasswordAsKeyPassphrase,
+                LegacyCredentialName = hop.LegacyCredentialName,
+                SshAgentPreference = hop.SshAgentPreference,
+                AgentKeyFingerprint = hop.AgentKeyFingerprint,
+                OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
+                ConfirmAgentSign = backgroundPrompts is not null
+                    ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                    : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                        settings,
+                        hop.HostKeyVerificationHost,
+                        hop.HostKeyVerificationPort,
+                        _localizer,
+                        ct),
+                AgentForwarding = hop.AgentForwarding,
+                Compression = hop.Compression,
+                CryptoPolicy = hop.CryptoPolicy,
+                ProxyType = hop.ProxyType,
+                ProxyHost = hop.ProxyHost,
+                ProxyPort = hop.ProxyPort,
+                ProxyUsername = hop.ProxyUsername,
+                ProxyPassword = hop.ProxyPassword,
+                X11Forwarding = hop.X11Forwarding,
+                ConnectTimeout = hop.ConnectTimeout,
+                AuthenticationTimeout = _dialogService is not null && backgroundPrompts is null
+                    ? InteractiveGatewayAuthTimeout
+                    : hop.AuthenticationTimeout,
+                KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
+                KeyboardInteractive = hop.KeyboardInteractive,
+                AgentSigning = hop.AgentSigning,
+                KeyboardInteractiveResponder = backgroundPrompts is not null
+                    ? BackgroundPrompts.Responder(backgroundPrompts)
+                : _dialogService is null
+                    ? hop.KeyboardInteractiveResponder
+                    : request =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        return _dialogService.ShowPasswordInputAsync(
+                            _localizer[SshLocalizationKeys.InteractivePromptTitle],
+                            string.Format(
+                                _localizer[SshLocalizationKeys.InteractivePromptMessage],
+                                hop.HostKeyVerificationHost,
+                                hop.Username,
+                                ServerPromptText.Sanitize(request)),
+                            ct).GetAwaiter().GetResult();
+                    }
+            }).ToList();
         }
         catch (Exception ex)
         {
-            return new TunnelResult(false, null, ex.Message, SshFailureCode.Unknown);
+            FileLogger.Warn($"[TunnelsViewModel] gateway chain setup failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            return new TunnelResult(
+                false,
+                null,
+                TunnelFailureMessageResolver.DescribeException(ex, _localizer),
+                ex is GatewayChainException chainFailure ? chainFailure.Code : SshFailureCode.Unknown);
         }
 
         var agentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
@@ -534,7 +1075,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 preflight.Result.FailureCode);
         }
 
-        var remoteHost = vm.RemoteHost.Trim();
+        var remoteHost = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemoteHost.Trim() : string.Empty;
+        var remotePort = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemotePort : 0;
+        var localPort = vm.ForwardMode == TunnelForwardMode.Remote ? 0 : vm.LocalPort;
+        var socksProxyPort = vm.ForwardMode == TunnelForwardMode.DynamicSocks5 ? vm.LocalPort : 0;
+        var remoteBindPort = vm.ForwardMode == TunnelForwardMode.Remote ? vm.RemotePort : 0;
+        var remoteLocalPort = vm.ForwardMode == TunnelForwardMode.Remote ? vm.LocalPort : 0;
         var label = string.IsNullOrWhiteSpace(vm.Label) ? null : vm.Label.Trim();
 
         // The chain this dial is about to make, named as the certificate question names it.
@@ -560,12 +1106,15 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             result = await _tunnelManager.OpenTunnelAsync(
                     chain[0],
                     remoteHost,
-                    vm.RemotePort,
-                    vm.LocalPort,
+                    remotePort,
+                    localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: activeVerifier,
                     cancellationToken: ct,
                     keepAliveIntervalSeconds: settings.SshKeepAliveIntervalSeconds,
+                    socksProxyPort: socksProxyPort,
+                    remoteBindPort: remoteBindPort,
+                    remoteLocalPort: remoteLocalPort,
                     label: label,
                     gatewayRoute: gatewayRoute)
                 .ConfigureAwait(false);
@@ -575,11 +1124,14 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             result = await _tunnelManager.OpenChainedTunnelAsync(
                     chain,
                     remoteHost,
-                    vm.RemotePort,
-                    vm.LocalPort,
+                    remotePort,
+                    localPort,
                     hostKeyStore: _hostKeyStore,
-                    verifier: _hostKeyVerifier,
+                    verifier: activeVerifier,
                     cancellationToken: ct,
+                    socksProxyPort: socksProxyPort,
+                    remoteBindPort: remoteBindPort,
+                    remoteLocalPort: remoteLocalPort,
                     label: label,
                     gatewayRoute: gatewayRoute,
                     keepAliveIntervalSeconds: settings.SshKeepAliveIntervalSeconds)
@@ -620,9 +1172,79 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     /// </summary>
     public void RefreshList()
     {
-        var tunnels = _tunnelManager.GetActiveTunnels();
+        var rawActive = _tunnelManager.GetActiveTunnels();
+        var activeKeys = new HashSet<int>();
+        var tunnels = new List<TunnelInfo>(rawActive.Count + _supervisedTunnels.Count);
+        foreach (TunnelInfo t in rawActive)
+        {
+            int key = t.EffectiveTrackingKey;
+            activeKeys.Add(key);
+            if (_supervisedTunnels.TryGetValue(key, out var sup) && sup.State == TunnelLifecycleState.Active)
+            {
+                tunnels.Add(t with { AutoReconnect = true });
+            }
+            else
+            {
+                tunnels.Add(t);
+            }
+        }
+
+        foreach (SupervisedTunnelEntry sup in _supervisedTunnels.Values)
+        {
+            if (activeKeys.Contains(sup.TrackingKey)
+                || sup.State is not (TunnelLifecycleState.Reconnecting or TunnelLifecycleState.Degraded))
+            {
+                continue;
+            }
+
+            tunnels.Add(BuildSupervisedSnapshot(sup));
+        }
+        var liveSshViews = new HashSet<EmbeddedSshView>();
+        foreach (var tab in _host.Connection.ActiveSessions)
+        {
+            foreach (var pane in SplitTreeHelper.EnumerateLeaves(tab.RootContent))
+            {
+                if (pane.HostControl is EmbeddedSshView sshView)
+                {
+                    liveSshViews.Add(sshView);
+                    if (_trackedSshViews.Add(sshView))
+                    {
+                        sshView.SessionForwardsChanged += OnSessionViewForwardsChanged;
+                    }
+
+                    var sessionForwards = sshView.GetActiveSessionForwards();
+                    if (sessionForwards.Count > 0)
+                    {
+                        tunnels.AddRange(sessionForwards);
+                    }
+                }
+            }
+        }
+
+        foreach (var staleView in _trackedSshViews.Where(v => !liveSshViews.Contains(v)).ToList())
+        {
+            staleView.SessionForwardsChanged -= OnSessionViewForwardsChanged;
+            _trackedSshViews.Remove(staleView);
+        }
+
         List = new ObservableCollection<TunnelInfo>(tunnels);
         Count = tunnels.Count;
+    }
+
+    private void OnSessionViewForwardsChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _host.RunOnUi(() =>
+        {
+            if (!_disposed)
+            {
+                RefreshList();
+            }
+        });
     }
 
     /// <summary>
@@ -719,26 +1341,474 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             RefreshList();
             RefreshAllTunnelBadgeStates();
 
-            var status = _localizer.Format("StatusTunnelClosed", localPort);
-            if (!string.IsNullOrEmpty(error))
-            {
-                status += $" ({error})";
-            }
-
-            _host.StatusText = status;
+            // The error argument is diagnostic only (an exception type name): the status bar shows a
+            // fixed localized sentence, never the relayed text.
+            _host.StatusText = string.IsNullOrEmpty(error)
+                ? _localizer.Format("StatusTunnelClosed", localPort)
+                : _localizer.Format("StatusTunnelClosedWithError", localPort);
         });
     }
 
     // Raised right after the close of the same tunnel, so this replaces its plain "closed".
-    private void OnTunnelLost(int localPort)
+    // Supervision is keyed by tracking key: the port shown to the user is not the key for a -R
+    // tunnel, and a local tunnel may sit on the very port a -R tunnel is bound to remotely.
+    private void OnTunnelLossNoticed(TunnelLossNotice notice)
     {
         _host.RunOnUi(() =>
         {
-            if (!_disposed)
+            if (_disposed)
             {
-                _host.StatusText = _localizer.Format("StatusTunnelLost", localPort);
+                return;
             }
+
+            if (_supervisedTunnels.TryGetValue(notice.TrackingKey, out SupervisedTunnelEntry? entry))
+            {
+                if (_tunnelManager.HasTunnel(notice.TrackingKey))
+                {
+                    // The manager already holds a live tunnel under this key: not the one that was lost.
+                    CancelAndRemoveSupervision(notice.TrackingKey);
+                }
+                else if (entry.State == TunnelLifecycleState.Active)
+                {
+                    _ = SuperviseReconnectAsync(entry);
+                    return;
+                }
+            }
+
+            _host.StatusText = _localizer.Format("StatusTunnelLost", notice.ReportedPort);
         });
+    }
+
+    // The port the user knows the tunnel by: the remote bind port of a -R tunnel, else the local port.
+    private static int DisplayPort(SupervisedTunnelEntry entry)
+        => entry.Mode == TunnelForwardMode.Remote ? entry.RemotePort : entry.LocalPort;
+
+    // True when the failure is the host key not being trusted, however it reached us.
+    private static bool IsHostKeyFailure(bool verifierWasAsked, SshFailureCode? code, Exception? exception)
+    {
+        if (verifierWasAsked
+            || code is SshFailureCode.HostKeyMismatch
+                or SshFailureCode.HostKeyRevoked
+                or SshFailureCode.HostKeyUnavailable
+                or SshFailureCode.HostCertificateInvalid)
+        {
+            return true;
+        }
+
+        for (int depth = 0; exception is not null && depth < 6; depth++, exception = exception.InnerException)
+        {
+            if (exception is HostKeyRejectedException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// What a background reconnect asks about a host key: nothing. A key that is not already
+    /// trusted is refused, and the fact that it was asked is kept, because an unknown key reaches
+    /// the caller as a plain cancellation.
+    /// </summary>
+    private sealed class BackgroundReconnectHostKeyVerifier : IHostKeyVerifier
+    {
+        private volatile bool _wasAsked;
+
+        public bool WasAsked => _wasAsked;
+
+        public Task<HostKeyDecision> VerifyAsync(
+            string host,
+            int port,
+            string algorithm,
+            string presentedFingerprint,
+            string? storedFingerprint,
+            CancellationToken ct = default)
+        {
+            _wasAsked = true;
+            return Task.FromResult(HostKeyDecision.Reject);
+        }
+    }
+
+    internal int SupervisedTunnelCount => _supervisedTunnels.Count;
+
+    internal void RegisterSupervision(NewTunnelDialogViewModel vm, TunnelInfo opened)
+    {
+        int key = opened.EffectiveTrackingKey;
+        CancelAndRemoveSupervision(key);
+        _supervisedTunnels[key] = new SupervisedTunnelEntry
+        {
+            TrackingKey = key,
+            GatewayId = vm.SelectedGateway?.Id ?? string.Empty,
+            GatewayName = vm.SelectedGateway?.Name ?? opened.ServerName,
+            GatewayRoute = opened.GatewayRoute,
+            LocalBindHost = opened.LocalBindHost,
+            Mode = vm.ForwardMode,
+            RemoteHost = vm.ForwardMode == TunnelForwardMode.Local ? vm.RemoteHost.Trim() : string.Empty,
+            RemotePort = vm.RemotePort,
+            LocalPort = vm.LocalPort,
+            Label = vm.Label?.Trim() ?? string.Empty,
+            State = TunnelLifecycleState.Active,
+            StartedAt = opened.StartedAt
+        };
+    }
+
+    private void CancelAndRemoveSupervision(int trackingKey)
+    {
+        if (_supervisedTunnels.Remove(trackingKey, out var entry))
+        {
+            try { entry.ReconnectCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            entry.ReconnectCts?.Dispose();
+            entry.ReconnectCts = null;
+        }
+    }
+
+    private void CancelAllSupervisions()
+    {
+        foreach (SupervisedTunnelEntry entry in _supervisedTunnels.Values)
+        {
+            try { entry.ReconnectCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            entry.ReconnectCts?.Dispose();
+            entry.ReconnectCts = null;
+        }
+
+        _supervisedTunnels.Clear();
+    }
+
+    private static TunnelInfo BuildSupervisedSnapshot(SupervisedTunnelEntry sup)
+        => new(
+            sup.GatewayName,
+            sup.LocalPort,
+            sup.Mode == TunnelForwardMode.Local ? sup.RemoteHost : string.Empty,
+            sup.RemotePort,
+            sup.StartedAt,
+            IsAlive: false)
+        {
+            TrackingKey = sup.TrackingKey,
+            GatewayRoute = sup.GatewayRoute ?? sup.GatewayName,
+            LocalBindHost = sup.LocalBindHost,
+            Label = string.IsNullOrWhiteSpace(sup.Label) ? null : sup.Label,
+            SocksProxyPort = sup.Mode == TunnelForwardMode.DynamicSocks5 ? sup.LocalPort : 0,
+            RemoteBindPort = sup.Mode == TunnelForwardMode.Remote ? sup.RemotePort : 0,
+            EffectiveRemoteLocalPort = sup.Mode == TunnelForwardMode.Remote ? sup.LocalPort : 0,
+            State = sup.State,
+            ReconnectAttempts = sup.Attempts,
+            AutoReconnect = true,
+            LastError = sup.LastError
+        };
+
+    private async Task SuperviseReconnectAsync(SupervisedTunnelEntry entry)
+    {
+        AppSettings? settings = _settingsSnapshot ?? _host.CurrentSettings;
+        if (settings is null)
+        {
+            entry.State = TunnelLifecycleState.Degraded;
+            RefreshList();
+            return;
+        }
+
+        SshGatewayDto? gateway = settings.SshGateways.FirstOrDefault(
+            g => string.Equals(g.Id, entry.GatewayId, StringComparison.OrdinalIgnoreCase));
+        if (gateway is null)
+        {
+            entry.State = TunnelLifecycleState.Degraded;
+            entry.LastError = _localizer["StatusTunnelPresetGatewayMissing"];
+            RefreshList();
+            return;
+        }
+
+        entry.ReconnectCts?.Cancel();
+        entry.ReconnectCts?.Dispose();
+        entry.ReconnectCts = new CancellationTokenSource();
+        CancellationToken ct = entry.ReconnectCts.Token;
+
+        int maxAttempts = Math.Clamp(settings.TunnelAutoReconnectMaxAttempts, 1, 20);
+        entry.State = TunnelLifecycleState.Reconnecting;
+        entry.Attempts = 0;
+        entry.LastError = null;
+        RefreshList();
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (_disposed || ct.IsCancellationRequested || !_supervisedTunnels.ContainsKey(entry.TrackingKey))
+            {
+                return;
+            }
+
+            entry.Attempts = attempt;
+            _host.StatusText = _localizer.Format("StatusTunnelReconnecting", DisplayPort(entry), attempt, maxAttempts);
+            RefreshList();
+
+            TimeSpan delay = ReconnectDelay(attempt);
+            try
+            {
+                await Task.Delay(delay, ct).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            var vm = new NewTunnelDialogViewModel(settings.SshGateways, _localizer)
+            {
+                SelectedGateway = gateway,
+                ForwardMode = entry.Mode,
+                RemoteHost = entry.RemoteHost,
+                RemotePort = entry.RemotePort,
+                LocalPort = entry.LocalPort,
+                Label = entry.Label,
+                AutoReconnect = true
+            };
+
+            var reconnectVerifier = new BackgroundReconnectHostKeyVerifier();
+            var backgroundPrompts = new BackgroundPromptRecorder();
+            try
+            {
+                TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct, reconnectVerifier, backgroundPrompts)
+                    .ConfigureAwait(true);
+                if (result.Success && result.Tunnel is { } reopened)
+                {
+                    ApplyReconnectSuccess(entry, reopened, ct);
+                    return;
+                }
+
+                // A close made during the dial comes back as a cancelled result: say nothing about it.
+                if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+                {
+                    return;
+                }
+
+                entry.LastError = result.ErrorMessage;
+                if (IsHostKeyFailure(reconnectVerifier.WasAsked, result.FailureCode, null))
+                {
+                    StopReconnectOnHostKey(entry);
+                    return;
+                }
+
+                if (backgroundPrompts.AnyNeeded)
+                {
+                    StopReconnectNeedsUser(entry, backgroundPrompts);
+                    return;
+                }
+
+                if (!TunnelReconnectPolicy.ShouldRetry(null, result.FailureCode))
+                {
+                    entry.State = TunnelLifecycleState.Degraded;
+                    _host.StatusText = _localizer.Format(
+                        "StatusTunnelReconnectAbortedSecurity",
+                        DisplayPort(entry),
+                        result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed]);
+                    RefreshList();
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+                {
+                    return;
+                }
+
+                FileLogger.Warn($"[TunnelsViewModel] reconnect attempt failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+                string reconnectFailure = TunnelFailureMessageResolver.DescribeException(ex, _localizer);
+                entry.LastError = reconnectFailure;
+                if (IsHostKeyFailure(reconnectVerifier.WasAsked, null, ex))
+                {
+                    StopReconnectOnHostKey(entry);
+                    return;
+                }
+
+                if (backgroundPrompts.AnyNeeded)
+                {
+                    StopReconnectNeedsUser(entry, backgroundPrompts);
+                    return;
+                }
+
+                if (!TunnelReconnectPolicy.ShouldRetry(ex))
+                {
+                    entry.State = TunnelLifecycleState.Degraded;
+                    _host.StatusText = _localizer.Format("StatusTunnelReconnectAbortedSecurity", DisplayPort(entry), reconnectFailure);
+                    RefreshList();
+                    return;
+                }
+            }
+        }
+
+        entry.State = TunnelLifecycleState.Degraded;
+        _host.StatusText = _localizer.FormatCount(
+            maxAttempts,
+            "StatusTunnelReconnectExhaustedOne",
+            "StatusTunnelReconnectExhausted",
+            DisplayPort(entry),
+            maxAttempts);
+        RefreshList();
+    }
+
+    // True once nobody wants this reconnect any more: cancelled, the view model gone, or the
+    // entry no longer the one supervised under the key.
+    private bool IsReconnectAbandoned(SupervisedTunnelEntry entry, int trackingKey, CancellationToken ct)
+        => ct.IsCancellationRequested
+            || _disposed
+            || !_supervisedTunnels.TryGetValue(trackingKey, out SupervisedTunnelEntry? current)
+            || !ReferenceEquals(current, entry);
+
+    /// <summary>The lifecycle state of the entry supervised under <paramref name="trackingKey"/>, if any.</summary>
+    internal TunnelLifecycleState? GetSupervisedState(int trackingKey)
+        => _supervisedTunnels.TryGetValue(trackingKey, out SupervisedTunnelEntry? entry) ? entry.State : null;
+
+    private void StopReconnectOnHostKey(SupervisedTunnelEntry entry)
+    {
+        entry.State = TunnelLifecycleState.Degraded;
+        FileLogger.Info($"[TunnelsViewModel] Tunnel auto-reconnect stopped on port {DisplayPort(entry)}: host key not trusted");
+        _host.StatusText = _localizer.Format("StatusTunnelReconnectStoppedHostKey", DisplayPort(entry));
+        RefreshList();
+    }
+
+    // A background attempt reached a question only the user can answer. No further attempt is made:
+    // the tunnel waits as Degraded until the user asks for the reconnect, which is the one moment a
+    // sign-in or confirmation dialog may open.
+    private void StopReconnectNeedsUser(SupervisedTunnelEntry entry, BackgroundPromptRecorder recorder)
+    {
+        bool signIn = recorder.SignInNeeded;
+        entry.State = TunnelLifecycleState.Degraded;
+        entry.LastError = _localizer[signIn ? "TunnelReasonSignInNeeded" : "TunnelReasonAgentConfirmNeeded"];
+        FileLogger.Info(
+            $"[TunnelsViewModel] Tunnel auto-reconnect stopped on port {DisplayPort(entry)}: "
+            + (signIn ? "sign-in needed" : "agent confirmation needed"));
+        _host.StatusText = _localizer.Format(
+            signIn ? "StatusTunnelReconnectNeedsSignIn" : "StatusTunnelReconnectNeedsAgentConfirm",
+            DisplayPort(entry));
+        RefreshList();
+    }
+
+    // The reconnect has opened the tunnel again: re-key the supervision to it and report it.
+    private void ApplyReconnectSuccess(SupervisedTunnelEntry entry, TunnelInfo reopened, CancellationToken ct)
+    {
+        int oldKey = entry.TrackingKey;
+        int newKey = reopened.EffectiveTrackingKey;
+
+        // Closed or removed while the dial was in flight: the tunnel it opened is nobody's.
+        if (IsReconnectAbandoned(entry, oldKey, ct))
+        {
+            _tunnelManager.ForceCloseTunnel(newKey);
+            return;
+        }
+
+        if (newKey != oldKey)
+        {
+            _supervisedTunnels.Remove(oldKey);
+            entry.TrackingKey = newKey;
+            _supervisedTunnels[newKey] = entry;
+        }
+
+        entry.State = TunnelLifecycleState.Active;
+        entry.LastError = null;
+        entry.StartedAt = reopened.StartedAt;
+        entry.LocalBindHost = reopened.LocalBindHost;
+        entry.GatewayRoute = reopened.GatewayRoute ?? entry.GatewayRoute;
+        _host.StatusText = _localizer.Format(
+            "StatusTunnelReconnected",
+            entry.Mode == TunnelForwardMode.Remote ? reopened.RemoteBindPort : reopened.LocalPort);
+        RefreshList();
+    }
+
+    /// <summary>
+    /// The user's own request to bring a Degraded supervised tunnel back. One attempt, made with the
+    /// ordinary prompts (sign-in questions, agent confirmation, host-key question) because the user
+    /// asked for it; a failure leaves the tunnel Degraded and does not restart the background loop.
+    /// </summary>
+    [RelayCommand]
+    private async Task ReconnectAsync(TunnelInfo? tunnel)
+    {
+        if (tunnel is null
+            || _disposed
+            || !_supervisedTunnels.TryGetValue(tunnel.EffectiveTrackingKey, out SupervisedTunnelEntry? entry)
+            || entry.State != TunnelLifecycleState.Degraded)
+        {
+            return;
+        }
+
+        AppSettings? settings = _settingsSnapshot ?? _host.CurrentSettings;
+        if (settings is null)
+        {
+            return;
+        }
+
+        SshGatewayDto? gateway = settings.SshGateways.FirstOrDefault(
+            g => string.Equals(g.Id, entry.GatewayId, StringComparison.OrdinalIgnoreCase));
+        if (gateway is null)
+        {
+            entry.LastError = _localizer["StatusTunnelPresetGatewayMissing"];
+            RefreshList();
+            return;
+        }
+
+        entry.ReconnectCts?.Cancel();
+        entry.ReconnectCts?.Dispose();
+        entry.ReconnectCts = new CancellationTokenSource();
+        CancellationToken ct = entry.ReconnectCts.Token;
+
+        entry.State = TunnelLifecycleState.Reconnecting;
+        entry.LastError = null;
+        RefreshList();
+
+        var vm = new NewTunnelDialogViewModel(settings.SshGateways, _localizer)
+        {
+            SelectedGateway = gateway,
+            ForwardMode = entry.Mode,
+            RemoteHost = entry.RemoteHost,
+            RemotePort = entry.RemotePort,
+            LocalPort = entry.LocalPort,
+            Label = entry.Label,
+            AutoReconnect = true
+        };
+
+        try
+        {
+            TunnelResult result = await OpenManualTunnelAsync(vm, settings, ct).ConfigureAwait(true);
+            if (result.Success && result.Tunnel is { } reopened)
+            {
+                ApplyReconnectSuccess(entry, reopened, ct);
+                return;
+            }
+
+            if (IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+            {
+                return;
+            }
+
+            ApplyUserReconnectFailure(
+                entry,
+                result.ErrorMessage ?? _localizer[SshLocalizationKeys.ErrorTunnelFailed]);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Closed or removed during the attempt: nothing to report.
+        }
+        catch (Exception ex)
+        {
+            if (!IsReconnectAbandoned(entry, entry.TrackingKey, ct))
+            {
+                ApplyUserReconnectFailure(entry, TunnelFailureMessageResolver.DescribeException(ex, _localizer));
+            }
+        }
+    }
+
+    private void ApplyUserReconnectFailure(SupervisedTunnelEntry entry, string message)
+    {
+        entry.State = TunnelLifecycleState.Degraded;
+        entry.LastError = message;
+        _host.StatusText = string.Format(
+            System.Globalization.CultureInfo.CurrentCulture,
+            _localizer["StatusManualTunnelFailed"],
+            message);
+        RefreshList();
     }
 
     private void OnLocaleChanged(string _)
@@ -757,6 +1827,13 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     {
         AppSettings? previous = _settingsSnapshot;
         _settingsSnapshot = settings;
+        _host.RunOnUi(() =>
+        {
+            if (!_disposed)
+            {
+                SyncSavedPresets(settings);
+            }
+        });
         if (previous is null || previous.CollapseTunnelsPanelByDefault != settings.CollapseTunnelsPanelByDefault)
         {
             QueueResolveAndApplyPanelState();
@@ -800,6 +1877,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             ReconcileTrackedTabsWithActiveSessions();
             RefreshAllTunnelBadgeStates();
         }
+
+        RefreshList();
     }
 
     private void OnTabPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -808,6 +1887,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             && string.Equals(e.PropertyName, nameof(SessionTabViewModel.RootContent), StringComparison.Ordinal))
         {
             UpdateTunnelBadgeState(tab);
+            RefreshList();
+        }
+        else if (string.Equals(e.PropertyName, nameof(SessionTabViewModel.Status), StringComparison.Ordinal))
+        {
+            RefreshList();
         }
     }
 
@@ -841,6 +1925,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         foreach (var tab in _trackedTabs.ToList())
         {
             UnsubscribeFromTab(tab);
+        }
+
+        foreach (var sshView in _trackedSshViews.ToList())
+        {
+            sshView.SessionForwardsChanged -= OnSessionViewForwardsChanged;
+            _trackedSshViews.Remove(sshView);
         }
     }
 
@@ -913,7 +2003,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] resolve tunnel badge state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] resolve tunnel badge state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -930,7 +2020,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[TunnelsViewModel] resolve panel state failed: {ex.Message}");
+            FileLogger.Warn($"[TunnelsViewModel] resolve panel state failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
     }
 
@@ -942,9 +2032,10 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        CancelAllSupervisions();
         _tunnelManager.TunnelOpened -= OnTunnelOpened;
         _tunnelManager.TunnelClosed -= OnTunnelClosed;
-        _tunnelManager.TunnelLost -= OnTunnelLost;
+        _tunnelManager.TunnelLossNoticed -= OnTunnelLossNoticed;
         _localizer.LocaleChanged -= OnLocaleChanged;
         _configManager.SettingsChanged -= OnSettingsChanged;
         _host.Connection.PropertyChanged -= _connectionPropertyChangedHandler;

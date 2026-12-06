@@ -94,11 +94,29 @@ internal sealed class SftpHandler : IProtocolHandler
     /// Establishes an SFTP browser session, optionally through a tunnel.
     /// Returns a connected <see cref="SftpBrowser"/> on success.
     /// </summary>
-    public async Task<ConnectionResult> ConnectAsync(
+    public Task<ConnectionResult> ConnectAsync(
         ServerProfileDto server,
         AppSettings settings,
         CancellationToken ct,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile)
+        => ConnectCoreAsync(server, settings, preResolvedHostKeyVerifier: null, ct);
+
+    /// <summary>
+    /// Companion SFTP entry point that reuses the parent SSH session's already-pinned host-key
+    /// verifier to avoid redundant host-key probes even on dual-algorithm or CA-signed hosts.
+    /// </summary>
+    public Task<ConnectionResult> ConnectCompanionAsync(
+        ServerProfileDto server,
+        AppSettings settings,
+        PinnedFingerprintVerifier? preResolvedHostKeyVerifier,
+        CancellationToken ct)
+        => ConnectCoreAsync(server, settings, preResolvedHostKeyVerifier, ct);
+
+    private async Task<ConnectionResult> ConnectCoreAsync(
+        ServerProfileDto server,
+        AppSettings settings,
+        PinnedFingerprintVerifier? preResolvedHostKeyVerifier,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(settings);
@@ -157,6 +175,7 @@ internal sealed class SftpHandler : IProtocolHandler
             && await SshAgentKeyPreflight.LocateAsync(
                     chosenFingerprint,
                     _agentRegistryFactory(settings.SshAgentPreference),
+                    timeout: TimeSpan.FromMilliseconds(settings.SshAgentLookupTimeoutMs),
                     ct: ct)
                 .ConfigureAwait(false) is null)
         {
@@ -193,6 +212,16 @@ internal sealed class SftpHandler : IProtocolHandler
             ? null
             : _localizer[capabilityNotice.StatusLocalizationKey];
 
+        using CancellationTokenSource promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        bool isCompanionSession = server.Id.StartsWith("sftp-", StringComparison.Ordinal);
+
+        // An automatic reconnect (and the companion pane of one) asks nothing: sign-in questions,
+        // agent confirmations and host keys are refused and noted, and the caller reports it.
+        BackgroundPromptRecorder? backgroundPrompts = BackgroundConnectGate.Peek(server);
+        IHostKeyVerifier hostKeyVerifier = backgroundPrompts is null
+            ? _hostKeyVerifier
+            : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
+
         // One builder for both attempts. SshConnectionParams is sealed with init-only
         // members and there is no `with` expression, so a hand-copied retry object is the
         // one silent bug this change could ship: fourteen properties where thirteen
@@ -207,13 +236,47 @@ internal sealed class SftpHandler : IProtocolHandler
             Password = password,
             KeyPassphrase = ConnectionHelpers.DecryptPassword(server.SshKeyPassphraseEncrypted),
             KeyPath = string.IsNullOrWhiteSpace(server.SshKeyPath) ? null : server.SshKeyPath,
+            CertificatePath = string.IsNullOrWhiteSpace(server.SshCertificatePath) ? null : server.SshCertificatePath,
             SshAgentPreference = settings.SshAgentPreference,
             AgentKeyFingerprint = server.SshAgentKeyFingerprint,
+            OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    server.RemoteServer,
+                    port,
+                    _localizer,
+                    ct),
             UseLegacyPasswordAsKeyPassphrase = server.UsesLegacySshCredentialMapping,
             LegacyCredentialName = server.DisplayName,
             AgentForwarding = server.SshAgentForwarding,
             Compression = server.SshCompression,
-            KeepAliveIntervalSeconds = settings.SshKeepAliveIntervalSeconds
+            CryptoPolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy),
+            ProxyType = usesTunnel ? SshProxyType.None : server.SshProxyType,
+            ProxyHost = usesTunnel || string.IsNullOrWhiteSpace(server.SshProxyHost) ? null : server.SshProxyHost.Trim(),
+            ProxyPort = usesTunnel ? 0 : server.SshProxyPort,
+            ProxyUsername = usesTunnel || string.IsNullOrWhiteSpace(server.SshProxyUsername) ? null : server.SshProxyUsername.Trim(),
+            ProxyPassword = usesTunnel ? null : ConnectionHelpers.DecryptPassword(server.SshProxyPasswordEncrypted),
+            KeepAliveIntervalSeconds = settings.SshKeepAliveIntervalSeconds,
+            SkipHostKeyProbeIfTrusted = isCompanionSession,
+            PreResolvedHostKeyVerifier = preResolvedHostKeyVerifier,
+            AuthenticationTimeout = TimeSpan.FromMinutes(2),
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : request =>
+            {
+                promptLifetime.Token.ThrowIfCancellationRequested();
+                return _dialogService.ShowPasswordInputAsync(
+                    _localizer[SshLocalizationKeys.InteractivePromptTitle],
+                    string.Format(
+                        System.Globalization.CultureInfo.CurrentCulture,
+                        _localizer[SshLocalizationKeys.InteractivePromptMessage],
+                        server.RemoteServer,
+                        server.SshUsername,
+                        ServerPromptText.Sanitize(request)),
+                    promptLifetime.Token).GetAwaiter().GetResult();
+            }
         };
 
         // The tunnel outlives a failed attempt now, and is released once, here. Releasing
@@ -235,13 +298,23 @@ internal sealed class SftpHandler : IProtocolHandler
 
                 try
                 {
-                    await _connectBrowser(browser, sshParams, _hostKeyStore, _hostKeyVerifier, ct)
+                    await _connectBrowser(browser, sshParams, _hostKeyStore, hostKeyVerifier, ct)
                         .ConfigureAwait(false);
 
                     _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
 
                     // The session takes ownership of the tunnel from here.
                     releaseTunnel = false;
+                    string? certWarning = SshCertificateWarningHelper
+                        .EvaluateServerAndGateways(server, settings, _localizer)
+                        .WarningMessage;
+                    capabilityWarning = (capabilityWarning, certWarning) switch
+                    {
+                        (not null, not null) => $"{capabilityWarning} {certWarning}",
+                        (not null, null) => capabilityWarning,
+                        (null, not null) => certWarning,
+                        _ => null
+                    };
                     return new ConnectionResult(true, null, new SftpSessionBundle(
                         browser,
                         sshParams,
@@ -251,6 +324,34 @@ internal sealed class SftpHandler : IProtocolHandler
                 catch (HostKeyRejectedException ex)
                 {
                     browser.Dispose();
+
+                    if (ex.Reason == HostKeyRejectionReason.Revoked)
+                    {
+                        var revokedMessage = SshFailureMessageBuilder.HostKeyRevoked(_localizer);
+                        _connectionSm.SetError(server.Id, revokedMessage);
+                        return new ConnectionResult(
+                            false,
+                            revokedMessage,
+                            null,
+                            SshSessionDiagnosticFactory.CreateHostKeyRevokedFailure(
+                                ex.PresentedFingerprint,
+                                ex.Host,
+                                ex.Port));
+                    }
+
+                    if (ex.Reason == HostKeyRejectionReason.CertificateInvalid)
+                    {
+                        var certMessage = SshFailureMessageBuilder.HostCertificateInvalid(_localizer);
+                        _connectionSm.SetError(server.Id, certMessage);
+                        return new ConnectionResult(
+                            false,
+                            certMessage,
+                            null,
+                            SshSessionDiagnosticFactory.CreateHostCertificateInvalidFailure(
+                                ex.PresentedFingerprint,
+                                ex.Host,
+                                ex.Port));
+                    }
 
                     if (ex.IsMismatch && !string.IsNullOrWhiteSpace(ex.StoredFingerprint))
                     {
@@ -290,7 +391,7 @@ internal sealed class SftpHandler : IProtocolHandler
                 {
                     browser.Dispose();
                     failure = FailureClassifier.Classify(ex, sshParams);
-                    Core.Logging.FileLogger.Warn($"SFTP connect failed: {failure.Code} - {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"SFTP connect failed: {failure.Code} ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
                 }
 
                 bool mayRetype = attempt < SftpPasswordPromptPolicy.MaxConnectAttempts
@@ -316,6 +417,15 @@ internal sealed class SftpHandler : IProtocolHandler
                 // the catalogue. The same server produced English from one protocol and
                 // French from the other.
                 SshFailureInfo localized = SshFailureLocalizer.Localize(failure, _localizer, targetHost);
+                if (SshAuthFailureDiagnoser.IsAuthRejection(failure.Code))
+                {
+                    SshCertificateWarningHelper.EvaluationSummary sftpCertSummary =
+                        SshCertificateWarningHelper.EvaluateServerAndGateways(server, settings, _localizer);
+                    string enriched = SshCertificateWarningHelper.AppendInvalidWindowHint(localized.Message, sftpCertSummary)
+                        ?? localized.Message;
+                    localized = localized with { Message = enriched };
+                }
+
                 _connectionSm.SetError(server.Id, localized.Message);
                 return new ConnectionResult(
                     false,

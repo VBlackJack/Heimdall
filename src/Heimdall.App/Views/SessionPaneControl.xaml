@@ -82,6 +82,8 @@
                            FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            HorizontalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
                            Margin="0,4,0,16"/>
                 <!-- The header has its own key. It borrowed a column label from the network
                      map tool, so one string served two unrelated surfaces and neither could be

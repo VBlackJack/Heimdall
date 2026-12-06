@@ -39,6 +39,7 @@ public sealed class PageantClient : IPageantClient
 {
     private const byte SSH2_AGENTC_REQUEST_IDENTITIES = 11;
     private const byte SSH2_AGENT_IDENTITIES_ANSWER = 12;
+    private const byte SSH_AGENT_FAILURE = 5;
     private const byte SSH2_AGENTC_SIGN_REQUEST = 13;
     private const byte SSH2_AGENT_SIGN_RESPONSE = 14;
     private const int WM_COPYDATA = 0x004A;
@@ -88,6 +89,14 @@ public sealed class PageantClient : IPageantClient
     /// <exception cref="InvalidOperationException">Pageant is not running or signing failed.</exception>
     /// <exception cref="TimeoutException">Pageant did not answer the bounded IPC request.</exception>
     public byte[] SignData(byte[] keyBlob, byte[] data, uint flags = 0)
+        => SignData(keyBlob, data, flags, PageantIpcTimeoutMilliseconds, allowInteractiveWait: false);
+
+    public byte[] SignData(
+        byte[] keyBlob,
+        byte[] data,
+        uint flags,
+        uint timeoutMilliseconds,
+        bool allowInteractiveWait)
     {
         ArgumentNullException.ThrowIfNull(keyBlob);
         ArgumentNullException.ThrowIfNull(data);
@@ -117,15 +126,33 @@ public sealed class PageantClient : IPageantClient
 
         WriteBigEndianUInt32(request, offset, flags);
 
-        var response = SendMessage(request);
+        var response = SendMessage(request, timeoutMilliseconds, allowInteractiveWait);
         return ParseSignResponse(response);
     }
 
     /// <summary>
     /// Known legitimate Pageant host process names (case-insensitive).
+    /// Includes GnuPG <c>gpg-agent</c> (Pageant emulation mode) and WSL2/OpenSSH bridge agents.
     /// </summary>
     private static readonly string[] TrustedPageantProcessNames =
-        ["pageant", "putty", "plink", "pscp", "psftp", "kitty", "winscp", "keepassxc-proxy", "keepassxc"];
+    [
+        "pageant",
+        "putty",
+        "plink",
+        "pscp",
+        "psftp",
+        "kitty",
+        "winscp",
+        "keepassxc-proxy",
+        "keepassxc",
+        "gpg-agent",
+        "wsl2-ssh-pageant",
+        "ssh-pageant"
+    ];
+
+    internal static bool IsTrustedProcessName(string? processName) =>
+        !string.IsNullOrWhiteSpace(processName)
+        && TrustedPageantProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Sends a message to Pageant via shared memory IPC and returns the response.
@@ -133,7 +160,10 @@ public sealed class PageantClient : IPageantClient
     /// </summary>
     /// <param name="request">Raw SSH agent protocol request bytes.</param>
     /// <returns>Raw response bytes from Pageant.</returns>
-    internal byte[] SendMessage(byte[] request)
+    internal byte[] SendMessage(
+        byte[] request,
+        uint timeoutMilliseconds = PageantIpcTimeoutMilliseconds,
+        bool allowInteractiveWait = false)
     {
         var hwnd = NativeMethods.FindWindow("Pageant", "Pageant");
         if (hwnd == IntPtr.Zero)
@@ -150,7 +180,7 @@ public sealed class PageantClient : IPageantClient
             {
                 using var proc = System.Diagnostics.Process.GetProcessById(pageantPid);
                 var processName = proc.ProcessName;
-                if (!TrustedPageantProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase))
+                if (!IsTrustedProcessName(processName))
                 {
                     throw new InvalidOperationException(
                         $"Pageant window owned by untrusted process '{processName}' (PID {pageantPid}). " +
@@ -214,6 +244,7 @@ public sealed class PageantClient : IPageantClient
                 $"Failed to map view of file. Win32 error: {Marshal.GetLastWin32Error()}");
         }
 
+        var wipedLength = request.Length;
         try
         {
             // Write request to shared memory
@@ -237,7 +268,9 @@ public sealed class PageantClient : IPageantClient
                 SendCopyDataWithTimeout(
                     hwnd,
                     ref copyData,
-                    NativeMethods.SendMessageTimeout);
+                    NativeMethods.SendMessageTimeout,
+                    timeoutMilliseconds,
+                    allowInteractiveWait);
             }
             finally
             {
@@ -249,6 +282,7 @@ public sealed class PageantClient : IPageantClient
             Marshal.Copy(view, lengthBytes, 0, lengthBytes.Length);
             uint responsePayloadLength = ReadBigEndianUInt32(lengthBytes, 0);
             int totalResponseLength = GetValidatedTotalResponseLength(responsePayloadLength);
+            wipedLength = Math.Max(wipedLength, totalResponseLength);
             var response = new byte[totalResponseLength];
             Marshal.Copy(view, response, 0, totalResponseLength);
 
@@ -256,6 +290,12 @@ public sealed class PageantClient : IPageantClient
         }
         finally
         {
+            if (wipedLength > 0)
+            {
+                var zeros = new byte[Math.Min(wipedLength, AgentMaxMessageLength)];
+                Marshal.Copy(zeros, 0, view, zeros.Length);
+            }
+
             NativeMethods.UnmapViewOfFile(view);
         }
     }
@@ -263,27 +303,33 @@ public sealed class PageantClient : IPageantClient
     internal static void SendCopyDataWithTimeout(
         IntPtr hwnd,
         ref NativeMethods.COPYDATASTRUCT copyData,
-        PageantMessageSender sender)
+        PageantMessageSender sender,
+        uint timeoutMilliseconds = PageantIpcTimeoutMilliseconds,
+        bool allowInteractiveWait = false)
     {
         ArgumentNullException.ThrowIfNull(sender);
 
-        NativeMethods.SendMessageTimeoutFlags flags =
-            NativeMethods.SendMessageTimeoutFlags.Block |
-            NativeMethods.SendMessageTimeoutFlags.AbortIfHung |
-            NativeMethods.SendMessageTimeoutFlags.ErrorOnExit;
+        // Omit SMTO_ABORTIFHUNG for interactive FIDO2/hardware security key touch waits:
+        // Win32 cuts off SMTO_ABORTIFHUNG at ~5 s even when a 30 s timeout is requested.
+        NativeMethods.SendMessageTimeoutFlags flags = allowInteractiveWait
+            ? NativeMethods.SendMessageTimeoutFlags.Block |
+              NativeMethods.SendMessageTimeoutFlags.ErrorOnExit
+            : NativeMethods.SendMessageTimeoutFlags.Block |
+              NativeMethods.SendMessageTimeoutFlags.AbortIfHung |
+              NativeMethods.SendMessageTimeoutFlags.ErrorOnExit;
         IntPtr sendStatus = sender(
             hwnd,
             WM_COPYDATA,
             IntPtr.Zero,
             ref copyData,
             flags,
-            PageantIpcTimeoutMilliseconds,
+            timeoutMilliseconds,
             out UIntPtr messageResult);
 
         if (sendStatus == IntPtr.Zero)
         {
             throw new TimeoutException(
-                $"Pageant did not respond within {PageantIpcTimeoutMilliseconds} ms or exited before completing the agent request.");
+                $"Pageant did not respond within {timeoutMilliseconds} ms or exited before completing the agent request.");
         }
 
         if (messageResult == UIntPtr.Zero)
@@ -399,6 +445,11 @@ public sealed class PageantClient : IPageantClient
 
         int offset = 4; // skip length prefix
         byte messageType = response[offset++];
+
+        if (messageType == SSH_AGENT_FAILURE)
+        {
+            throw new SshAgentRefusedException();
+        }
 
         if (messageType != SSH2_AGENT_SIGN_RESPONSE)
         {

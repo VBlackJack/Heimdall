@@ -16,6 +16,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.App.ViewModels;
 using Heimdall.App.Views;
@@ -125,7 +126,7 @@ public sealed class SplitService : ISplitService
         {
             cts.Dispose();
             Core.Logging.FileLogger.Debug(
-                $"RegisterSession ignored: session '{session.Title}' is already registered.");
+                $"RegisterSession ignored: session '{session.ServerId}' is already registered.");
         }
     }
 
@@ -149,7 +150,7 @@ public sealed class SplitService : ISplitService
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"Cancelling the session token threw: {ex.Message}. Closing its panes anyway.");
+                    $"Cancelling the session token threw: {SshDialogFailureText.LogDetail(ex)}. Closing its panes anyway.");
             }
 
             // Deferred dispose: in-flight operations still hold token references
@@ -193,7 +194,7 @@ public sealed class SplitService : ISplitService
             if (targetPane is null)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"Split aborted: target pane '{paneId}' not found in session '{session.Title}'.");
+                    $"Split aborted: target pane '{paneId}' not found in session '{session.ServerId}'.");
                 return;
             }
 
@@ -201,7 +202,7 @@ public sealed class SplitService : ISplitService
             {
                 SetStatusText?.Invoke(_localizer["SplitMaxPanesReached"]);
                 Core.Logging.FileLogger.Info(
-                    $"Split rejected: max {MaxPanesPerTab} panes reached for '{session.Title}'.");
+                    $"Split rejected: max {MaxPanesPerTab} panes reached for '{session.ServerId}'.");
                 return;
             }
 
@@ -273,7 +274,7 @@ public sealed class SplitService : ISplitService
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Warn(
-                    $"Split connection failed for '{serverDto.DisplayName}': {result.ErrorMessage}");
+                    $"Split connection failed for pane '{newPane.PaneId}'.");
                 return;
             }
 
@@ -286,7 +287,7 @@ public sealed class SplitService : ISplitService
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneSessionId);
                 Core.Logging.FileLogger.Info(
-                    $"Split cancelled for '{serverDto.DisplayName}' - session or pane removed during connection.");
+                    $"Split cancelled for pane '{newPane.PaneId}' - session or pane removed during connection.");
                 return;
             }
 
@@ -303,9 +304,9 @@ public sealed class SplitService : ISplitService
                 CleanupOrphanedPane(paneSessionId);
                 session.SetRootContent(SplitTreeHelper.RemovePane(
                     session.RootContent, newPane.PaneId) ?? session.PrimaryPane);
-                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Error(
-                    $"Split host creation failed for '{serverDto.DisplayName}': {ex.Message}", ex);
+                    $"Split host creation failed: {SshDialogFailureText.LogDetail(ex)}");
                 return;
             }
 
@@ -317,7 +318,7 @@ public sealed class SplitService : ISplitService
                 orientation, container.SplitRatio);
 
             Core.Logging.FileLogger.Info(
-                $"Split session '{session.Title}' with '{serverDto.DisplayName}' as {orientation}.");
+                $"Split session with server '{serverDto.Id}' as {orientation}.");
         }
         catch (OperationCanceledException)
         {
@@ -327,7 +328,7 @@ public sealed class SplitService : ISplitService
             }
 
             Core.Logging.FileLogger.Info(
-                $"Split cancelled for session '{session.Title}' - tab closed during connection.");
+                $"Split cancelled for session '{session.ServerId}' - tab closed during connection.");
         }
         catch (Exception ex)
         {
@@ -336,8 +337,8 @@ public sealed class SplitService : ISplitService
                 TeardownFailedConnectionState(pendingPaneSessionId);
             }
 
-            Core.Logging.FileLogger.Error($"Split session error: {ex.Message}", ex);
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            Core.Logging.FileLogger.Error($"Split session error: {SshDialogFailureText.LogDetail(ex)}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
         }
     }
 
@@ -424,7 +425,7 @@ public sealed class SplitService : ISplitService
             session.RootContent, targetPane.PaneId, container));
 
         Core.Logging.FileLogger.Info(
-            $"Split session '{session.Title}' with tool '{title}' as {orientation}.");
+            $"Split session '{session.ServerId}' with tool '{toolId}' as {orientation}.");
         return true;
     }
 
@@ -494,7 +495,7 @@ public sealed class SplitService : ISplitService
             {
                 SetStatusText?.Invoke(_localizer["SplitMergeBlockedByConnecting"]);
                 Core.Logging.FileLogger.Info(
-                    $"Merge blocked: source pane '{leaf.Title}' is still connecting.");
+                    $"Merge blocked: source pane '{leaf.PaneId}' is still connecting.");
                 return;
             }
         }
@@ -505,7 +506,7 @@ public sealed class SplitService : ISplitService
         {
             SetStatusText?.Invoke(_localizer["SplitMergeBlockedByConnecting"]);
             Core.Logging.FileLogger.Info(
-                $"Merge blocked: source session '{source.Title}' has not attached yet.");
+                $"Merge blocked: source session '{source.ServerId}' has not attached yet.");
             return;
         }
 
@@ -524,7 +525,7 @@ public sealed class SplitService : ISplitService
                 }
 
                 Core.Logging.FileLogger.Info(
-                    $"Merge blocked: source tool '{leaf.Title}' reports CanClose()=false "
+                    $"Merge blocked: source tool pane '{leaf.PaneId}' reports CanClose()=false "
                         + $"({toolView.CloseRefusal}).");
                 return;
             }
@@ -584,9 +585,8 @@ public sealed class SplitService : ISplitService
             }
         }
 
-        var sourceTitle = SplitTreeHelper.FirstLeaf(sourceContent)?.Title ?? "";
         Core.Logging.FileLogger.Info(
-            $"Merged session '{sourceTitle}' into '{target.Title}' as {orientation} split.");
+            $"Merged session '{sourceSessionId}' into '{target.ServerId}' as {orientation} split.");
 
         var sourceOriginalId = SplitTreeHelper.FirstLeaf(sourceContent)?.OriginalServerId ?? "";
         LayoutMemory.Record(
@@ -639,7 +639,7 @@ public sealed class SplitService : ISplitService
         if (decision.Verdict != CloseVerdict.Allow)
         {
             Core.Logging.FileLogger.Info(
-                $"ClosePane withheld: pane '{pane.Title}' reports {decision.Verdict}.");
+                $"ClosePane withheld: pane '{pane.PaneId}' reports {decision.Verdict}.");
             string reasonKey = decision.ReasonKey ?? CloseGuardLocaleKeys.BlockedGeneric;
             return decision.Verdict == CloseVerdict.Defer
                 ? PaneCloseResult.Deferred(reasonKey)
@@ -653,7 +653,7 @@ public sealed class SplitService : ISplitService
             if (pane.HostControl is IToolView toolView && !toolView.CanClose())
             {
                 Core.Logging.FileLogger.Info(
-                    $"ClosePane blocked: tool '{pane.Title}' reports CanClose()=false "
+                    $"ClosePane blocked: tool pane '{pane.PaneId}' reports CanClose()=false "
                         + $"({toolView.CloseRefusal}).");
                 return ToolCloseRefusalReport.Refused(toolView.CloseRefusal);
             }
@@ -672,6 +672,7 @@ public sealed class SplitService : ISplitService
             TearDownPaneState(pane);
         }
 
+        NoteTeardown(pane, request);
         DisconnectPaneHost(pane, request.Reason);
         pane.HostControl = null;
 
@@ -690,8 +691,9 @@ public sealed class SplitService : ISplitService
     // overlay, which has no Reconnect or Close button, a second reconnect skipped it as already
     // in progress, and a merge refused its tab. These failures left exactly that. The failure is
     // recorded so the pane shows its disconnected overlay and can be tried again.
-    private static void MarkPaneReconnectFailed(SessionPaneModel pane, string messageKey, string? detail)
+    private void MarkPaneReconnectFailed(SessionPaneModel pane, string messageKey, string? detail)
     {
+        ForgetReconnectSuffix(pane.OriginalServerId);
         pane.Status = SessionStatusTokens.Error;
         pane.FailureDetails = new SessionDiagnostic(
             SessionFailureStage.GenericFailure,
@@ -699,7 +701,29 @@ public sealed class SplitService : ISplitService
             Detail: detail);
     }
 
-    public async Task ReconnectPaneAsync(SessionTabViewModel session, string paneId)
+    // A pane that fails to reconnect never takes its kept-edit notice, so the suffix held for its
+    // profile must not wait for the next connected status of that profile.
+    private void ForgetReconnectSuffix(string? profileId)
+    {
+        if (!string.IsNullOrEmpty(profileId))
+        {
+            (_sessionManager as EmbeddedSessionManager)?.EditRecovery?.ForgetReconnectSuffix(profileId);
+        }
+    }
+
+    public Task ReconnectPaneAsync(SessionTabViewModel session, string paneId)
+        => ReconnectPaneAsync(session, paneId, backgroundPrompts: null);
+
+    /// <param name="backgroundPrompts">
+    /// Set when the application reconnects the pane on its own: the connection then asks nothing
+    /// (sign-in, agent confirmation, host key), notes the question here and the pane fails with
+    /// the reason and its own interactive Reconnect. Null keeps every dialog.
+    /// </param>
+    internal async Task ReconnectPaneAsync(
+        SessionTabViewModel session,
+        string paneId,
+        BackgroundPromptRecorder? backgroundPrompts,
+        int seedAttempt = 0)
     {
         var ct = GetSessionToken(session);
         var pane = SplitTreeHelper.FindPane(session.RootContent, paneId);
@@ -753,6 +777,7 @@ public sealed class SplitService : ISplitService
 
             // Dispose current host control through the shared teardown order before
             // replacing it with the reconnect placeholder state.
+            NoteTeardown(pane, CloseRequest.Silent(DisconnectReason.ReconnectInitiated));
             _sessionManager.DisconnectSession(pane, DisconnectReason.ReconnectInitiated);
             ReleaseOldConnectionStateOnce("ReconnectPane pre-connect");
             pane.FailureDetails = null;
@@ -780,6 +805,10 @@ public sealed class SplitService : ISplitService
                 serverDto,
                 oldServerId,
                 effectiveConnectionType);
+            if (backgroundPrompts is not null)
+            {
+                BackgroundConnectGate.Set(paneScopedServerDto, backgroundPrompts);
+            }
 
             if (ForceEmbeddedMode(paneScopedServerDto))
             {
@@ -795,9 +824,26 @@ public sealed class SplitService : ISplitService
 
             if (!result.Success || result.Session is null)
             {
+                // The pane never takes its kept-edit notice on any failure below.
+                ForgetReconnectSuffix(serverId);
+
                 // Protocol handlers own transport rollback before returning failure.
                 // Remove only the pane state key to avoid releasing a shared tunnel twice.
                 TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane failure");
+                if (backgroundPrompts is not null
+                    && BackgroundPrompts.DescribeNeed(
+                        backgroundPrompts,
+                        _localizer,
+                        BackgroundPrompts.NameFor(paneScopedServerDto)) is { } needMessage)
+                {
+                    pane.Status = needMessage;
+                    pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
+                    SetStatusText?.Invoke(needMessage);
+                    Core.Logging.FileLogger.Info(
+                        $"ReconnectPane stopped on a question for server '{paneScopedServerDto.Id}'.");
+                    return;
+                }
+
                 if (result.Failure is not null)
                 {
                     pane.Status = SessionStatusTokens.Error;
@@ -810,7 +856,7 @@ public sealed class SplitService : ISplitService
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Warn(
-                    $"ReconnectPane failed for '{paneScopedServerDto.DisplayName}': {result.ErrorMessage}");
+                    $"ReconnectPane failed for server '{paneScopedServerDto.Id}'.");
                 return;
             }
 
@@ -823,10 +869,11 @@ public sealed class SplitService : ISplitService
                 || !activeSessions.Contains(session)
                 || SplitTreeHelper.FindPane(session.RootContent, paneId) is null)
             {
+                ForgetReconnectSuffix(serverId);
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
                 Core.Logging.FileLogger.Info(
-                    $"ReconnectPane cancelled for '{paneScopedServerDto.DisplayName}' - session or pane removed.");
+                    $"ReconnectPane cancelled for server '{paneScopedServerDto.Id}' - session or pane removed.");
                 return;
             }
 
@@ -835,6 +882,10 @@ public sealed class SplitService : ISplitService
             {
                 try
                 {
+                    // An automatic reconnect of a pane carries its attempt to the new view. Nothing
+                    // is awaited between this and the creation, so no other host takes it.
+                    EmbeddedSessionManager.TryQueueReconnectSeed(session, seedAttempt, result.Session);
+
                     hostControl = _sessionManager.CreateHostControl(
                         session, paneScopedServerDto.DisplayName, effectiveConnectionType,
                         result.Session, settings, pane.SftpReconnectPathHint);
@@ -842,16 +893,20 @@ public sealed class SplitService : ISplitService
                 finally
                 {
                     pane.SftpReconnectPathHint = null;
+
+                    // The tab outlives a failed host: a count left queued would seed the next pane.
+                    EmbeddedSessionManager.ClearQueuedReconnectAttempt(session);
                 }
             }
             catch (Exception ex)
             {
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
-                MarkPaneReconnectFailed(pane, "ErrorSplitSessionFailed", ex.Message);
-                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+                MarkPaneReconnectFailed(
+                    pane, "ErrorSplitSessionFailed", SshDialogFailureText.Fixed(_localizer, connectionFailed: false));
+                SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Error(
-                    $"ReconnectPane host creation failed for '{paneScopedServerDto.DisplayName}': {ex.Message}", ex);
+                    $"ReconnectPane host creation failed: {SshDialogFailureText.LogDetail(ex)}");
                 return;
             }
 
@@ -865,18 +920,20 @@ public sealed class SplitService : ISplitService
         }
         catch (OperationCanceledException)
         {
+            ForgetReconnectSuffix(serverId);
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane cancellation");
             ReleaseOldConnectionStateOnce("ReconnectPane cancellation");
             Core.Logging.FileLogger.Info(
-                $"ReconnectPane cancelled for session '{session.Title}' - tab closed during reconnection.");
+                $"ReconnectPane cancelled for session '{session.ServerId}' - tab closed during reconnection.");
         }
         catch (Exception ex)
         {
-            MarkPaneReconnectFailed(pane, "ErrorSplitSessionFailed", ex.Message);
+            MarkPaneReconnectFailed(
+                pane, "ErrorSplitSessionFailed", SshDialogFailureText.Fixed(_localizer, connectionFailed: false));
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane exception");
             ReleaseOldConnectionStateOnce("ReconnectPane exception");
-            Core.Logging.FileLogger.Error($"ReconnectPane error: {ex.Message}", ex);
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            Core.Logging.FileLogger.Error($"ReconnectPane error: {SshDialogFailureText.LogDetail(ex)}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
         }
         finally
         {
@@ -983,7 +1040,7 @@ public sealed class SplitService : ISplitService
                 DisconnectDetachedHosts(session, detachedHostControls);
                 detachedHostControls = null;
                 Core.Logging.FileLogger.Info(
-                    $"Swap split panes aborted for '{session.Title}' - tab closed during the swap.");
+                    $"Swap split panes aborted for '{session.ServerId}' - tab closed during the swap.");
                 return;
             }
 
@@ -996,19 +1053,19 @@ public sealed class SplitService : ISplitService
             session.NotifyShimPropertiesChanged();
 
             Core.Logging.FileLogger.Info(
-                string.Format(_localizer["LogSplitSwapped"], session.Title));
+                string.Format(_localizer["LogSplitSwapped"], session.ServerId));
         }
         catch (OperationCanceledException)
         {
             TryRestoreDetachedHostControls(session, detachedHostControls);
             Core.Logging.FileLogger.Info(
-                $"Swap split panes cancelled for session '{session.Title}'.");
+                $"Swap split panes cancelled for session '{session.ServerId}'.");
         }
         catch (Exception ex)
         {
             TryRestoreDetachedHostControls(session, detachedHostControls);
-            Core.Logging.FileLogger.Error($"Swap split panes error: {ex.Message}", ex);
-            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"] + $" - {ex.Message}");
+            Core.Logging.FileLogger.Error($"Swap split panes error: {SshDialogFailureText.LogDetail(ex)}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSwapFailed"]);
         }
     }
 
@@ -1034,7 +1091,7 @@ public sealed class SplitService : ISplitService
 
         Core.Logging.FileLogger.Info(
             string.Format(_localizer["LogSplitOrientationToggled"],
-                session.Title, container.Orientation));
+                session.ServerId, container.Orientation));
     }
 
     // ── Cleanup ──────────────────────────────────────────────────────
@@ -1060,7 +1117,7 @@ public sealed class SplitService : ISplitService
         {
             Core.Logging.FileLogger.Warn(
                 $"Connection state teardown failed for orphaned server '{serverId}': "
-                + $"{ex.Message}. Continuing the cleanup.");
+                + $"{SshDialogFailureText.LogDetail(ex)}. Continuing the cleanup.");
         }
 
         Core.Logging.FileLogger.Info(
@@ -1090,7 +1147,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to tear down the failed attempt state for '{key}': {ex.Message}");
+                $"{context}: failed to tear down the failed attempt state for '{key}': {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1116,7 +1173,7 @@ public sealed class SplitService : ISplitService
         if (decision.Verdict != CloseVerdict.Allow)
         {
             Core.Logging.FileLogger.Info(
-                $"CloseAllPanes withheld for '{session.Title}': {decision.Verdict}.");
+                $"CloseAllPanes withheld for '{session.ServerId}': {decision.Verdict}.");
             string reasonKey = decision.ReasonKey ?? CloseGuardLocaleKeys.BlockedGeneric;
             return decision.Verdict == CloseVerdict.Defer
                 ? PaneCloseResult.Deferred(reasonKey)
@@ -1164,6 +1221,7 @@ public sealed class SplitService : ISplitService
                 TearDownPaneState(pane);
             }
 
+            NoteTeardown(pane, request);
             DisconnectPaneHost(pane, request.Reason);
             pane.HostControl = null;
         }
@@ -1198,7 +1256,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Connection state teardown failed for pane '{pane.PaneId}': {ex.Message}. "
+                $"Connection state teardown failed for pane '{pane.PaneId}': {SshDialogFailureText.LogDetail(ex)}. "
                 + "Closing the pane's host anyway, so the session is not left open.");
         }
     }
@@ -1234,7 +1292,7 @@ public sealed class SplitService : ISplitService
         // connected. The main connection pipeline takes the same step for every protocol.
         _connectionSm.TryTransition(serverDto.Id, ConnectionState.Initializing);
 
-        return connectionType.ToUpperInvariant() switch
+        ConnectionResult paneResult = connectionType.ToUpperInvariant() switch
         {
             "SSH" => await _connectionService.ConnectSshAsync(serverDto, settings, ct),
             "SFTP" => await _connectionService.ConnectSftpAsync(serverDto, settings, ct),
@@ -1247,6 +1305,10 @@ public sealed class SplitService : ISplitService
             "WINRM" => await _connectionService.ConnectWinRmAsync(serverDto, settings, ct),
             _ => await _connectionService.ConnectRdpAsync(serverDto, settings, ct),
         };
+
+        // A pane shows no connected status of its own, so the stored warning has no reader.
+        (_connectionService as ConnectionService)?.TakeConnectWarning(serverDto.Id);
+        return paneResult;
     }
 
     private static string ResolvePaneConnectionType(
@@ -1326,7 +1388,7 @@ public sealed class SplitService : ISplitService
     private void NotifyForcedEmbeddedMode(ServerProfileDto serverDto)
     {
         Core.Logging.FileLogger.Info(
-            $"SplitService converted '{serverDto.DisplayName}' from External to Embedded for split-pane hosting");
+            $"SplitService converted server '{serverDto.Id}' from External to Embedded for split-pane hosting");
         _dialogService.ShowInfo(
             _localizer["SplitForcedEmbeddedTitle"],
             _localizer.Format("SplitForcedEmbeddedMessage", serverDto.DisplayName));
@@ -1355,7 +1417,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to release old connection state for '{oldServerId}': {ex.Message}");
+                $"{context}: failed to release old connection state for '{oldServerId}': {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1391,7 +1453,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Failed to restore detached split pane hosts after swap error: {ex.Message}");
+                $"Failed to restore detached split pane hosts after swap error: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1402,7 +1464,7 @@ public sealed class SplitService : ISplitService
         catch (ObjectDisposedException) { /* Expected when disposing already-closed host controls */ }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Unexpected exception during host control disposal: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Unexpected exception during host control disposal: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1466,6 +1528,29 @@ public sealed class SplitService : ISplitService
         }
     }
 
+    /// <summary>
+    /// Tells a pane host which request is about to dispose it, so the host can tell a close the
+    /// user was asked about from a teardown nobody asked them about. A host that does not care
+    /// is not asked, and a host that fails is logged without stopping the teardown.
+    /// </summary>
+    private static void NoteTeardown(SessionPaneModel pane, CloseRequest request)
+    {
+        if (pane.HostControl is not IInlineEditTeardownTarget target)
+        {
+            return;
+        }
+
+        try
+        {
+            target.NoteTeardown(request);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"NoteTeardown failed for pane '{pane.PaneId}': {ex.GetType().Name}");
+        }
+    }
+
     private void DisconnectPaneHost(SessionPaneModel pane, DisconnectReason reason)
     {
         try
@@ -1474,10 +1559,10 @@ public sealed class SplitService : ISplitService
         }
         catch (Exception ex)
         {
-            // The stack, not the message: a NullReferenceException's message names no reference,
-            // and one shutdown's worth of this line could not say which one was null.
-            Core.Logging.FileLogger.WarnDetailed(
-                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}", ex);
+            // Type, HResult and stack, not the message: the message can carry the profile name or host;
+            // the stack is kept because this catch is the only record of an RDP teardown fault (f83249fa).
+            Core.Logging.FileLogger.Warn(
+                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
         }
     }
 

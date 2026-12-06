@@ -20,6 +20,7 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using FluentFTP;
+using FluentFTP.Exceptions;
 using Heimdall.Core.Certificates;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
@@ -31,12 +32,18 @@ namespace Heimdall.Sftp;
 /// Provides the same <see cref="IRemoteBrowser"/> surface as <see cref="SftpBrowser"/>
 /// so the embedded file browser view can work with both SFTP and FTP.
 /// </summary>
-public sealed class FtpBrowser : IRemoteBrowser
+public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
 {
     private const int DefaultTimeoutMilliseconds = 30_000;
 
     /// <summary>The directory used when the server's working directory cannot be used as a path.</summary>
     private const string FallbackInitialDirectory = "/";
+
+    /// <summary>
+    /// The listing option FluentFTP 55.1.0 uses for DeleteDirectory(path, token) (measured from its IL);
+    /// the retry adds AllFiles to exactly this value.
+    /// </summary>
+    private const FtpListOption RecursiveDeleteListOption = FtpListOption.Recursive;
 
     /// <summary>Length of a permission string that carries the entry type as its first character.</summary>
     private const int TypedPermissionsLength = 10;
@@ -251,7 +258,7 @@ public sealed class FtpBrowser : IRemoteBrowser
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            FileLogger.Warn($"FtpBrowser: PWD failed, starting at the root: {ex.Message}");
+            FileLogger.Warn($"FtpBrowser: PWD failed, starting at the root ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return FallbackInitialDirectory;
         }
     }
@@ -272,43 +279,8 @@ public sealed class FtpBrowser : IRemoteBrowser
         string? path = null,
         CancellationToken ct = default)
     {
-        List<SftpFileInfo> result;
-        List<string> rawNames;
-
-        await _opLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            AsyncFtpClient client = GetConnectedClient();
-            string targetPath = NormalizePath(path ?? CurrentDirectory);
-            FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
-            result = new List<SftpFileInfo>();
-
-            // Presence is read from the RAW listing, not from the mapped one. The mapper
-            // drops entries whose name fails the path guard, so a residue whose original is
-            // sitting right there, unmapped, would otherwise be reported as orphaned.
-            rawNames = new List<string>(items.Length);
-
-            foreach (FtpListItem item in items)
-            {
-                if (item.Name is "." or "..")
-                {
-                    continue;
-                }
-
-                rawNames.Add(item.Name);
-
-                SftpFileInfo? mapped = MapFtpItemToFileInfo(item, targetPath);
-                if (mapped is not null)
-                {
-                    result.Add(mapped);
-                }
-            }
-
-        }
-        finally
-        {
-            _opLock.Release();
-        }
+        (List<SftpFileInfo> result, List<string> rawNames, _) =
+            await ReadListingAsync(path, ct).ConfigureAwait(false);
 
         // Outside the lock on purpose. A subscriber runs on this thread, and the one in the
         // product marshals to the dispatcher, but raising an event while holding the
@@ -316,6 +288,49 @@ public sealed class FtpBrowser : IRemoteBrowser
         // waits for a lock its own caller is holding.
         RaiseBackupResidueWarnings(result, rawNames);
         return result;
+    }
+
+    /// <inheritdoc/>
+    public async Task<RemoteListing> ListDirectoryWithRefusalsAsync(
+        string? path = null,
+        CancellationToken ct = default)
+    {
+        (List<SftpFileInfo> result, List<string> rawNames, int refused) =
+            await ReadListingAsync(path, ct).ConfigureAwait(false);
+
+        // Outside the lock, for the same reason as in ListDirectoryAsync.
+        RaiseBackupResidueWarnings(result, rawNames);
+        return new RemoteListing(result, refused);
+    }
+
+    private async Task<(List<SftpFileInfo> Result, List<string> RawNames, int Refused)> ReadListingAsync(
+        string? path,
+        CancellationToken ct)
+    {
+        List<SftpFileInfo> result;
+        List<string> rawNames;
+        int refused;
+
+        await _opLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            AsyncFtpClient client = GetConnectedClient();
+            string targetPath = NormalizePath(path ?? CurrentDirectory);
+            FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
+            (result, rawNames, refused) = MapListing(items, targetPath);
+
+            if (refused > 0)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[FtpBrowser] a directory listing skipped {refused} entries with an unsafe name");
+            }
+        }
+        finally
+        {
+            _opLock.Release();
+        }
+
+        return (result, rawNames, refused);
     }
 
     /// <summary>
@@ -547,7 +562,20 @@ public sealed class FtpBrowser : IRemoteBrowser
             AsyncFtpClient client = GetConnectedClient();
             if (await client.DirectoryExists(normalizedPath, ct).ConfigureAwait(false))
             {
-                await client.DeleteDirectory(normalizedPath, ct).ConfigureAwait(false);
+                try
+                {
+                    await client.DeleteDirectory(normalizedPath, ct).ConfigureAwait(false);
+                }
+                catch (FtpCommandException ex) when (!ct.IsCancellationRequested && !client.HasFeature(FtpCapability.MLST))
+                {
+                    // Without MLSD (FluentFTP gates it on the MLST capability) the listing is a
+                    // plain LIST, which many servers answer without dot entries, so the recursive
+                    // delete never sees a hidden file and the final RMD of the folder is refused.
+                    // Retry once with the full listing (LIST -a); the first attempt stays as it was
+                    // so servers that list everything are untouched.
+                    FileLogger.Warn($"FtpBrowser: recursive delete failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); retrying once with a full listing.");
+                    await client.DeleteDirectory(normalizedPath, RecursiveDeleteListOption | FtpListOption.AllFiles, ct).ConfigureAwait(false);
+                }
             }
             else
             {
@@ -755,7 +783,7 @@ public sealed class FtpBrowser : IRemoteBrowser
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(finalRemotePath);
 
-        return $"{finalRemotePath}.{Guid.NewGuid():N}.part";
+        return StagingFileName.BuildRemotePath(finalRemotePath, ".part");
     }
 
     internal bool ValidateServerCertificate(
@@ -992,14 +1020,51 @@ public sealed class FtpBrowser : IRemoteBrowser
         return type == FtpObjectType.File ? RemoteEntryKind.File : RemoteEntryKind.Unknown;
     }
 
+    /// <summary>
+    /// Maps a raw listing: the kept entries, the raw names, and how many names were refused.
+    /// The dot entries are skipped and are not a refusal.
+    /// </summary>
+    internal static (List<SftpFileInfo> Entries, List<string> RawNames, int Refused) MapListing(
+        IReadOnlyCollection<FtpListItem> items,
+        string parentPath)
+    {
+        List<SftpFileInfo> result = new();
+
+        // Presence is read from the RAW listing, not from the mapped one. The mapper
+        // drops entries whose name fails the path guard, so a residue whose original is
+        // sitting right there, unmapped, would otherwise be reported as orphaned.
+        List<string> rawNames = new(items.Count);
+        int refused = 0;
+
+        foreach (FtpListItem item in items)
+        {
+            if (item.Name is "." or "..")
+            {
+                continue;
+            }
+
+            rawNames.Add(item.Name);
+
+            SftpFileInfo? mapped = MapFtpItemToFileInfo(item, parentPath);
+            if (mapped is not null)
+            {
+                result.Add(mapped);
+            }
+            else
+            {
+                refused++;
+            }
+        }
+
+        return (result, rawNames, refused);
+    }
+
     internal static SftpFileInfo? MapFtpItemToFileInfo(FtpListItem item, string parentPath)
     {
         // The server names the entry, and that name becomes a path every operation trusts.
         // A name that is not a single clean segment is refused here, at the boundary.
         if (!SftpPathGuard.IsValidChildName(item.Name))
         {
-            Heimdall.Core.Logging.FileLogger.Warn(
-                $"[FtpBrowser] listing of {parentPath} skipped an entry with an unsafe name");
             return null;
         }
 
@@ -1081,7 +1146,7 @@ public sealed class FtpBrowser : IRemoteBrowser
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"FTP temp upload rollback failed for '{tempRemotePath}': {ex.Message}");
+            FileLogger.Warn($"FTP temp upload rollback failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
         }
     }
 

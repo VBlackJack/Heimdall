@@ -94,6 +94,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
             }
         }
 
+        bool hasCustomShell = !string.IsNullOrWhiteSpace(server.LocalShellExecutable);
         string workingDir = !string.IsNullOrWhiteSpace(server.LocalShellWorkingDirectory) &&
                          Directory.Exists(server.LocalShellWorkingDirectory)
             ? server.LocalShellWorkingDirectory
@@ -122,8 +123,9 @@ internal sealed class LocalShellHandler : IProtocolHandler
                     : $"{directFlag}{quotedExe} {arguments}";
                 executable = elevationWrapper;
                 usedGsudo = true;
-                Core.Logging.FileLogger.Info(
-                    $"Elevation via {Path.GetFileName(elevationWrapper)}: executable={executable}; mode=elevated");
+                string wrapperName = Path.GetFileNameWithoutExtension(elevationWrapper)
+                    .Equals("gsudo", StringComparison.OrdinalIgnoreCase) ? "gsudo" : "sudo";
+                Core.Logging.FileLogger.Info($"Elevation via {wrapperName}; mode=elevated");
             }
             else if (elevationMode == ElevationMode.Gsudo)
             {
@@ -142,7 +144,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
             }
         }
 
-        Core.Logging.FileLogger.Info($"Launching local shell: executable={executable}; mode=local-shell; cwd={workingDir}");
+        Core.Logging.FileLogger.Info($"Launching local shell: custom shell: {hasCustomShell}; mode=local-shell; cwd={workingDir}");
 
         Heimdall.Terminal.ITerminalSession session;
         if (Heimdall.Terminal.ConPty.ConPtySession.IsAvailable)
@@ -171,13 +173,13 @@ internal sealed class LocalShellHandler : IProtocolHandler
         {
             session.Dispose();
             Core.Logging.FileLogger.Warn(
-                $"gsudo elevation failed ({ex.Message}), falling back to external elevated window");
+                $"gsudo elevation failed ({ex.GetType().Name} HResult 0x{ex.HResult:X8}), falling back to external elevated window");
             return LaunchExternalElevated(server, originalExe, originalArgs, workingDir);
         }
         catch (Exception ex)
         {
             session.Dispose();
-            Core.Logging.FileLogger.Error("Local shell launch failed", ex);
+            Core.Logging.FileLogger.Error($"Local shell launch failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             string message = _localizer["ErrorLocalShellLaunchFailed"];
             _connectionSm.SetError(server.Id, message);
             return new ConnectionResult(false, message, null);
@@ -204,8 +206,9 @@ internal sealed class LocalShellHandler : IProtocolHandler
         string arguments,
         string workingDir)
     {
+        bool hasCustomShell = !string.IsNullOrWhiteSpace(server.LocalShellExecutable);
         Core.Logging.FileLogger.Info(
-            $"Launching external elevated shell via runas: executable={executable}; mode=elevated; cwd={workingDir}");
+            $"Launching external elevated shell via runas: custom shell: {hasCustomShell}; mode=elevated; cwd={workingDir}");
 
         try
         {
@@ -249,7 +252,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("External elevated shell launch failed", ex);
+            Core.Logging.FileLogger.Error($"External elevated shell launch failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             string message = _localizer["ErrorLocalShellElevatedStartFailed"];
             _connectionSm.SetError(server.Id, message);
             return new ConnectionResult(false, message, null);

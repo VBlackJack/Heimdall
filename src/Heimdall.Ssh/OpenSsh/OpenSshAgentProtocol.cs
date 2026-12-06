@@ -15,6 +15,7 @@
  */
 
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using Heimdall.Core.Ssh;
 
@@ -27,15 +28,41 @@ namespace Heimdall.Ssh.OpenSsh;
 internal static class OpenSshAgentProtocol
 {
     internal const byte SshAgentFailure = 5;
+    internal const byte SshAgentSuccess = 6;
     internal const byte SshAgentcRequestIdentities = 11;
     internal const byte SshAgentIdentitiesAnswer = 12;
     internal const byte SshAgentcSignRequest = 13;
     internal const byte SshAgentSignResponse = 14;
+    internal const byte SshAgentcAddIdentity = 17;
+    internal const byte SshAgentcRemoveIdentity = 18;
+    internal const byte SshAgentcRemoveAllIdentities = 19;
+    internal const byte SshAgentcAddIdConstrained = 25;
+    internal const byte SshAgentConstrainLifetime = 1;
     internal const int MaxMessageLength = 262144;
 
     internal static byte[] BuildRequestIdentitiesMessage()
     {
         return BuildMessage(SshAgentcRequestIdentities, static _ => { });
+    }
+
+    internal static byte[] BuildRemoveIdentityMessage(byte[] publicKeyBlob)
+    {
+        ArgumentNullException.ThrowIfNull(publicKeyBlob);
+        return BuildMessage(SshAgentcRemoveIdentity, writer => writer.WriteString(publicKeyBlob));
+    }
+
+    internal static byte[] BuildRemoveAllIdentitiesMessage()
+    {
+        return BuildMessage(SshAgentcRemoveAllIdentities, static _ => { });
+    }
+
+    internal static bool ParseSuccessResponse(byte[] response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        var reader = new AgentMessageReader(response);
+        var type = reader.ReadByte();
+        reader.EnsureFullyRead();
+        return type == SshAgentSuccess;
     }
 
     internal static byte[] BuildSignRequestMessage(
@@ -99,6 +126,11 @@ internal static class OpenSshAgentProtocol
 
         var reader = new AgentMessageReader(response);
         var type = reader.ReadByte();
+        if (type == SshAgentFailure)
+        {
+            throw new SshAgentRefusedException();
+        }
+
         if (type != SshAgentSignResponse)
         {
             throw new InvalidOperationException(
@@ -139,26 +171,28 @@ internal static class OpenSshAgentProtocol
     {
         ArgumentNullException.ThrowIfNull(writePayload);
 
-        var writer = new AgentMessageWriter();
+        using var writer = new AgentMessageWriter();
         writer.WriteByte(messageType);
         writePayload(writer);
 
-        var payload = writer.ToArray();
-        if (payload.Length > MaxMessageLength)
+        var payloadLength = writer.Length;
+        if (payloadLength > MaxMessageLength)
         {
             throw new ArgumentException(
                 $"SSH agent message exceeds maximum length of {MaxMessageLength} bytes.");
         }
 
-        var message = new byte[sizeof(uint) + payload.Length];
-        BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(0, sizeof(uint)), (uint)payload.Length);
-        payload.CopyTo(message.AsSpan(sizeof(uint)));
+        var message = new byte[sizeof(uint) + payloadLength];
+        BinaryPrimitives.WriteUInt32BigEndian(message.AsSpan(0, sizeof(uint)), (uint)payloadLength);
+        writer.CopyTo(message.AsSpan(sizeof(uint)));
         return message;
     }
 
-    internal sealed class AgentMessageWriter
+    internal sealed class AgentMessageWriter : IDisposable
     {
         private readonly MemoryStream _stream = new();
+
+        public int Length => (int)_stream.Length;
 
         public void WriteByte(byte value) => _stream.WriteByte(value);
 
@@ -182,7 +216,62 @@ internal static class OpenSshAgentProtocol
             WriteString(Encoding.UTF8.GetBytes(value));
         }
 
+        public void WriteMpint(byte[] unsignedBigEndian)
+        {
+            ArgumentNullException.ThrowIfNull(unsignedBigEndian);
+            var start = 0;
+            while (start < unsignedBigEndian.Length && unsignedBigEndian[start] == 0)
+            {
+                start++;
+            }
+
+            if (start == unsignedBigEndian.Length)
+            {
+                WriteUInt32(0);
+                return;
+            }
+
+            var len = unsignedBigEndian.Length - start;
+            var needsLeadingZero = (unsignedBigEndian[start] & 0x80) != 0;
+            WriteUInt32((uint)(len + (needsLeadingZero ? 1 : 0)));
+            if (needsLeadingZero)
+            {
+                WriteByte(0);
+            }
+
+            _stream.Write(unsignedBigEndian, start, len);
+        }
+
         public byte[] ToArray() => _stream.ToArray();
+
+        public void CopyTo(Span<byte> destination)
+        {
+            if (_stream.TryGetBuffer(out var segment) && segment.Array is not null)
+            {
+                segment.AsSpan().CopyTo(destination);
+                return;
+            }
+
+            var fallback = _stream.ToArray();
+            try
+            {
+                fallback.CopyTo(destination);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(fallback);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_stream.TryGetBuffer(out var segment) && segment.Array is not null)
+            {
+                CryptographicOperations.ZeroMemory(segment.Array);
+            }
+
+            _stream.Dispose();
+        }
     }
 
     internal sealed class AgentMessageReader

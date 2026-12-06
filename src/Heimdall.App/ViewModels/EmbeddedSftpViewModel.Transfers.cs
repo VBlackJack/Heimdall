@@ -121,7 +121,7 @@ public sealed partial class EmbeddedSftpViewModel
         }
 
         HasTransferJobs = TransferJobs.Count > 0;
-        HasFinishedTransferJobs = TransferJobs.Any(job => job.CanRetry);
+        HasFinishedTransferJobs = TransferJobs.Any(job => job.IsFinished);
     }
 
     private void OnTransferJobPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -129,7 +129,7 @@ public sealed partial class EmbeddedSftpViewModel
         if (string.Equals(e.PropertyName, nameof(SftpTransferJob.Status), StringComparison.Ordinal))
         {
             // Read on the UI thread: the list is only ever changed there.
-            _ = RunOnUiAsync(() => HasFinishedTransferJobs = TransferJobs.Any(job => job.CanRetry));
+            _ = RunOnUiAsync(() => HasFinishedTransferJobs = TransferJobs.Any(job => job.IsFinished));
         }
     }
 
@@ -471,11 +471,11 @@ public sealed partial class EmbeddedSftpViewModel
         await SubmitTransferJobAsync(job, addToList: false);
     }
 
-    /// <summary>Removes the failed and cancelled batches from the list.</summary>
+    /// <summary>Removes the failed, cancelled and completed-with-skips batches from the list.</summary>
     [RelayCommand]
     private void ClearFinishedJobs()
     {
-        foreach (SftpTransferJob job in TransferJobs.Where(job => job.CanRetry).ToList())
+        foreach (SftpTransferJob job in TransferJobs.Where(job => job.IsFinished).ToList())
         {
             TransferJobs.Remove(job);
         }
@@ -780,7 +780,7 @@ public sealed partial class EmbeddedSftpViewModel
         try
         {
             RemoteDownloadPlan plan = await RemoteDownloadTreePlanner
-                .PlanAsync(
+                .PlanWithRefusalsAsync(
                     job.RemoteEntries,
                     job.LocalDirectory,
                     (directory, token) => ListDirectoryWithSudoFallbackAsync(browser, directory, token, sudoScope),
@@ -863,8 +863,7 @@ public sealed partial class EmbeddedSftpViewModel
                 catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
                 {
                     await RequireSudoAsync(SftpRootActKind.Download, op.RemotePath, sudoScope, ex, ct);
-                    Core.Logging.FileLogger.Info(
-                        $"EmbeddedSFTP download permission denied, falling back to sudo for {fileName}");
+                    Core.Logging.FileLogger.Info("EmbeddedSFTP download permission denied, falling back to sudo.");
                     try
                     {
                         await DownloadViaSudoAsync(op.RemotePath, step.EffectiveTargetPath, ct, step.Overwrite);
@@ -876,6 +875,7 @@ public sealed partial class EmbeddedSftpViewModel
                     }
                 }
 
+                DownloadedFileTime.TryApply(step.EffectiveTargetPath, op.LastModified, DateTime.UtcNow);
                 tracker.CompleteFile();
                 downloaded++;
                 _downloadBatchProgress = (downloaded, fileSteps.Count);
@@ -884,24 +884,19 @@ public sealed partial class EmbeddedSftpViewModel
 
             UpdateStatus(L10n("SftpStatusTransferComplete"));
             List<string> warnings = [];
+            string? refusedWarning = null;
             if (plan.SkippedUnsupportedPaths.Count > 0)
             {
-                foreach (string path in plan.SkippedUnsupportedPaths)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped unsupported remote entry '{path}' during download.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {plan.SkippedUnsupportedPaths.Count} unsupported remote entries during download.");
 
                 warnings.Add(LF("WarnRemoteEntriesSkippedUnsupported", plan.SkippedUnsupportedPaths.Count));
             }
 
             if (plan.SkippedUnsafeNames.Count > 0)
             {
-                foreach (string path in plan.SkippedUnsafeNames)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP skipped remote entry with a name that cannot be saved safely: '{path}'.");
-                }
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP skipped {plan.SkippedUnsafeNames.Count} remote entries with a name that cannot be saved safely.");
 
                 warnings.Add(LFC(
                     plan.SkippedUnsafeNames.Count,
@@ -910,12 +905,26 @@ public sealed partial class EmbeddedSftpViewModel
                     plan.SkippedUnsafeNames.Count));
             }
 
+            if (plan.RefusedRemoteNameCount > 0)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSFTP left out {plan.RefusedRemoteNameCount} remote entries with a refused name during download.");
+                refusedWarning = LFC(
+                    plan.RefusedRemoteNameCount,
+                    "WarnRemoteNamesRefusedOne",
+                    "WarnRemoteNamesRefused",
+                    plan.RefusedRemoteNameCount);
+                warnings.Add(refusedWarning);
+            }
+
             if (warnings.Count > 0)
             {
                 ShowOperationWarning(string.Join(Environment.NewLine, warnings));
             }
 
-            return (SftpTransferJobStatus.Completed, L10n("SftpTransferJobCompleted"));
+            return refusedWarning is null
+                ? (SftpTransferJobStatus.Completed, L10n("SftpTransferJobCompleted"))
+                : (SftpTransferJobStatus.CompletedWithSkips, refusedWarning);
         }
         catch (OperationCanceledException)
         {
@@ -925,7 +934,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP download failed [{ex.GetType().Name}]: {ex.Message} (sshParams={(_sshParams is not null ? "present" : "null")})");
+                $"EmbeddedSFTP download failed [{ex.GetType().Name}] HResult=0x{ex.HResult:X8}");
             string failure = DescribeBatchFailure(
                 ex,
                 _downloadBatchProgress,
@@ -982,7 +991,7 @@ public sealed partial class EmbeddedSftpViewModel
     /// Lists a remote folder for the download walk, falling back to a privileged listing when the
     /// account is refused, exactly as browsing into that folder would.
     /// </summary>
-    private async Task<IReadOnlyList<SftpFileInfo>> ListDirectoryWithSudoFallbackAsync(
+    private async Task<RemoteListing> ListDirectoryWithSudoFallbackAsync(
         IRemoteBrowser browser,
         string path,
         CancellationToken ct,
@@ -990,16 +999,19 @@ public sealed partial class EmbeddedSftpViewModel
     {
         try
         {
-            return await browser.ListDirectoryAsync(path, ct).ConfigureAwait(false);
+            return browser is IRemoteListingWithRefusals counting
+                ? await counting.ListDirectoryWithRefusalsAsync(path, ct).ConfigureAwait(false)
+                : new RemoteListing(await browser.ListDirectoryAsync(path, ct).ConfigureAwait(false), 0);
         }
         catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
         {
             await RequireSudoAsync(SftpRootActKind.Listing, path, scope, ex, ct).ConfigureAwait(false);
-            Core.Logging.FileLogger.Info(
-                $"EmbeddedSFTP download listing permission denied, falling back to sudo for {path}");
+            Core.Logging.FileLogger.Info("EmbeddedSFTP download listing permission denied, falling back to sudo.");
             try
             {
-                return await ListDirectoryViaSudoAsync(path, ct).ConfigureAwait(false);
+                // The count of refused names rides along: the walk reports it, so this call keeps
+                // the whole listing instead of only its entries.
+                return await _privilegedActs.RunListingAsync(path, () => ListDirectoryViaSudoCoreAsync(path, ct)).ConfigureAwait(false);
             }
             catch (Exception sudoException) when (sudoException is not OperationCanceledException)
             {

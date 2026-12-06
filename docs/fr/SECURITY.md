@@ -105,7 +105,24 @@ Les chemins de code RDP, SSH, SFTP et de gestion d'identifiants ne journalisent
 jamais les noms d'utilisateur, les domaines, la présence d'un mot de passe, la
 longueur d'un mot de passe, les mots de passe, les phrases secrètes ni le
 contenu des champs de saisie d'identifiants. Les lignes de journal de connexion
-peuvent identifier uniquement l'hôte cible et le protocole.
+peuvent identifier uniquement l'hôte cible et le protocole. Côté SSH, un test
+de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
+ni ne journalisent jamais de nom d'utilisateur.
+
+Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
+SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais
+l'hôte, le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception :
+un échec est journalisé en texte fixe avec le type de l'exception et son HResult. Exceptions
+connues : les deux lignes de refus de clé d'hôte du navigateur SFTP et la ligne de rejet de la
+boîte de dialogue de clé d'hôte quand aucune fenêtre n'est disponible écrivent hôte:port, et la ligne
+de mappage d'identifiant hérité écrit le nom affiché du serveur, ou hôte:port s'il n'en a pas. Les
+autres lignes de journal SSH et SFTP de l'application (vue terminal, navigateur SFTP, liste des
+serveurs, import known_hosts) peuvent encore écrire le texte d'une exception. Une garde statique sur
+ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
+passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
+par une variable locale ont été relues à la main.
+
+Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 
 `CredentialAutofill.cs` est l'exemple RDP canonique. Depuis `1d7c78c`, les
 diagnostics d'énumération des brokers sont émis sous la forme d'une entrée
@@ -148,8 +165,9 @@ couche.
 Chaque point d'accès local qu'ouvre un tunnel - la redirection locale, le proxy
 SOCKS d'un profil avec `SocksProxyPort` et les redirections intermédiaires d'une
 chaîne de passerelles - n'écoute que sur une adresse de bouclage
-(`LoopbackBinding` refuse tout ce qui sort de `127.0.0.1`-`127.0.0.254`), et
-aucun ne demande qui se connecte. C'est le modèle de `ssh -L` et `ssh -D` : tout
+(`LoopbackBinding` refuse tout ce qui sort de `127.0.0.1`-`127.0.0.254` ; une
+redirection de session ou un `LocalForward` de profil peut aussi se lier à `::1`, le
+bouclage IPv6, et à rien d'autre hors de cette plage), et aucun ne demande qui se connecte. C'est le modèle de `ssh -L` et `ssh -D` : tout
 processus de la même machine peut se connecter à ces ports tant que le tunnel
 est ouvert, et atteindre ce que la passerelle atteint avec la session
 authentifiée de l'opérateur.
@@ -161,6 +179,15 @@ l'interface de bouclage. Sur un tel hôte, préférez une redirection simple ver
 la seule destination utile à un proxy SOCKS, et fermez les tunnels quand la
 session qui en avait besoin se termine.
 
+Une redirection distante (`-R`) est le cas inverse : Heimdall demande au serveur
+une écoute sur une adresse de bouclage et la redirection aboutit sur un port de
+bouclage de cette machine, mais c'est le serveur qui décide où il écoute. Un
+serveur avec `GatewayPorts yes` peut quand même lier le port sur toutes les
+interfaces, et Heimdall ne peut pas l'empêcher ; gardez `GatewayPorts` à `no` sur
+les serveurs où vous utilisez des redirections distantes. La boîte de dialogue de
+nouveau tunnel, celle de redirection de port à chaud et celle du serveur affichent un
+rappel en ce sens quand une redirection distante est en cours de configuration.
+
 Un tunnel ne survit pas à ce qu'il sert. Un tunnel dont la connexion à la
 passerelle est perdue, sur n'importe quel saut, est fermé et son port libéré
 (`TunnelManager` vérifie toutes les 15 secondes et à chaque erreur d'un client
@@ -170,6 +197,32 @@ Heimdall, quelle que soit la façon dont celui-ci se termine, et un plantage ne
 laisse plus de redirection authentifiée sans propriétaire sur l'adresse de
 bouclage. Quand le job ne peut pas être mis en place, plink s'exécute comme
 avant et la raison est journalisée.
+
+Un tunnel Plink tient sa promesse de bouclage seul, quels que soient les réglages
+PuTTY de l'utilisateur. La redirection est toujours écrite avec son adresse de
+liaison (`-L 127.0.0.1:<port>:<hôte>:<port>`, ou l'alias `127.0.0.x` du tunnel),
+`-a` et `-x` interdisent le transfert d'agent et de X11, et plink charge une
+session enregistrée temporaire et propre (`-load`) qui ne copie rien de
+"Default Settings" et n'écrit que des valeurs sûres (`LocalPortAcceptAll`,
+`AgentFwd`, `X11Forward`, `PortForwardings`, `ProxyMethod`, `RemoteCommand`,
+`LogType` et les autres réglages qui pourraient exposer ou détourner le
+tunnel). Si cette session ne peut pas être écrite sous
+`HKCU\Software\SimonTatham\PuTTY\Sessions`, le tunnel est refusé et plink n'est
+pas lancé. La vérification du propriétaire est exacte : une écoute sur `0.0.0.0`
+n'est jamais prise pour le point de terminaison de bouclage, et le tunnel est
+refusé comme non attesté. Le terminal Plink interactif charge la même session
+propre, plus la taille initiale du terminal : rien de "Default Settings" ne
+l'atteint non plus. Les options du profil (transfert d'agent, compression, X11)
+s'appliquent toujours via `-A`, `-C` et `-X`. Si cette session ne peut pas être
+écrite, le terminal démarre quand même, sans `-load`, à la taille par défaut et lit alors "Default Settings" comme avant. Tout le reste de ce qui est réglé dans "Default Settings" de PuTTY (proxy, fichier de clé, nom d'utilisateur, keepalives, préférences d'algorithmes, transfert X11) ne s'applique plus à ce terminal ; le régler sur le profil.
+
+Le lancement interactif de Plink passe `-no-antispoof`. La raison n'a pas été
+consignée à l'ajout de l'option (première version) ; la raison reconstituée est
+qu'en mode tube plink n'a pas de console où afficher sa bannière "Access
+granted. Press Return to begin session." et attendre Entrée, si bien que la
+session resterait bloquée là. Le risque résiduel est qu'un serveur peut afficher
+une ligne qui imite une invite locale ; le mot de passe ne passe jamais par ce
+canal, il est transmis avec `-pwfile`.
 
 ### Modèle de confiance des clés d'hôte SSH
 
@@ -195,11 +248,155 @@ mener une session SSH interactive normale afin que la clé d'hôte soit capturé
 dans `HostKeyStore` par le chemin de confiance confirmée.
 
 Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
-`Algorithm`, `Source`, `PublicKeyBase64`) via `HostKeyEntry`. La persistance
-est additive : `trustedHostKeysV2` dans `settings.json` contient les entrées
-enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys` reste lisible
-pour la sûreté en cas de retour arrière et n'est jamais réécrit depuis le
-chemin V2.
+`Algorithm`, `Source`, `PublicKeyBase64`) via `HostKeyEntry`. Un même hôte peut
+épingler plusieurs algorithmes de clé d'hôte simultanément, et les Paramètres
+permettent de révoquer un algorithme précis sans effacer les autres. Un hôte
+connu qui présente une clé d'un type sans entrée stockée (la clé présentée n'est pas révoquée et toutes les
+entrées stockées ont un type reconnu) présente un
+"nouveau type de clé", pas une clé modifiée : la demande se lit comme une
+première utilisation et nomme les types connus, Rejeter est le bouton par
+défaut, et Accepter ajoute la clé comme entrée supplémentaire pour ce type sans
+remplacer l'entrée principale ni oublier les autres types
+(`TrustNewAlgorithm`, qui reclasse l'hôte selon l'état courant du magasin et
+refuse quand le type est déjà détenu). Une clé différente d'un type que l'hôte
+détient déjà reste "clé d'hôte modifiée" et oublie toujours les autres types de
+clé de l'hôte. Un consommateur qui ne peut pas interroger (reconnexion en
+arrière-plan) traite un nouveau type de clé comme non approuvé. Supprimer la
+dernière clé approuvée simple d'un hôte et d'un port efface aussi le
+`HostKeyFingerprint` de chaque passerelle de cet hôte et de ce port, pour que
+le démarrage suivant ne la réinjecte pas ; enregistrer la modification d'une
+passerelle conserve l'empreinte persistée (le champ est en affichage seul).
+Limite connue : la synchronisation `known_hosts` au démarrage peut réimporter
+la clé supprimée si elle figure toujours dans ce fichier. La persistance est
+additive : `trustedHostKeysV2` dans `settings.json` contient les
+entrées enrichies ; l'ancien dictionnaire de chaînes `trustedHostKeys`
+(empreintes seulement) est aussi réécrit à chaque ajout ou remplacement, et
+l'entrée y est supprimée à chaque suppression, de sorte qu'un retour arrière
+retrouve les empreintes principales.
+
+Les noms d'hôte sont comparés sous une forme canonique lors de la recherche d'une
+clé d'hôte, jamais réécrits dans les données stockées. `WEB01.corp`, `web01.corp`
+et `web01.corp.` forment un seul hôte (les lettres ASCII sont mises en minuscules
+et un point final est retiré), de même que les écritures d'une même adresse IPv6
+(`::1` et `0:0:0:0:0:0:0:1`, avec ou sans crochets, une adresse IPv4 mappée se
+ramenant à sa forme décimale pointée) ; un identifiant de zone est conservé tel
+qu'écrit, et une écriture IPv4 qui n'est pas un quadruplet décimal strict (zéros
+initiaux, octal, hexadécimal, formes courtes) est un nom opaque, jamais une
+adresse. Auparavant, un profil écrit `WEB01.corp` face à une ligne `known_hosts`
+importée pour `web01.corp` était une première utilisation que Accepter épinglait,
+ce qui annulait l'import. Une ligne `known_hosts` hachée est comparée à chaque
+écriture de l'hôte (OpenSSH hache le nom en minuscules). Une révocation l'emporte
+sous toute écriture : la règle et la connexion sont comparées telles qu'écrites,
+sous chaque écriture et sous forme canonique, et les évaluations sont combinées
+par OU pour qu'un motif de négation ne puisse jamais en lever une. Les entrées
+stockées ne sont ni réécrites ni déplacées : une clé approuvée trouvée sous une
+autre écriture est rafraîchie là où elle est stockée, et un nouvel hôte est
+stocké sous l'écriture présentée. Quand deux écritures d'un même hôte détiennent
+des clés différentes du même type (ou une épingle ancienne de type inconnu), l'hôte
+est une clé modifiée : `Verify`, la décision Plink et OpenSSH natif, le
+connecteur d'outils de passerelle et le raccourci SFTP qui évite la sonde
+refusent tous de poursuivre sur l'une ou l'autre clé, `FindSpellingConflict`
+signale la clé en désaccord, et accepter une clé oublie toutes les autres
+épingles de l'hôte sous toutes les écritures. Les motifs `@cert-authority` restent
+comparés tels qu'écrits (une AC élargit la confiance, on ne l'élargit pas
+davantage). Limite connue : l'export `known_hosts` retrouve les lignes d'hôte
+entièrement gérées par leur écriture stockée.
+
+L'import `known_hosts` traite un hôte comme un seul hôte quelle que soit son
+écriture. L'aperçu et l'import partagent un même classificateur. Deux clés
+différentes du même type pour un hôte (`localhost` et `LOCALHOST.`, avec ou sans
+crochets) sont toutes deux en conflit et rien n'est écrit ; une clé d'un autre
+type devient une épingle supplémentaire et jamais un second primaire ; une clé
+qui diffère d'une clé stockée sous une autre écriture (primaire, épingle
+supplémentaire, épingle orpheline ou épingle héritée des paramètres de type
+inconnu) est un conflit qui nomme l'écriture stockée ; une clé révoquée n'est
+jamais écrite. Un hôte n'est ajouté que si rien n'est stocké pour lui sous
+aucune écriture (`TryImportNew`) : l'import ne passe jamais par le chemin de la
+clé modifiée, il ne peut donc pas effacer les épingles d'un hôte, et une ligne
+des paramètres que le magasin refuse est retirée. Une entrée hachée est hachée
+contre chaque hôte en clair du fichier et du magasin comme le fait OpenSSH :
+une autre clé est un conflit, la même clé est fusionnée dans la ligne en clair ;
+la comparaison est bornée (4 millions de hachages) et, au-delà, les lignes
+hachées sont des conflits et un avertissement le dit. La synchronisation au
+démarrage et l'import des paramètres appliquent les mêmes règles. Limites
+connues : deux entrées hachées d'un même hôte avec des clés différentes ne se
+distinguent pas à l'import ; les paramètres et le magasin ne sont pas écrits de
+façon atomique, donc une confiance concurrente du même hôte sous une autre
+écriture fait refuser cet hôte par l'import (l'échec est bruyant, jamais
+silencieux) ; un arrêt brutal entre la fusion des paramètres et son retrait
+laisse un conflit bruyant. Le choix Remplacer du dialogue de conflit est une
+décision explicite et remplace toujours la clé sous toutes les écritures.
+Une clé que seule une épingle sous un jeton haché sans clé principale détient
+(une épingle hachée détachée, laissée quand la clé principale hachée a été
+retirée) n'est pas "déjà approuvée" : une telle épingle n'approuve jamais une
+clé lors d'une connexion, l'import ne doit donc pas la compter non plus.
+L'aperçu montre la clé comme un conflit refusé, avec une note qui invite à la
+confirmer à la première connexion, rien n'est écrit pour elle, et la
+synchronisation au démarrage et l'import des paramètres la comptent à part
+(aucune ligne Garder ou Remplacer). Une ligne hachée dont le jeton détient
+lui-même l'épingle est refusée de la même façon. Aucun chemin d'import
+n'approuve une telle clé sans connexion. Une ligne re-hachée avec un nouveau sel
+(`ssh-keygen -H`) ne peut pas être rapprochée de l'ancien jeton : elle s'importe
+comme un nouvel hôte.
+
+Les certificats d'hôte OpenSSH v01 sont analysés (`OpenSshCertificateParser`) et
+vérifiés cryptographiquement (`OpenSshCertificateVerifier`) au regard des
+entrées de politique `@cert-authority` et `@revoked` persistées dans
+`settings.json` (`trustedCertAuthorities` / `revokedHostKeys`). Une AC n'est
+approuvée qu'avec un consentement explicite : elle se porte garante de chaque hôte
+correspondant à ses motifs et l'emporte sur les clés épinglées, donc une ligne
+`@cert-authority` n'est jamais chargée en silence. Elle entre par la boîte de
+dialogue d'import de known_hosts, où chaque règle a sa propre ligne (les lignes
+d'AC sont décochées par défaut avec un avertissement, plus fort pour des motifs
+comme `*`, et une AC révoquée dans le même fichier ou dans votre liste de révocation enregistrée ne peut pas être cochée), ou par
+un ajout confirmé dans `Settings > SSH & SFTP > Trusted host keys`. Les lignes
+`@revoked` ne peuvent que restreindre la confiance : elles sont donc appliquées
+depuis `~/.ssh/known_hosts` à chaque démarrage, par le bouton "Importer known_hosts"
+et par la synchronisation optionnelle au démarrage, qui comptent aussi les règles
+d'AC laissées de côté. La vérification contrôle la signature de l'AC, la correspondance exacte insensible
+à la casse des principaux selon `PROTOCOL.certkeys`, la fenêtre de validité, la
+courbe ECDSA et l'encodage `mpint`, et rejette les `CriticalOptions` non pris en
+charge. Un certificat valide signé par une `@cert-authority` approuvée est
+accepté automatiquement sans invite TOFU ; à l'inverse, un certificat invalide,
+expiré ou altéré signé par une `@cert-authority` approuvée est rejeté strictement
+avec `SshFailureCode.HostCertificateInvalid`, sans repli TOFU ni reconnexion
+automatique. Les entrées `@revoked` sont appliquées en mode fail-closed sur le
+certificat présenté, son AC signataire, l'empreinte de la clé du sujet, les jetons
+`known_hosts` hachés et les décisions Plink (`SshFailureCode.HostKeyRevoked`,
+sans invite ni reconnexion automatique). Une ligne `known_hosts` hachée cache son port :
+l'import la refuse quand une règle `@revoked` portant la même clé nomme cet hôte sur le même port (ou sa forme nue du port 22), ou nomme un hôte ou un port avec joker.
+
+Les volets SFTP compagnons réutilisent la confiance de clé d'hôte vérifiée par
+la session SSH voisine (y compris l'épinglage `HostKeyBlob` des certificats CA)
+via `PreResolvedHostKeyVerifier` au lieu d'exécuter une sonde réseau redondante,
+tout en continuant d'appliquer les vérifications `@revoked`.
+
+La cryptographie du transport SSH peut être durcie globalement ou par profil via
+`SshCryptoPolicy` (`Standard`, `StrictModern` retirant les algorithmes faibles
+SHA-1/CBC/3DES/RC4/Blowfish/DSS/`ssh-rsa`, ou `LegacyCompatible`). L'écriture
+presse-papiers distante OSC 52 dans le terminal embarqué est désactivée par défaut
+(`TerminalAllowOsc52Clipboard`), refuse strictement les requêtes de lecture (`?`)
+et plafonne les charges décodées à 128 Kio.
+
+Lors de l'import de fichiers de configuration OpenSSH,
+`OpenSshConfigParser.ParseFile` développe les directives `Include` récursives
+(avec motifs glob) sous des bornes de sécurité strictes : plafonds sur la
+profondeur de récursion, le nombre de fichiers inclus et leur taille ; détection
+de cycles ; rejet des directives incluses sous portée `Match`, des traversées de
+chemins hors des racines autorisées, des liens symboliques ou points d'analyse
+ancêtres et des chemins UNC (aussi bien `\\server\share` que `//server/share`).
+Un `Include` placé dans un bloc `Host` précis, ou au-delà de 4 niveaux, n'est pas
+suivi et est signalé dans l'aperçu d'import ; un `Include` placé dans un bloc
+`Match` est abandonné avec ce bloc, que l'aperçu signale comme ignoré. Un
+`Include` refusé et un `Include` qui ne correspond à aucun fichier sont signalés
+aussi.
+
+L'import résout les paramètres avec la règle de première correspondance d'OpenSSH :
+pour chaque mot-clé, la première valeur obtenue parmi les blocs `Host` concernés,
+dans l'ordre du fichier, l'emporte (un bloc `Host *` compte à sa position), et les
+lignes placées avant le premier `Host` s'appliquent à tous les hôtes. Un rebond qui
+a son propre `ProxyJump` est importé à plat avec un avertissement dans l'aperçu :
+une passerelle parente manquante n'est donc jamais silencieuse.
 
 Sur une clé qui a changé, l'invite met par défaut et en focus **Refuser** : le
 réflexe Entrée appris sur l'invite de première utilisation, où Entrée accepte,
@@ -211,9 +408,13 @@ sans invite, et approuver un remplaçant passe par la suppression du
 certificat enregistré. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
 l'entrée porte la nouvelle empreinte avec le blob de l'appelant ou aucun, si
 bien que l'export known_hosts ne peut jamais réécrire une clé que
-l'utilisateur vient de rejeter. Une discordance résolue contre une entrée
-hachée remplace cette entrée au lieu de laisser l'ancienne empreinte effective
-à côté de la nouvelle.
+l'utilisateur vient de rejeter. Accepter une clé qui a changé enregistre la
+nouvelle clé sous l'entrée en clair `hôte:port` et supprime toutes les autres
+épingles d'algorithme de cet hôte et de ce port ainsi que chaque jumeau haché,
+si bien qu'une épingle d'un autre type de clé ne peut pas continuer à se porter
+garante de la clé qui vient d'être remplacée ; ces autres types de clé sont
+redemandés, avec la boîte de dialogue de clé d'hôte modifiée, la prochaine fois
+que le serveur les présente.
 
 La sonde d'accessibilité d'une console web (`HttpHealthProbe`) ne vérifie pas
 le certificat de la console. Elle demande la page racine de la console, jamais
@@ -299,7 +500,7 @@ accepte immédiatement une empreinte stockée ; sinon il demande la clé présen
 avant de lancer plink avec `-hostkey`. Si aucun de ces chemins ne parvient à
 résoudre une empreinte de confiance pour Heimdall, l'opération retourne
 `SshFailureCode.HostKeyUnavailable` et refuse de se rabattre sur le cache
-propre à PuTTY/Plink.
+propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé, mais plink n'a aucune option pour désactiver GSSAPI : un échange de clés GSSAPI n'envoie aucune clé d'hôte, donc cette clé manuelle n'est pas vérifiée, et sur une machine jointe à un domaine face à un serveur qui l'active, plink peut encore s'authentifier avec Kerberos pendant la sonde. Ce résidu n'est pas fermé : le fermer demanderait une session de sonde dédiée.
 
 L'identité d'un tunnel réutilisable inclut la cible distante, le mode de
 transfert et un hachage SHA-256 versionné des identifiants, adresses, comptes,
@@ -327,11 +528,9 @@ sécurité. `RemoteFileEditor` lève séparément `HostKeyRotatedDuringUpload`
 lorsqu'une session d'édition sudo observe une clé d'hôte différente pendant une
 remontée automatique.
 
-L'ancienne surcharge sur tableau d'octets `HostKeyStore.Verify(byte[])`
-subsiste pour la compatibilité ascendante mais est marquée `[Obsolete]` ; le
-nouveau code doit utiliser les API de vérification tenant compte de l'hôte et
-du port, afin que les décisions de confiance restent cantonnées au bon point
-d'accès.
+Chaque vérification prend l'hôte et le port, de sorte que les décisions de
+confiance restent cantonnées au bon point d'accès ; l'ancienne surcharge sur
+tableau d'octets `HostKeyStore.Verify(byte[])` n'existe plus.
 
 ### Confiance envers le certificat de serveur RDP
 
@@ -527,6 +726,23 @@ refuse, et un transfert distant privilégié échouerait sur le même chemin loc
 Ce compromis accepte quelques invites de nouvelle tentative manuelle en échange
 de l'absence d'actions sudo sur des échecs qui ne relèvent pas des permissions.
 
+Un refus qui n'est pas celui du serveur passe par le même réglage : le remplacement d'un
+fichier qui appartient à un autre compte. Un envoi ou un enregistrement de l'éditeur intégré
+sur un tel fichier est refusé par Heimdall avant toute écriture, parce qu'une copie écrite
+sans root appartiendrait au compte connecté. Ce refus, et lui seul, est soumis au réglage
+sudo. Avec Demander d'abord, la question dit que le fichier appartient à un autre compte et
+demande s'il faut l'écrire en root en gardant son propriétaire ; en Automatique, le fichier
+est écrit en root sans question ; avec Jamais, le refus s'affiche avec la ligne qui dit que
+root n'a pas été essayé. Un oui couvre toutes les raisons de refus du même transfert ou du
+même document de l'éditeur. L'écriture privilégiée reporte sur le nouveau contenu le
+propriétaire (uid et gid), le mode (bit setuid ou setgid compris : un tel fichier reste setuid
+avec le nouveau contenu) et les attributs étendus du fichier remplacé, et refuse, en laissant
+le fichier tel qu'il était, quand elle ne le peut pas ; le message le dit sans citer le
+serveur. Le maintien du contexte SELinux n'a pas été mesuré. Un fichier dont le compte
+connecté est propriétaire n'est jamais proposé à root à cause d'une étiquette de sécurité,
+de capacités, d'attributs étendus ou d'une ACL : ces refus restent des refus dans tous les
+modes. Un fichier d'un autre compte qui porte des capacités de fichier reste refusé.
+
 Relancer en root une opération refusée dépend d'un réglage, **SFTP : réessayer
 en root les opérations refusées** (Paramètres, SFTP), à trois valeurs :
 
@@ -570,6 +786,22 @@ Le mot de passe sudo proposé est le mot de passe SSH de la session ; il n'est
 jamais ressaisi, ni écrit dans un journal ou sur une ligne de commande. Sans
 mot de passe enregistré (une clé ou un agent), la commande ne réussit que là où
 sudo ne demande pas de mot de passe.
+
+Un volet à qui le réglage n'a jamais été donné fonctionne en **Jamais** : le root n'est utilisé que
+là où l'application a transmis le choix de l'utilisateur, donc un oubli ne peut pas escalader.
+
+L'édition d'un fichier distant n'écrase pas un changement fait sur le serveur. Les deux éditeurs
+enregistrent la taille et la date de modification du fichier avant de le lire, et les relisent avant
+chaque enregistrement ; une différence demande Écraser, Recharger ou Annuler (Entrée recharge), et
+sans réponse rien n'est envoyé. Une édition privilégiée lit l'empreinte avec `stat` sur la connexion qui
+écrit, et la relit après l'écriture, jamais déduite du fichier local. Limites résiduelles, dites et non
+cachées : un changement qui garde la taille et la date n'est pas vu ; la date est en secondes entières
+(minutes en FTP) ; et un changement qui tombe entre la vérification et l'écriture ne peut pas être
+rattrapé, car SFTP n'a pas de compare-and-swap. Une édition privilégiée relit aussi le réglage sudo à
+chaque enregistrement, en réutilisant la réponse donnée à l'ouverture : un réglage passé à Jamais
+refuse l'enregistrement, et les deux connexions privilégiées de l'éditeur refusent un shell de
+connexion fish avant l'envoi de toute commande. Un fichier créé en root est publié en mode 0644, par
+conception.
 
 Ces escalades ne sont pas cachées : dès la première, un badge "root" reste dans
 la barre d'outils du volet jusqu'à sa fermeture, et sa liste nomme les dernières
@@ -675,8 +907,9 @@ les fichiers de paquets sous `/usr`, continuent de fonctionner.
 Limites qui restent : un compte qui peut écrire dans le dossier peut supprimer le
 répertoire de travail vide et faire échouer le transfert.
 
-Un fichier qui en remplace un autre garde son propriétaire, son mode, ses horodatages
-et ses attributs étendus. Un nouveau fichier écrit en root appartient à root, avec le
+Un fichier qui en remplace un autre garde son propriétaire, son mode et ses attributs
+étendus, et reçoit du serveur la date de l'écriture : l'ancienne date de modification
+n'est pas conservée. Un écrasement FTP est daté de la même façon. Un nouveau fichier écrit en root appartient à root, avec le
 gid du dossier quand le dossier est setgid, et prend le mode 0644, comme avec
 `sudo cp`, là où le système de fichiers le permet. Dans un dossier qui a une ACL par
 défaut, le nouveau fichier garde plutôt ce que cette ACL lui donne. Un secret téléversé
@@ -691,8 +924,9 @@ pour une commande sans charge connue, plus la charge à 32 Kio/s pour un transfe
 lien lent ne peut pas retenir une commande indéfiniment, et un gros téléversement n'est
 pas coupé par une borne fixe.
 
-Un remplacement SFTP applique le GID POSIX de la cible avant le mode et les dates,
-puis relit tous ces attributs. Un échec de changement de GID ou une relecture
+Un remplacement SFTP applique le GID POSIX de la cible avant le mode, puis relit
+les deux. Il ne fixe aucune date : le serveur date le nouveau fichier avec l'heure de
+sa propre écriture. Un échec de changement de GID ou une relecture
 différente refuse la publication. Le listing privilégié utilise GNU find et des
 champs séparés par NUL ; les sauts de ligne ne peuvent pas créer de fausses entrées.
 Il commence par `find -H` : un lien symbolique donné comme répertoire à lister est
@@ -1031,10 +1265,19 @@ commande ne peut pas être utilisée, la copie est refusée et la raison est
 rapportée ; il n'existe pas de seconde voie.
 
 Les commandes du navigateur SFTP sur le canal exec sont lues par le shell de connexion
-du compte, qui peut être csh, tcsh, zsh ou fish. Elles fixent la locale C avec
-`env LC_ALL=C` et non avec une affectation `LC_ALL=C` en tête, les scripts de copie et
-de publication passent par `sh -c` avec les chemins en paramètres, et un `!` dans un
-chemin est écrit de façon que csh et tcsh ne puissent pas le développer.
+du compte, qui peut être csh, tcsh ou zsh ; fish n'est pas pris en charge. Elles fixent la
+locale C avec `env LC_ALL=C` et non avec une affectation `LC_ALL=C` en tête, les scripts de
+copie et de publication passent par `sh -c` avec les chemins en paramètres, et un `!` dans un
+chemin est écrit de façon que csh et tcsh ne puissent pas le développer. fish lit une
+barre oblique inverse entre apostrophes comme un échappement : un nom qui se termine par
+une barre oblique inverse sortirait de la citation. Avant la première de ces commandes d'une
+connexion, Heimdall lance une courte sonde par le shell de connexion, et quand ce shell est
+fish il refuse toute opération qui lui envoie un chemin cité : la réservation et la
+publication du téléversement sans écrasement, le contrôle des métadonnées d'un
+téléversement qui remplace, la copie côté serveur, la suppression récursive par le canal
+exec, et toute opération sudo (suppression tenue, chmod, mkdir, renommage, téléchargement,
+téléversement, listage). La navigation, le téléversement et le téléchargement SFTP simples
+continuent de fonctionner. Une sonde sans réponse claire ne refuse jamais rien.
 
 La commande de copie s'exécute sous `umask 077` : le fichier en attente est privé au compte
 dès sa création, jusqu'à ce que `cp -p` applique le mode de la source à la fin ; une
@@ -1112,6 +1355,26 @@ l'accès est régi par son propre mode ou sa propre ACL ne doit pas être
 remplacée par FTP ; utilisez le SFTP, dont le chemin de remplacement préserve
 le mode de permission complet et refuse la validation quand il ne le peut pas.
 
+Avant qu'un remplacement SFTP n'écrive quoi que ce soit, une sonde lancée sur le canal
+d'exécution lit les capacités, les attributs étendus, l'ACL et le propriétaire de la
+destination, et refuse le remplacement quand elle porte ce qu'une remontée sans
+privilège ne peut pas reproduire. La sonde répond dans un ordre fixe : les capacités,
+puis le propriétaire, puis les attributs étendus (espace de noms de sécurité d'abord),
+puis l'ACL. Une destination qui appartient à un autre compte est donc signalée comme telle
+même quand elle porte aussi une étiquette de sécurité, et ce signalement est celui que le
+réglage sudo peut lever (voir "Escalade sudo en SFTP et édition distante") ; une
+destination dont le compte connecté est propriétaire est refusée pour ce qu'elle porte,
+quel que soit le réglage. Seuls les identifiants numériques sont comparés et rien n'est
+affiché. La sonde ne cherche ses outils (`getcap`,
+`getfattr`, `getfacl`, `stat`, `id`) que dans une liste fixe de répertoires absolus :
+`/usr/sbin`, `/usr/bin`, `/sbin` et `/bin`, puis `/usr/local/sbin` et `/usr/local/bin`
+en dernier, de sorte qu'un outil placé là ne masque pas un outil du système. Elle
+ignore le `PATH` du compte distant (un utilisateur ordinaire sous Debian n'a aucun
+répertoire `sbin` dans le sien) et toute fonction d'interpréteur du même nom. Un
+serveur où l'un des outils n'est pas installé dans ces répertoires, par exemple sans
+les paquets `attr` ou `acl`, reste refusé, et le message nomme les répertoires
+parcourus.
+
 Les deux faits sont rapportés ensemble. Un remplacement réussi d'une
 destination existante lève exactement un `RemoteOperationWarning` par opération
 sur la surface de session, nommant en un seul message l'absence de garantie
@@ -1162,40 +1425,391 @@ l'identité du canal de données n'est pas vérifiée.
 
 ### Énumération des identités par l'agent SSH
 
-Les implémentations d'`ISshAgent` (`PageantAgent`, `OpenSshPipeAgent`) ne
-conservent jamais de handle IPC d'une requête à l'autre. Chaque appel à
-`GetIdentities` et `Sign` ouvre un nouveau mapping de mémoire partagée
-(Pageant) ou une nouvelle connexion de tube nommé (agent OpenSSH), puis le
-libère avant de retourner. Les sondes de disponibilité ont un délai de 250 ms ;
-les requêtes réelles ont un délai de 5 s. Un tube introuvable comme un
-dépassement de délai retournent "indisponible" sans lever d'exception. La
+Les implémentations d'`ISshAgent` (`PageantAgent`, `OpenSshPipeAgent`, ainsi que
+`gpg-agent` lorsqu'il est activé avec la compatibilité Pageant) ne conservent
+jamais de handle IPC d'une requête à l'autre. Chaque appel à `GetIdentities`,
+`Sign` ou à la gestion active des clés ouvre un nouveau mapping de mémoire
+partagée (Pageant) ou une nouvelle connexion de tube nommé (agent OpenSSH), puis
+le libère avant de retourner. Les sondes de disponibilité ont un délai de
+250 ms ; les requêtes réelles ont un délai de 5 s. Un tube introuvable, un
+dépassement de délai et un serveur de tube non approuvé retournent
+"indisponible" sans lever d'exception. La
 préférence de l'utilisateur entre les agents est un réglage d'exécution
 (`AppSettings.SshAgentPreference`) ; les changements prennent effet à la
 prochaine tentative de connexion, sans redémarrage de l'application.
 
-Une session peut désigner la seule clé d'agent qu'elle présente
-(`ServerProfileDto.SshAgentKeyFingerprint`, une empreinte `SHA256:`). La clé est
-cherchée dans les agents que Heimdall est réglé pour utiliser avant tout tunnel ou
-toute demande, avec une attente bornée hors du thread appelant ; un agent qui ne
-répond pas à temps ne détient rien qui puisse être présenté. Une clé trouvée dans
-aucun agent est refusée, sans repli sur les autres clés. Le choix limite les clés
-d'agent seulement : il n'agit ni sur un mot de passe enregistré, ni sur un fichier de
-clé, ni sur l'authentification interactive au clavier. Les sauts de passerelle et les
-tunnels ne le reçoivent pas et présentent toujours toutes les clés de l'agent. La
-valeur est locale à la machine : l'assainisseur des profils partagés la retire, tout
-import l'efface et l'export des réglages la supprime. Avec le transfert d'agent activé,
-l'hôte distant peut quand même utiliser toutes les clés de l'agent, quelle que soit la
-clé désignée par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
-essai après un échec du client intégré), la clé est remise à Plink sous la forme d'un
-fichier de clé publique d'une ligne, seulement si la clé est dans Pageant, d'un type que
-Plink sait lire, si aucun fichier de clé n'est configuré et si Plink est la version
-fournie ; sinon la session est refusée. Le mode PuTTY externe avec une clé choisie est
-refusé.
+La gestion active des agents (`IMutableSshAgent` via `SshAgentManager`) prend en
+charge l'ajout de clés (avec TTL optionnel), la suppression d'une clé précise et
+la suppression de toutes les clés sur l'agent OpenSSH et sur Pageant. Les
+tampons réseau de clé privée dans `OpenSshAgentProtocol` et les vues de mémoire
+partagée dans `PageantClient` sont explicitement remis à zéro avant libération,
+et le refus des contraintes de durée de vie par Pageant est classifié
+distinctement (`LifetimeNotSupported`) au lieu d'une erreur générique.
+
+Une session ou une passerelle SSH (`ServerProfileDto.SshAgentKeyFingerprint` /
+dialogue de passerelle) peut désigner la seule clé d'agent qu'elle présente (une
+empreinte `SHA256:`). La clé est cherchée dans les agents que Heimdall est réglé
+pour utiliser avant tout tunnel ou toute demande, avec une attente bornée hors
+du thread appelant ; un agent qui ne répond pas à temps ne détient rien qui
+puisse être présenté. Une clé trouvée dans aucun agent est refusée, sans repli
+sur les autres clés. Le choix limite les clés d'agent seulement : il n'agit ni
+sur un mot de passe enregistré, ni sur un fichier de clé, ni sur
+l'authentification interactive au clavier. La valeur est locale à la machine :
+l'assainisseur des profils partagés la retire, tout import l'efface et l'export
+des réglages la supprime. Avec le transfert d'agent activé, l'hôte distant peut
+quand même utiliser toutes les clés de l'agent, quelle que soit la clé désignée
+par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
+essai après un échec du client intégré), la clé est remise à Plink sous la forme
+d'un fichier de clé publique d'une ligne, seulement si la clé est dans Pageant,
+d'un type que Plink sait lire, si aucun fichier de clé n'est configuré et si
+Plink est la version fournie ; sinon la session est refusée. Le mode PuTTY
+externe avec une clé choisie est refusé.
 
 `OpenSshPipeAgent.SendRequest` repose sur des entrées/sorties de tube
 asynchrones (`NamedPipeClientStream` ouvert avec `PipeOptions.Asynchronous`) et
 sur un jeton lié de délai/annulation, en remplacement du `ReadTimeout` au
 mieux, que `NamedPipeClientStream` ignore silencieusement dans certains modes.
+
+`OpenSshPipeAgent` ouvre le tube au niveau d'emprunt d'identité "identification",
+si bien que l'agent peut lire qui se connecte mais ne peut pas agir au nom de
+l'utilisateur, et il vérifie qui sert le tube avant d'y écrire quoi que ce soit :
+le propriétaire du tube doit être LocalSystem (le service d'agent OpenSSH de
+Windows), `BUILTIN\Administrators` ou l'utilisateur courant. Tout autre
+propriétaire, ou un propriétaire ou un utilisateur courant illisible, échoue en mode fermé : l'agent
+apparaît comme indisponible et aucune requête n'est envoyée. Le refus est
+journalisé une fois par processus, par catégorie seulement (compte bien connu ou
+hors domaine, autre compte, propriétaire ou utilisateur courant illisible), jamais avec un nom de compte.
+
+La confirmation opt-in par signature (`AppSettings.SshConfirmAgentSigning`)
+affiche sur le thread UI l'hôte cible (`hote:port`), le type de clé, l'empreinte
+`SHA256:` et le commentaire avant qu'un agent SSH ne signe une
+connexion établie par le client SSH intégré de Heimdall, sur les sessions SSH,
+SFTP, chaînes de tunnels multi-sauts, outils via passerelle, tunnels manuels,
+déploiement de clé publique et rotation de clé. Les connexions qui passent par plink
+(toutes les sessions avec transfert d'agent activé, et le nouvel essai par plink
+après un refus du client intégré, pour une session ou pour une passerelle SSH
+unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
+l'agent sans cette confirmation ; utilisez la confirmation propre à
+l'agent s'il en a une. Heimdall essaie le fichier de clé et
+le mot de passe avant les clés de l'agent. Refuser une clé passe à la clé d'agent
+suivante, et à toute méthode du profil que le serveur accepte encore et qui n'a
+pas encore été essayée ; sinon la connexion échoue comme une signature refusée.
+Une clé refusée n'est plus jamais proposée, ni confirmée, dans cette connexion
+(une nouvelle connexion demande à nouveau). Un agent qui refuse de signer de
+lui-même (`SSH_AGENT_FAILURE`, `SshAgentRefusedException`) passe à la suite de la
+même façon mais n'est jamais compté comme un refus : il ne retient aucune nouvelle
+tentative, et s'il ne reste rien à essayer, il est signalé comme l'échec d'agent
+qu'il était auparavant. La reconnexion automatique d'un tunnel ne réessaie pas après un
+tel refus : le tunnel s'arrête et vous le reconnectez à la main. Après une clé refusée, si le serveur rejette ensuite les
+autres méthodes, le nouvel essai par plink peut redemander cette clé à l'agent
+(une clé protégée par une confirmation la redemande). Pour un refus de signature,
+quand plus rien d'autre ne peut ouvrir la session, l'échec est classé
+`SshFailureCode.AgentSigningDeclined` (`SshAgentSigningDeclinedException`), tout
+comme chaque refus d'authentification qui suit un refus de signature. Après un
+refus, aucune nouvelle tentative ne peut signer la clé refusée sans la
+confirmation : le nouvel essai par plink, le repli plink d'une passerelle SSH
+unique et le nouvel essai du mot de passe SFTP sont tous retenus, et le refus est
+mémorisé pendant toute la vie des paramètres de connexion qui l'ont vu (une
+tentative ultérieure ne l'efface pas). Quand la dernière réponse du serveur ne
+liste plus les clés publiques, la confirmation n'est pas affichée du tout.
+Limites connues : un refus qui suit l'acceptation de la clé par le serveur peut
+encore coûter une confirmation à la clé suivante avant que le serveur ait dit
+connaître cette clé (avec un seul algorithme restant, la signature est demandée
+d'abord) ; un mauvais mot de passe suivi d'un refus est rapporté comme le refus ;
+fermer la confirmation, ou une tentative sans interface, vaut refus (échec
+fermé) ; plusieurs confirmations peuvent dépasser le délai de grâce de connexion
+du serveur, ce qui fait échouer la connexion sans danger ; ne pas afficher la
+confirmation parce que le serveur ne liste pas les clés publiques lève aussi le
+refus qui retenait le repli plink d'une passerelle SSH unique, si bien que
+l'écart décrit plus haut (plink signe sans la confirmation) devient atteignable
+dans un cas de plus ; un refus de l'agent lui-même n'est pas un refus de
+l'utilisateur et n'est pas couvert ici. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
+utilisent un délai de signature de 30 s (sans `SMTO_ABORTIFHUNG` sur Pageant pour
+ne pas interrompre l'attente du contact matériel) et affichent un rappel dans la
+barre d'état. Comme SSH.NET `2026.0.1` refuse nativement l'ouverture du canal
+`auth-agent@openssh.com`, le transfert d'agent `-A` reste sur la voie Plink sans
+contournement par réflexion.
+
+### Vérification consultative DNS SSHFP
+
+`HostKeyPromptDialog` lance une requête DNS `SSHFP` RFC 4255/6594/8709 non
+bloquante (`SshfpLookupService`, `SshfpMatcher`) via un codec binaire brut avec
+bit EDNS0 DO, socket UDP connecté (repli TCP sur troncature TC), bascule par
+serveur DNS avec délai dédié (1 500 ms par serveur), validation stricte de
+QNAME/QTYPE/QCLASS et du nom propriétaire des réponses (suivi CNAME borné à 8
+sauts) et validation stricte des pointeurs de compression uniquement vers l'arrière
+(`MaxDnsCompressionHops = 16`). La vérification peut être désactivée globalement
+via `AppSettings.SshVerifyHostKeyDnsSshfp` (`Paramètres > SSH & SFTP > Clés d'hôte
+approuvées`) sur réseau isolé ou DNS interne. Le résultat reste purement
+consultatif et n'approuve jamais automatiquement une clé d'hôte. L'interface
+distingue la validation DNSSEC AD d'un résolveur local loopback, celle d'un
+résolveur réseau, une correspondance DNS non signée et une divergence. La
+vérification est ignorée dès que la cible passe par une passerelle SSH afin
+d'éviter toute fuite DNS split-horizon.
+
+### Rotation guidée de clé SSH, gestionnaire `authorized_keys`, sonde KEXINIT, enregistrements et conformité du parc
+
+- **Confirmation de signature agent fail-closed et assainissement d'import** :
+  `SshAgentSignConfirmHelper` utilise une confirmation modale fail-closed
+  (`primaryIsDefault: false`, retour `false` à l'arrêt du dispatcher) branchée sur
+  les sessions SSH, SFTP, tunnels manuels, outils via passerelle
+  (`ToolGatewayConnector` appliquant aussi `HostKeyStore`, `SshCryptoPolicy` et
+  `@revoked`), déploiement de clé publique, rotation de clé et gestion distante
+  de `authorized_keys` (client SSH intégré seulement ; les sessions plink et le
+  nouvel essai plink d'une passerelle SSH unique, PuTTY externe et `ssh.exe` sont
+  signés par l'agent sans elle). Quand le réglage est activé et qu'un profil utilise
+  Plink, PuTTY externe, OpenSSH natif (`ssh.exe`) ou le transfert d'agent, l'éditeur de
+  profil affiche un avertissement et le statut de connexion le répète ; rien n'est
+  refusé. Le nouvel essai plink d'une passerelle SSH unique n'est couvert que par la
+  documentation (pas d'avertissement par connexion). `ImportedProfileSanitizer` réinitialise toute surcharge
+  `SshCryptoPolicy` autre que `StrictModern` (`LegacyCompatible` et `Standard`)
+  sur les profils et passerelles importés pour empêcher tout affaiblissement
+  silencieux d'un poste configuré en `StrictModern`, et `SettingsImportPreview`
+  signale `SshCryptoPolicy` et `SshConfirmAgentSigning` comme changements
+  sensibles. Sous `StrictModern`, un
+  repli vers Plink ou PuTTY externe affiche un avis explicite indiquant que
+  Plink/PuTTY n'applique pas le filtre cryptographique intégré `StrictModern`.
+- **Rotation guidée de clé SSH** (`SshKeyRotator`, `SshKeyRotationDialogViewModel`) :
+  refuse d'écraser tout fichier existant ou la clé actuelle du profil, rejette les
+  chemins UNC et périphériques, supprime les fichiers nouvellement générés en cas
+  d'échec ou d'annulation avant la sauvegarde du profil, vérifie la nouvelle clé
+  en isolation stricte (`DisableAgentAuthentication = true`, sans repli mot de
+  passe ni certificat), demande que faire des autres profils enregistrés et passerelles SSH qui
+  utilisent la même ancienne clé sur le même serveur et le même compte (les
+  passer à la nouvelle clé, ou garder l'ancienne clé sur le serveur ; une entrée
+  partagée en lecture seule ne peut que la conserver ; la détection se fait par
+  chemin de clé, par le fichier `.pub` voisin de la clé ou par une empreinte d'agent
+  épinglée, donc un profil qui utilise un agent non épinglé, une copie de la clé
+  sans son `.pub` ou un autre nom d'hôte ou une autre IP pour le même serveur n'est
+  pas détecté), enregistre les profils et
+  passerelles mis à jour avant toute modification de `authorized_keys`, puis retire l'ancienne clé de façon atomique (`mktemp` +
+  `mv -f` avec nettoyage de `$tmp` en cas d'échec) par le script de suppression
+  partagé décrit ci-dessous, en refusant les liens symboliques (`-L`), en ne
+  remplaçant le fichier que si l'ancienne clé a réellement été trouvée et retirée
+  (une ancienne clé absente est signalée, jamais un succès) et en vérifiant
+  l'invariant `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
+- **Gestionnaire distant `authorized_keys`** (`SshAuthorizedKeysService`,
+  `SshAuthorizedKeysDialogViewModel`) : analyse les entrées OpenSSH avec options
+  entre guillemets et empreintes SHA-256, rejette les espaces hors guillemets et
+  caractères de contrôle dans les options, transfère les lignes ajoutées en Base64
+  contre toute injection shell, refuse les liens symboliques (`-L`), ajoute les
+  nouvelles clés par ajout `>>` après déduplication, retire les clés de façon
+  atomique (`mktemp` + `chmod 600` + `mv -f`, avec nettoyage de `$tmp` en cas
+  d'échec) et empêche par défaut la suppression de la dernière clé restante sans
+  confirmation explicite. Une suppression dit la vérité : un seul script, partagé
+  avec la rotation de clé, est construit sans CR ni LF, envoyé encodé en Base64 et
+  exécuté par `printf '%s' B64 | base64 -d | sh`, ce qui rend le shell de
+  connexion distant indifférent ; la cible voyage dans l'environnement d'`awk`
+  (jamais interpolée), chaque ligne est rognée comme le fait l'analyseur local,
+  les lignes conservées sont recopiées octet pour octet, et le fichier préparé ne
+  remplace `authorized_keys` que si `awk` a retiré au moins une ligne. Une clé
+  absente (déjà retirée, ou fichier modifié entre-temps) est signalée comme
+  "introuvable" et le fichier reste intact ; un hôte sans `awk` est signalé et
+  laissé intact ; une ligne exacte inutilisable (vide, ou contenant un saut de
+  ligne) est refusée au lieu de retomber sur une correspondance plus lâche.
+  Limites connues : une ligne dont les bords portent une espace non ASCII ne
+  correspond jamais (échec fermé), et une dernière ligne sans saut de ligne final
+  en reçoit un à la réécriture du fichier.
+  Les fichiers traités sont ceux que sshd lit pour l'utilisateur. Un script de
+  résolution fixe (rien d'interpolé, jamais `sudo`) lance le `sshd -T -C user=...,host=...,addr=...`
+  simple avec les valeurs propres à la session et n'est cru que si son `port` correspond au
+  port du serveur de la session ; la première ligne `authorizedkeysfile` n'est développée que
+  pour `%h`, `%u`, `%U` et `%%`, doit rester sous le répertoire personnel de l'utilisateur et
+  est limitée à quatre chemins relatifs simples (aucun segment `.` ou `..`, aucun guillemet,
+  jeu de caractères strict). Tout le reste retombe sur `~/.ssh/authorized_keys` et
+  `~/.ssh/authorized_keys2` (un `sshd -T` sans privilège échoue en général : les clés d'hôte et
+  la configuration sshd de RHEL ne sont lisibles que par root, ce repli est donc le cas courant
+  pour une connexion non root), et `AuthorizedKeysFile none` refuse les ajouts. Les nouvelles
+  clés vont dans le premier fichier ; un lien symbolique en premier fichier est refusé
+  comme avant ; un lien symbolique en fichier suivant, un fichier illisible et un fichier de plus de
+  512 Kio sont signalés comme non inspectés (lien symbolique ou illisible ; un lien symbolique
+  n'est jamais suivi). La garde de dernière clé compte les autres fichiers quand la
+  configuration effective a été lue. Dans le repli par défaut, elle compte aussi les clés de
+  `~/.ssh/authorized_keys` quand la clé retirée est dans `~/.ssh/authorized_keys2` (sshd lit
+  les deux par défaut) ; elle ne compte pas `~/.ssh/authorized_keys2` pour une clé de
+  `~/.ssh/authorized_keys`, et une configuration qui désigne des fichiers hors du répertoire
+  personnel reste fichier par fichier. La garde côté serveur applique la même règle : elle
+  refuse sauf si l'un de ces fichiers est un fichier ordinaire, pas un lien symbolique, avec
+  au moins une ligne qui n'est pas un commentaire (un lien symbolique ou un
+  `authorized_keys` illisible ne compte pas ; dans le repli par défaut, un lien symbolique en
+  premier fichier fait déjà échouer toute la liste avec un refus de lien symbolique). Limites
+  connues : sshd ignore un fichier modifiable par d'autres utilisateurs, ou de mauvais
+  propriétaire (`StrictModes`), que la garde compte quand même, et un serveur dont le réglage
+  réel ne nomme que `authorized_keys2` mais n'a pas pu être lu n'est pas protégé au-delà du
+  contrôle par fichier. Les clés fournies par `AuthorizedKeysCommand` ne sont
+  pas inspectées. Quand la clé est déjà présente avec d'autres options, la remplacer est un
+  seul script atomique (la suppression et la nouvelle ligne partagent un fichier préparé et
+  un seul `mv -f`) ; une copie dans un autre fichier n'est retirée qu'après ce succès.
+  Une ligne qui contient un octet qui n'est pas de l'UTF-8 valide ne peut jamais être
+  retrouvée octet pour octet : après l'échec de la tentative exacte, l'interface propose un
+  "supprimer toutes les lignes avec cette clé" explicite derrière une confirmation qui
+  indique le nombre de lignes, jamais automatiquement.
+- **Audit cryptographique serveur SSH** (`SshKexInitProbe`, `SshServerAuditEngine`) :
+  lit uniquement la bannière RFC 4253 et le paquet `SSH_MSG_KEXINIT` sans
+  authentification, avec plafonds stricts anti-DoS (`MaxPreBannerLines`,
+  `MaxBannerBytesTotal`, `MaxKexInitPacketLength = 65 536` octets), exigence que
+  chaque algorithme KEX, HostKey, Encryption et MAC annoncé soit `PostQuantum` ou
+  `Strong` pour `IsAnssiCompliant` et la note `A+`, encodage HTML de tous les
+  champs et neutralisation des formules CSV (rapports de parc inclus).
+- **Enregistrement `.cast` v2, garde ReDoS et OSC 133** : `AsciinemaCastRecorder`
+  tamponne les séquences UTF-8 multi-octets à cheval sur n'importe quel découpage
+  de tampon, applique un plafond de caractères et effectue un masquage des secrets
+  fail-closed sensible aux plages via `TextRedactor` tout en préservant les
+  horodatages exacts des événements non modifiés (refus d'export si une règle
+  expire). Les règles de surlignage regex personnalisées
+  (`TerminalHighlightRuleDefaults`) rejettent les motifs ReDoS dangereux
+  (quantificateurs non bornés imbriqués, références arrière `\1..\9`) et bornent
+  l'analyse à 4 096 caractères par segment. Les messages WebView2
+  `last-cmd-output:` OSC 133 propagent l'état de troncature vers
+  `MaskedCopyDialogViewModel` et sont journalisés uniquement par leur longueur.
+  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet est
+  conservé par `LastCastRecordingStore` pour une action ultérieure "Exporter le
+  dernier enregistrement" : un seul emplacement, en mémoire gérée uniquement
+  (jusqu'à 32 Mio), jamais écrit sur disque. Les secrets saisis avec écho restent
+  donc en mémoire, non masqués, jusqu'à l'export de l'enregistrement, son
+  remplacement par un autre ou la fermeture de l'application. L'export passe par
+  la même question de masquage (masqué par défaut), et l'annuler conserve
+  l'enregistrement. Le contenu de l'enregistrement et le nom d'affichage de la
+  session ne sont jamais journalisés.
+- **Conformité hors-ligne du parc SSH** (`SshFleetComplianceAnalyzer`) : aucun
+  accès réseau, refus des chemins UNC `\\` et `//`, lecture locale bornée à
+  256 Ko, audit des clés OpenSSH, FIDO2 (`sk-*`) et PuTTY PPK v2/v3, signalement
+  des fichiers de clés corrompus ou illisibles et neutralisation des cellules CSV.
+- **Alertes proactives de certificat SSH, proxies sortants, `RemoteCommand`/`SetEnv` et lecteur `.cast`** :
+  `SshCertificateExpiryEvaluator` vérifie le certificat utilisateur explicite ou
+  voisin `-cert.pub` à la connexion (refus des chemins UNC/périphériques, plafond
+  64 Ko) et affiche un avertissement non bloquant s'il est expiré ou expire sous
+  30 jours. Les champs proxy HTTP CONNECT / SOCKS4 / SOCKS5 sur profils SSH et
+  passerelles sont validés par `ImportedProfileValidator` et les fenêtres de
+  profil/passerelle, conservés dans les tunnels multi-sauts, les passerelles
+  d'outils et le relais SFTP compagnon, routés via
+  `SshConnectionFactory.BuildConnectionInfo` (sonde de clé d'hôte comprise),
+  inclus dans la clé de réutilisation des tunnels et retirés des profils partagés.
+  `SshProxyPasswordEncrypted` est migré par `VaultMigrationEngine`, retiré à
+  l'export, à l'import et dans `SshGatewayDto.CloneWithoutSecrets()`, vérifié
+  lors du précontrôle des identifiants de passerelle, effacé des champs à
+  l'enregistrement et couvert par `SensitiveLoggingGuardTests`.
+  `SshStartupCommandPolicy` impose des noms POSIX valides et un échappement par
+  guillemets simples pour `SetEnv`, rejette les caractères de contrôle, s'intègre
+  dans `ProfileExecutionTrust.CarriesPostConnectPayload` et
+  `ExecutionTrustDescriber` afin que les profils importés affichent visiblement
+  leur commande et leurs variables et n'exécutent rien sans `ExecutionConfirmed`,
+  et est retiré des profils partagés. `AsciinemaCastPlayerEngine` relit les
+  fichiers `.cast` v2 en lecture seule sous plafonds stricts (`50 Mio`,
+  `500 000` événements), et `AsciinemaPlayerDialog` verrouille son hôte WebView2
+  via `WebView2Lockdown.Apply` avec blocage de toute navigation après chargement.
+- **Durcissement post-Phase 7 et frontières de la Phase 8** : les proxies
+  sortants HTTP CONNECT / SOCKS échouent en fail-closed
+  (`SshConnectionFactory.BuildConnectionInfo`) et suppriment les requêtes DNS
+  `SSHFP` côté client dès qu'un proxy est actif afin d'éviter toute fuite DNS
+  contournant le proxy. Les invites de confiance et diagnostics de passerelle
+  appliquent la parité `SshCryptoPolicy` et `@revoked` via
+  `SshSessionDiagnosticFactory`. `SshStartupTrustGate` n'est pas un contrôle de
+  clé d'hôte : il transmet seulement l'approbation par l'utilisateur de la
+  commande de démarrage / `SetEnv` (`RemoteCommand`) d'un profil de
+  `ConnectionService` vers `SshHandler` (SSH uniquement, pas SFTP). Le mode natif
+  Windows OpenSSH (`ssh.exe`) sous ConPTY décide de la clé d'hôte dans
+  Heimdall avant de lancer `ssh.exe` : la clé du serveur est sondée par SSH.NET
+  (sans authentification) et jugée par les mêmes règles que les autres modes
+  (clés révoquées refusées, épingle stockée multi-algorithme comparée,
+  certificat vérifié selon les règles d'autorité approuvée, sinon boîte de
+  dialogue de clé d'hôte de Heimdall). `ssh.exe` s'exécute ensuite avec
+  `StrictHostKeyChecking=yes`, `CheckHostIP=no`, `UpdateHostKeys=no`, un
+  `HostKeyAlias` fixe et `HostKeyAlgorithms` limité au type de la clé décidée,
+  sur un fichier `known_hosts` éphémère UTF-8 sans BOM protégé par ACL réservée
+  au propriétaire courant (`AclEnforcer.SetFileAcl`) qui ne contient que la ou
+  les clés décidées, jamais l'ensemble du magasin ni `~/.ssh/known_hosts`.
+  `ssh.exe` ne pose jamais de question sur les clés d'hôte et refuse toute autre
+  clé. Quand la sonde échoue, les clés épinglées stockées de l'hôte qui ont un
+  blob de clé sont utilisées ; une épingle ancienne sans blob refuse la
+  connexion. Seules les clés d'hôte `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`
+  et `ssh-rsa` sont acceptées. Le fichier est supprimé à la fin de la session
+  (sortie du processus ou fermeture de l'onglet) et un balayeur nettoie les
+  restes. `HostKeyAlgorithms` couvre aussi les algorithmes de certificat
+  correspondants quand l'hôte a présenté un certificat. Seule une version
+  Windows d'OpenSSH est utilisée : `ssh -V` doit annoncer `OpenSSH_for_Windows`,
+  les versions MSYS, Cygwin et Git sont refusées, et les entrées de `PATH` qui
+  ne sont pas entièrement qualifiées sont ignorées. Sous `StrictModern`, les
+  listes KEX, chiffrements et MAC sont croisées avec ce que le `ssh.exe`
+  installé prend en charge (`ssh -Q`) et une intersection vide refuse le
+  lancement. `IdentitiesOnly=yes` est ajouté quand un fichier de clé est
+  fourni. Les chemins de clé, de certificat et de `known_hosts` qui contiennent
+  `%`, `${`, un guillemet double ou `\'`, ou qui se terminent par `\`, sont
+  refusés car `ssh` les développerait ou les découperait mal. `SetEnv` exige
+  OpenSSH 7.8 ou plus (le lancement est sinon refusé quand des variables sont
+  définies) ; une valeur contenant un guillemet double, une apostrophe, une
+  barre oblique inverse ou un caractère de contrôle n'est pas envoyée et un avis
+  le signale, et `sshd` ignore les variables absentes de son `AcceptEnv`. La
+  révocation de parc `authorized_keys` (`SshFleetAuthorizedKeysService`) réutilise
+  les gardes atomiques anti-symlink et anti-verrouillage de dernière clé et
+  neutralise les formules CSV à l'export. Les révocations sont sérialisées par hôte
+  distant (nom d'hôte ou IP normalisé et port, l'utilisateur étant exclu) et non
+  par profil ; seules les sélections identiques (profil, ligne, fichier) ne s'exécutent
+  qu'une fois, un autre utilisateur ou profil à la même adresse a sa propre suppression ; les alias DNS et un nom face à son adresse IP ne sont pas détectés. Le
+  scan et la révocation de parc respectent "confirmer la signature de l'agent" :
+  l'invite nomme l'hôte et le port du profil (jamais l'extrémité locale d'un
+  tunnel), dépend du jeton d'annulation de l'opération, et les opérations
+  s'exécutent une par une tant qu'elle est active. Les lignes dont la clé est
+  introuvable restent dans la liste avec la raison. L'export de transcription `.cast`
+  passe en fail-closed par `TextRedactor` (refus d'export en cas de timeout ou
+  troncature). La reconnexion automatique de tunnel (`TunnelReconnectPolicy`)
+  est opt-in, bornée par `TunnelAutoReconnectMaxAttempts` et s'interrompt en
+  fail-closed sans nouvelle tentative en cas d'écart de clé d'hôte, clé
+  révoquée, échec d'authentification, refus de signature agent ou annulation
+  utilisateur. Une reconnexion en arrière-plan ne pose jamais de question sur une
+  clé d'hôte : elle se connecte avec un vérificateur qui refuse toute clé non
+  déjà approuvée, donc une clé inconnue ou modifiée l'interrompt et l'utilisateur
+  rouvre le tunnel pour examiner la clé. Elle n'ouvre pas non plus de question
+  keyboard-interactive (authentification) ni de confirmation de signature de
+  l'agent SSH : le répondeur d'authentification ne répond rien (le mot de passe
+  enregistré part toujours vers une invite de mot de passe simple) et, quand la
+  confirmation de signature de l'agent est activée, la signature est refusée (un
+  refus : la tentative passe à la suite et, sans rien d'autre à essayer, s'arrête). Le
+  tunnel cesse alors de réessayer et s'affiche `Degraded` avec un bouton
+  **Reconnecter** ; la tentative lancée par ce clic est le seul moment où ces
+  invites peuvent s'ouvrir. La supervision est indexée par la clé de
+  suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
+  tunnel n'en reconnecte jamais un autre.
+- La reconnexion automatique opt-in d'une session SSH ou SFTP (`SshAutoReconnect`)
+  suit la même règle. La copie de connexion d'une tentative automatique est
+  marquée (`BackgroundConnectGate`, à côté du profil, jamais dans ses données
+  enregistrées), et chaque gestionnaire qu'elle traverse, le tunnel de passerelle
+  et le volet compagnon SFTP compris, répond au lieu de demander : le répondeur
+  keyboard-interactive ne répond rien (le mot de passe enregistré part toujours
+  vers une invite de mot de passe simple), la confirmation de signature de
+  l'agent, quand elle est activée, refuse la signature, la boîte de mot de passe
+  Plink de Heimdall ne s'affiche pas et le vérificateur de clé d'hôte refuse
+  toute clé non déjà approuvée. Une clé d'hôte modifiée est dite modifiée, jamais
+  présentée comme un échec générique. La chaîne s'arrête alors (aucune autre
+  tentative) et l'onglet reste avec la raison et un bouton **Reconnecter** ; le
+  clic est une reconnexion interactive normale, le seul moment où ces invites
+  peuvent s'ouvrir. Il en va de même pour les commandes post-connexion d'un
+  profil non approuvé (sa commande de démarrage, ses variables `SetEnv` et ses
+  étapes post-connexion) : une reconnexion automatique ne pose jamais la
+  question, pas même une fois connectée. Quand le profil n'est pas approuvé
+  (son indicateur `ExecutionConfirmed`, ou pour une session partagée
+  l'approbation enregistrée de ses commandes actuelles), la tentative
+  s'arrête avant de se connecter, la chaîne prend fin et l'onglet dit que ses
+  commandes post-connexion demandent une confirmation ; **Reconnecter** pose la
+  question habituelle. Les étapes ne s'exécutent qu'avec le client intégré :
+  un profil OpenSSH ou à client externe dont les seules commandes non
+  approuvées sont ses étapes post-connexion se reconnecte quand même ; ces
+  clients n'exécutent jamais les étapes. Cas limite connu : quand le client intégré échoue puis que
+  Plink réussit avec des étapes non approuvées, la chaîne s'arrête et
+  Reconnecter ne pose pas la question. Un refus n'est jamais mémorisé : une
+  reconnexion automatique ultérieure s'arrête à nouveau. L'ouverture des
+  sessions enregistrées au lancement n'est pas une reconnexion automatique et
+  pose toujours la question. Un onglet de connexion rapide est conservé de la
+  même façon.
+  Les invites saisies dans un terminal `ssh.exe` natif ou Plink sont celles du
+  programme lui-même et restent hors périmètre. Une connexion Plink qui
+  demanderait la boîte de mot de passe (par exemple une clé Pageant sans fichier
+  de clé configuré) s'arrête désormais aussi à "authentification requise".
+  Le compteur de tentatives de la chaîne ne repart de zéro qu'une fois que la
+  session a atteint le shell (la première sortie standard du shell distant pour
+  le client intégré et Plink, la première touche tapée pour une session
+  `ssh.exe` natif ou Telnet) : un refus d'authentification qu'aucun
+  classificateur ne nomme ne peut donc pas être réessayé sans fin.
 
 ### Comparaison des empreintes de clé d'hôte
 
@@ -1242,6 +1856,11 @@ moindre sortie intervient donc après la lecture du mot de passe. Mesuré sur ce
 `-pwfile` illisible vers un hôte injoignable signale immédiatement l'erreur de fichier, là où un
 fichier lisible vers le même hôte consomme au contraire l'intégralité du délai réseau.
 
+Ce lanceur mesuré ne reçoit plus du tout de fichier : son mot de passe passe désormais par un tube
+nommé, en session terminal comme en tunnel, comme décrit plus bas. Tout autre lanceur reçoit
+encore le fichier, conservé toute la session terminal, ou jusqu'à ce que le port soit lié pour un
+tunnel.
+
 Cette conclusion vaut pour ce build et pour aucun autre. Heimdall laisse l'utilisateur pointer
 `PlinkPath` vers n'importe quel exécutable : le lanceur est donc identifié par le SHA-256 de ses
 octets, comparé au build mesuré livré dans `Assets/Tools/plink.exe`. Un autre build peut très bien
@@ -1250,6 +1869,20 @@ chemin illisible, échec quelconque - la suppression anticipée est retenue et l
 la fin du processus, comme auparavant. Rien n'est accordé sur la foi d'un nom de fichier, d'un
 répertoire, d'une ressource de version ou d'une chaîne affichée par `-V` : aucun de ces éléments ne
 dit quoi que ce soit du moment où le fichier est lu.
+
+Quand le lanceur n'est pas identifié comme le build fourni et qu'un mot de passe passe par le
+fichier, la barre d'état le dit une fois la connexion établie : le mot de passe reste dans un
+fichier temporaire jusqu'à la fin de la session.
+
+Pour le build fourni, dans les sessions de terminal et dans les tunnels, le mot de passe ne passe plus du tout par un
+fichier : il est remis par un tube nommé. Le tube porte un nom aléatoire, une seule instance créée de
+façon qu'un processus qui détient déjà le nom fasse échouer la création, et une liste d'accès qui
+n'autorise que l'utilisateur courant et refuse les ouvertures de session réseau. Heimdall
+n'écrit le mot de passe qu'après avoir lu l'identifiant du processus client connecté et constaté qu'il
+est égal à celui du lanceur démarré ; tout autre client, ou aucune connexion en 30 secondes, ne reçoit
+rien, et le tube n'est jamais proposé une seconde fois. Un échec de création du tube fait échouer la
+connexion : il ne bascule jamais vers le fichier. Tout lanceur qui n'est pas le build fourni
+garde le fichier et la durée de vie décrite plus haut, pour les sessions de terminal comme pour les tunnels.
 
 Identifier les octets ne suffit pas à lui seul à décrire **l'image qui s'exécute**, pour deux
 raisons distinctes.
@@ -1306,15 +1939,45 @@ un. **Un profil qui s'authentifie par clé et sans mot de passe n'est pas concer
 jamais le fichier, il n'a donc rien à protéger ici, et rien n'est affirmé ici au sujet des
 connexions par clé seule.
 
-**Une réponse vide au mot de passe n'écrit aucun fichier.** Quand une session a un nom d'utilisateur mais ni mot de passe enregistré ni clé, la demande de mot de passe peut recevoir une réponse vide, pour se connecter avec Kerberos ou une clé Pageant. Heimdall n'écrit alors aucun fichier de mot de passe et lance Plink en mode batch (`-batch`) : aucune invite ne peut attendre sur une console cachée et aucun mot de passe n'est envoyé. Si le serveur n'accepte aucune des deux méthodes, Plink se termine aussitôt et le terminal en donne la raison.
+**Une réponse vide au mot de passe n'écrit aucun fichier.** Quand une session a un nom d'utilisateur mais ni mot de passe enregistré ni clé, la demande de mot de passe peut recevoir une réponse vide, pour se connecter avec Kerberos ou une clé Pageant. Heimdall n'écrit alors aucun fichier de mot de passe et aucun mot de passe n'est envoyé. Plink démarre toujours en mode batch (`-batch`), quels que soient les identifiants : il tourne sur une console que personne ne voit, donc une invite à laquelle il ne peut pas répondre (une clé refusée, un mot de passe enregistré erroné, une phrase secrète de clé, un second facteur, un nouveau mot de passe) attendrait indéfiniment. En mode batch, Plink se termine aussitôt et le terminal en donne la raison ("Échec de l'authentification." avec le motif). Le mot de passe enregistré parvient au Plink fourni et attesté par un tube nommé, sous Windows, quand il y a un mot de passe à envoyer ; le fichier de mot de passe, que Plink lit avant le contrôle du mode batch, ne sert que pour un lanceur non attesté, comme un `PlinkPath` personnalisé.
 
 La fin du processus reste le filet de sécurité, tous les chemins qui libèrent le fichier passent par
 une barrière unique afin que la suppression s'exécute exactement une fois, et un lancement qui
 échoue ou qui est annulé libère sur-le-champ.
 
+**Ce qui subsiste, et pour combien de temps.** La suppression est liée à la preuve que le lanceur a
+lu le fichier, et la preuve diffère selon le chemin :
+
+- Une session interactive ou un tunnel avec le plink fourni et attesté : il n'y a pas de fichier. Le
+  mot de passe passe par le tube nommé décrit plus haut, fermé dès que le lanceur l'a lu, quand aucun
+  lanceur ne se connecte en 30 secondes, ou quand la session se termine.
+- Un tunnel avec un lanceur qui n'est pas le build fourni : le fichier est supprimé dès que le port local
+  est lié, ce qui n'est **pas** conditionné par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
+  trente environ.
+- **Dans une session de terminal, un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
+  processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall le signale
+  une fois la session ouverte : "Ce Plink n'a pas pu être vérifié comme la copie fournie : le mot de passe reste dans un fichier temporaire jusqu'à la fin de la session."
+
+Si Heimdall est tué ou plante dans l'une de ces fenêtres, le fichier reste dans le dossier temporaire,
+réservé à son propriétaire, avec le préfixe `heimdall_ssh_pw_` (ou l'ancien `heimdall_pw_`). Au
+démarrage, Heimdall balaie ses propres fichiers de ce type de plus de 10 minutes, et continue tant
+qu'un fichier plus récent attend. L'âge n'est pas inférieur à 10 minutes parce que la garde
+d'instance unique est propre à chaque racine de données : une seconde instance partage donc le dossier
+temporaire, et les fichiers de clé publique de l'agent partagent le préfixe. Seuls les fichiers
+appartenant à l'utilisateur courant sont touchés.
+
+**Limite connue : le calendrier du balayage s'arrête dès qu'un balayage ne trouve rien en attente.**
+Un Heimdall qui tourne longtemps ne balaie donc plus avant son redémarrage. Un orphelin laissé par un
+plantage n'est récupéré qu'au démarrage suivant : il n'est **jamais** récupéré par Heimdall si Heimdall n'est pas
+relancé.
+
 ### Profils importés qui exécutent quelque chose
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
+
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut).
+
+Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
 ### Durcissement des arguments de sous-processus
 
@@ -1520,9 +2183,46 @@ qui soit démontré ici, ni une garantie universelle. Un utilitaire qui rejette 
 la commande, et l'appelant refuse : il n'existe pas de repli vers une primitive susceptible de
 remplacer la destination.
 
+### Modifications distantes non enregistrées conservées sur cet ordinateur
+
+Quand un volet de fichiers est détruit alors que son éditeur intégré contient des changements que vous n'avez ni enregistrés ni acceptés de perdre (une reconnexion, un verrouillage de l'espace de travail, une fermeture de session ou un arrêt de Windows), Heimdall garde le texte pour qu'il ne parte pas avec la session. Une fermeture de session ou un arrêt de Windows conserve le texte de chaque éditeur ouvert avant la fin de l'application.
+
+- **Le magasin est chiffré pour votre compte Windows.** Le texte, le nom du fichier et le chemin sont protégés par DPAPI dans la portée de l'utilisateur courant, avec une entropie d'usage propre à cette fonction. Le dossier et chaque fichier portent une seule entrée d'accès, celle de l'utilisateur courant, et rien d'autre : ni administrateurs, ni SYSTEM. Les entrées sont supprimées après 7 jours.
+- **Les copies libérées d'un éditeur externe ne sont surveillées que tant que l'application tourne.** Une copie conservée dans son dossier temporaire marqué parce que la fenêtre de son éditeur peut encore être ouverte (son volet a été reconnecté ou fermé, l'espace de travail verrouillé, ou le fichier rouvert) est surveillée pendant que Heimdall tourne, et un enregistrement fait ensuite dans cette fenêtre est stocké chiffré dans le même magasin, dans une entrée par copie que l'enregistrement suivant remplace. Rien n'est envoyé au serveur. Un enregistrement fait après la fermeture de Heimdall, ou dans une copie libérée par un lancement précédent, reste en clair dans le dossier temporaire marqué jusqu'au premier démarrage qui suit ces 7 jours, qui le supprime.
+- **La copie de repli n'est pas chiffrée.** Quand le magasin ne peut pas être écrit, une copie est écrite à la place dans le dossier temporaire de l'éditeur, lisible par le seul utilisateur courant par la même entrée d'accès unique, dans l'encodage du fichier. C'est du texte en clair. Le nettoyage au démarrage suivant la supprime dès qu'elle a au moins 24 heures.
+
+Limites résiduelles, dites franchement :
+
+- Un plantage ou l'arrêt forcé du processus perd le texte : rien n'est écrit tant qu'une destruction de volet ou une fermeture de session n'a pas eu lieu.
+- Un vidage mémoire du processus peut contenir le texte, et les chaînes en mémoire ne peuvent pas être mises à zéro.
+- Une liste d'accès n'arrête jamais un administrateur. Hors ligne, seul DPAPI protège le texte stocké, et la copie de repli n'est pas protégée par lui du tout.
+- Quand le dossier de données n'est pas sur NTFS, ou est un dossier portable dont le volume ne garde pas de listes d'accès, le magasin échoue et seule la copie de repli non chiffrée est utilisée.
+- Storage Sense ou un outil de nettoyage peut supprimer la copie temporaire avant la fin des 24 heures.
+- Une fermeture de l'application par le gestionnaire de redémarrage de Windows ou par un installeur passe par le même chemin de fermeture de session : le texte est conservé de la même façon, avec les mêmes limites.
+- Une fermeture de session conserve ce que chaque éditeur contient à cet instant, dans un court budget de temps : un éditeur atteint après l'épuisement du budget n'est pas conservé.
+
 ### Copie masquée de la sortie d'un terminal
 
 **Copier la sortie, secrets masqués** (Ctrl+Shift+M) copie le texte d'une session de terminal après un masquage par motifs, pour pouvoir le coller dans un ticket ou une discussion. Tout s'exécute sur la machine : pas de réseau, pas de service extérieur, rien d'écrit sur le disque. La fonction échoue de façon fermée : si une règle dépasse son délai, rien n'est copié, et le texte n'arrive dans le presse-papiers que lorsque vous appuyez sur **Copier** dans l'aperçu. Les règles sont des motifs et ratent ce qu'elles ne décrivent pas (noms d'utilisateur, chemins, un mot de passe tapé sans invite devant) ; les journaux de session ne sont pas masqués.
+
+### Enregistrement de macros et variables d'environnement de démarrage
+
+Une macro enregistrée conserve ce que vous avez tapé : deux protections s'appliquent.
+
+- **Les invites de mot de passe ne sont pas enregistrées.** Le shell distant coupe l'écho sans prévenir le client, donc Heimdall lit l'invite : quand la ligne en cours d'écriture se termine par une invite de mot de passe (`password`, `passphrase` et leurs équivalents français, allemands et espagnols, avec un éventuel `for <utilisateur>`), ce que vous tapez est écarté de la macro jusqu'à Entrée, Ctrl+C ou Ctrl+D. Une saisie faite pendant qu'une commande s'exécute encore est retenue, puis libérée une ligne par invite fraîche du shell : une invite est une ligne qui commence après l'envoi de la commande, se termine par `$`, `#` ou un chevron épais suivi d'une espace, et ne contient aucun mot de passe (`%` et `>` ne comptent que si la ligne affichée au début de l'enregistrement s'y terminait). Une ligne affichée qui n'est pas une invite du shell entache la retenue, et une retenue entachée écarte ce qu'elle garde à l'invite suivante ; une invite de mot de passe l'écarte aussitôt. Rien n'est jamais enregistré sur un délai, et une saisie encore retenue à l'arrêt de l'enregistrement est écartée. Une seule garde couvre le client SSH intégré, `ssh.exe` natif et Plink.
+- **Le fichier de macro est réservé à son propriétaire.** Les macros sont enregistrées par l'écrivain restreint : le dossier des macros et chaque fichier ne sont lisibles que par l'utilisateur courant, les administrateurs et SYSTEM, et un enregistrement remplace le fichier de façon atomique. Un fichier enregistré par une version antérieure garde ses anciens droits jusqu'au prochain enregistrement de la macro, et un dossier de macros créé par une version antérieure garde ses droits existants (le dossier n'est restreint que lorsque Heimdall le crée).
+- **Les variables d'environnement de démarrage arrivent dans le shell sur une ligne précédée d'une espace.** Le client SSH intégré tape la ligne `export` avec une espace en tête, que bash (`HISTCONTROL=ignorespace` ou `ignoreboth`) et zsh (`HIST_IGNORE_SPACE`) laissent hors de l'historique du shell. Le canal d'environnement SSH n'est **pas** encore utilisé : la bibliothèque SSH employée n'expose pas cette requête, donc le client intégré prend toujours la ligne précédée d'une espace. `ssh.exe` natif transmet déjà `SetEnv` par le protocole ; Plink n'envoie aucune variable.
+
+Limites résiduelles, dites franchement :
+
+- Coûts acceptés de cette règle, qui échoue en fermé par conception : les invites à droite (powerlevel10k sur une ligne, invite droite de fish, format droit de starship, `RPROMPT` de zsh) et toute invite qui ne se termine pas par `$`, `#` ou le caractère sur lequel l'enregistrement a démarré ne sont pas reconnues, donc après la première touche Entrée plus rien n'est enregistré. La saisie anticipée répercutée pendant une longue commande, et la saisie dans vim, un REPL ou tout programme que Heimdall ne reconnaît pas, sont écartées. Après un abandon dû à une retenue entachée, l'enregistrement peut avoir une invite de retard. Un mot de passe tapé à l'avance qui s'exécute comme une commande du shell (un `sudo` en cache) ne peut pas être détecté.
+- Une invite sans écho qui ne contient aucun mot d'invite (un code PIN, `read -s -p "Secret?"`) n'est pas détectée, et ce qui s'y tape est enregistré lorsque l'invite apparaît sans Entrée pressée depuis la dernière invite du shell ; une invite de PIN qui apparaît pendant l'exécution d'une commande entache la retenue et est écartée.
+- Une ligne d'invite qui contient un mot de passe (par exemple un répertoire courant comme `~/.password-store`) n'est jamais reconnue comme invite du shell.
+- Les lignes tapées à l'avance et écartées comme entachées peuvent quand même s'exécuter dans le shell après l'invite ; si l'une d'elles demande un mot de passe, ce qui est tapé entre l'invite du shell et cette invite de mot de passe est enregistré.
+- Une ligne de sortie qui se termine comme une invite du shell (`$`, `#` ou le caractère sur lequel l'enregistrement a démarré, suivi d'une espace, sans mot de passe sur la ligne) compte pour une invite : ce qui est tapé après elle est enregistré.
+- Un shell qui garde les lignes préfixées d'une espace dans son historique (bash sans `ignorespace`, zsh sans `HIST_IGNORE_SPACE`) enregistre quand même la ligne `export`.
+- La ligne `export` est renvoyée par le terminal distant : elle reste dans le défilement, dans une transcription automatique de session et dans un enregistrement `.cast` en cours à la connexion.
+- Avec `ssh.exe` natif, les valeurs de `SetEnv` figurent sur la ligne de commande locale du processus `ssh.exe`.
 
 ## Tests de sécurité
 
@@ -1590,7 +2290,7 @@ remplacer la destination.
   bloquante (la suite moins les cas marqués `CIUnstable` ou `RequiresDesktop`,
   qui tournent dans deux autres lanes signalant leurs échecs sans faire rougir
   l'exécution), la parité des locales JSON (chaque catalogue porte exactement
-  le jeu de clés anglais, actuellement 6 700+ clés) et une analyse informative
+  le jeu de clés anglais, actuellement 7 500+ clés) et une analyse informative
   `dotnet list package --vulnerable`.
 - Analyse des dépendances pour revue manuelle : `dotnet list Heimdall.slnx
   package --vulnerable --include-transitive`. La CI émet des avertissements mais

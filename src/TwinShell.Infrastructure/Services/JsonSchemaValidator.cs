@@ -253,6 +253,9 @@ public static class JsonSchemaValidator
                             "type": ["string", "null"],
                             "maxLength": __PARAMETER_FLAG_MAX_LENGTH__
                         },
+                        "refuseOptionOrTraversal": {
+                            "type": "boolean"
+                        },
                         "defaultValue": {
                             "type": ["string", "null"]
                         },

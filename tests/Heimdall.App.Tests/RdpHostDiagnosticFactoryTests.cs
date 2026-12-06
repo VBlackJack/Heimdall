@@ -146,7 +146,6 @@ public sealed class RdpHostDiagnosticFactoryTests
             54000,
             "host.example",
             3389,
-            "Session operation has timed out",
             DateTimeOffset.Parse("2026-05-21T12:00:00Z", null, System.Globalization.DateTimeStyles.AssumeUniversal));
 
         var diagnostic = RdpHostDiagnosticFactory.FromTunnelForwardedPortFailure(failure, 2308);

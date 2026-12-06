@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: "nuget"
     directory: "/"
+    # Work lands on dev and reaches master at release: a pull request against master
+    # is checked against code that dev may already have fixed (PR #1048, npm audit).
+    target-branch: "dev"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -51,9 +54,16 @@ updates:
       - dependency-name: "System.*"
         update-types:
           - "version-update:semver-major"
+      # Xunit.StaFact 3.0.13 brings xunit v3 while the test projects are on xunit 2.9.3: the
+      # bump does not compile (CS0433, xunit attribute types defined twice; PR #910 CI run).
+      # Lift this entry together with the move of the test projects to xunit v3.
+      - dependency-name: "Xunit.StaFact"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "dev"
     schedule:
       interval: "monthly"
     labels:

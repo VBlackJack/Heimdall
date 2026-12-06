@@ -33,14 +33,18 @@ namespace Heimdall.App.Services.Handlers;
 /// <summary>
 /// Handles SSH connection logic.
 /// </summary>
-internal sealed class SshHandler : IProtocolHandler, IDisposable
+internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 {
+    /// <summary>How long the password pipe waits for the launcher to open it before closing unwritten.</summary>
+    private const int PlinkPasswordPipeConnectTimeoutSeconds = 30;
+
     /// <summary>
     /// Bound on each authentication wait of the embedded client, long enough for a person to
     /// answer a keyboard-interactive question. Reaching the server keeps the normal connect
     /// timeout (see <see cref="SshConnectionParams.AuthenticationTimeout"/>).
     /// </summary>
     private static readonly TimeSpan InteractiveAuthenticationTimeout = TimeSpan.FromMinutes(2);
+
     /// <summary>
     /// Opens the embedded shell session. Replaced in tests so the refusal
     /// branches below can be reached without a live SSH server: everything the
@@ -77,6 +81,8 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
     private readonly IX11ServerManager _x11ServerManager;
     private readonly IDialogService _dialogService;
     private readonly IPlinkHostKeyProbe _plinkHostKeyProbe;
+    private readonly Lazy<OpenSshHostKeyResolver> _openSshHostKeyResolver;
+    private readonly IOpenSshHostKeyProbe _openSshHostKeyProbe;
     private readonly PlinkPasswordFileJanitor _plinkPasswordFileJanitor;
     private readonly SensitiveFileJanitorScheduler _plinkPasswordFileJanitorScheduler;
     private readonly Action<string?> _deletePlinkPasswordFile;
@@ -131,7 +137,8 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         ConnectShellSession? connectShellSession = null,
         StartPipeModeSession? startPipeModeSession = null,
         IPuttySessionRegistry? puttySessionRegistry = null,
-        Action<string, ISshAgentKey>? writeAgentKeyFile = null)
+        Action<string, ISshAgentKey>? writeAgentKeyFile = null,
+        IOpenSshHostKeyProbe? openSshHostKeyProbe = null)
     {
         _writeAgentKeyFile = writeAgentKeyFile ?? PlinkAgentKeyFile.Write;
         _tunnelService = tunnelService;
@@ -143,6 +150,12 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         _x11ServerManager = x11ServerManager;
         _dialogService = dialogService;
         _plinkHostKeyProbe = plinkHostKeyProbe ?? new DefaultPlinkHostKeyProbe();
+        // Built on first native OpenSSH launch: its dependencies are the handler's own, and a
+        // handler that never launches ssh.exe (the embedded and Plink paths) never needs it.
+        IOpenSshHostKeyProbe nativeProbe = openSshHostKeyProbe ?? new SshNetOpenSshHostKeyProbe();
+        _openSshHostKeyProbe = nativeProbe;
+        _openSshHostKeyResolver = new Lazy<OpenSshHostKeyResolver>(
+            () => new OpenSshHostKeyResolver(hostKeyStore, hostKeyTrustService, hostKeyVerifier, nativeProbe));
         _plinkPasswordFileJanitor = plinkPasswordFileJanitor ?? new PlinkPasswordFileJanitor();
         _deletePlinkPasswordFile = deletePlinkPasswordFile ?? DeletePlinkPasswordFile;
         _plinkAttestation = plinkAttestation ?? PlinkCompatibilityAttestation.Acquire;
@@ -158,6 +171,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         // Synchronous and before any launch, so the sweep can never delete a size session this
         // process has just created for a Plink that has not read it yet.
         new PlinkSizeSessionJanitor(_puttySessionRegistry).SweepLeftovers();
+        new OpenSshKnownHostsJanitor().SweepStaleFiles();
     }
 
     public string Protocol => "SSH";
@@ -180,8 +194,9 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(settings);
 
+        string viaGateway = string.IsNullOrWhiteSpace(server.SshGatewayId) ? "no" : "yes";
         Core.Logging.FileLogger.Info(
-            $"ConnectSshAsync: {server.DisplayName} ({server.RemoteServer}:{server.SshPort}) Gateway={server.SshGatewayId ?? "none"}");
+            $"ConnectSshAsync: SSH connect requested, gateway={viaGateway}");
         _connectionSm.TryTransition(server.Id, ConnectionState.ValidatingConfig);
 
         // Before the tunnel, the host key resolution and the dial: a session that names an agent
@@ -218,11 +233,47 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         _connectionSm.TryTransition(server.Id, ConnectionState.LaunchingSsh);
 
         var sshMode = server.SshMode ?? "Embedded";
-        Core.Logging.FileLogger.Info($"SSH mode: {sshMode}");
+        // SshMode is free text from the profile: only one of the modes the schema accepts (or a fixed word) is logged.
+        string sshModeName = SchemaValidator.TryGetCanonicalSshMode(sshMode, out string canonicalSshMode)
+            ? canonicalSshMode
+            : "unrecognized";
+        Core.Logging.FileLogger.Info($"SSH mode: {sshModeName}");
 
         if (string.Equals(sshMode, "External", StringComparison.OrdinalIgnoreCase))
         {
+            if (!usesTunnel && server.SshProxyType != SshProxyType.None)
+            {
+                string msg = _localizer[SshLocalizationKeys.SshErrorProxyUnsupportedOnPutty];
+                _connectionSm.SetError(server.Id, msg);
+                return new ConnectionResult(
+                    false,
+                    msg,
+                    null,
+                    SshSessionDiagnosticFactory.CreatePreflightFailure(
+                        SshLocalizationKeys.SshErrorProxyUnsupportedOnPutty,
+                        msg));
+            }
+
             return await ConnectSshExternal(server, settings, targetHost, targetPort, usesTunnel, lease, ct)
+                .ConfigureAwait(false);
+        }
+
+        if (string.Equals(sshMode, "OpenSsh", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!usesTunnel && server.SshProxyType != SshProxyType.None)
+            {
+                string msg = _localizer[SshLocalizationKeys.SshErrorProxyUnsupportedOnOpenSsh];
+                _connectionSm.SetError(server.Id, msg);
+                return new ConnectionResult(
+                    false,
+                    msg,
+                    null,
+                    SshSessionDiagnosticFactory.CreatePreflightFailure(
+                        SshLocalizationKeys.SshErrorProxyUnsupportedOnOpenSsh,
+                        msg));
+            }
+
+            return await ConnectSshOpenSshAsync(server, settings, targetHost, targetPort, sshPort, usesTunnel, lease, ct)
                 .ConfigureAwait(false);
         }
 
@@ -241,6 +292,15 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         }
 
         using CancellationTokenSource promptLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        SshStartupTrustGate.Decision? startupTrustDecision = SshStartupTrustGate.Take(server);
+        bool allowStartupExecution = startupTrustDecision is not null
+            ? startupTrustDecision.Approved
+            : !SharedSessionIds.IsSharedProfile(server) && server.ExecutionConfirmed;
+
+        // An automatic reconnect asks nothing: sign-in questions, agent confirmations and host
+        // keys are refused and noted, and the caller reports the question that stopped it.
+        BackgroundPromptRecorder? backgroundPrompts = BackgroundConnectGate.Peek(server);
+        IHostKeyVerifier hostKeyVerifier = VerifierFor(backgroundPrompts);
         SshConnectionParams sshParams = new()
         {
             Host = targetHost,
@@ -251,15 +311,43 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
             Password = ConnectionHelpers.DecryptPassword(server.SshPasswordEncrypted),
             KeyPassphrase = ConnectionHelpers.DecryptPassword(server.SshKeyPassphraseEncrypted),
             KeyPath = string.IsNullOrWhiteSpace(server.SshKeyPath) ? null : server.SshKeyPath,
+            CertificatePath = string.IsNullOrWhiteSpace(server.SshCertificatePath) ? null : server.SshCertificatePath,
             SshAgentPreference = settings.SshAgentPreference,
             AgentKeyFingerprint = server.SshAgentKeyFingerprint,
+            OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),
+            ConfirmAgentSign = backgroundPrompts is not null
+                ? BackgroundPrompts.AgentConfirm(settings, backgroundPrompts)
+                : SshAgentSignConfirmHelper.BuildConfirmCallback(
+                    settings,
+                    server.RemoteServer,
+                    sshPort,
+                    _localizer,
+                    ct),
             UseLegacyPasswordAsKeyPassphrase = server.UsesLegacySshCredentialMapping,
             LegacyCredentialName = server.DisplayName,
             AgentForwarding = server.SshAgentForwarding,
             Compression = server.SshCompression,
+            CryptoPolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy),
+            ProxyType = usesTunnel ? SshProxyType.None : server.SshProxyType,
+            ProxyHost = usesTunnel || string.IsNullOrWhiteSpace(server.SshProxyHost) ? null : server.SshProxyHost.Trim(),
+            ProxyPort = usesTunnel ? 0 : server.SshProxyPort,
+            ProxyUsername = usesTunnel || string.IsNullOrWhiteSpace(server.SshProxyUsername) ? null : server.SshProxyUsername.Trim(),
+            ProxyPassword = usesTunnel ? null : ConnectionHelpers.DecryptPassword(server.SshProxyPasswordEncrypted),
             X11Forwarding = server.SshX11Forwarding,
+            SocksProxyPort = usesTunnel ? 0 : server.SocksProxyPort,
+            RemoteBindPort = usesTunnel ? 0 : server.RemoteBindPort,
+            RemoteLocalPort = usesTunnel ? 0 : server.RemoteLocalPort,
+            LocalForwards = server.SshLocalForwards,
+            StartupCommand = allowStartupExecution
+                ? server.SshStartupCommand
+                : null,
+            EnvironmentVariables = allowStartupExecution
+                ? server.SshEnvironmentVariables
+                : [],
             AuthenticationTimeout = InteractiveAuthenticationTimeout,
-            KeyboardInteractiveResponder = request =>
+            KeyboardInteractiveResponder = backgroundPrompts is not null
+                ? BackgroundPrompts.Responder(backgroundPrompts)
+                : request =>
             {
                 // SSH.NET invokes this synchronous event on its own authentication worker.
                 // WPF marshals the dialog to the dispatcher; the UI thread never waits here.
@@ -297,8 +385,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
 
         if (SshConnectionFactory.RequiresPlinkFallback(sshParams))
         {
-            Core.Logging.FileLogger.Info(
-                $"SSH using Plink fallback for {server.DisplayName}");
+            Core.Logging.FileLogger.Info("SSH using Plink fallback");
 
             return await ConnectSshViaPlinkAsync(
                     server,
@@ -317,8 +404,8 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         // user name from every authentication method: without this the attempt reached
         // the transport and came back as a raw ArgumentException, after the host-key
         // prompt had already asked the user to trust the server. Deliberately below the
-        // Plink branch, which asks for a login name itself and whose own guard tolerates
-        // a key-only profile without one.
+        // Plink branch, whose own guard tolerates a key-only profile without a login name
+        // (batch mode then ends that launch at once as a classified refusal).
         if (ConnectionHelpers.RequiresUsernameToConnect(server))
         {
             string usernameMsg = _localizer[SshLocalizationKeys.ErrorSshUsernameRequired];
@@ -357,7 +444,8 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         catch (Exception ex)
         {
             // The count only refines a failure message: the connection proceeds without it.
-            Core.Logging.FileLogger.Debug("SSH agent key count unavailable at dial", ex);
+            Core.Logging.FileLogger.Debug(
+                $"SSH agent key count unavailable at dial: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
         }
 
         var session = new SshShellSession();
@@ -372,20 +460,56 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     session,
                     sshParams,
                     _hostKeyStore,
-                    _hostKeyVerifier,
+                    hostKeyVerifier,
                     initialSize.Columns,
                     initialSize.Rows,
                     ct)
                 .ConfigureAwait(false);
             if (session.Client is { } connectedClient)
             {
-                connectedClient.KeepAliveInterval =
-                    TimeSpan.FromSeconds(settings.SshKeepAliveIntervalSeconds);
+                try
+                {
+                    connectedClient.KeepAliveInterval =
+                        TimeSpan.FromSeconds(settings.SshKeepAliveIntervalSeconds);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The connection was lost and torn down while the connect was finishing: the
+                    // session announces that itself, and there is no client left to configure.
+                }
             }
         }
         catch (HostKeyRejectedException ex)
         {
             session.Dispose();
+
+            if (ex.Reason == HostKeyRejectionReason.Revoked)
+            {
+                string revokedMessage = SshFailureMessageBuilder.HostKeyRevoked(_localizer);
+                _connectionSm.SetError(server.Id, revokedMessage);
+                return new ConnectionResult(
+                    false,
+                    revokedMessage,
+                    null,
+                    SshSessionDiagnosticFactory.CreateHostKeyRevokedFailure(
+                        ex.PresentedFingerprint,
+                        ex.Host,
+                        ex.Port));
+            }
+
+            if (ex.Reason == HostKeyRejectionReason.CertificateInvalid)
+            {
+                string certMessage = SshFailureMessageBuilder.HostCertificateInvalid(_localizer);
+                _connectionSm.SetError(server.Id, certMessage);
+                return new ConnectionResult(
+                    false,
+                    certMessage,
+                    null,
+                    SshSessionDiagnosticFactory.CreateHostCertificateInvalidFailure(
+                        ex.PresentedFingerprint,
+                        ex.Host,
+                        ex.Port));
+            }
 
             if (ex.IsMismatch && !string.IsNullOrWhiteSpace(ex.StoredFingerprint))
             {
@@ -430,6 +554,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
             // key; otherwise the embedded client's own failure is the answer, unchanged. A code in
             // no retry set (the key is not loaded) never gets here.
             bool plinkMayRetry = !sshParams.KeyboardInteractive.HasInteractiveAnswer
+                && !sshParams.AgentSigning.AnyDeclined
                 && SshPlinkRetryPolicy.AllowsPlinkRetry(failure.Code);
             if (plinkMayRetry && chosenAgentKey is not null)
             {
@@ -448,6 +573,36 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
             if (plinkMayRetry)
             {
                 var fallbackAgentRegistry = _agentRegistryFactory(settings.SshAgentPreference);
+                // A server that offered GSSAPI is not skipped: Plink falls back to Kerberos once its
+                // -i key is unusable, so the retry can still succeed there. The original exception is
+                // read because the normalized failure message drops the offered methods.
+                bool serverOfferedGssapi = failure.OriginalException?.Message
+                    .Contains("gssapi", StringComparison.OrdinalIgnoreCase) == true;
+                if (!serverOfferedGssapi
+                    && !string.IsNullOrWhiteSpace(server.SshKeyPath)
+                    && string.IsNullOrEmpty(server.SshPasswordEncrypted)
+                    && !fallbackAgentRegistry.HasPlinkCompatibleAgent()
+                    && PlinkKeyFileFormat.IsKnownNotPutty(server.SshKeyPath))
+                {
+                    // Plink reads only PuTTY key files, so a retry with this key can only fail
+                    // again, and later and less clearly than the embedded client did. The server's
+                    // own sentence stays first; the cause of the refusal to retry follows it.
+                    var notPpkMessage = SshAuthFailureMessageComposer.AppendSentence(
+                        localizedFailure.Message,
+                        _localizer[SshLocalizationKeys.ErrorPlinkKeyFileNotPpk],
+                        SshLocalizationKeys.ErrorPlinkKeyFileNotPpk)
+                        ?? localizedFailure.Message;
+                    _connectionSm.SetError(server.Id, notPpkMessage);
+                    return new ConnectionResult(
+                        false,
+                        notPpkMessage,
+                        null,
+                        SshSessionDiagnosticFactory.CreatePlinkFallbackFailure(
+                            SshLocalizationKeys.ErrorPlinkKeyFileNotPpk,
+                            notPpkMessage,
+                            failure.Code));
+                }
+
                 if (!fallbackAgentRegistry.HasPlinkCompatibleAgent() && fallbackAgentRegistry.HasAnyNonPlinkAgent())
                 {
                     // Why no Plink retry was attempted. It is an observation
@@ -474,7 +629,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                 }
 
                 Core.Logging.FileLogger.Info(
-                    $"SSH.NET auth failed ({failure.Code}), falling back to Plink: {failure.Message}");
+                    $"SSH.NET auth failed ({failure.Code}), falling back to Plink");
                 SetStatusText?.Invoke(_localizer[SshLocalizationKeys.StatusSshRetryingViaPlink]);
 
                 try
@@ -503,17 +658,44 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                 return fallback with { FallbackFrom = failure.Code };
             }
 
-            _connectionSm.SetError(server.Id, localizedFailure.Message);
+            SshCertificateWarningHelper.EvaluationSummary failCertSummary =
+                SshCertificateWarningHelper.EvaluateServerAndGateways(server, settings, _localizer);
+            string finalFailureMessage = SshAuthFailureDiagnoser.IsAuthRejection(failure.Code)
+                ? SshCertificateWarningHelper.AppendInvalidWindowHint(localizedFailure.Message, failCertSummary) ?? localizedFailure.Message
+                : localizedFailure.Message;
+            SshFailureInfo finalLocalizedFailure = localizedFailure with { Message = finalFailureMessage };
+
+            _connectionSm.SetError(server.Id, finalLocalizedFailure.Message);
             return new ConnectionResult(
                 false,
-                localizedFailure.Message,
+                finalLocalizedFailure.Message,
                 null,
-                SshSessionDiagnosticFactory.FromClassifiedFailure(localizedFailure, usesTunnel));
+                SshSessionDiagnosticFactory.FromClassifiedFailure(finalLocalizedFailure, usesTunnel));
         }
 
         _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
         lease.Transfer();
-        return new ConnectionResult(true, null, new SshSessionResult(session, server.SessionLoggingOverride));
+        string? forwardWarning = session.FailedPortForwards.Count > 0
+            ? _localizer.Format(
+                SshLocalizationKeys.StatusSshPortForwardFailed,
+                string.Join(", ", session.FailedPortForwards))
+            : null;
+        string? certWarning = SshCertificateWarningHelper.EvaluateServerAndGateways(server, settings, _localizer).WarningMessage;
+        string? combinedWarning = (forwardWarning, certWarning) switch
+        {
+            (not null, not null) => $"{forwardWarning} {certWarning}",
+            (not null, null) => forwardWarning,
+            (null, not null) => certWarning,
+            _ => null
+        };
+        return new ConnectionResult(
+            true,
+            null,
+            new SshSessionResult(session, server.SessionLoggingOverride)
+            {
+                StartupTrustDeclined = startupTrustDecision is { Approved: false }
+            },
+            Warning: combinedWarning);
     }
 
     /// <remarks>
@@ -526,6 +708,11 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         string targetHost,
         int? agentKeyCountAtDial = null) =>
         SshFailureLocalizer.Localize(failure, _localizer, targetHost, agentKeyCountAtDial);
+
+    // The verifier a connection asks about a host key: the interactive one, or for an automatic
+    // reconnect one that refuses and notes what it was asked.
+    private IHostKeyVerifier VerifierFor(BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null ? _hostKeyVerifier : BackgroundPrompts.HostKeyVerifier(backgroundPrompts);
 
     private static Task ConnectShellSessionAsync(
         SshShellSession session,
@@ -581,7 +768,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolve = ResolveInitialTerminalSize;
         if (resolve is null)
         {
-            LogDefaultTerminalSize(server, "no size resolver is wired");
+            LogDefaultTerminalSize("no size resolver is wired");
             return TerminalSize.Default;
         }
 
@@ -592,26 +779,25 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            TerminalSizeLog(
-                $"SSH initial terminal size wait for {server.DisplayName} cancelled; nothing was launched");
+            TerminalSizeLog("SSH initial terminal size wait cancelled; nothing was launched");
             throw;
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"SSH initial terminal size lookup failed for {server.DisplayName}, using the default: {ex.Message}");
+                $"SSH initial terminal size lookup failed, using the default: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             return TerminalSize.Default;
         }
 
         if (lookup.Size is { } size)
         {
             TerminalSizeLog(
-                $"SSH opening the PTY for {server.DisplayName} at the {DescribeSizeSource(lookup.Source)} "
+                $"SSH opening the PTY at the {DescribeSizeSource(lookup.Source)} "
                 + $"{size.Columns}x{size.Rows}");
             return size;
         }
 
-        LogDefaultTerminalSize(server, DescribeMissingSize(lookup));
+        LogDefaultTerminalSize(DescribeMissingSize(lookup));
         return TerminalSize.Default;
     }
 
@@ -631,10 +817,10 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         _ => "the terminal page has not reported its size yet and this transport does not wait",
     };
 
-    private void LogDefaultTerminalSize(ServerProfileDto server, string reason)
+    private void LogDefaultTerminalSize(string reason)
     {
         TerminalSizeLog(
-            $"SSH opening the PTY for {server.DisplayName} at the default "
+            $"SSH opening the PTY at the default "
             + $"{TerminalSize.DefaultColumns}x{TerminalSize.DefaultRows}: {reason}");
     }
 
@@ -665,7 +851,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"X11 server check failed for {server.DisplayName}: {ex.Message}");
+                $"X11 server check failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
             available = false;
         }
 
@@ -675,7 +861,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         }
 
         Core.Logging.FileLogger.Warn(
-            $"X11 forwarding requested for {server.DisplayName} but no X11 server is available; launching without it.");
+            "X11 forwarding requested but no X11 server is available; launching without it.");
         SetStatusText?.Invoke(_localizer[SshLocalizationKeys.X11ServerNotFound]);
         return false;
     }
@@ -759,7 +945,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     probeTimeoutMs: settings.HostKeyProbeTimeoutMs,
                     storedFingerprint: storedFingerprint,
                     probe: _plinkHostKeyProbe,
-                    verifier: _hostKeyVerifier,
+                    verifier: VerifierFor(BackgroundConnectGate.Peek(server)),
                     trustService: _hostKeyTrustService,
                     ct: ct)
                 .ConfigureAwait(false);
@@ -778,6 +964,26 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                 : targetHost;
 
             bool x11Forwarding = await ResolveX11ForwardingAsync(server).ConfigureAwait(false);
+            SshCryptoPolicy effectivePolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy);
+            bool hasStartupCommandOrEnv = !string.IsNullOrWhiteSpace(server.SshStartupCommand)
+                || server.SshEnvironmentVariables is { Count: > 0 };
+            SshCapabilityNotice? externalNotice = SshCapabilityScope.Evaluate(
+                SshResolvedPath.ExternalPutty,
+                x11Forwarding: false,
+                compression: false,
+                cryptoPolicy: effectivePolicy,
+                hasStartupCommandOrEnv: hasStartupCommandOrEnv);
+            if (externalNotice is not null)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"External PuTTY path cannot enforce requested capabilities: {externalNotice.LogDescription}. Connection will continue with PuTTY defaults.");
+                SetStatusText?.Invoke(_localizer[externalNotice.StatusLocalizationKey]);
+            }
+
+            string? externalCertWarning = SshCertificateWarningHelper
+                .EvaluateServerAndGateways(server, settings, _localizer)
+                .WarningMessage;
+
             System.Diagnostics.ProcessStartInfo psi = BuildPuttyStartInfo(
                 puttyPath,
                 server.SshKeyPath,
@@ -786,29 +992,40 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                 x11Forwarding,
                 targetPort,
                 target,
-                hostKeyArg);
-            Core.Logging.FileLogger.Info($"Launching PuTTY: {puttyPath} for {targetHost}:{targetPort}");
+                hostKeyArg,
+                localForwards: server.SshLocalForwards,
+                socksProxyPort: usesTunnel ? 0 : server.SocksProxyPort,
+                remoteBindPort: usesTunnel ? 0 : server.RemoteBindPort,
+                remoteLocalPort: usesTunnel ? 0 : server.RemoteLocalPort);
+            Core.Logging.FileLogger.Info("Launching PuTTY");
 
-            System.Diagnostics.Process? process = System.Diagnostics.Process.Start(psi);
-
-            Core.Logging.FileLogger.Info(
-                $"Launched putty.exe PID={process?.Id ?? 0} for {server.DisplayName} ({targetHost}:{targetPort})");
-            _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
-            if (process is not null)
+            System.Diagnostics.Process startedProcess = new()
             {
-                System.Diagnostics.Process startedProcess = process;
-                startedProcess.Exited += (_, _) =>
-                {
-                    try
-                    {
-                        lease.Release();
-                    }
-                    catch (Exception ex)
-                    {
-                        Core.Logging.FileLogger.Warn(
-                            $"Tunnel release on putty.exe exit failed: {ex.Message}");
-                    }
+                StartInfo = psi,
+                EnableRaisingEvents = false
+            };
+            TaskCompletionSource exitSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int exitedHandled = 0;
 
+            void HandleExternalExit()
+            {
+                if (Interlocked.Exchange(ref exitedHandled, 1) != 0)
+                {
+                    return;
+                }
+
+                try
+                {
+                    lease.Release();
+                }
+                catch (Exception ex)
+                {
+                    Core.Logging.FileLogger.Warn(
+                        $"Tunnel release on putty.exe exit failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+                }
+                finally
+                {
+                    exitSignal.TrySetResult();
                     try
                     {
                         startedProcess.Dispose();
@@ -816,24 +1033,52 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"putty.exe Process.Dispose failed: {ex.Message}");
+                            $"putty.exe Process.Dispose failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
                     }
-                };
-                startedProcess.EnableRaisingEvents = true;
-                lease.Transfer();
+                }
             }
 
-            return new ConnectionResult(true, null, null);
+            if (!startedProcess.Start())
+            {
+                startedProcess.Dispose();
+                throw new InvalidOperationException("Failed to start putty.exe.");
+            }
+
+            int processId = startedProcess.Id;
+            Core.Logging.FileLogger.Info($"Launched putty.exe PID={processId}");
+            _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
+            lease.Transfer();
+
+            startedProcess.Exited += (_, _) => HandleExternalExit();
+            startedProcess.EnableRaisingEvents = true;
+            try
+            {
+                if (startedProcess.HasExited)
+                {
+                    HandleExternalExit();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // The Exited handler already ran and disposed the process.
+            }
+            catch (InvalidOperationException)
+            {
+                // The Exited handler already ran and disposed the process.
+            }
+
+            return new ConnectionResult(true, null, null, ExternalClientExited: exitSignal.Task, Warning: externalCertWarning);
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("PuTTY launch failed", ex);
-            _connectionSm.SetError(server.Id, ex.Message);
+            LogLaunchFailure("PuTTY launch failed", ex);
+            string launchFailure = LocalizeLaunchFailure(ex);
+            _connectionSm.SetError(server.Id, launchFailure);
             return new ConnectionResult(
                 false,
-                ex.Message,
+                launchFailure,
                 null,
-                SshSessionDiagnosticFactory.CreateGenericFailure(SshLocalizationKeys.ErrorConnectionFailed, ex.Message));
+                SshSessionDiagnosticFactory.CreateGenericFailure(SshLocalizationKeys.ErrorConnectionFailed, launchFailure));
         }
         finally
         {
@@ -842,7 +1087,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
     }
 
     /// <summary>
-    /// Launches plink.exe as an interactive SSH session via ConPTY.
+    /// Launches plink.exe as an interactive SSH session over redirected pipes, always in batch mode.
     /// Used when SSH.NET cannot authenticate.
     /// </summary>
     internal async Task<ConnectionResult> ConnectSshViaPlinkAsync(
@@ -862,6 +1107,26 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
         TunnelLease tunnelLease = lease ?? new TunnelLease(_tunnelService, usesTunnel, targetPort, tunnelLeaseId);
         try
         {
+            if (!usesTunnel && server.SshProxyType != SshProxyType.None)
+            {
+                string msg = _localizer[SshLocalizationKeys.SshErrorProxyUnsupportedOnPlink];
+                string composed = string.IsNullOrWhiteSpace(originalFailureMessage)
+                    ? msg
+                    : SshAuthFailureMessageComposer.AppendSentence(
+                        originalFailureMessage,
+                        msg,
+                        SshLocalizationKeys.SshErrorProxyUnsupportedOnPlink) ?? msg;
+                _connectionSm.SetError(server.Id, composed);
+                return new ConnectionResult(
+                    false,
+                    composed,
+                    null,
+                    SshSessionDiagnosticFactory.CreatePlinkFallbackFailure(
+                        SshLocalizationKeys.SshErrorProxyUnsupportedOnPlink,
+                        composed,
+                        originalFailure));
+            }
+
             string? plinkPath = ConnectionHelpers.ResolvePlinkPath(settings.PlinkPath);
             if (string.IsNullOrWhiteSpace(plinkPath) || !File.Exists(plinkPath))
             {
@@ -882,8 +1147,9 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     : originalFailure is not null
                         ? _localizer.Format(SshLocalizationKeys.ErrorPlinkNotConfiguredWithReason, originalFailure)
                         : _localizer[SshLocalizationKeys.ErrorPlinkNotConfigured];
+                bool hasCustomPlink = ConnectionHelpers.IsUserChosenPlinkPath(settings.PlinkPath);
                 Core.Logging.FileLogger.Info(
-                    $"Plink fallback unavailable (path '{settings.PlinkPath}' unresolved); "
+                    $"Plink fallback unavailable: no plink was found (custom location set: {hasCustomPlink}); "
                     + $"reporting the original failure {originalFailure} instead.");
                 _connectionSm.SetError(server.Id, msg);
                 return new ConnectionResult(
@@ -907,8 +1173,9 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
             if (server.SshAgentKeyFingerprint is { } chosenFingerprint)
             {
                 SshAgentRegistry chosenRegistry = _agentRegistryFactory(settings.SshAgentPreference);
+                TimeSpan agentLookupTimeout = TimeSpan.FromMilliseconds(settings.SshAgentLookupTimeoutMs);
                 SshAgentKeyRefusal refusal;
-                if (await SshAgentKeyPreflight.LocateAsync(chosenFingerprint, chosenRegistry, ct: ct)
+                if (await SshAgentKeyPreflight.LocateAsync(chosenFingerprint, chosenRegistry, timeout: agentLookupTimeout, ct: ct)
                         .ConfigureAwait(false) is null)
                 {
                     refusal = SshAgentKeyRefusal.NotLoaded;
@@ -919,6 +1186,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                             chosenFingerprint,
                             chosenRegistry,
                             PageantAgent.AgentName,
+                            timeout: agentLookupTimeout,
                             ct: ct)
                         .ConfigureAwait(false);
                     refusal = SshAgentKeyPreflight.RefusalForPlink(
@@ -935,9 +1203,9 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
 
             // Refused here, before the password dialog, before any host-key probe or trust
             // mutation, before the launcher is identified and before the password file exists.
-            // Without a username the launcher waits for a login name and writes nothing, so the
-            // first byte that normally proves it consumed the file never arrives and the secret
-            // would sit on disk for the whole session. Measured, not assumed.
+            // Without a username the launcher cannot ask for a login name: batch mode ends the
+            // launch at once and the password file is freed at process exit. The earlier refusal
+            // stays because it gives the clearer message and the secret is never written.
             if (RequiresUsernameBeforeWritingPassword(server))
             {
                 string msg = _localizer[SshLocalizationKeys.ErrorSshUsernameRequiredForPassword];
@@ -1006,7 +1274,7 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     probeTimeoutMs: settings.HostKeyProbeTimeoutMs,
                     storedFingerprint: storedFingerprint,
                     probe: _plinkHostKeyProbe,
-                    verifier: _hostKeyVerifier,
+                    verifier: VerifierFor(BackgroundConnectGate.Peek(server)),
                     trustService: _hostKeyTrustService,
                     ct: ct)
                 .ConfigureAwait(false);
@@ -1039,16 +1307,27 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     Environment.NewLine,
                     _localizer[SshLocalizationKeys.PlinkPasswordPromptPasswordlessHint]);
 
-                password = await _dialogService.ShowPasswordInputAsync(
-                        _localizer["DialogSshPasswordPromptTitle"],
-                        promptMessage,
-                        ct)
-                    .ConfigureAwait(false);
+                // An automatic reconnect never opens this dialog: the need is noted and the
+                // attempt ends as a cancelled one, which is not retried.
+                BackgroundPromptRecorder? plinkBackgroundPrompts = BackgroundConnectGate.Peek(server);
+                if (plinkBackgroundPrompts is not null)
+                {
+                    plinkBackgroundPrompts.SignInNeeded = true;
+                    password = null;
+                }
+                else
+                {
+                    password = await _dialogService.ShowPasswordInputAsync(
+                            _localizer["DialogSshPasswordPromptTitle"],
+                            promptMessage,
+                            ct)
+                        .ConfigureAwait(false);
+                }
 
                 // Cancel answers null and cancels the connection. An empty answer is the
-                // credential-free launch: no password file and plink in batch mode, so Kerberos
-                // or an agent key decides and a refusal exits at once instead of waiting on a
-                // hidden console (measured).
+                // credential-free launch: no password file, so Kerberos or an agent key decides.
+                // Plink always runs in batch mode, so any refusal exits at once instead of
+                // waiting on a hidden console.
                 if (password is null)
                 {
                     string message = SshFailureMessageBuilder.Cancelled(_localizer);
@@ -1078,9 +1357,9 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     ct)
                 .ConfigureAwait(false);
 
-            Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession();
+            Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession { KillWithHeimdall = true };
             Core.Logging.FileLogger.Info(
-                $"SSH via Plink ({terminalSession.GetType().Name}) using {plinkPath} for {targetHost}:{targetPort}");
+                $"SSH via Plink ({terminalSession.GetType().Name}) using the configured Plink");
 
             // The dialog is over, so the gap between identifying the image and launching it is now
             // bounded by this block alone. The lease pins that exact image; the block closes as soon
@@ -1088,7 +1367,23 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
             // Resolved before the attestation so a slow X server start does not widen the gap
             // between identifying the launcher image and launching it.
             bool x11Forwarding = await ResolveX11ForwardingAsync(server).ConfigureAwait(false);
+            SshCryptoPolicy effectivePolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy);
+            bool hasStartupCommandOrEnv = !string.IsNullOrWhiteSpace(server.SshStartupCommand)
+                || server.SshEnvironmentVariables is { Count: > 0 };
+            SshCapabilityNotice? plinkNotice = SshCapabilityScope.Evaluate(
+                SshResolvedPath.PlinkPipe,
+                x11Forwarding: false,
+                compression: false,
+                cryptoPolicy: effectivePolicy,
+                hasStartupCommandOrEnv: hasStartupCommandOrEnv);
+            if (plinkNotice is not null)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"Plink pipe path cannot enforce requested capabilities: {plinkNotice.LogDescription}. Connection will continue with Plink defaults.");
+                SetStatusText?.Invoke(_localizer[plinkNotice.StatusLocalizationKey]);
+            }
 
+            bool passwordFileHeldForSession = false;
             using (PlinkAttestationLease attestation = _plinkAttestation(plinkPath))
             {
                 // The image is identified again at the lease that will be launched: the check
@@ -1114,17 +1409,23 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                     chosenAgentKey,
                     terminalSession,
                     attestation.FirstByteProvesConsumption,
-                    credentialFree);
+                    usesTunnel);
                 if (preparation.Error is { } prepareError)
                 {
-                    Core.Logging.FileLogger.Error("Plink launch preparation failed", prepareError);
-                    _connectionSm.SetError(server.Id, prepareError.Message);
+                    LogLaunchFailure("Plink launch preparation failed", prepareError);
+                    string prepareFailure = _localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed];
+                    _connectionSm.SetError(server.Id, prepareFailure);
                     return new ConnectionResult(
                         false,
-                        prepareError.Message,
+                        prepareFailure,
                         null,
-                        SshSessionDiagnosticFactory.CreatePipeModeFailure(prepareError.Message));
+                        SshSessionDiagnosticFactory.CreatePipeModeFailure(prepareFailure));
                 }
+
+                // A password file that the first byte of output cannot prove consumed stays on disk
+                // until the process ends: the user is told once the connection is up.
+                passwordFileHeldForSession = preparation.PasswordFileRelease is not null
+                    && !attestation.FirstByteProvesConsumption;
 
                 string args = preparation.Args;
                 PlinkPasswordFileReleaseHandle? passwordFileRelease = preparation.PasswordFileRelease;
@@ -1150,10 +1451,20 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                             ct)
                         .ConfigureAwait(false);
                     Core.Logging.FileLogger.Info($"Plink SSH session started: PID={terminalSession.ProcessId}");
+
+                    // Served only once the process exists: the pipe writes to the launcher whose
+                    // id it compares, and to nobody else.
+                    if (OperatingSystem.IsWindows())
+                    {
+                        preparation.PasswordPipe?.Serve(
+                            terminalSession.ProcessId,
+                            TimeSpan.FromSeconds(PlinkPasswordPipeConnectTimeoutSeconds));
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     terminalSession.Dispose();
+                    preparation.PasswordPipe?.Dispose();
                     passwordFileRelease?.Release();
                     sizeSessionRelease?.Release();
                     agentKeyFileRelease?.Release();
@@ -1162,28 +1473,44 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
                 catch (Exception ex)
                 {
                     terminalSession.Dispose();
+                    preparation.PasswordPipe?.Dispose();
                     passwordFileRelease?.Release();
                     sizeSessionRelease?.Release();
                     agentKeyFileRelease?.Release();
-                    Core.Logging.FileLogger.Error("Plink SSH launch failed", ex);
-                    _connectionSm.SetError(server.Id, ex.Message);
+                    LogLaunchFailure("Plink SSH launch failed", ex);
+                    string launchFailure = LocalizeLaunchFailure(ex);
+                    _connectionSm.SetError(server.Id, launchFailure);
                     return new ConnectionResult(
                         false,
-                        ex.Message,
+                        launchFailure,
                         null,
-                        SshSessionDiagnosticFactory.CreatePipeModeFailure(ex.Message));
+                        SshSessionDiagnosticFactory.CreatePipeModeFailure(launchFailure));
                 }
             }
 
             _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
             tunnelLease.Transfer();
+            string? plinkCertWarning = SshCertificateWarningHelper
+                .EvaluateServerAndGateways(server, settings, _localizer)
+                .WarningMessage;
+            string? passwordFileWarning = passwordFileHeldForSession
+                ? _localizer[SshLocalizationKeys.StatusSshPasswordFileHeldForSession]
+                : null;
+            string? plinkWarning = (passwordFileWarning, plinkCertWarning) switch
+            {
+                (not null, not null) => $"{passwordFileWarning} {plinkCertWarning}",
+                (not null, null) => passwordFileWarning,
+                (null, not null) => plinkCertWarning,
+                _ => null
+            };
             return new ConnectionResult(true, null, new TerminalSessionResult(
                 terminalSession,
                 BuildDisplayEndpoint(server),
                 server.SessionLoggingOverride)
             {
                 CredentialFreeLaunch = credentialFree,
-            });
+            },
+            Warning: plinkWarning);
         }
         finally
         {
@@ -1192,610 +1519,360 @@ internal sealed class SshHandler : IProtocolHandler, IDisposable
     }
 
     /// <summary>
-    /// Refuses, before the tunnel and the dial, a session whose chosen agent key cannot be used.
+    /// Maps a refused native OpenSSH host-key resolution to the same result and diagnostic the
+    /// Plink path gives for the same failure.
     /// </summary>
-    /// <returns>
-    /// The refusal (null when the connection may proceed) and the key found in any agent (null
-    /// when none is chosen).
-    /// </returns>
-    private async Task<(ConnectionResult? Refusal, SshAgentIdentityMatch? Chosen)> PreflightChosenAgentKeyAsync(
-        ServerProfileDto server,
-        AppSettings settings,
-        CancellationToken ct)
+    private ConnectionResult BuildOpenSshHostKeyRejectionResult(
+        string serverId,
+        string host,
+        int port,
+        OpenSshHostKeyResolution resolution)
     {
-        if (server.SshAgentKeyFingerprint is not { } fingerprint)
+        if (resolution.Failure == OpenSshHostKeyFailure.CertificateInvalid)
         {
-            return (null, null);
+            string certMessage = SshFailureMessageBuilder.HostCertificateInvalid(_localizer);
+            _connectionSm.SetError(serverId, certMessage);
+            return new ConnectionResult(
+                false,
+                certMessage,
+                null,
+                SshSessionDiagnosticFactory.CreateHostCertificateInvalidFailure(
+                    resolution.PresentedFingerprint ?? string.Empty,
+                    host,
+                    port));
         }
 
-        // An external PuTTY has no way to be told which agent key to use.
-        if (string.Equals(server.SshMode, "External", StringComparison.OrdinalIgnoreCase))
+        if (resolution.Failure == OpenSshHostKeyFailure.UnsupportedKeyType)
         {
-            return (RefuseAgentKey(server, SshAgentKeyRefusal.LauncherUnsupported, fingerprint), null);
+            string typeMessage = _localizer[SshLocalizationKeys.ErrorSshHostKeyTypeUnsupported];
+            _connectionSm.SetError(serverId, typeMessage);
+            return new ConnectionResult(
+                false,
+                typeMessage,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(
+                    SshLocalizationKeys.ErrorSshHostKeyTypeUnsupported,
+                    typeMessage));
         }
 
-        SshAgentRegistry registry = _agentRegistryFactory(settings.SshAgentPreference);
-        SshAgentIdentityMatch? chosen = await SshAgentKeyPreflight
-            .LocateAsync(fingerprint, registry, ct: ct)
-            .ConfigureAwait(false);
-        if (chosen is null)
+        bool delegatesToPlinkMapping = resolution.Failure switch
         {
-            return (RefuseAgentKey(server, SshAgentKeyRefusal.NotLoaded, fingerprint), null);
+            OpenSshHostKeyFailure.Revoked => true,
+            OpenSshHostKeyFailure.Cancelled => true,
+            OpenSshHostKeyFailure.Mismatch => resolution.StoredFingerprint is not null
+                && resolution.PresentedFingerprint is not null,
+            _ => false,
+        };
+        if (!delegatesToPlinkMapping)
+        {
+            // The Plink text speaks of a gateway and plink; native OpenSSH has its own wording.
+            string unavailableMessage = _localizer[SshLocalizationKeys.ErrorOpenSshHostKeyUnavailable];
+            _connectionSm.SetError(serverId, unavailableMessage);
+            return new ConnectionResult(
+                false,
+                unavailableMessage,
+                null,
+                SshSessionDiagnosticFactory.CreateHostKeyUnavailableFailure(
+                    unavailableMessage,
+                    host,
+                    port));
         }
 
-        // Forwarding sends the connection through Plink, which only reaches Pageant. Whether
-        // Pageant holds the key and can describe it in a file Plink reads is judged here; the key
-        // file and the launcher need the plink path, so they are judged where it is resolved.
-        if (server.SshAgentForwarding && registry.HasPlinkCompatibleAgent())
+        (SshFailureCode code, string messageKey) = resolution.Failure switch
         {
-            SshAgentIdentityMatch? pageantKey = await SshAgentKeyPreflight
-                .LocateAsync(fingerprint, registry, PageantAgent.AgentName, ct: ct)
-                .ConfigureAwait(false);
-            SshAgentKeyRefusal refusal = SshAgentKeyPreflight.RefusalForPlink(
-                pageantKey,
-                keyFileConfigured: false,
-                plinkAttested: true);
-            if (refusal != SshAgentKeyRefusal.None)
-            {
-                return (RefuseAgentKey(server, refusal, fingerprint), null);
-            }
-        }
-
-        return (null, chosen);
+            OpenSshHostKeyFailure.Revoked => (SshFailureCode.HostKeyRevoked, SshLocalizationKeys.ErrorSshHostKeyRevoked),
+            OpenSshHostKeyFailure.Mismatch => (SshFailureCode.HostKeyMismatch, SshLocalizationKeys.ErrorHostKeyMismatch),
+            _ => (SshFailureCode.Cancelled, SshLocalizationKeys.ErrorSshCancelled),
+        };
+        return BuildPlinkHostKeyRejectionResult(
+            serverId,
+            host,
+            port,
+            new PlinkHostKeyDecision(
+                ShouldProceed: false,
+                Fingerprint: null,
+                code,
+                messageKey,
+                resolution.StoredFingerprint,
+                resolution.PresentedFingerprint));
     }
 
     /// <summary>
-    /// Whether a retry through Plink would offer the chosen key and nothing else.
+    /// Launches native Windows OpenSSH (<c>ssh.exe</c>) inside <see cref="Heimdall.Terminal.ConPty.ConPtySession"/>
+    /// with an ephemeral owner-only ACL <c>known_hosts</c> file holding only the host key Heimdall decided.
     /// </summary>
-    private async Task<bool> CanPlinkHonourChosenKeyAsync(
+    private async Task<ConnectionResult> ConnectSshOpenSshAsync(
         ServerProfileDto server,
         AppSettings settings,
-        CancellationToken ct)
-    {
-        string? plinkPath = ConnectionHelpers.ResolvePlinkPath(settings.PlinkPath);
-        if (string.IsNullOrWhiteSpace(plinkPath) || !File.Exists(plinkPath) || server.SshAgentKeyFingerprint is null)
-        {
-            return false;
-        }
-
-        SshAgentIdentityMatch? pageantKey = await SshAgentKeyPreflight
-            .LocateAsync(
-                server.SshAgentKeyFingerprint,
-                _agentRegistryFactory(settings.SshAgentPreference),
-                PageantAgent.AgentName,
-                ct: ct)
-            .ConfigureAwait(false);
-        return SshAgentKeyPreflight.RefusalForPlink(
-            pageantKey,
-            keyFileConfigured: !string.IsNullOrWhiteSpace(server.SshKeyPath),
-            plinkAttested: IsPlinkAttested(plinkPath)) == SshAgentKeyRefusal.None;
-    }
-
-    /// <summary>What the launch needs, built under a guard that frees everything on any failure.</summary>
-    private sealed record PlinkLaunchPreparation(
-        string Args,
-        PlinkPasswordFileReleaseHandle? PasswordFileRelease,
-        PlinkSizeSessionReleaseHandle? SizeSessionRelease,
-        PlinkPasswordFileReleaseHandle? AgentKeyFileRelease,
-        Exception? Error);
-
-    /// <summary>
-    /// Writes the password file, creates the size session, builds the command line and writes the
-    /// agent public key file, arming each release as it goes.
-    /// </summary>
-    /// <remarks>
-    /// Any exception frees every file created so far and disposes the session, then comes back as
-    /// <see cref="PlinkLaunchPreparation.Error"/>: the password file holds a secret and must not
-    /// outlive a failure between its creation and the launch. A method of its own so the launch
-    /// catches of the caller keep their shape.
-    /// </remarks>
-    private PlinkLaunchPreparation PrepareLaunch(
-        ServerProfileDto server,
-        string? password,
-        TerminalSize initialSize,
-        bool x11Forwarding,
+        string targetHost,
         int targetPort,
-        string target,
-        string? hostKeyArg,
-        SshAgentIdentityMatch? chosenAgentKey,
-        Heimdall.Terminal.PipeModeSession terminalSession,
-        bool firstByteProvesConsumption,
-        bool credentialFree)
+        int logicalSshPort,
+        bool usesTunnel,
+        TunnelLease tunnelLease,
+        CancellationToken ct)
     {
-        string? passwordFilePath = null;
-        string? sizeSessionName = null;
-        string? agentKeyFilePath = null;
-        PlinkPasswordFileReleaseHandle? passwordFileRelease = null;
-        PlinkSizeSessionReleaseHandle? sizeSessionRelease = null;
-        PlinkPasswordFileReleaseHandle? agentKeyFileRelease = null;
+        if (!string.IsNullOrWhiteSpace(server.SshUsername)
+            && !InputValidator.Validate(server.SshUsername.Trim(), "SshUser"))
+        {
+            string msg = _localizer[SshLocalizationKeys.ErrorInvalidSshUsername];
+            _connectionSm.SetError(server.Id, msg);
+            return new ConnectionResult(
+                false,
+                msg,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(SshLocalizationKeys.ErrorInvalidSshUsername, msg));
+        }
+
+        if (!InputValidator.IsValidSshHost(targetHost))
+        {
+            string msg = _localizer[SshLocalizationKeys.ErrorInvalidTargetHost];
+            _connectionSm.SetError(server.Id, msg);
+            return new ConnectionResult(
+                false,
+                msg,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(SshLocalizationKeys.ErrorInvalidTargetHost, msg));
+        }
+
+        if (!InputValidator.ValidatePortRange(targetPort))
+        {
+            string msg = _localizer[SshLocalizationKeys.ErrorInvalidTargetPort];
+            _connectionSm.SetError(server.Id, msg);
+            return new ConnectionResult(
+                false,
+                msg,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(SshLocalizationKeys.ErrorInvalidTargetPort, msg));
+        }
+
+        if (!TryValidateKeyPath(server.SshKeyPath, out SshKeyPathValidationError keyPathError))
+        {
+            string keyPathMessage = LocalizeKeyPathError(keyPathError, server.SshKeyPath);
+            _connectionSm.SetError(server.Id, keyPathMessage);
+            return new ConnectionResult(
+                false,
+                keyPathMessage,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(SshLocalizationKeys.ErrorConnectionFailed, keyPathMessage));
+        }
+
+        // Up to five ssh.exe processes run here, so it stays off the calling thread.
+        string? configuredOpenSshPath = settings.OpenSshPath;
+        OpenSshResolution sshResolution = await Task
+            .Run(() => OpenSshClientLocator.ResolveAttested(configuredOpenSshPath), ct)
+            .ConfigureAwait(false);
+        if (sshResolution.Capabilities is not { } sshCapabilities)
+        {
+            string refusalKey = OpenSshLaunchFailureMessages.KeyFor(sshResolution.Refusal);
+            string msg = _localizer[refusalKey];
+            _connectionSm.SetError(server.Id, msg);
+            return new ConnectionResult(
+                false,
+                msg,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(refusalKey, msg));
+        }
+
+        string sshExePath = sshCapabilities.ExecutablePath;
+        string sshOrigin = !string.IsNullOrWhiteSpace(configuredOpenSshPath)
+            && ConnectionHelpers.IsSamePath(
+                sshCapabilities.ExecutablePath,
+                Environment.ExpandEnvironmentVariables(configuredOpenSshPath.Trim()))
+            ? "configured"
+            : "system";
+        Core.Logging.FileLogger.Info($"Native OpenSSH client resolved ({sshOrigin}), version {sshCapabilities.Version}");
+
+        if (!Heimdall.Terminal.ConPty.ConPtySession.IsAvailable)
+        {
+            string msg = _localizer[SshLocalizationKeys.ErrorOpenSshConPtyUnavailable];
+            _connectionSm.SetError(server.Id, msg);
+            return new ConnectionResult(
+                false,
+                msg,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(SshLocalizationKeys.ErrorOpenSshConPtyUnavailable, msg));
+        }
+
+        // The same decision as for Plink, plus the certificate rules, before anything is consumed:
+        // a host-key rejection must never spend the startup-command approval. ssh.exe only ever
+        // sees the key decided here and never asks about host keys itself.
+        (string logicalHost, int logicalPort) = ResolvePlinkHostKeyIdentity(server, targetHost, targetPort, usesTunnel);
+        SshCryptoPolicy hostKeyPolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy);
+        BackgroundPromptRecorder? openSshBackgroundPrompts = BackgroundConnectGate.Peek(server);
+        OpenSshHostKeyResolver openSshResolver = openSshBackgroundPrompts is null
+            ? _openSshHostKeyResolver.Value
+            : new OpenSshHostKeyResolver(
+                _hostKeyStore,
+                _hostKeyTrustService,
+                BackgroundPrompts.HostKeyVerifier(openSshBackgroundPrompts),
+                _openSshHostKeyProbe);
+        OpenSshHostKeyResolution hostKeyResolution = await openSshResolver
+            .ResolveAsync(
+                targetHost,
+                targetPort,
+                logicalHost,
+                logicalPort,
+                hostKeyPolicy,
+                settings.HostKeyProbeTimeoutMs,
+                ct)
+            .ConfigureAwait(false);
+        if (!hostKeyResolution.Succeeded)
+        {
+            return BuildOpenSshHostKeyRejectionResult(server.Id, logicalHost, logicalPort, hostKeyResolution);
+        }
+
+        SshStartupTrustGate.Decision? startupTrustDecision = SshStartupTrustGate.Take(server);
+        bool allowStartupExecution = startupTrustDecision is not null
+            ? startupTrustDecision.Approved
+            : !SharedSessionIds.IsSharedProfile(server) && server.ExecutionConfirmed;
+
+        bool x11Forwarding = await ResolveX11ForwardingAsync(server).ConfigureAwait(false);
+        SshCryptoPolicy effectivePolicy = hostKeyPolicy;
+        bool hasStartupCommandOrEnv = !string.IsNullOrWhiteSpace(server.SshStartupCommand)
+            || server.SshEnvironmentVariables is { Count: > 0 };
+
+        SshCapabilityNotice? capabilityNotice = SshCapabilityScope.Evaluate(
+            SshResolvedPath.NativeOpenSsh,
+            x11Forwarding,
+            server.SshCompression,
+            effectivePolicy,
+            hasStartupCommandOrEnv,
+            sendsEnvironmentVariables: allowStartupExecution && server.SshEnvironmentVariables is { Count: > 0 },
+            agentKeyChosen: !string.IsNullOrWhiteSpace(server.SshAgentKeyFingerprint));
+        if (capabilityNotice is not null)
+        {
+            SetStatusText?.Invoke(_localizer[capabilityNotice.StatusLocalizationKey]);
+        }
+
+        Heimdall.Terminal.ConPty.ConPtySession terminalSession = new();
+        OpenSshEphemeralKnownHosts? knownHosts = null;
         try
         {
-            passwordFilePath = CreatePlinkPasswordFile(password);
+            knownHosts = OpenSshEphemeralKnownHosts.Create(hostKeyResolution.Keys);
 
-            // A temporary saved session is the only way the size reaches Plink. A null name
-            // means the registry refused and the launch goes ahead at Plink's default size.
-            sizeSessionName = PlinkSizeSession.TryCreate(
-                _puttySessionRegistry,
-                initialSize.Columns,
-                initialSize.Rows);
-
-            agentKeyFilePath = chosenAgentKey is null ? null : PlinkAgentKeyFile.NewPath();
-
-            string args = BuildPipeModeArguments(
-                server.SshKeyPath,
-                server.SshCompression,
-                server.SshAgentForwarding,
-                x11Forwarding,
-                targetPort,
-                target,
-                hostKeyArg,
-                passwordFilePath,
-                sizeSessionName,
-                agentKeyFilePath,
-                credentialFree);
-
-            if (!string.IsNullOrEmpty(passwordFilePath))
+            OpenSshLaunchSpec spec = new()
             {
-                // Armed before the process starts so no output can arrive unobserved. Every path
-                // that frees this file goes through the returned handle, including the catches
-                // of the caller: disposing the session can itself raise ProcessExited, so a direct
-                // delete there would be a second invocation.
-                passwordFileRelease = PlinkPasswordFileRelease.Arm(
-                    terminalSession,
-                    passwordFilePath,
-                    _deletePlinkPasswordFile,
-                    firstByteProvesConsumption);
+                Host = targetHost,
+                Port = targetPort,
+                Username = string.IsNullOrWhiteSpace(server.SshUsername) ? null : server.SshUsername.Trim(),
+                EphemeralKnownHostsPath = knownHosts.FilePath,
+                PinnedKeyTypes = hostKeyResolution.Keys
+                    .Select(static key => key.KeyType)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList(),
+                HostCertificatePresented = hostKeyResolution.CertificatePresented,
+                KeyPath = string.IsNullOrWhiteSpace(server.SshKeyPath) ? null : server.SshKeyPath.Trim(),
+                CertificatePath = string.IsNullOrWhiteSpace(server.SshCertificatePath) ? null : server.SshCertificatePath.Trim(),
+                AgentForwarding = server.SshAgentForwarding,
+                X11Forwarding = x11Forwarding,
+                Compression = server.SshCompression,
+                CryptoPolicy = effectivePolicy,
+                LocalForwards = server.SshLocalForwards,
 
-                // Disposing kills the process and detaches the exit notification, so a tab closed
-                // on a normal path would otherwise leave the plaintext password file behind until
-                // the janitor. The handle deletes once whichever signal arrives first.
-                PlinkPasswordFileReleaseHandle passwordHandle = passwordFileRelease;
-                terminalSession.Disposed += passwordHandle.Release;
+                // Through a gateway the tunnel already carries these three, as on the other paths.
+                SocksProxyPort = usesTunnel ? 0 : server.SocksProxyPort,
+                RemoteBindPort = usesTunnel ? 0 : server.RemoteBindPort,
+                RemoteLocalPort = usesTunnel ? 0 : server.RemoteLocalPort,
+                AllowStartupExecution = allowStartupExecution,
+                StartupCommand = server.SshStartupCommand,
+                EnvironmentVariables = server.SshEnvironmentVariables,
+                ServerAliveIntervalSeconds = settings.SshKeepAliveIntervalSeconds,
+                Capabilities = sshCapabilities
+            };
+
+            OpenSshLaunchPlan launchPlan = OpenSshLaunchBuilder.Build(spec);
+            string commandLine = OpenSshLaunchBuilder.JoinWindowsCommandLine(launchPlan.Arguments);
+            if (launchPlan.DroppedEntryCount > 0)
+            {
+                // One line: it replaces the capability notice shown above, so it carries it along.
+                SetStatusText?.Invoke(OpenSshLaunchStatusText.Compose(
+                    _localizer,
+                    capabilityNotice,
+                    launchPlan.DroppedEntryCount)!);
             }
 
-            // Same single release path and the same proof as the password file: -load is read
-            // in the command-line pass, so the first byte shows the session was loaded.
-            if (sizeSessionName is not null)
+            if (x11Forwarding)
             {
-                sizeSessionRelease = PlinkSizeSession.ArmRelease(
-                    terminalSession,
-                    sizeSessionName,
-                    name => PlinkSizeSession.Delete(_puttySessionRegistry, name),
-                    firstByteProvesConsumption);
+                terminalSession.EnvironmentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["DISPLAY"] = X11ServerManager.IPv4LoopbackDisplay
+                };
             }
 
-            // The public key file is written last, once the other releases are armed. It is
-            // freed on process exit and also when the session is disposed: disposing kills the
-            // process and detaches the exit notification, so a closed tab would otherwise leave
-            // it behind. The key is read when authentication starts, not when the command line is
-            // parsed, so the first byte of output proves nothing about it.
-            if (chosenAgentKey is not null && agentKeyFilePath is not null)
-            {
-                agentKeyFileRelease = PlinkPasswordFileRelease.Arm(
-                    terminalSession,
-                    agentKeyFilePath,
-                    _deletePlinkPasswordFile,
-                    firstByteProvesConsumption: false);
-                PlinkPasswordFileReleaseHandle keyFileHandle = agentKeyFileRelease;
-                terminalSession.Disposed += keyFileHandle.Release;
-                _writeAgentKeyFile(agentKeyFilePath, chosenAgentKey.Key);
-            }
+            TerminalSize initialSize = await ResolveInitialTerminalSizeForAsync(
+                    server,
+                    TimeSpan.FromMilliseconds(Math.Max(0, settings.PlinkInitialSizeWaitMs)),
+                    ct)
+                .ConfigureAwait(false);
 
-            return new PlinkLaunchPreparation(args, passwordFileRelease, sizeSessionRelease, agentKeyFileRelease, null);
+            OpenSshEphemeralKnownHosts pinnedKnownHosts = knownHosts;
+
+            // The file is read again at every rekey, so it stays until the session is over: the
+            // process exit, or the disposal that ends a session whose exit is never delivered.
+            // Dispose is idempotent, whichever comes first wins.
+            terminalSession.ProcessExited += _ => pinnedKnownHosts.Dispose();
+            terminalSession.Disposed += pinnedKnownHosts.Dispose;
+
+            await terminalSession.StartAsync(
+                    sshExePath,
+                    commandLine,
+                    initialSize.Columns,
+                    initialSize.Rows,
+                    cancellationToken: ct)
+                .ConfigureAwait(false);
+
+            Core.Logging.FileLogger.Info($"Native OpenSSH ConPTY session started: PID={terminalSession.ProcessId}");
+            _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
+            tunnelLease.Transfer();
+            string? certWarning = SshCertificateWarningHelper
+                .EvaluateServerAndGateways(server, settings, _localizer)
+                .WarningMessage;
+
+            return new ConnectionResult(
+                true,
+                null,
+                new TerminalSessionResult(
+                    terminalSession,
+                    BuildDisplayEndpoint(server),
+                    server.SessionLoggingOverride)
+                {
+                    CredentialFreeLaunch = string.IsNullOrWhiteSpace(server.SshKeyPath),
+                },
+                Warning: certWarning);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            terminalSession.Dispose();
+            knownHosts?.Dispose();
+            throw;
+        }
+        catch (OpenSshLaunchException ex)
+        {
+            terminalSession.Dispose();
+            knownHosts?.Dispose();
+            Core.Logging.FileLogger.Warn($"Native OpenSSH launch refused: {ex.Reason}");
+            string refusalKey = OpenSshLaunchFailureMessages.KeyFor(ex.Reason);
+            string refusalMessage = _localizer[refusalKey];
+            _connectionSm.SetError(server.Id, refusalMessage);
+            return new ConnectionResult(
+                false,
+                refusalMessage,
+                null,
+                SshSessionDiagnosticFactory.CreatePreflightFailure(refusalKey, refusalMessage));
         }
         catch (Exception ex)
         {
             terminalSession.Dispose();
-
-            // A file created but not yet armed has no handle: freed directly. An armed one is freed
-            // through its handle, which deletes at most once.
-            if (passwordFileRelease is not null)
-            {
-                passwordFileRelease.Release();
-            }
-            else if (passwordFilePath is not null)
-            {
-                _deletePlinkPasswordFile(passwordFilePath);
-            }
-
-            if (sizeSessionRelease is not null)
-            {
-                sizeSessionRelease.Release();
-            }
-            else if (sizeSessionName is not null)
-            {
-                PlinkSizeSession.Delete(_puttySessionRegistry, sizeSessionName);
-            }
-
-            if (agentKeyFileRelease is not null)
-            {
-                agentKeyFileRelease.Release();
-            }
-            else if (agentKeyFilePath is not null)
-            {
-                _deletePlinkPasswordFile(agentKeyFilePath);
-            }
-
-            return new PlinkLaunchPreparation(string.Empty, null, null, null, ex);
-        }
-    }
-
-    private bool IsPlinkAttested(string? plinkPath)
-    {
-        using PlinkAttestationLease lease = _plinkAttestation(plinkPath);
-        return lease.FirstByteProvesConsumption;
-    }
-
-    private ConnectionResult RefuseAgentKey(
-        ServerProfileDto server,
-        SshAgentKeyRefusal refusal,
-        string fingerprint,
-        string? originalFailureMessage = null)
-    {
-        string key = SshAgentKeyPreflight.MessageKey(refusal);
-        string refusalMessage = SshAgentKeyPreflight.NamesFingerprint(refusal)
-            ? _localizer.Format(key, fingerprint)
-            : _localizer[key];
-
-        // After a refusal the embedded client already met, its sentence stays first.
-        string message = string.IsNullOrWhiteSpace(originalFailureMessage)
-            ? refusalMessage
-            : SshAuthFailureMessageComposer.AppendSentence(originalFailureMessage, refusalMessage, key)
-                ?? refusalMessage;
-
-        Core.Logging.FileLogger.Warn(
-            $"SSH connection of {server.DisplayName} refused: agent key {fingerprint}: {refusal}");
-        _connectionSm.SetError(server.Id, message);
-        return new ConnectionResult(
-            false,
-            message,
-            null,
-            SshSessionDiagnosticFactory.CreatePreflightFailure(
-                key,
-                message,
-                refusal == SshAgentKeyRefusal.LauncherUnsupported ? null : SshFailureCode.AgentKeyNotLoaded));
-    }
-
-    private static string BuildDisplayEndpoint(ServerProfileDto server)
-    {
-        var user = string.IsNullOrWhiteSpace(server.SshUsername) ? "?" : server.SshUsername;
-        var host = string.IsNullOrWhiteSpace(server.RemoteServer) ? "?" : server.RemoteServer;
-        var port = server.SshPort > 0 ? server.SshPort : DefaultPorts.Ssh;
-        return $"{user}@{host}:{port}";
-    }
-
-    /// <summary>
-    /// Whether this profile would put a password on disk for a launcher that has no login name.
-    /// </summary>
-    /// <remarks>
-    /// <para>Password-backed means either a stored password - with or without a key - or neither a
-    /// password nor a key, since that path goes on to ask for a password. A profile with a key and
-    /// no password never writes the file, so it is left alone.</para>
-    /// <para>Whitespace counts as absent: the launcher would receive a bare host either way.</para>
-    /// </remarks>
-    internal static bool RequiresUsernameBeforeWritingPassword(ServerProfileDto server)
-    {
-        if (!string.IsNullOrWhiteSpace(server.SshUsername))
-        {
-            return false;
-        }
-
-        bool hasStoredPassword = !string.IsNullOrEmpty(server.SshPasswordEncrypted);
-        bool hasKey = !string.IsNullOrWhiteSpace(server.SshKeyPath);
-
-        return hasStoredPassword || !hasKey;
-    }
-
-    internal static bool ShouldPromptForPlinkPassword(string? password, string? keyPath)
-    {
-        // Takes the password rather than the file that would hold it: the file is created after the
-        // dialog now, so asking about it here would mean writing the secret to disk before knowing
-        // whether the user was even going to supply one.
-        return string.IsNullOrEmpty(password) && string.IsNullOrWhiteSpace(keyPath);
-    }
-
-    private static (string Host, int Port) ResolvePlinkHostKeyIdentity(
-        ServerProfileDto server,
-        string transportHost,
-        int transportPort,
-        bool usesTunnel)
-    {
-        return usesTunnel
-            ? (server.RemoteServer, server.SshPort > 0 ? server.SshPort : DefaultPorts.Ssh)
-            : (transportHost, transportPort);
-    }
-
-    private static string? CreatePlinkPasswordFile(string? password)
-    {
-        if (string.IsNullOrEmpty(password))
-        {
-            return null;
-        }
-
-        var passwordFilePath = Path.Combine(
-            Path.GetTempPath(),
-            $"{PlinkPasswordFileNaming.Prefix}{Guid.NewGuid():N}");
-        if (OperatingSystem.IsWindows())
-        {
-            SecureFileWriter.WriteAndProtect(passwordFilePath, password);
-        }
-        else
-        {
-            File.WriteAllText(passwordFilePath, password);
-            try
-            {
-                File.SetUnixFileMode(
-                    passwordFilePath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Warn(
-                    $"[SshHandler] Unix file mode restriction failed for Plink password file: {ex.Message}");
-            }
-        }
-
-        return passwordFilePath;
-    }
-
-    private static void DeletePlinkPasswordFile(string? passwordFilePath)
-    {
-        if (string.IsNullOrWhiteSpace(passwordFilePath))
-        {
-            return;
-        }
-
-        try
-        {
-            File.Delete(passwordFilePath);
-        }
-        catch (IOException ex)
-        {
-            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.Message}");
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            Core.Logging.FileLogger.Warn($"[SshHandler] DeletePlinkPasswordFile: {ex.Message}");
-        }
-    }
-
-    internal static System.Diagnostics.ProcessStartInfo BuildPuttyStartInfo(
-        string puttyPath,
-        string? keyPath,
-        bool compression,
-        bool agentForwarding,
-        bool x11Forwarding,
-        int port,
-        string target,
-        string? hostKeyFingerprint)
-    {
-        System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = puttyPath,
-            UseShellExecute = false
-        };
-
-        psi.ArgumentList.Add("-ssh");
-        if (!string.IsNullOrWhiteSpace(keyPath))
-        {
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(keyPath);
-        }
-
-        if (compression)
-        {
-            psi.ArgumentList.Add("-C");
-        }
-
-        if (agentForwarding)
-        {
-            psi.ArgumentList.Add("-A");
-        }
-
-        if (x11Forwarding)
-        {
-            psi.ArgumentList.Add("-X");
-        }
-
-        psi.ArgumentList.Add("-P");
-        psi.ArgumentList.Add(port.ToString());
-
-        if (!string.IsNullOrWhiteSpace(hostKeyFingerprint))
-        {
-            psi.ArgumentList.Add("-hostkey");
-            psi.ArgumentList.Add(hostKeyFingerprint);
-        }
-
-        psi.ArgumentList.Add(target);
-        return psi;
-    }
-
-    internal static string BuildPipeModeArguments(
-        string? keyPath,
-        bool compression,
-        bool agentForwarding,
-        bool x11Forwarding,
-        int port,
-        string target,
-        string? hostKeyFingerprint,
-        string? passwordFilePath = null,
-        string? sizeSessionName = null,
-        string? agentPublicKeyFilePath = null,
-        bool batchMode = false)
-    {
-        // Plink takes one identity file. Both set means two things asked for the same slot, which
-        // the handler refuses before building: reaching here is a programming error.
-        if (!string.IsNullOrWhiteSpace(keyPath) && !string.IsNullOrWhiteSpace(agentPublicKeyFilePath))
-        {
-            throw new ArgumentException(
-                "A private key file and an agent public key file cannot both take the -i slot.",
-                nameof(agentPublicKeyFilePath));
-        }
-
-        var argParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(sizeSessionName))
-        {
-            // First, so every explicit flag below reads as applied on top of the loaded session.
-            // Plink replays its explicit options after -load whatever the order (measured: the
-            // size and -hostkey hold at any position); the order only keeps that obvious.
-            argParts.Add("-load");
-            argParts.Add(sizeSessionName);
-        }
-
-        argParts.AddRange(["-ssh", "-t", "-no-antispoof"]);
-        if (batchMode)
-        {
-            // Plink cannot answer a prompt in batch mode, so a refused sign-in exits with code 1
-            // instead of waiting forever on a console nobody can see.
-            argParts.Add("-batch");
-        }
-
-        if (!string.IsNullOrWhiteSpace(keyPath))
-        {
-            argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(keyPath)}\"");
-        }
-        else if (!string.IsNullOrWhiteSpace(agentPublicKeyFilePath))
-        {
-            // A public key file given to -i makes Pageant offer that key (PuTTY documents it).
-            // Nothing private is read from this file.
-            argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(agentPublicKeyFilePath)}\"");
-        }
-
-        if (compression)
-        {
-            argParts.Add("-C");
-        }
-
-        if (agentForwarding)
-        {
-            argParts.Add("-A");
-        }
-
-        if (x11Forwarding)
-        {
-            argParts.Add("-X");
-        }
-
-        argParts.Add("-P");
-        argParts.Add(port.ToString());
-
-        if (!string.IsNullOrWhiteSpace(hostKeyFingerprint))
-        {
-            argParts.Add("-hostkey");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(hostKeyFingerprint)}\"");
-        }
-
-        if (!string.IsNullOrWhiteSpace(passwordFilePath))
-        {
-            argParts.Add("-pwfile");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(passwordFilePath)}\"");
-        }
-
-        argParts.Add(target);
-        return string.Join(' ', argParts);
-    }
-
-    internal static bool TryValidateKeyPath(
-        string? keyPath,
-        out SshKeyPathValidationError error)
-    {
-        if (string.IsNullOrWhiteSpace(keyPath))
-        {
-            error = SshKeyPathValidationError.None;
-            return true;
-        }
-
-        if (keyPath.Contains('\0') || keyPath.Contains('"'))
-        {
-            error = SshKeyPathValidationError.InvalidCharacters;
-            return false;
-        }
-
-        if (!Path.IsPathRooted(keyPath))
-        {
-            error = SshKeyPathValidationError.NotAbsolute;
-            return false;
-        }
-
-        if (!File.Exists(keyPath))
-        {
-            error = SshKeyPathValidationError.FileNotFound;
-            return false;
-        }
-
-        error = SshKeyPathValidationError.None;
-        return true;
-    }
-
-    private string LocalizeKeyPathError(
-        SshKeyPathValidationError error,
-        string? keyPath)
-    {
-        string displayPath = keyPath ?? string.Empty;
-        return error switch
-        {
-            SshKeyPathValidationError.InvalidCharacters =>
-                _localizer.Format(SshLocalizationKeys.ErrorSshKeyPathInvalid, displayPath),
-            SshKeyPathValidationError.NotAbsolute =>
-                _localizer.Format(SshLocalizationKeys.ErrorSshKeyPathNotAbsolute, displayPath),
-            SshKeyPathValidationError.FileNotFound =>
-                _localizer.Format(SshLocalizationKeys.ErrorSshKeyFileNotFound, displayPath),
-            _ => string.Empty,
-        };
-    }
-
-    private ConnectionResult BuildPlinkHostKeyRejectionResult(
-        string serverId,
-        string targetHost,
-        int targetPort,
-        PlinkHostKeyDecision decision)
-    {
-        if (decision.FailureCode == SshFailureCode.HostKeyMismatch
-            && decision.StoredFingerprint is not null
-            && decision.PresentedFingerprint is not null)
-        {
-            string message = SshFailureMessageBuilder.HostKeyMismatch(
-                _localizer,
-                decision.StoredFingerprint,
-                decision.PresentedFingerprint);
-            _connectionSm.SetError(serverId, message);
+            knownHosts?.Dispose();
+            Core.Logging.FileLogger.Error(
+                $"Native OpenSSH ConPTY launch failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
+            string failureMessage = _localizer[SshLocalizationKeys.ErrorConnectionFailed];
+            _connectionSm.SetError(server.Id, failureMessage);
             return new ConnectionResult(
                 false,
-                message,
+                failureMessage,
                 null,
-                SshSessionDiagnosticFactory.CreateHostKeyMismatchFailure(
-                    decision.StoredFingerprint,
-                    decision.PresentedFingerprint,
-                    targetHost,
-                    targetPort));
+                SshSessionDiagnosticFactory.CreatePipeModeFailure(failureMessage));
         }
-
-        if (decision.FailureCode == SshFailureCode.Cancelled)
-        {
-            string message = SshFailureMessageBuilder.Cancelled(_localizer);
-            _connectionSm.SetError(serverId, message);
-            return new ConnectionResult(
-                false,
-                message,
-                null,
-                SshSessionDiagnosticFactory.CreatePlinkFallbackFailure(
-                    SshLocalizationKeys.ErrorSshCancelled,
-                    message,
-                    SshFailureCode.Cancelled));
-        }
-
-        string unavailableMessage = SshFailureMessageBuilder.HostKeyUnavailable(_localizer);
-        _connectionSm.SetError(serverId, unavailableMessage);
-        return new ConnectionResult(
-            false,
-            unavailableMessage,
-            null,
-            SshSessionDiagnosticFactory.CreateHostKeyUnavailableFailure(
-                unavailableMessage,
-                targetHost,
-                targetPort));
     }
-
 }

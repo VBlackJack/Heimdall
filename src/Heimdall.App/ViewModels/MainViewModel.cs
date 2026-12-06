@@ -380,6 +380,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// <summary>"Copy output, secrets masked": the one flow behind the tab menu, the shortcut and the palette.</summary>
     public MaskedTerminalCopyService MaskedCopy { get; }
 
+    /// <summary>"Export the last recording": exports the .cast recording kept when its session ended.</summary>
+    public LastCastRecordingExportService LastCastExport { get; }
+
+    private readonly LastCastRecordingStore _lastCastStore = LastCastRecordingStore.Shared;
+
     /// <summary>Recently used tool IDs (most recent first, bounded).</summary>
     private readonly RecentToolList _recentTools = new();
 
@@ -453,6 +458,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             localizer,
             clipboard,
             message => StatusText = message);
+        LastCastExport = new LastCastRecordingExportService(
+            dialogService,
+            localizer,
+            _lastCastStore,
+            message => StatusText = message);
         _embeddedSessionManager = embeddedSessionManager;
         _themeService = themeService;
         _sessionRestore = sessionRestore;
@@ -496,9 +506,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         IsWorkspaceLocked = _workspaceLock.IsWorkspaceLocked;
         _workspaceLock.SetSessionDisconnector(DisconnectAllSessionsForLock);
         _workspaceLock.LockStateChanged += OnWorkspaceLockStateChanged;
+        _workspaceLock.CanLockChanged += OnWorkspaceCanLockChanged;
 
         _appStatus.StatusChanged += OnApplicationStatusChanged;
         _localizer.LocaleChanged += OnLocaleChanged;
+        _lastCastStore.Changed += OnLastCastRecordingChanged;
+        _lastCastStore.EmptyRecordingDropped += OnEmptyCastRecordingDropped;
 
         // Keep _currentSettings in sync when settings are saved elsewhere
         _configManager.SettingsChanged += OnSettingsChanged;
@@ -620,10 +633,100 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     [ObservableProperty]
     private VaultUnlockDialogViewModel? _lockOverlayViewModel;
 
+    [RelayCommand(CanExecute = nameof(CanExportLastCastRecording))]
+    private void ExportLastCastRecording() => _ = LastCastExport.StartAsync();
+
+    private bool CanExportLastCastRecording() => LastCastExport.CanRun();
+
+    /// <summary>
+    /// The kept unsaved remote edits: whether the dialog can open, and the dialog itself. Set by the
+    /// application once the container has built it; null in a view model built anywhere else, where
+    /// the command is never available.
+    /// </summary>
+    internal RecoveredEditsService? RecoveredEdits { get; set; }
+
+    [RelayCommand(CanExecute = nameof(CanOpenRecoveredEdits))]
+    private async Task OpenRecoveredEditsAsync()
+    {
+        RecoveredEditsService? service = RecoveredEdits;
+        if (service is null)
+        {
+            return;
+        }
+
+        await service.OpenAsync();
+
+        // The user may have saved or discarded the last one while the dialog was open.
+        OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+    }
+
+    // Decided from memory and the lock state: the disk is never touched to show or hide the entry.
+    private bool CanOpenRecoveredEdits() => RecoveredEdits?.CanOpen() == true;
+
+    /// <summary>
+    /// Reads the availability of the recovered edits command again. Safe from any thread: the
+    /// notification is posted to the UI thread when the caller is not on it.
+    /// </summary>
+    internal void RefreshRecoveredEditsAvailability()
+    {
+        if (_uiDispatcher.CheckAccess())
+        {
+            OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        _ = _uiDispatcher.InvokeAsync(OpenRecoveredEditsCommand.NotifyCanExecuteChanged);
+    }
+
+    // The store raises Changed on whichever thread stopped a recording; the hint and the command
+    // state belong to the UI thread.
+    private void OnLastCastRecordingChanged(object? sender, EventArgs e)
+    {
+        _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ExportLastCastRecordingCommand.NotifyCanExecuteChanged();
+            if (_lastCastStore.Current is not null)
+            {
+                StatusText = _localizer["CastKeptStatus"];
+            }
+        }).SafeFireAndForget();
+    }
+
+    // A stopped recording without any event is refused by the store on whichever thread stopped it;
+    // the status text belongs to the UI thread.
+    private void OnEmptyCastRecordingDropped(object? sender, EventArgs e)
+    {
+        _uiDispatcher.InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            StatusText = _localizer["CastRecordEmptyNotKept"];
+        }).SafeFireAndForget();
+    }
+
     [RelayCommand(CanExecute = nameof(CanLockWorkspace))]
     private void LockWorkspace() => _workspaceLock.Lock();
 
     private bool CanLockWorkspace() => _workspaceLock.CanLock;
+
+    private void OnWorkspaceCanLockChanged()
+    {
+        if (_uiDispatcher.CheckAccess())
+        {
+            LockWorkspaceCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        _uiDispatcher.InvokeAsync(() => LockWorkspaceCommand.NotifyCanExecuteChanged()).SafeFireAndForget();
+    }
 
     private void OnWorkspaceLockStateChanged()
     {
@@ -631,6 +734,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         {
             IsWorkspaceLocked = _workspaceLock.IsWorkspaceLocked;
             LockWorkspaceCommand.NotifyCanExecuteChanged();
+
+            // A dialog of kept edits that is open closes, and the entry that opens it goes (or
+            // comes back) with the lock.
+            RecoveredEdits?.OnWorkspaceLockStateChanged();
+            OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
 
             if (IsWorkspaceLocked)
             {
@@ -680,6 +788,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// </remarks>
     private void DisconnectAllSessionsForLock()
     {
+        // Before the teardowns start: they are fire and forget, and a disposal that runs after the
+        // unlock must still know the pane was torn down by the lock.
+        Connection.NoteLockTeardown();
+
         foreach (var tab in Connection.AllOpenSessions.ToList())
         {
             Connection.CloseSessionAsync(
@@ -1074,8 +1186,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         if (_disposed) return;
         _disposed = true;
 
+        _workspaceLock.LockStateChanged -= OnWorkspaceLockStateChanged;
+        _workspaceLock.CanLockChanged -= OnWorkspaceCanLockChanged;
         _appStatus.StatusChanged -= OnApplicationStatusChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
+        _lastCastStore.Changed -= OnLastCastRecordingChanged;
+        _lastCastStore.EmptyRecordingDropped -= OnEmptyCastRecordingDropped;
         Sidebar.Dispose();
         ToolsTab.Dispose();
         Tunnels.Dispose();
@@ -1150,6 +1266,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             _ => await connectionService.ConnectSshAsync(dto, settings),
         };
 
+        string? connectWarning = connectionService.TakeConnectWarning(dto.Id);
+
         if (result.Success && result.Session is not null)
         {
             var tab = Connection.AddSession(
@@ -1163,8 +1281,11 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             tab.HostControl = _embeddedSessionManager.CreateHostControl(
                 tab, dto.DisplayName, connType, result.Session, settings);
             tab.Status = SessionStatusTokens.Connected;
-            StatusText = _localizer.Format("StatusConnected",
-                !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer);
+            StatusText = ConnectionService.WithConnectWarning(
+                _localizer.Format(
+                    "StatusConnected",
+                    !string.IsNullOrWhiteSpace(dto.DisplayName) ? dto.DisplayName : dto.RemoteServer),
+                connectWarning);
         }
         else if (result.Success)
         {

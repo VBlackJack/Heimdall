@@ -1569,8 +1569,10 @@ public partial class ServerListViewModel
                     case BulkConnectOutcomeStatus.ConnectionFailed:
                     case BulkConnectOutcomeStatus.UnsupportedType:
                         failedCount++;
+                        // Status, stage and numeric code only: the server's name and the error
+                        // text can name the host, the gateway or the account.
                         Core.Logging.FileLogger.Warn(
-                            $"ConnectServersBulkCoreAsync failed for '{candidate.Server.DisplayName}': {outcome.ErrorMessage}");
+                            $"ConnectServersBulkCoreAsync failed: status={outcome.Status} stage={outcome.Failure?.Stage} code={outcome.Failure?.Code}");
                         break;
 
                     case BulkConnectOutcomeStatus.Cancelled when cancellationToken.IsCancellationRequested:
@@ -1584,7 +1586,7 @@ public partial class ServerListViewModel
                             // made, so it is a failure of this server.
                             failedCount++;
                             Core.Logging.FileLogger.Warn(
-                                $"ConnectServersBulkCoreAsync refused '{candidate.Server.DisplayName}': external command too long.");
+                                "ConnectServersBulkCoreAsync refused a server: external command too long.");
                             break;
                         }
 

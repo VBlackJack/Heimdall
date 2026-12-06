@@ -37,7 +37,9 @@ internal static class ExecutionTrustDescriber
     private const string ProgramKey = "ServerDialogExecutionTrustProgram";
     private const string IcaFileKey = "ServerDialogExecutionTrustIcaFile";
     private const string CommandKey = "ServerDialogExecutionTrustCommand";
+    private const string SshEnvVarKey = "ServerDialogExecutionTrustSshEnvVar";
     private const string LibraryCommandKey = "ServerDialogExecutionTrustLibraryCommand";
+    private const string RemoteForwardKey = "ServerDialogExecutionTrustRemoteForward";
     private const string PostConnectNotRunKey = "ServerDialogExecutionTrustPostConnectNotRun";
 
     /// <summary>Joins the parameters of a linked Command Library entry.</summary>
@@ -67,6 +69,30 @@ internal static class ExecutionTrustDescriber
         if (ProfileExecutionTrust.CarriesLocalExecutionPayload(profile))
         {
             rows.Add(DescribeExecutionRow(profile, localizer));
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile.SshStartupCommand))
+        {
+            rows.Add(localizer.Format(CommandKey, Visible(profile.SshStartupCommand)));
+            addedStepRow = true;
+        }
+
+        foreach (string? envEntry in profile.SshEnvironmentVariables ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(envEntry))
+            {
+                rows.Add(localizer.Format(SshEnvVarKey, Visible(envEntry)));
+                addedStepRow = true;
+            }
+        }
+
+        if (ProfileExecutionTrust.CarriesRemoteForwardPayload(profile))
+        {
+            // Both ports are numbers, so nothing from the file can shape the row.
+            rows.Add(localizer.Format(
+                RemoteForwardKey,
+                profile.RemoteBindPort,
+                profile.RemoteLocalPort > 0 ? profile.RemoteLocalPort : profile.RemoteBindPort));
         }
 
         foreach (PostConnectStep? step in profile.PostConnectSteps ?? [])

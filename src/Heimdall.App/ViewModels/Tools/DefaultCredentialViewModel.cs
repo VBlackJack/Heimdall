@@ -124,7 +124,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         IsScanning = true;
         ShowResults = true;
 
-        var scanner = _scanner ?? new DefaultCredentialScanner(_selectedGateway);
+        var scanner = _scanner ?? new DefaultCredentialScanner(_selectedGateway, localize: CreateLocalize());
         var ownsScanner = _scanner is null;
 
         try
@@ -142,15 +142,19 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         }
         catch (OperationCanceledException)
         {
-            SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
+            // A stopped scan has not tested every service: it never reads as secured.
+            SummaryText = DefaultCredentialEngine.BuildSummaryText(
+                ScanResults,
+                CreateLocalize(),
+                _localizer,
+                scanFinished: false);
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"DefaultCredential scanner failed: {ex.Message}");
-            var message = _selectedGateway is not null
-                ? string.Format(Lk("ToolTunnelFailed"), ex.Message)
-                : ex.Message;
-            SetError(message);
+            // Never the exception message: a library message can carry a command line, and with it a credential.
+            Core.Logging.FileLogger.Warn(
+                $"DefaultCredential scanner failed: {ex.GetType().Name} (HResult 0x{ex.HResult:X8})");
+            SetError(ScanFailureMessage(ex, _selectedGateway is not null, Lk));
         }
         finally
         {
@@ -248,6 +252,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         var collectedResults = new List<CredTestResultDto>();
         var sync = new object();
 
+        // Set once every port has been worked through, never when the scan was stopped or failed. A
+        // snapshot summary built before that is an interim one: no default found so far is not a
+        // verdict, so it never reads as secured.
+        var scanEnded = 0;
+
         IProgress<ScanProgressUpdate> progress = new Progress<ScanProgressUpdate>(update =>
         {
             ShowProgress = true;
@@ -260,7 +269,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
             if (update.ResultsSnapshot is not null)
             {
                 ScanResults = update.ResultsSnapshot;
-                SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
+                SummaryText = DefaultCredentialEngine.BuildSummaryText(
+                    ScanResults,
+                    CreateLocalize(),
+                    _localizer,
+                    scanFinished: Volatile.Read(ref scanEnded) != 0);
             }
         });
 
@@ -279,10 +292,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         continue;
                     }
 
-                    foreach (var (user, pass) in credentials)
+                    for (var index = 0; index < credentials.Count; index++)
                     {
                         ct.ThrowIfCancellationRequested();
 
+                        var (user, pass) = credentials[index];
                         var statusText = string.Format(Lk("ToolDefCredTesting"), service, user, pass);
                         progress.Report(new ScanProgressUpdate
                         {
@@ -306,6 +320,15 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         }
 
                         var finished = Interlocked.Increment(ref completedTests);
+                        if (result.HostKeyRefused || result.ConnectionFailed)
+                        {
+                            // The host key was not accepted, or the service could not be reached
+                            // before any credential was sent: the remaining credentials of this
+                            // port would fail the same way, so none is tried and the progress
+                            // counts them as done.
+                            finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
+                        }
+
                         progress.Report(new ScanProgressUpdate
                         {
                             Status = statusText,
@@ -314,6 +337,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                             Total = totalTests,
                             ResultsSnapshot = snapshot,
                         });
+
+                        if (result.HostKeyRefused || result.ConnectionFailed)
+                        {
+                            break;
+                        }
 
                         await _delayProvider(ct).ConfigureAwait(false);
                     }
@@ -326,6 +354,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         });
 
         await Task.WhenAll(serviceTasks).ConfigureAwait(false);
+        Volatile.Write(ref scanEnded, 1);
     }
 
     private void ResetState()
@@ -347,6 +376,36 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         ResetState();
         ErrorMessage = message;
         ShowError = true;
+    }
+
+    /// <summary>The locale key of the message for a scan that failed.</summary>
+    internal const string ScanFailedKey = "ToolDefCredScanFailed";
+
+    /// <summary>The locale key of the message for a scan that ran out of time.</summary>
+    internal const string ScanTimedOutKey = "ToolDefCredScanTimedOut";
+
+    /// <summary>The locale key of the message for a scan whose gateway failed.</summary>
+    internal const string ScanGatewayFailedKey = "ToolTunnelFailed";
+
+    /// <summary>
+    /// The message of a scan that failed outside the checks: a fixed localized sentence chosen by
+    /// the kind of exception, with its type name, never its message.
+    /// </summary>
+    internal static string ScanFailureMessage(Exception ex, bool throughGateway, Func<string, string> localize)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(localize);
+
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        if (throughGateway)
+        {
+            // Through a gateway, any failure (a connect timeout included) is the gateway's.
+            return string.Format(culture, localize(ScanGatewayFailedKey), ex.GetType().Name);
+        }
+
+        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+            ? localize(ScanTimedOutKey)
+            : string.Format(culture, localize(ScanFailedKey), ex.GetType().Name);
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;

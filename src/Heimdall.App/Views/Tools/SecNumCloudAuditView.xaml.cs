@@ -26,6 +26,7 @@ using Heimdall.Core.Discovery;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Microsoft.Extensions.DependencyInjection;
 using FontFamily = System.Windows.Media.FontFamily;
 using Orientation = System.Windows.Controls.Orientation;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
@@ -317,7 +318,10 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         _setBusy?.Invoke(true);
         SetUiAuditing(true);
 
-        _engine = new SecNumCloudAuditEngine(key => L(key), _localizer);
+        _engine = new SecNumCloudAuditEngine(
+            key => L(key),
+            _localizer,
+            (Application.Current as App)?.Services?.GetRequiredService<Heimdall.Core.Ssh.IHostKeyTrustService>());
 
         _engine.PhaseProgress += (phaseName, completed, total) =>
         {

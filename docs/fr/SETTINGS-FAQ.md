@@ -139,7 +139,7 @@ d'utilisateur et jeton écrits dedans.
 
 Trois contrôles, dans le même écran, qui ne protègent pas la même chose.
 
-**PIN d'application** est un verrou d'écran. Heimdall enregistre une empreinte de votre PIN et
+**PIN de l'application** est un verrou d'écran. Heimdall enregistre une empreinte de votre PIN et
 compare ce que vous tapez au démarrage. Cela empêche quelqu'un qui s'assoit devant votre machine
 déverrouillée de parcourir votre liste de serveurs. **Cela ne chiffre rien.** Vos mots de passe
 enregistrés sont protégés par DPAPI que vous posiez un PIN ou non, et qui détient votre fichier
@@ -205,7 +205,7 @@ Guard ne tourne pas sur **votre** machine. Cela protège les identifiants que vo
 au serveur distant. Le contrôle porte sur votre machine locale, pas sur la cible. Les sessions
 RDP externes en sont exemptées.
 
-**Exiger Windows Hello avant de se connecter** - demande votre facteur Windows Hello avant
+**Exiger Windows Hello avant la connexion** - demande votre facteur Windows Hello avant
 qu'une connexion démarre. **Revérifier après** fixe la durée de validité d'un contrôle réussi,
 pour ne pas être sollicité à chaque onglet.
 
@@ -215,7 +215,7 @@ pour ne pas être sollicité à chaque onglet.
 en exécutant une commande, typiquement le CLI d'un gestionnaire comme KeePassXC, Bitwarden ou
 1Password.
 
-**Commande de nom d'utilisateur (facultatif)** - celle-ci passe facilement inaperçue et elle
+**Commande nom d'utilisateur (facultatif)** - celle-ci passe facilement inaperçue et elle
 répond à une plainte fréquente. Sans elle, seul le *mot de passe* vient du coffre et le nom
 d'utilisateur reste celui du profil. Renseignez-la et le nom est récupéré aussi, par une
 seconde commande - mais seulement pour un profil qui n'a pas de nom d'utilisateur à lui : un
@@ -226,7 +226,7 @@ déverrouillé une seconde fois pour cette connexion.
 qui doivent d'abord être déverrouillés. Bitwarden et 1Password exigent en plus une session
 établie hors de Heimdall (`BW_SESSION`, `op signin`) ; Heimdall ne l'établit pas pour vous.
 
-**N'utiliser que la première ligne de la sortie** - désactivé par défaut. Certains CLI
+**Utiliser uniquement la première ligne de sortie** - désactivé par défaut. Certains CLI
 (KeePass2 KPScript, `pass`) impriment le secret suivi d'autres champs : activez-le pour ceux-là.
 Les préréglages KPScript et `pass` l'activent d'eux-mêmes. Laissez-le désactivé si votre mot de
 passe contient légitimement un saut de ligne. Dans les deux cas, seul le saut de ligne final est
@@ -238,7 +238,7 @@ confirmer chaque requête. Quand il expire, Heimdall arrête la commande et tous
 a lancés : un `gpg-agent` démarré par `pass` ou `gopass` pour cette recherche est arrêté aussi, avec
 la phrase de passe qu'il gardait en cache.
 
-L'entrée du coffre est cherchée par le **Nom d'entrée du coffre** du profil si vous en
+L'entrée du coffre est cherchée par le **Nom de l'entrée du coffre** du profil si vous en
 renseignez un, et par le nom affiché du profil sinon. Renseignez-le quand l'entrée de votre
 coffre ne porte pas exactement le même nom que celle de Heimdall.
 
@@ -309,7 +309,7 @@ le coût mémoire.
 Les délais avancés existent parce que des pannes différentes demandent des patiences
 différentes. Vous n'avez presque jamais besoin d'y toucher.
 
-**Délai de surveillance de connexion RDP** - combien de temps attendre avant de déclarer la
+**Délai du watchdog de connexion RDP** - combien de temps attendre avant de déclarer la
 connexion en échec. Augmentez-le pour des serveurs lents ou lointains. 0 désactive la
 surveillance.
 
@@ -317,7 +317,7 @@ surveillance.
 redimensionnement, pour qu'une session encore en train de négocier sa géométrie ne soit pas
 redimensionnée aussitôt. 0 supprime la pause.
 
-**Délai de surveillance de l'autofill d'identifiants** - combien de temps Heimdall guette
+**Délai d'attente de l'auto-remplissage des identifiants** - combien de temps Heimdall guette
 l'invite d'identifiants d'une session mstsc *externe* pour la remplir. Sans effet sur les
 sessions embarquées.
 
@@ -357,7 +357,7 @@ C'est pourquoi les journaux d'un serveur montrent une connexion courte par inter
 votre poste, même sans session ouverte. Ce n'est pas une tentative de connexion et cela ne
 s'authentifie pas.
 
-**Intervalle de contrôle**, **Délai de sonde** et **Sondes simultanées maximum** règlent la
+**Intervalle de vérification**, **Délai d'expiration des sondes** et **Sondes simultanées max** règlent la
 fréquence, la patience et le parallélisme. Désactivez l'ensemble si vous gérez beaucoup de
 serveurs et que le bruit dans leurs journaux compte plus que les pastilles d'état.
 
@@ -368,8 +368,10 @@ serveurs et que le bruit dans leurs journaux compte plus que les pastilles d'ét
 plus haut). Le mode externe consomme
 plus de mémoire par session mais isole chaque session dans son processus.
 
-**Mode SSH par défaut** - `Embedded` utilise le terminal intégré. `External` utilise PuTTY, ce
-qui exige de renseigner **Chemin de PuTTY**.
+**Mode SSH par défaut** - `Embedded` utilise le terminal intégré SSH.NET. `External` utilise PuTTY, ce
+qui exige de renseigner **Chemin de PuTTY**. `OpenSsh` exécute Windows OpenSSH (`ssh.exe`) sous
+ConPTY après que Heimdall a lui-même décidé de la clé d'hôte du serveur ; `ssh.exe` ne voit qu'un fichier
+`known_hosts` temporaire réservé au propriétaire contenant cette clé et ne pose jamais de question sur les clés d'hôte.
 
 **Appliquer à toutes les sessions enregistrées** - à côté de chaque mode par défaut, réécrit le
 mode de chaque session enregistrée de ce protocole (celui de SSH ne touche que les sessions SSH)
@@ -446,7 +448,7 @@ connexion directe et le dit sur sa ligne d'erreur. Ce qu'une connexion ouverte a
 onglet, dans le panneau Tunnels et sur une question de certificat est le nom par lequel la
 connexion a été établie, et le reste.
 
-**Chemin de plink.exe** n'est nécessaire que pour les chemins passant par PuTTY : clés Pageant,
+**Chemin vers plink.exe** n'est nécessaire que pour les chemins passant par PuTTY : clés Pageant,
 serveurs en keyboard-interactive, et le repli sur Plink. Des fichiers de clés seuls n'en ont pas
 besoin. Laissé à sa valeur par défaut (`C:\Program Files\PuTTY\plink.exe`), le champ signifie
 "utiliser le Plink fourni avec Heimdall quand il est présent", même si PuTTY est installé sur la machine ; tout autre
@@ -457,8 +459,55 @@ vide, il est cherché à côté de plink.exe. Un chemin saisi là où il n'y a p
 "Aucun fichier à cet emplacement." sous le champ ; un champ vide ne dit rien.
 
 **Importer le fichier known_hosts d'OpenSSH au démarrage** (SSH & SFTP > Clés d'hôtes) ajoute les
-clés d'hôtes de votre `.ssh/known_hosts` à la liste de confiance de Heimdall à chaque démarrage.
-Une clé différente de celle à laquelle Heimdall fait déjà confiance n'est pas remplacée.
+clés d'hôtes de votre `.ssh/known_hosts` à la liste de confiance de Heimdall à chaque démarrage et
+applique ses règles `@revoked` (elles sont appliquées à chaque démarrage, quel que soit ce réglage,
+car une révocation ne fait que bloquer des clés). Une clé différente de celle à laquelle Heimdall
+fait déjà confiance n'est pas remplacée. Les règles `@cert-authority` ne sont jamais importées en
+silence : une AC se porte garante de chaque hôte qu'elle couvre, examinez-les donc dans la boîte de
+dialogue Importer les hôtes SSH de confiance, où elles sont décochées par défaut, ou ajoutez-en une
+dans l'éditeur des clés d'hôtes, qui demande confirmation. Pour lever une règle `@revoked` venue du
+fichier, supprimez-la du fichier et de la liste des clés d'hôtes de confiance.
+
+**Importer known_hosts**, en haut de la carte **Clés d'hôtes approuvées** (SSH & SFTP > Clés
+d'hôtes), demande d'abord quel fichier lire : la fenêtre d'ouverture part de votre `known_hosts`
+d'OpenSSH quand il existe, et Annuler n'importe rien. Les clés d'hôte et les règles `@revoked` du
+fichier choisi sont importées sans étape de revue. Une clé qui diffère d'une clé déjà approuvée
+ouvre **Résoudre les conflits known_hosts**, où vous choisissez laquelle garder, et les règles
+`@cert-authority` sont laissées de côté (examinez-les dans la boîte de dialogue Importer les hôtes
+SSH de confiance). Une ligne dont l'étiquette de type de clé ne correspond pas à sa clé, et une clé
+révoquée, sont refusées et comptées dans l'état de l'import.
+
+**Confirmer avant chaque signature de l'agent SSH** (SSH & SFTP > Connexion) affiche l'hôte cible,
+le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe une connexion établie
+par le client SSH intégré de Heimdall (sessions, SFTP, passerelles, tunnels, déploiement et rotation
+de clé). Les connexions qui passent par plink (toutes les sessions avec transfert d'agent activé, et le
+nouvel essai par plink après un refus du client intégré, pour une session ou pour une passerelle
+SSH unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
+cette confirmation ; utilisez la confirmation propre à
+l'agent s'il en a une. Heimdall essaie le fichier de clé et le mot de passe avant les clés de
+l'agent. Si vous refusez une clé, il passe à la clé d'agent suivante, et à toute méthode du profil que
+le serveur accepte encore et qui n'a pas encore été essayée ; sinon la connexion échoue comme une
+signature refusée. Il ne redemande pas cette clé dans la même connexion. Après
+un refus, aucun nouvel essai (plink, repli plink d'une passerelle, nouvel essai du mot de passe
+SFTP) ne signe cette clé sans demander. Tant que le réglage est activé, un profil qui utilise l'un de ces chemins
+affiche un avertissement dans son éditeur et à la connexion ; la connexion n'est jamais refusée. **Délai d'interrogation
+de l'agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
+
+**Politique cryptographique SSH** (SSH & SFTP > Session) permet de choisir globalement entre
+`Standard`, `StrictModern` (algorithmes modernes ANSSI / SecNumCloud uniquement) et
+`LegacyCompatible`, avec surcharge possible par profil. **Autoriser l'écriture presse-papiers
+OSC 52** (Terminal) est désactivé par défaut et n'autorise que l'écriture bornée à 128 Kio (les
+requêtes de lecture `?` sont toujours bloquées).
+
+**Tentatives max de reconnexion de tunnel** (Tunnels / SSH & SFTP, de 1 à 20, 5 par défaut)
+plafonne la reprise automatique opt-in des tunnels manuels et préréglages avec backoff exponentiel
+(`2s`-`32s`) en cas de coupure inattendue. La reconnexion s'interrompt en fail-closed sans nouvelle
+tentative sur échec de clé d'hôte, clé révoquée, rejet d'authentification, refus de signature agent
+ou annulation utilisateur. Une reconnexion en arrière-plan n'ouvre jamais d'invite : quand la clé
+d'hôte du serveur n'est pas déjà approuvée, que la passerelle demande une réponse d'authentification
+ou que l'agent attend une confirmation de signature, elle s'arrête et la barre d'état dit laquelle
+(pour une clé d'hôte : "Rouvrez le tunnel pour la vérifier") ; le bouton **Reconnecter le tunnel**
+de sa ligne permet de répondre.
 
 ## Détection des outils tiers
 

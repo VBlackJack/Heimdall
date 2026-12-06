@@ -1,0 +1,172 @@
+<Window x:Class="Heimdall.App.Views.Dialogs.RecoveredEditsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
+        xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
+        xmlns:converters="clr-namespace:Heimdall.App.Converters"
+        xmlns:loc="clr-namespace:Heimdall.App.Localization"
+        xmlns:vm="clr-namespace:Heimdall.App.ViewModels.Dialogs"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        d:DataContext="{d:DesignInstance Type=vm:RecoveredEditsDialogViewModel}"
+        mc:Ignorable="d"
+        Title="{loc:Translate RecoveredEditsTitle}"
+        Width="900"
+        Height="680"
+        MinWidth="600"
+        MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BackgroundBrush}"
+        ResizeMode="CanResizeWithGrip"
+        behaviors:DialogChromeBehavior.HideCaptionButtons="True"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Themes/DialogCommonStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter"/>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="{StaticResource SpacingLg}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2*" MinHeight="120"/>
+            <RowDefinition Height="3*" MinHeight="140"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="{loc:Translate RecoveredEditsTitle}"
+                       FontSize="{StaticResource FontSizeBodyLarge}"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <TextBlock Text="{Binding IntroText, Mode=OneWay}"
+                       Margin="0,6,0,0"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Margin="0,10,0,0">
+            <TextBlock Text="{Binding UnreadableText, Mode=OneWay}"
+                       Foreground="{DynamicResource WarningTextBrush}"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding HasUnreadable, Converter={StaticResource BoolToVisibilityConverter}}"/>
+            <TextBlock Text="{loc:Translate RecoveredEditsEmpty}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}"/>
+        </StackPanel>
+
+        <DataGrid x:Name="KeptEditsGrid"
+                  Grid.Row="2"
+                  Margin="0,10,0,0"
+                  ItemsSource="{Binding Items}"
+                  SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False"
+                  CanUserDeleteRows="False"
+                  CanUserReorderColumns="False"
+                  CanUserResizeRows="False"
+                  HeadersVisibility="Column"
+                  IsReadOnly="True"
+                  SelectionMode="Single"
+                  SelectionUnit="FullRow"
+                  RowHeaderWidth="0"
+                  AutomationProperties.Name="{loc:Translate RecoveredEditsListName}"
+                  Visibility="{Binding HasItems, Converter={StaticResource BoolToVisibilityConverter}}">
+            <!-- The row container announces the item, not its class name. -->
+            <DataGrid.RowStyle>
+                <Style TargetType="{x:Type DataGridRow}"
+                       BasedOn="{StaticResource ThemedDataGridRowStyle}">
+                    <Setter Property="behaviors:ItemContainerAccessibilityBehavior.IsEnabled"
+                            Value="True"/>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{loc:Translate RecoveredEditsColumnFile}"
+                                    Binding="{Binding FileName, Mode=OneWay}"
+                                    IsReadOnly="True"
+                                    Width="1.5*"/>
+                <DataGridTextColumn Header="{loc:Translate RecoveredEditsColumnServer}"
+                                    Binding="{Binding Server, Mode=OneWay}"
+                                    IsReadOnly="True"
+                                    Width="*"/>
+                <DataGridTextColumn Header="{loc:Translate RecoveredEditsColumnFolder}"
+                                    Binding="{Binding Folder, Mode=OneWay}"
+                                    IsReadOnly="True"
+                                    Width="1.5*"/>
+                <DataGridTextColumn Header="{loc:Translate RecoveredEditsColumnKept}"
+                                    Binding="{Binding KeptText, Mode=OneWay}"
+                                    IsReadOnly="True"
+                                    Width="*"/>
+                <DataGridTextColumn Header="{loc:Translate RecoveredEditsColumnReason}"
+                                    Binding="{Binding ReasonText, Mode=OneWay}"
+                                    IsReadOnly="True"
+                                    Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Grid Grid.Row="3"
+              Margin="0,10,0,0"
+              Visibility="{Binding HasItems, Converter={StaticResource BoolToVisibilityConverter}}">
+            <avalon:TextEditor x:Name="Preview"
+                               IsReadOnly="True"
+                               AutomationProperties.Name="{loc:Translate RecoveredEditsPreviewName}"
+                               FontFamily="{StaticResource FontFamilyMonospace}"
+                               FontSize="{StaticResource FontSizeBody}"
+                               ShowLineNumbers="True"
+                               WordWrap="False"
+                               HorizontalScrollBarVisibility="Auto"
+                               VerticalScrollBarVisibility="Auto"
+                               Background="{DynamicResource SurfaceBrush}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <TextBlock Text="{Binding PreviewNotice, Mode=OneWay}"
+                       Margin="8"
+                       Foreground="{DynamicResource WarningTextBrush}"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding HasPreviewNotice, Converter={StaticResource BoolToVisibilityConverter}}"/>
+        </Grid>
+
+        <TextBlock Grid.Row="4"
+                   Margin="0,10,0,0"
+                   Text="{Binding StatusMessage, Mode=OneWay}"
+                   Foreground="{DynamicResource WarningTextBrush}"
+                   TextWrapping="Wrap"
+                   AutomationProperties.Name="{Binding StatusMessage, Mode=OneWay}"
+                   Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVisibilityConverter}}"/>
+
+        <StackPanel Grid.Row="5"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,16,0,0">
+            <Button x:Name="SaveAsButton"
+                    Content="{loc:Translate RecoveredEditsBtnSaveAs}"
+                    Command="{Binding SaveAsCommand}"
+                    MinWidth="110"
+                    Style="{DynamicResource PrimaryButtonStyle}"
+                    AutomationProperties.Name="{loc:Translate RecoveredEditsBtnSaveAs}"/>
+            <Button x:Name="DiscardButton"
+                    Content="{loc:Translate RecoveredEditsBtnDiscard}"
+                    Command="{Binding DiscardCommand}"
+                    MinWidth="110"
+                    Margin="8,0,0,0"
+                    Style="{DynamicResource SecondaryButtonStyle}"
+                    AutomationProperties.Name="{loc:Translate RecoveredEditsBtnDiscard}"/>
+            <Button x:Name="CloseButton"
+                    Content="{loc:Translate BtnClose}"
+                    Command="{Binding CloseCommand}"
+                    IsCancel="True"
+                    MinWidth="110"
+                    Margin="8,0,0,0"
+                    Style="{DynamicResource SecondaryButtonStyle}"
+                    AutomationProperties.Name="{loc:Translate BtnClose}"/>
+        </StackPanel>
+    </Grid>
+</Window>

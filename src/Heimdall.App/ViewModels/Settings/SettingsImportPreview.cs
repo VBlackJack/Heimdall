@@ -55,6 +55,7 @@ internal static class SettingsImportPreview
         "PlinkPath",
         "PuttyPath",
         "PsftpPath",
+        "OpenSshPath",
         "X11ServerPath",
         "X11AutoStart",
         "CitrixSelfServicePath",
@@ -67,6 +68,8 @@ internal static class SettingsImportPreview
         "SharedSessionSources",
         "DisabledToolPacks",
         "RecipeProgramFolders",
+        "SshCryptoPolicy",
+        "SshConfirmAgentSigning",
         SettingsTransfer.RecipesPackTurnedOnKey,
     };
 

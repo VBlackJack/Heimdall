@@ -28,18 +28,81 @@ namespace Heimdall.App.Services;
 /// </summary>
 internal sealed class DialogHostKeyVerifier(
     LocalizationManager localizer,
-    TrustPromptCoordinator coordinator) : IHostKeyVerifier
+    TrustPromptCoordinator coordinator,
+    Func<bool>? isSshfpEnabled = null) : IHostKeyVerifier
 {
     private readonly LocalizationManager _localizer = localizer;
     private readonly TrustPromptCoordinator _coordinator = coordinator;
+    private readonly Func<bool> _isSshfpEnabled = isSshfpEnabled ?? (static () => true);
 
-    public async Task<HostKeyDecision> VerifyAsync(
+    public Task<HostKeyDecision> VerifyAsync(
         string host,
         int port,
         string algorithm,
         string presentedFingerprint,
         string? storedFingerprint,
         CancellationToken ct = default)
+        => VerifyAsync(
+            host,
+            port,
+            algorithm,
+            presentedFingerprint,
+            storedFingerprint,
+            ReadOnlyMemory<byte>.Empty,
+            isViaGateway: false,
+            ct);
+
+    public Task<HostKeyDecision> VerifyAsync(
+        string host,
+        int port,
+        string algorithm,
+        string presentedFingerprint,
+        string? storedFingerprint,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway = false,
+        CancellationToken ct = default)
+        => RequestAsync(
+            host,
+            port,
+            algorithm,
+            presentedFingerprint,
+            storedFingerprint,
+            knownAlgorithms: null,
+            hostKeyBlob,
+            isViaGateway,
+            ct);
+
+    public Task<HostKeyDecision> VerifyNewAlgorithmAsync(
+        string host,
+        int port,
+        string algorithm,
+        string presentedFingerprint,
+        IReadOnlyList<string> knownAlgorithms,
+        string storedFingerprint,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway = false,
+        CancellationToken ct = default)
+        => RequestAsync(
+            host,
+            port,
+            algorithm,
+            presentedFingerprint,
+            storedFingerprint,
+            knownAlgorithms,
+            hostKeyBlob,
+            isViaGateway,
+            ct);
+
+    private async Task<HostKeyDecision> RequestAsync(
+        string host,
+        int port,
+        string algorithm,
+        string presentedFingerprint,
+        string? storedFingerprint,
+        IReadOnlyList<string>? knownAlgorithms,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway,
+        CancellationToken ct)
     {
         var app = Application.Current;
         if (app is null)
@@ -66,6 +129,9 @@ internal sealed class DialogHostKeyVerifier(
                 algorithm,
                 presentedFingerprint,
                 storedFingerprint,
+                knownAlgorithms,
+                hostKeyBlob,
+                isViaGateway,
                 ct);
         }
 
@@ -85,6 +151,9 @@ internal sealed class DialogHostKeyVerifier(
                     algorithm,
                     presentedFingerprint,
                     storedFingerprint,
+                    knownAlgorithms,
+                    hostKeyBlob,
+                    isViaGateway,
                     displayCt),
                 HostKeyDecision.Reject,
                 ct);
@@ -102,6 +171,9 @@ internal sealed class DialogHostKeyVerifier(
         string algorithm,
         string presentedFingerprint,
         string? storedFingerprint,
+        IReadOnlyList<string>? knownAlgorithms,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway,
         CancellationToken ct)
     {
         if (app.Dispatcher.CheckAccess())
@@ -114,6 +186,9 @@ internal sealed class DialogHostKeyVerifier(
                     algorithm,
                     presentedFingerprint,
                     storedFingerprint,
+                    knownAlgorithms,
+                    hostKeyBlob,
+                    isViaGateway,
                     ct));
         }
 
@@ -125,6 +200,9 @@ internal sealed class DialogHostKeyVerifier(
                 algorithm,
                 presentedFingerprint,
                 storedFingerprint,
+                knownAlgorithms,
+                hostKeyBlob,
+                isViaGateway,
                 ct),
             System.Windows.Threading.DispatcherPriority.Normal,
             ct).Task;
@@ -137,6 +215,9 @@ internal sealed class DialogHostKeyVerifier(
         string algorithm,
         string presentedFingerprint,
         string? storedFingerprint,
+        IReadOnlyList<string>? knownAlgorithms,
+        ReadOnlyMemory<byte> hostKeyBlob,
+        bool isViaGateway,
         CancellationToken ct)
     {
         if (ct.IsCancellationRequested)
@@ -150,7 +231,11 @@ internal sealed class DialogHostKeyVerifier(
             port,
             algorithm,
             presentedFingerprint,
-            storedFingerprint);
+            storedFingerprint,
+            hostKeyBlob,
+            isViaGateway,
+            _isSshfpEnabled() ? new Heimdall.Ssh.SshfpLookupService() : null,
+            knownAlgorithms);
         var dialog = new HostKeyPromptDialog(_localizer)
         {
             DataContext = viewModel

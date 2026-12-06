@@ -47,6 +47,11 @@ public sealed record OpenSshImportCandidate
     public string? IdentityFile { get; init; }
 
     /// <summary>
+    /// Gets the optional OpenSSH user certificate file path (<c>CertificateFile</c>) after tilde expansion.
+    /// </summary>
+    public string? CertificateFile { get; init; }
+
+    /// <summary>
     /// Gets the 1-based source line number of the Host directive.
     /// </summary>
     public int SourceLineNumber { get; init; }
@@ -55,6 +60,51 @@ public sealed record OpenSshImportCandidate
     /// Gets the resolved ProxyJump hops, ordered root-to-target.
     /// </summary>
     public IReadOnlyList<OpenSshProxyJumpHop> ProxyJumpChain { get; init; } = [];
+
+    /// <summary>
+    /// Gets whether <c>ForwardAgent yes</c> was configured for this host.
+    /// </summary>
+    public bool ForwardAgent { get; init; }
+
+    /// <summary>
+    /// Gets whether <c>Compression yes</c> was configured for this host.
+    /// </summary>
+    public bool Compression { get; init; }
+
+    /// <summary>
+    /// Gets the first valid <c>DynamicForward</c> port configured for this host, if any.
+    /// </summary>
+    public int? DynamicForwardPort { get; init; }
+
+    /// <summary>
+    /// Gets the remote bind port from the first valid <c>RemoteForward</c> directive, if any.
+    /// </summary>
+    public int? RemoteForwardBindPort { get; init; }
+
+    /// <summary>
+    /// Gets the local target port from the first valid <c>RemoteForward</c> directive, if any.
+    /// </summary>
+    public int? RemoteForwardLocalPort { get; init; }
+
+    /// <summary>
+    /// Gets raw <c>LocalForward</c> specifications captured for this host.
+    /// </summary>
+    public IReadOnlyList<string> LocalForwards { get; init; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether <c>ForwardX11 yes</c> was configured for this host.
+    /// </summary>
+    public bool ForwardX11 { get; init; }
+
+    /// <summary>
+    /// Gets the normalized <c>RemoteCommand</c> configured for this host, if any.
+    /// </summary>
+    public string? RemoteCommand { get; init; }
+
+    /// <summary>
+    /// Gets validated <c>SetEnv</c> <c>NAME=VALUE</c> assignments captured for this host.
+    /// </summary>
+    public IReadOnlyList<string> EnvironmentVariables { get; init; } = [];
 }
 
 /// <summary>

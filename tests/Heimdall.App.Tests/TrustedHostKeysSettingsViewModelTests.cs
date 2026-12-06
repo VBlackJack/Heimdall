@@ -181,7 +181,7 @@ public sealed class TrustedHostKeysSettingsViewModelTests
         await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
 
         Assert.Equal("SHA256:imported", fixture.Trust.GetEntry("imported.example.com", 22)?.Fingerprint);
-        Assert.Contains("1 keys imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("1 key imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -267,6 +267,126 @@ public sealed class TrustedHostKeysSettingsViewModelTests
         Assert.NotEqual(HostKeySource.ImportedKnownHosts.ToString(), row.SourceDisplay);
     }
 
+    [Fact]
+    public async Task SecurityPolicies_ExposeCertAuthoritiesAndRevokedCountsAndTooltip()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        Assert.False(fixture.ViewModel.HasSecurityPolicies);
+
+        fixture.Store.AddCertAuthority("*.corp.example.com", "SHA256:caFingerprint1");
+        fixture.Store.AddRevokedKey("bad.example.com", "SHA256:revokedFp1");
+        fixture.ViewModel.Refresh();
+
+        Assert.True(fixture.ViewModel.HasSecurityPolicies);
+        Assert.Equal(1, fixture.ViewModel.CertAuthorityCount);
+        Assert.Equal(1, fixture.ViewModel.RevokedKeyCount);
+        Assert.Contains("1 @cert-authority", fixture.ViewModel.PolicySummaryText, StringComparison.Ordinal);
+        Assert.Contains("1 @revoked", fixture.ViewModel.PolicySummaryText, StringComparison.Ordinal);
+        Assert.Contains("*.corp.example.com", fixture.ViewModel.PolicyDetailsTooltip, StringComparison.Ordinal);
+        Assert.Contains("bad.example.com", fixture.ViewModel.PolicyDetailsTooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AddingACertAuthority_AsksFirst_AndDeclineAddsNothing()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*.prod.example.com";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = false;
+
+        await fixture.ViewModel.AddCertAuthorityCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, fixture.Dialog.ConfirmCount);
+        Assert.Contains("*.prod.example.com", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Contains("vouches for every host", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Empty(fixture.Trust.GetCertAuthorities());
+        Assert.Equal(0, fixture.ViewModel.CertAuthorityCount);
+    }
+
+    [Fact]
+    public async Task AddingACertAuthorityForEveryHost_UsesTheStrongerWarning()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = true;
+
+        await fixture.ViewModel.AddCertAuthorityCommand.ExecuteAsync(null);
+
+        Assert.Contains("match every host", fixture.Dialog.LastConfirmMessage, StringComparison.Ordinal);
+        Assert.Single(fixture.Trust.GetCertAuthorities());
+    }
+
+    [Fact]
+    public async Task AddingARevokedKey_NeedsNoConfirmation()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ViewModel.NewPolicyHostPatterns = "*";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.Dialog.ConfirmResult = false;
+
+        fixture.ViewModel.AddRevokedKeyCommand.Execute(null);
+
+        Assert.Equal(0, fixture.Dialog.ConfirmCount);
+        Assert.Single(fixture.Trust.GetRevokedKeys());
+    }
+
+    [Fact]
+    public async Task ImportReport_WithIgnoredCertAuthorities_SaysSoInTheStatus()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ImportHandler = () => new KnownHostsImportReport(1, 0, [], IgnoredCertAuthorities: 2);
+
+        await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("2 @cert-authority rules were not imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Empty(fixture.Trust.GetCertAuthorities());
+    }
+
+    [Fact]
+    public async Task ImportReport_WithOneIgnoredCertAuthority_UsesTheSingularWording()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        fixture.ImportHandler = () => new KnownHostsImportReport(0, 0, [], IgnoredCertAuthorities: 1);
+
+        await fixture.ViewModel.ImportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("1 @cert-authority rule was not imported", fixture.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SecurityPolicies_AddFromPublicKeyAndRemove_UpdatesTrustStoreAndRows()
+    {
+        var fixture = await VmFixture.CreateAsync();
+        var generatedCa = SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, "ca@corp");
+
+        fixture.ViewModel.NewPolicyHostPatterns = "*.prod.example.com";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = generatedCa.PublicKeyOpenSsh;
+        fixture.Dialog.ConfirmResult = true;
+        fixture.ViewModel.AddCertAuthorityCommand.Execute(null);
+
+        Assert.Equal(1, fixture.ViewModel.CertAuthorityCount);
+        var caRow = Assert.Single(fixture.ViewModel.PolicyRows);
+        Assert.True(caRow.IsCertAuthority);
+        Assert.Equal("*.prod.example.com", caRow.HostPatterns);
+        Assert.Equal(generatedCa.Fingerprint, caRow.Fingerprint);
+        Assert.Empty(fixture.ViewModel.NewPolicyKeyOrFingerprint);
+
+        fixture.ViewModel.NewPolicyHostPatterns = "*";
+        fixture.ViewModel.NewPolicyKeyOrFingerprint = "SHA256:0123456789abcdef0123456789abcdef0123456789a";
+        fixture.ViewModel.AddRevokedKeyCommand.Execute(null);
+
+        Assert.Equal(1, fixture.ViewModel.RevokedKeyCount);
+        Assert.Equal(2, fixture.ViewModel.PolicyRows.Count);
+
+        fixture.Dialog.ConfirmResult = true;
+        await fixture.ViewModel.RemovePolicyCommand.ExecuteAsync(caRow);
+
+        Assert.Equal(0, fixture.ViewModel.CertAuthorityCount);
+        Assert.Equal(1, fixture.ViewModel.RevokedKeyCount);
+        Assert.Single(fixture.ViewModel.PolicyRows);
+    }
+
     private static HostKeyEntry Entry(
         string fingerprint,
         int daysAgo,
@@ -323,12 +443,13 @@ public sealed class TrustedHostKeysSettingsViewModelTests
             VmFixture? fixture = null;
             var viewModel = new TrustedHostKeysSettingsViewModel(
                 trust,
-                () => fixture!.ImportHandler(),
+                _ => fixture!.ImportHandler(),
                 () => fixture!.ExportHandler(),
                 localizer,
                 dialog,
                 clipboard,
-                dispatcher);
+                dispatcher,
+                new DefaultPathImportFileDialogs());
 
             fixture = new VmFixture(store, trust, viewModel, dialog, clipboard);
             return fixture;
@@ -348,6 +469,8 @@ public sealed class TrustedHostKeysSettingsViewModelTests
 
         public string LastConfirmMessage { get; private set; } = string.Empty;
 
+        public int ConfirmCount { get; private set; }
+
         public TrustedHostKeyDetailsDialogViewModel? LastDetails { get; private set; }
 
         public string? LastWarningMessage { get; private set; }
@@ -357,6 +480,7 @@ public sealed class TrustedHostKeysSettingsViewModelTests
         public Task<bool> ShowConfirmAsync(string title, string message, string severity = "info")
         {
             LastConfirmMessage = message;
+            ConfirmCount++;
             return Task.FromResult(ConfirmResult);
         }
 

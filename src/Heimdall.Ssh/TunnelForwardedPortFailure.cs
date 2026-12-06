@@ -27,11 +27,9 @@ namespace Heimdall.Ssh;
 /// <param name="LocalPort">Local loopback port the forward is bound to.</param>
 /// <param name="RemoteHost">Target host the gateway forwards to.</param>
 /// <param name="RemotePort">Target port the gateway forwards to.</param>
-/// <param name="Message">Underlying exception message.</param>
 /// <param name="OccurredAtUtc">When the failure was observed.</param>
 public sealed record TunnelForwardedPortFailure(
     int LocalPort,
     string RemoteHost,
     int RemotePort,
-    string Message,
     DateTimeOffset OccurredAtUtc);

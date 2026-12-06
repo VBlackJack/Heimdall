@@ -54,6 +54,7 @@ public static class MessageKeys
     public const string ValidationParameterInvalidIPAddress = "Validation.ParameterInvalidIPAddress";
     public const string ValidationParameterInvalidPath = "Validation.ParameterInvalidPath";
     public const string ValidationParameterNotAnOfferedValue = "Validation.ParameterNotAnOfferedValue";
+    public const string ValidationParameterOptionOrTraversal = "Validation.ParameterOptionOrTraversal";
     public const string ValidationParameterMustBeNumber = "Validation.ParameterMustBeNumber";
     public const string ValidationParameterMustBeDriveLetter = "Validation.ParameterMustBeDriveLetter";
     public const string ValidationParameterCountTooHigh = "Validation.ParameterCountTooHigh";

@@ -363,6 +363,13 @@ public partial class App : System.Windows.Application
                     Heimdall.Core.Logging.FileLogger.Info(
                         $"Swept {staging} stale update staging director{(staging == 1 ? "y" : "ies")} and {logs} relauncher transcript{(logs == 1 ? "" : "s")}");
                 }
+
+                // Unsaved remote edits kept for the user are deleted once their retention is
+                // over. The store logs the count itself and never throws.
+                _ = _serviceProvider.GetRequiredService<RecoveredEditStore>().Purge(DateTimeOffset.UtcNow);
+
+                // The purge counted what is left: the entry that opens the kept edits reads it.
+                _ = Dispatcher.BeginInvoke(() => _mainViewModel?.RefreshRecoveredEditsAvailability());
             });
 
             // Respect Windows "Show animations" accessibility setting (WCAG 2.1 § 2.3.3).
@@ -401,6 +408,18 @@ public partial class App : System.Windows.Application
                 hostKeyStore.LoadFromConfig(entries);
             }
 
+            // Load persisted additional algorithms for multi-key hosts before wiring persistence events.
+            hostKeyStore.LoadAdditionalEntriesFromConfig(settings.TrustedHostKeysAdditional);
+
+            // Load persisted @cert-authority and @revoked policy rules first, then merge the
+            // @revoked rules of the default ~/.ssh/known_hosts without triggering a rewrite. A
+            // @cert-authority line in that file is never loaded: a CA is trusted only with consent.
+            hostKeyStore.LoadPoliciesFromConfig(
+                settings.TrustedCertAuthorities,
+                settings.RevokedHostKeys);
+            Heimdall.App.Services.KnownHostsStartupSync.LoadRevokedRulesAtStartup(
+                new Heimdall.Ssh.HostKeyTrustService(hostKeyStore));
+
             // Persist newly trusted host keys back to settings via transactional merge.
             // Fire-and-forget on purpose: TOFU acceptance must not block the caller path.
             // Batched: a known_hosts sync raises one event per line, and each write is a
@@ -410,11 +429,31 @@ public partial class App : System.Windows.Application
             hostKeyTrustService.EntryTrusted += (key, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryReplaced += (key, oldEntry, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryRemoved += key => hostKeyPersistence.Remove(key);
+            hostKeyStore.AdditionalKeyTrusted += (key, entry) => hostKeyPersistence.UpsertAdditional(key, entry);
+            hostKeyStore.AdditionalKeyRemoved += key => hostKeyPersistence.RemoveAdditional(key);
+            hostKeyStore.PolicyChanged += () => hostKeyPersistence.UpdatePolicies(
+                hostKeyStore.GetCertAuthorities(),
+                hostKeyStore.GetRevokedKeys());
 
             // Removal of a hashed entry by a detached trust service (connection factory) reaches
             // persistence only through the store. A second Remove of the same key is a no-op: the
             // coalescer keeps one pending change per key.
             hostKeyStore.KeyRemoved += key => hostKeyPersistence.Remove(key);
+
+            // A removal that leaves no plain trusted key for the host and port must not be undone by
+            // the gateway "HostKeyFingerprint" that seeds the store at the next load. Covers the
+            // service's removals and the store's own (hashed twins never match a gateway).
+            void ForgetGatewayFingerprintWhenUntrusted(string key)
+            {
+                if (HostKeyFormats.TryParseKey(key, out string removedHost, out int removedPort)
+                    && hostKeyStore.GetEntry(removedHost, removedPort) is null)
+                {
+                    hostKeyPersistence.ClearGatewayFingerprints(key);
+                }
+            }
+
+            hostKeyTrustService.EntryRemoved += ForgetGatewayFingerprintWhenUntrusted;
+            hostKeyStore.KeyRemoved += ForgetGatewayFingerprintWhenUntrusted;
 
             hostKeyStore.HostKeyEvent += (key, fingerprint, trusted) =>
             {
@@ -626,6 +665,12 @@ public partial class App : System.Windows.Application
 
             var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             _mainViewModel = mainWindow.DataContext as MainViewModel;
+            if (_mainViewModel is not null)
+            {
+                _mainViewModel.RecoveredEdits = _serviceProvider.GetRequiredService<RecoveredEditsService>();
+                _mainViewModel.RefreshRecoveredEditsAvailability();
+            }
+
             MainWindow = mainWindow;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             mainWindow.Show();
@@ -838,6 +883,28 @@ public partial class App : System.Windows.Application
         catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] recipe tools cleanup ({ex.GetType().Name})"); }
     }
 
+    // A shutdown counts as a dialog being up: the offer is skipped and nothing is marked.
+    private bool IsAnotherStartupDialogOpen()
+    {
+        return IsShuttingDown || System.Windows.Interop.ComponentDispatcher.IsThreadModal || _mainViewModel?.IsOnboardingActive == true;
+    }
+
+    // Built here rather than inline so the unlock subscription is a statement a test can read.
+    private RecoveredEditsLaunchOffer CreateRecoveredEditsLaunchOffer(IServiceProvider sp)
+    {
+        WorkspaceLockService workspaceLock = sp.GetRequiredService<WorkspaceLockService>();
+        RecoveredEditsLaunchOffer offer = new(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<InlineEditRecovery>().ProcessId,
+            sp.GetRequiredService<RecoveredEditsService>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            () => workspaceLock.IsWorkspaceLocked,
+            IsAnotherStartupDialogOpen,
+            work => Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, work));
+        workspaceLock.LockStateChanged += offer.OnWorkspaceLockStateChanged;
+        return offer;
+    }
+
     private void ConfigureServices(IServiceCollection services, string dataRoot)
     {
         // Core services
@@ -854,7 +921,10 @@ public partial class App : System.Windows.Application
         services.AddSingleton<KnownHostsStartupSync>();
         services.AddSingleton(provider => new HostKeyPersistenceCoalescer(provider.GetRequiredService<IConfigManager>()));
         services.AddSingleton<TrustPromptCoordinator>();
-        services.AddSingleton<IHostKeyVerifier, DialogHostKeyVerifier>();
+        services.AddSingleton<IHostKeyVerifier>(sp => new DialogHostKeyVerifier(
+            sp.GetRequiredService<LocalizationManager>(),
+            sp.GetRequiredService<TrustPromptCoordinator>(),
+            () => sp.GetService<ConfigManager>()?.CurrentSettings?.SshVerifyHostKeyDnsSshfp ?? true));
         services.AddSingleton<FtpsCertificateStore>();
         services.AddSingleton<WebCertificateTrust>();
         services.AddSingleton<WebZoomMemory>();
@@ -1077,7 +1147,51 @@ public partial class App : System.Windows.Application
                 AppConstants.DefaultSessionOperationLogMaxBytes,
                 AppConstants.SessionLogFlushIntervalMs);
         });
-        services.AddSingleton<IEmbeddedSessionManager, EmbeddedSessionManager>();
+        // The one store of unsaved remote edits kept for the user, over the resolved data root (a
+        // --data-dir override included): the startup sweep and the teardown recovery share it, so
+        // its in-memory count and lock mean something.
+        services.AddSingleton(_ => new RecoveredEditStore(dataRoot));
+        services.AddSingleton(_ => new KeptCopyIdentity(dataRoot));
+        services.AddSingleton(sp => new InlineEditRecovery(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<IUiDispatcher>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            () => IsShuttingDown,
+            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked,
+            keptCopyIdentity: sp.GetRequiredService<KeptCopyIdentity>()));
+
+        // The dialog of the kept edits: it owns the store, the Save as picker and the lock state,
+        // and reaches the main view model as a property because that constructor is pinned.
+        services.AddSingleton<IRecoveredEditFileDialogs>(
+            sp => new Win32RecoveredEditFileDialogs(sp.GetRequiredService<LocalizationManager>()));
+        services.AddSingleton(sp => new RecoveredEditsService(
+            sp.GetRequiredService<RecoveredEditStore>(),
+            sp.GetRequiredService<IRecoveredEditFileDialogs>(),
+            sp.GetRequiredService<IDialogService>(),
+            sp.GetRequiredService<LocalizationManager>(),
+            sp.GetRequiredService<IUiDispatcher>(),
+            () => sp.GetRequiredService<WorkspaceLockService>().IsWorkspaceLocked));
+
+        // The offer of the edits an earlier session kept: started from the main window once it has
+        // loaded, never from here, and resumed after an unlock when a lock came in first. Another
+        // modal dialog or the onboarding overlay on screen at that moment skips this launch.
+        services.AddSingleton(CreateRecoveredEditsLaunchOffer);
+
+        // Built by hand so the container can hand the manager its recovery as a property: the
+        // constructor is pinned, and a manager built anywhere else (a test) has none.
+        services.AddSingleton<IEmbeddedSessionManager>(sp =>
+        {
+            EmbeddedSessionManager manager = ActivatorUtilities.CreateInstance<EmbeddedSessionManager>(sp);
+            manager.EditRecovery = sp.GetRequiredService<InlineEditRecovery>();
+
+            // The warning for an edit that is only in a temporary copy, or lost, goes through the
+            // dialog service; a lock of the workspace holds the notices back until it is lifted.
+            manager.EditRecovery.ShowWarning = (title, message) =>
+                sp.GetRequiredService<IDialogService>().ShowWarning(title, message);
+            sp.GetRequiredService<WorkspaceLockService>().LockStateChanged +=
+                manager.EditRecovery.FlushQueuedNotices;
+            return manager;
+        });
         services.AddSingleton<EmbeddedSessionManager>(sp =>
             (EmbeddedSessionManager)sp.GetRequiredService<IEmbeddedSessionManager>());
         // Registered before the split service that consumes it. One instance for the whole app:
@@ -1178,6 +1292,8 @@ public partial class App : System.Windows.Application
         services.AddTransient<ServerListViewModel>();
         services.AddTransient<ConnectionViewModel>();
         services.AddTransient<SettingsViewModel>();
+        services.AddSingleton<IKnownHostsImportFileDialogs>(
+            sp => new Win32KnownHostsImportFileDialogs(sp.GetRequiredService<LocalizationManager>()));
         services.AddTransient<TrustedHostKeysSettingsViewModel>();
         services.AddTransient<TrustedRdpCertificatesSettingsViewModel>();
         services.AddTransient<TrustedWebCertificatesSettingsViewModel>();
@@ -1805,8 +1921,26 @@ public partial class App : System.Windows.Application
     private void OnSessionEnding(object sender, SessionEndingCancelEventArgs args)
     {
         IsShuttingDown = true;
+        PreserveUnsavedInlineEdits();
         Core.Logging.FileLogger.Info("Session ending: state is persisted by the exit tail");
         Core.Logging.FileLogger.Flush();
+    }
+
+    /// <summary>
+    /// Keeps the unsaved inline edits of the open file panes before the session ends: a sign-out can
+    /// end the process before the pane teardown that would have kept them. Bounded by the recovery's
+    /// own budget; never throws.
+    /// </summary>
+    private void PreserveUnsavedInlineEdits()
+    {
+        try
+        {
+            Services?.GetService<InlineEditRecovery>()?.PreserveAllNow();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Core.Logging.FileLogger.Warn($"Unsaved inline edits could not be preserved at session end: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
@@ -1999,7 +2133,7 @@ public partial class App : System.Windows.Application
         {
             _serviceProvider?.GetService<TunnelManager>()?.Dispose();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] tunnel cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] tunnel cleanup: {ex.GetType().Name} HResult 0x{ex.HResult:X8}"); }
     }
 
     /// <summary>Stops the scheduled task engine.</summary>

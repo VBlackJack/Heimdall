@@ -25,8 +25,7 @@ public enum KnownHostsDiagnosticLevel
 public enum KnownHostsDiagnosticCode
 {
     HashedEntryNotSupported,
-    CertAuthorityNotSupported,
-    RevokedEntryNotSupported,
+    PolicyLineInvalid,
     UnsupportedHostPattern,
     UnsupportedKeyType,
     LegacyKeyType,
@@ -34,7 +33,9 @@ public enum KnownHostsDiagnosticCode
     DuplicateFingerprintInSourceMerged,
     IntraFileFingerprintConflict,
     FileTooLarge,
-    FileReadError
+    FileReadError,
+    HashedCrossCheckSkipped,
+    KeyTypeLabelMismatch
 }
 
 /// <summary>

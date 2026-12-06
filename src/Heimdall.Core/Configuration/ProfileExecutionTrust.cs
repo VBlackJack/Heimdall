@@ -83,6 +83,13 @@ public static class ProfileExecutionTrust
     {
         ArgumentNullException.ThrowIfNull(profile);
 
+        if (string.Equals(profile.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+            && (!string.IsNullOrWhiteSpace(profile.SshStartupCommand)
+                || profile.SshEnvironmentVariables is { Count: > 0 }))
+        {
+            return true;
+        }
+
         if (profile.PostConnectSteps is null)
         {
             return false;
@@ -103,6 +110,50 @@ public static class ProfileExecutionTrust
     }
 
     /// <summary>
+    /// Counts all post-connect payloads (startup command, SetEnv variables, and enabled steps).
+    /// </summary>
+    public static int CountPostConnectPayloads(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        int count = 0;
+        if (string.Equals(profile.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(profile.SshStartupCommand))
+            {
+                count++;
+            }
+
+            if (profile.SshEnvironmentVariables is { Count: > 0 })
+            {
+                foreach (string? env in profile.SshEnvironmentVariables)
+                {
+                    if (!string.IsNullOrWhiteSpace(env))
+                    {
+                        count++;
+                    }
+                }
+            }
+        }
+
+        if (profile.PostConnectSteps is not null)
+        {
+            foreach (PostConnectStep? step in profile.PostConnectSteps)
+            {
+                if (step is not null
+                    && step.Enabled
+                    && (!string.IsNullOrWhiteSpace(step.Input)
+                        || !string.IsNullOrWhiteSpace(step.CommandLibraryId)))
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
     /// Returns true when a profile carries post-connect payload that has not been confirmed.
     /// </summary>
     public static bool RequiresPostConnectConfirmation(ServerProfileDto profile)
@@ -111,4 +162,56 @@ public static class ProfileExecutionTrust
 
         return CarriesPostConnectPayload(profile) && !profile.ExecutionConfirmed;
     }
+
+    /// <summary>
+    /// Returns true when a profile asks the server to open a listener that reaches back into this
+    /// machine (a remote forward, <c>ssh -R</c>), whatever the protocol.
+    /// </summary>
+    /// <remarks>
+    /// A remote forward lets the far end connect to a port on this computer, so a profile that
+    /// came from a file must not open one before the user has allowed it. The bind port is the
+    /// switch: the local target port is only read when the bind port is set.
+    /// </remarks>
+    public static bool CarriesRemoteForwardPayload(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        return profile.RemoteBindPort is >= MinPort and <= MaxPort;
+    }
+
+    /// <summary>
+    /// Returns true when a profile carries a remote forward that has not been confirmed. A shared
+    /// profile is always asked, because its trust is never recorded on the profile itself.
+    /// </summary>
+    public static bool RequiresRemoteForwardConfirmation(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        return CarriesRemoteForwardPayload(profile)
+            && (!profile.ExecutionConfirmed || SharedSessionIds.IsSharedProfile(profile));
+    }
+
+    /// <summary>
+    /// Returns the profile to hand to a code path that opens the forward itself and cannot ask:
+    /// the profile as it is when its forward is confirmed or absent, otherwise a copy with the
+    /// forward cleared. The profile that was passed is never changed.
+    /// </summary>
+    public static ServerProfileDto WithoutUnconfirmedRemoteForward(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        if (!RequiresRemoteForwardConfirmation(profile))
+        {
+            return profile;
+        }
+
+        ServerProfileDto copy = profile.CloneFaithfully();
+        copy.RemoteBindPort = 0;
+        copy.RemoteLocalPort = 0;
+        return copy;
+    }
+
+    private const int MinPort = 1;
+
+    private const int MaxPort = 65535;
 }

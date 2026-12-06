@@ -10,9 +10,6 @@
 > `FileLogger` capture that covers the **whole** sequence, with the **exact
 > cutoff time** noted by hand, is enough to tell them apart. This procedure
 > makes sure one capture is enough.
->
-> ⚠️ The exact wording of the logging toggle in Settings may differ slightly
-> by build - the steps below describe what to look for.
 
 ### 📋 What you need before starting
 
@@ -34,7 +31,7 @@
 |---|---|
 | ☐ 1 | Open **Heimdall** |
 | ☐ 2 | Go to **Settings** |
-| ☐ 3 | Find the logging toggle (labelled something like **Enable logging** / **Diagnostic logging**) → make sure it is **ON** |
+| ☐ 3 | Open **Advanced** > **Diagnostics** and make sure **Write the application diagnostics log (Heimdall's own events and errors)** is ticked (on by default) |
 | ☐ 4 | Save / close Settings so the change is applied |
 
 ### ✅ STEP 2 - Start from a clean log state
@@ -46,7 +43,7 @@
 | # | Action |
 |---|---|
 | ☐ 1 | Close **Heimdall** completely |
-| ☐ 2 | Open the log folder: it is the **`logs`** sub-folder next to the Heimdall executable (right-click the app shortcut → **Open file location** if unsure) |
+| ☐ 2 | Open the log folder: paste `%LOCALAPPDATA%\Heimdall\logs` into the File Explorer address bar (while Heimdall runs, the **Open logs folder** button of the **About** tab opens the same folder) |
 | ☐ 3 | *(Optional)* Move today's existing **`heimdall_<date>.log`** file aside (a fresh one is created on next launch) |
 | ☐ 4 | Re-launch **Heimdall** |
 | ☐ 5 | Confirm a file named **`heimdall_<today's date>.log`** exists and ends with a recent **`Heimdall starting`** line |
@@ -97,6 +94,6 @@
 |---|---|
 | No `heimdall_<date>.log` file appears | Logging is still off - re-check the Settings toggle in Step 1, then re-launch |
 | Log file exists but stops before the cut | The app was closed too quickly - wait ~30 s after the cut before closing |
-| Can't find the `logs` folder | It sits next to the Heimdall executable - right-click the shortcut → **Open file location** |
+| Can't find the `logs` folder | Paste `%LOCALAPPDATA%\Heimdall\logs` into the Explorer address bar, or, with Heimdall open, use **Open logs folder** in the **About** tab |
 | The server connected fine, no cutoff | The bug is intermittent - retry, and only keep logs where the cut actually happened |
 | Not sure if it was Embedded or External | External opens a separate **mstsc** window; Embedded shows the session inside a Heimdall tab |

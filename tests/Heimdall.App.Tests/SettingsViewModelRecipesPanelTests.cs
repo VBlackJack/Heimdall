@@ -43,12 +43,13 @@ public sealed partial class SettingsViewModelTests
         dialog ??= new FakeDialogService();
         TrustedHostKeysSettingsViewModel trustedHostKeys = new(
             new HostKeyTrustService(new HostKeyStore()),
-            () => new KnownHostsImportReport(0, 0, []),
+            _ => new KnownHostsImportReport(0, 0, []),
             () => new KnownHostsExportReport(0, 0, 0),
             localizer,
             dialog,
             new FakeClipboardService(),
-            new FakeUiDispatcher());
+            new FakeUiDispatcher(),
+            new DefaultPathImportFileDialogs());
         TrustedRdpCertificatesSettingsViewModel trustedRdpCertificates = new(
             new RdpCertificateTrustStore(),
             () => Task.FromResult<IReadOnlyList<ServerProfileDto>>([]),

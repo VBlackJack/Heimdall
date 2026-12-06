@@ -87,7 +87,14 @@ reach; Heimdall remembers it afterwards.
 If that same prompt appears again later for a machine you have already accepted, **stop and ask
 someone.** It can mean the machine was rebuilt, or that something is impersonating it. On that
 prompt the highlighted button is **Reject**: pressing Enter refuses the connection. Accepting the
-new key, or trusting it for this session only, takes a deliberate click.
+new key, or trusting it only until Heimdall closes (**Trust until Heimdall closes**), takes a
+deliberate click.
+
+A machine you already trust can also present a key of a type Heimdall has not stored for it yet
+(for example an RSA key when only its Ed25519 key is stored). That is not a changed key: the prompt
+is titled **New SSH host key type**, names the key types already trusted, and the button is **Add
+this key**. Adding it keeps the keys you already trust. Reject is the highlighted button here too,
+so check the fingerprint with the server's administrator before adding it.
 
 ### Choosing the SSH agent key a session offers
 
@@ -104,12 +111,29 @@ What to expect:
 - It applies to the SSH terminal, to SFTP sessions and to the SFTP side panel of a session. It does not apply to gateway hops and tunnels: they still offer every agent key.
 - The choice stays on this machine. It is not written to shared session files, any import clears it, and the settings export leaves it out. An older Heimdall ignores it and offers every key.
 - With agent forwarding on, the remote host can still use every key of the agent. The dialog warns you.
+- When "Confirm before SSH agent signs authentication" is on and you decline the chosen key, the attempt ends as a declined signature, unless a sign-in method the server still accepts has not been tried yet; the key file and the password are tried before the agent key. The chosen key is not asked about again, and no retry signs it without asking.
+- When "Confirm before SSH agent signs authentication" is on, it only applies to the built-in SSH client. A profile that uses Plink, external PuTTY, Windows OpenSSH (`ssh.exe`) or agent forwarding is signed by the agent without that prompt: the dialog warns you, and the status bar repeats it once connected.
+- Key lifetime in the SSH agent: with "No time limit", the Windows OpenSSH agent keeps the key until it is removed, even after a restart, and Pageant keeps it until it exits. A time limit is honoured only by an agent that supports it; if the agent refuses it, Heimdall says so and does not add the key without the limit.
 - A session that goes through Plink (agent forwarding with Pageant, or the retry after a failure of the embedded client) needs the key in Pageant, of a type Plink can be limited to (not a hardware "sk" key), and no key file configured on the session. See [Troubleshooting](TROUBLESHOOTING.md#ssh-agent-key-plink-refused).
 - External PuTTY mode cannot be limited to one key: a session that names one is refused there.
 
 ### Signing in through Plink with Kerberos or a Pageant key
 
-When a session has a user name, no stored password and no key file, and the connection goes through Plink (after the embedded client failed to authenticate, or with agent forwarding and Pageant), Heimdall asks "SSH password required". Leave the answer empty to sign in with Kerberos (your Windows sign-in) or a key held by Pageant. Heimdall then starts Plink with no password file and in batch mode: no password file is written and no password is sent. If the server accepts neither, the terminal says so; connect again and type your password, or store it in the session. Cancel still cancels. A server that asks a second factor after Kerberos is not supported on this path, and the SFTP side panel cannot sign in this way (it uses the same embedded client and cannot ask anything). When the retry through Plink starts, the SFTP panel that "Auto-open SFTP panel on SSH connection" would have opened is not opened and the terminal uses the full width of the tab when the tab is displayed; the status bar tells you so once connected. An SFTP session can still be opened by hand, in its own tab or split beside the terminal; with Kerberos it cannot sign in either. A session that goes through Plink only for agent forwarding with Pageant keeps its SFTP panel. See [Troubleshooting](TROUBLESHOOTING.md#ssh-plink-kerberos-pageant).
+When a session has a user name, no stored password and no key file, and the connection goes through Plink (after the embedded client failed to authenticate, or with agent forwarding and Pageant), Heimdall asks "SSH password required". Leave the answer empty to sign in with Kerberos (your Windows sign-in) or a key held by Pageant. Heimdall then starts Plink with no password file and in batch mode: no password file is written and no password is sent. If the server accepts neither, the terminal says so; connect again and type your password, or store it in the session. Cancel still cancels. Plink always runs in batch mode, so on this path a server that asks a second factor, a key passphrase or a new password is not supported: the sign-in ends at once with a message, and the SFTP side panel cannot sign in this way (it uses the same embedded client and cannot ask anything). When the retry through Plink starts, the SFTP panel that "Auto-open SFTP panel on SSH connection" would have opened is not opened and the terminal uses the full width of the tab when the tab is displayed; the status bar tells you so once connected. An SFTP session can still be opened by hand, in its own tab or split beside the terminal; with Kerberos it cannot sign in either. A session that goes through Plink only for agent forwarding with Pageant keeps its SFTP panel. See [Troubleshooting](TROUBLESHOOTING.md#ssh-plink-kerberos-pageant).
+
+When Plink cannot be identified as the bundled build and a password (saved or typed) is sent through its temporary password file, the status bar says so once connected: the file stays until the session ends.
+
+### Hot port forwards, terminal drag-and-drop upload, OSC 133, and `.cast` recording
+
+- **Hot port forwards (`-L` / `-D` / `-R`) & opt-in tunnel auto-reconnect**: click the **+** forward button in a connected SSH terminal toolbar to open a new local, SOCKS5, or remote port forward without reconnecting. Active forwards appear in the **Tunnels** panel with live state and forwarded connection counts, can be closed individually, and can be right-clicked (**Save as preset / profile**) to persist onto the owning local SSH profile or saved tunnel presets (including `-R` remote forwards). Manual tunnels and presets also support opt-in bounded auto-reconnect (`Settings > SSH & SFTP`, 1-20 attempts), automatically aborting fail-closed on host-key, authentication, revocation, or user cancellation failures. This covers `-L`, `-D` and `-R` tunnels. A reconnect that runs in the background never asks about a host key: if the key is not already trusted it stops, and you open the tunnel again to review it. It never opens a sign-in (one-time code) question or an SSH agent signing confirmation either: when the gateway needs one, the tunnel stops and is marked interrupted (red cross, tooltip **Interrupted**), the status bar gives the reason, and the **Reconnect tunnel** button on its row makes one attempt in which those prompts can open.
+- **Drag-and-drop SFTP upload**: drop one or more local files directly onto a connected SSH terminal. Heimdall asks for confirmation, targets the terminal's current working directory (when reported by shell OSC 7, or the companion SFTP pane's folder, falling back to `~`), prompts before overwriting an existing remote file, and refreshes the companion SFTP view.
+- **Remote & Fleet `authorized_keys` manager & guided SSH key rotation**: right-click any SSH profile in the tree and choose **Manage authorized_keys...** to list, add (with optional OpenSSH restrictions), or safely remove remote keys (with symlink and last-key lockout protection), open the Fleet `authorized_keys` Manager to search keys across all saved SSH profiles, selectively revoke entries across multiple hosts, and export CSV/Markdown inventories, or choose **Rotate SSH key...** on a local profile to generate a new key pair at a fresh path, deploy it, verify authentication in isolation using only the new key, ask what to do with other profiles and gateways that use the same key on the same server and account (update them too, or keep the old key on the server), save the updated profiles, and optionally remove the replaced key from `~/.ssh/authorized_keys`. The manager lists the files the server really reads (shown above the list and in a **File** column; the fleet manager shows the same column and the files inspected per host in its exports). If the effective configuration cannot be read, `~/.ssh/authorized_keys` and `~/.ssh/authorized_keys2` are inspected and rows from the second file are marked as possibly ignored by the server; in that fallback, the last key of `~/.ssh/authorized_keys2` is not treated as the last key while `~/.ssh/authorized_keys` still holds a key (the reverse is not true); a server configured with `AuthorizedKeysFile none` has no list to manage. Adding a key that is already present with other options asks whether to replace the existing line with the restricted one. If a line cannot be removed because it holds a byte that is not valid UTF-8, the manager offers, after a confirmation that names the number of lines, to remove every line that carries the key. In the fleet manager, cancelling the last-key warning cancels the whole revocation. Keys supplied by `AuthorizedKeysCommand` are not inspected. A non-root `sshd -T` usually fails (the host keys and, on RHEL, the sshd configuration are readable by root only), so for a non-root login the default-file fallback is the common case and the dialogs say so.
+- **OSC 133 prompt marks & long-command alerts**: when your shell emits FinalTerm OSC 133 sequences, Heimdall displays green/red prompt status markers in the terminal, lets you jump between prompts with **Ctrl+Shift+Up** / **Ctrl+Shift+Down**, offers **Copy last command output (secrets masked)** in the Shift+right-click context menu, and shows completion duration (with a background-tab bell indicator) when a command runs for 10 seconds or longer.
+- **Asciinema `.cast` v2 recording & enriched replay**: click the record button in the SSH toolbar to capture session output and resizes in asciinema v2 format (secrets are masked by default, with timestamps preserved; only an explicit "Export unmasked" answer keeps them, and Cancel or Esc discards the recording without exporting it). When a session disconnects or its tab closes while recording, the stopped recording is not lost: Heimdall keeps the most recent one in memory, with no dialog, until you choose "Export the last recording" (the sidebar overflow menu or the command palette), which asks the same mask question; cancelling that prompt keeps the recording, and it is dropped when you export it, when another recording replaces it, or when Heimdall exits. Click the play button beside it to open and replay any `.cast` v2 file directly inside Heimdall (async load, play/pause, `0.5x`-`4x` speed, `<= 2s` pause cap, responsive timeline seek, OSC 133 command chapters, ANSI-stripped search, and fail-closed masked transcript export).
+- **Outbound SSH proxy, `RemoteCommand`, `SetEnv`, `ForwardX11`, and cert expiry alerts**: configure a fail-closed HTTP CONNECT / SOCKS4 / SOCKS5 outbound proxy on any SSH profile or gateway (suppressing client-side DNS `SSHFP` lookups whenever proxied), optionally set a single-line startup command (such as `tmux new -As ops`) and `KEY=VALUE` environment variables in the SSH profile dialog or import OpenSSH `RemoteCommand`/`SetEnv` settings (imported profiles require explicit trust confirmation; `ForwardX11` is read but turned off at import). A remote forward (`-R`) on a profile that came from a file also asks first in every SSH mode: **Open remote forward?**, naming the server port and the local port it reaches, or, when the profile also carries commands to approve, a row in that same confirmation. Declining connects without the forward and says so in the status bar, and a shared session asks at every connection. An automatic reconnect never asks: it stops, and the status bar says to use Reconnect. You also receive non-blocking connect warnings whenever an OpenSSH user certificate on a profile or gateway is expired, not yet valid, or expires within 30 days.
+- **Macros skip password input, and startup environment variables stay out of shell history**: while you record a macro, what you type at a password prompt (`sudo`, `ssh`, key passphrase) is left out, and the macro file is readable only by your Windows account. A no-echo prompt with no prompt word, such as a PIN, is not detected. In the embedded SSH client, the `KEY=VALUE` startup variables of a profile are sent on a line that starts with a space, which bash (with `ignorespace`) and zsh (with `HIST_IGNORE_SPACE`) keep out of their history; the SSH env channel is not used yet, and the line still shows in the terminal, in a transcript and in a running `.cast` recording.
+- **Native Windows OpenSSH (`ssh.exe`) mode (opt-in)**: switch a single SSH profile or the global default in **Settings > SSH & SFTP** to `OpenSsh` to run Windows `ssh.exe` inside ConPTY after Heimdall has checked the server's host key itself (revoked keys refused, stored pin compared, trusted certificate authorities honoured, otherwise Heimdall's own host-key dialog). `ssh.exe` never asks about host keys in the terminal: it only accepts the key Heimdall decided, through a temporary owner-only `known_hosts` file that is deleted when the session ends. Your `~/.ssh/known_hosts` is not used.
+- **SSH Server Audit & Fleet Compliance**: use the **SSH Server Audit** tool (`Audit` pack) to probe a single server (including one-click **Copy `sshd_config.d` drop-in**) or click **Audit SSH Fleet** to scan all saved SSH profiles in batch without authenticating and track compliance drift against the previous scan (ANSSI/SecNumCloud, Terrapin strict-KEX, post-quantum readiness, HTML/CSV export), or click **Scan Fleet** inside **SSH Key Auditor** to audit all local SSH profiles, gateways, certificates, PPK/FIDO2 keys, and host keys offline.
 
 ### Web consoles
 
@@ -251,13 +275,25 @@ remote machine on the other.
 - **Drag and drop** between the panels to copy, in either direction, including whole folders.
 - **Download** (toolbar button, right-click menu, or **Ctrl+Shift+D**) saves the selected files
   and folders into a folder you choose. A folder comes with everything it contains; links, pipes
-  and devices are left out, and the pane says how many were skipped.
+  and devices are left out, and the pane says how many were skipped. Each downloaded file keeps the
+  modification time the server listed for it; a folder, or a file whose listed time is unknown or in
+  the future, gets the time of the download. On an FTP server without MLSD that time is only as
+  precise as the server's listing (to the minute or the day).
+- **Delete** on a remote folder asks first, and says that the folder is deleted on the server with
+  everything inside it, including entries Heimdall does not show, such as hidden files and names it
+  cannot show. It cannot be undone. On an FTP server without MLSD, hidden files are not listed, so
+  the first attempt to delete such a folder can fail; Heimdall then retries once with a full
+  listing (LIST -a), which removes the hidden files too. This was tested live on proftpd with MLSD
+  disabled; IIS and vsftpd were not tested live.
+- **Entries not shown.** When a remote folder holds entries whose names Heimdall refuses to display (for example a name with a backslash or a control character), the status bar says how many, as "N entries not shown", with an explanation in the tooltip. A folder that holds only such entries says so instead of reading as empty. Deleting the folder still removes them.
+- **Warnings in the status bar.** When an operation finishes but leaves something out or keeps something back (for example names Heimdall refused and skipped during a paste, a transfer or a delete), the status bar shows the message with a warning icon and in the warning color, so it does not read as a success. Browsing to another folder or refreshing does not remove it; the next operation you start replaces it.
 - **Drag remote entries onto a folder row** to move them into that folder on the same server. A
   name already in use there is given a new name; nothing is replaced.
 - **One transfer runs at a time.** A batch started while another one runs waits in the
   **Transfer queue** below the list. Each batch there can be stopped with **Cancel this
   transfer**; one that failed or was cancelled stays listed with its reason and runs again with
-  **Retry**, and **Clear finished** removes those. The bar measures the whole batch, and shows the
+  **Retry**. A download that left out entries with a refused name also stays listed, marked
+  completed with skips, without **Retry**. **Clear finished** removes those. The bar measures the whole batch, and shows the
   rate and the time left once there is enough to measure.
 - When a file is already there, the conflict dialog shows the size and date of both copies and
   which one is newer, and can replace only the newer ones. Cancel stops the whole batch.
@@ -266,20 +302,61 @@ remote machine on the other.
 - **F2** renames, **F5** refreshes the listing. Neither fires while you are typing in the filter
   box.
 - **Right-click** a row to act on it: the row under the pointer is selected before the menu opens.
-- **Edit in external editor** uses the editor chosen in Settings, for remote files too. Heimdall
+- **Edit with external editor** uses the editor chosen in Settings, for remote files too. Heimdall
   keeps a local copy while that editor is open and uploads each save; closing the pane while a
   file is still open there asks you first. If the server refuses an upload (permission denied,
   for example), the pane says why once and tries again the next time you save.
+- **When the file changed on the server since you opened it**, a save asks before it sends
+  anything: **Overwrite** replaces the server version with yours, **Reload** drops your edit and
+  reopens the server version (in the external editor, as a new window; a save made in the old window
+  while Heimdall runs is not sent; it is kept in **Recovered edits**), and **Cancel** sends nothing
+  and leaves your edit where it is. **Enter** reloads, never overwrites. Heimdall compares the size and the modification time, read when the file was opened
+  and again after each of your own saves. Limits: a change that keeps the size and the time cannot be
+  seen; the time has a granularity of one second (one minute for FTP); and a change landing between the
+  check and the upload cannot be caught, because SFTP has no compare-and-swap.
+- **A file edited as root (sudo)** asks the setting again at every save: if it moved to Never since you
+  opened the file, the save is refused with a message and nothing is sent; if it moved to Ask, you are
+  asked once. A new file created through sudo keeps mode 0644 by design.
 - When the server refuses an action, Heimdall asks before it runs it again as root (sudo). The
   question names the act and the path, and **Enter** declines. A transfer, a multiple delete or
   an edit session asks once. Settings, SFTP, **retry refused operations as root** offers
   **Ask first** (the default), **Automatic (no question)** (a delete still asks) and **Never**. Your
   organisation may have limited this choice.
+- Replacing a file that belongs to another account (an upload, or saving in the built-in editor)
+  is refused first, because a copy written without root would become yours. It then follows the
+  same setting: under **Ask first** you are asked whether to write it as root, keeping its owner.
+  A file you own is never written as root because of its security label, capabilities, extended attributes or ACL.
+- The remote account's login shell must not be fish. When it is, Heimdall refuses, with a
+  message, the operations that send a path through that shell (server-side copy, recursive
+  delete, replacing or no-overwrite uploads, and every action done as root); browsing, plain
+  uploads and downloads keep working.
 - When Heimdall does an action as root, a **root** badge appears
   next to the **sudo** toggle and stays until you close the pane. Click it, or press Enter on it,
   to see the latest actions attempted as root and whether they worked.
 - In the built-in editor, **Ctrl+S** saves and **Ctrl+W** closes. A file that is not UTF-8 opens
   as Latin-1 and says so in the editor's status bar.
+- **Unsaved edits are kept.** When a pane is torn down while its built-in editor holds changes you
+  did not save and did not agree to discard (a reconnect, a workspace lock, an application exit,
+  a Windows sign-out or shutdown), Heimdall keeps the text on this computer for 7 days, encrypted
+  for your Windows account and readable only by it. Open **Recovered edits...** in the sidebar menu, or **Open the recovered
+  edits** in the command palette (**Ctrl+K**); the entry is available only while something is kept and
+  the workspace is unlocked. The dialog lists each edit with its file, server, folder, when it was
+  kept and why, and previews the selected text read-only (you can still copy from the preview).
+  **Save as...** writes it to a file you choose, in the encoding and with the byte order mark the
+  file was opened with, and deletes the kept copy only once the file is written; if the write
+  fails, the edit stays kept. **Discard** asks first and then deletes it. **Close** keeps
+  everything. The dialog closes by itself when the workspace locks. A kept edit that cannot be
+  read is counted but not listed. Closing a pane or quitting after you answered the
+  unsaved-changes question keeps nothing. The edits kept by an earlier session because the
+  application exited or the workspace was locked are offered once, at the next start: the
+  dialog opens by itself, over everything that is kept, and after that those edits are only in the
+  menu until you save or discard them. The offer never opens over a lock screen or another
+  dialog: when the workspace is locked it waits for the unlock, and when another dialog is open
+  that start skips it, so the next start offers it again. A save made in an external editor window
+  whose copy Heimdall already released (after its pane was reconnected or closed, the workspace
+  locked, or the file re-opened) is kept the same way while Heimdall runs: one entry per copy,
+  replaced by the next save, and the status line says so once by file name. Nothing is sent to the
+  server, and a copy released by an earlier run is not covered.
 
 > Deleting in the local file browser is **permanent**. It does not use the Recycle Bin, and a
 > folder goes with everything inside it. The confirmation says so; read it before clicking yes.
@@ -304,6 +381,24 @@ Heimdall shows the reason in plain language wherever it can. The common ones:
 An RDP session that disconnects on its own will try to reconnect by itself, and shows you what it
 is doing. You can cancel that from the toolbar. **Escape** closes a disconnect message without
 closing the tab, and **Reconnect** in the session header then tries again.
+
+An SSH session set to reconnect automatically never opens a question on its own. If the server
+asks for a verification code or a sign-in answer, if your SSH agent needs a signing confirmation,
+or if the server's host key is not trusted yet or has changed, the automatic attempts stop, the tab
+stays open and says which one is waiting for you. Click **Reconnect**: that attempt asks the
+question as a normal connection does. A changed host key is named as changed, so you can tell it
+from a first connection to a new server.
+
+The number of automatic attempts restarts only once a session has reached the remote shell, not
+when the connection or the process starts. For the built-in client and for Plink that is the first
+output of the remote shell; for native OpenSSH and Telnet, where a refused sign-in is printed on
+the same screen as a shell, it is the first key you type. A connection that never gets that far
+stops after the number of attempts you set, and the tab then shows **Reconnect**.
+
+The same goes for a profile whose startup command, `SetEnv` variables, post-connect commands or remote forward you
+have not approved yet: the automatic attempts stop and the tab says its post-connect commands need
+your confirmation. Click **Reconnect** and you are asked, as on any connection. A profile you
+already approved reconnects by itself, and opening your saved sessions at launch still asks.
 
 If the reason on screen is not enough, the log will have more.
 
@@ -388,9 +483,9 @@ thing you can attach.
 
 **To find it:**
 
-1. Go to **Settings** (the gear), then the **Advanced** tab, then **Tools & integrations**.
-2. Scroll to the **About** section. It shows the log folder's full path on screen, next to
-   **Logs**, and a **Open logs folder** button beside it.
+1. Click **About** in the bar at the top of the window, next to **Settings**.
+2. The **Data** section shows the log folder's full path next to **Logs**, and **Quick access**
+   below it has an **Open logs folder** button.
 3. The file is named for today's date, like `heimdall_20260821.log`.
 
 If the button does nothing, copy the path shown next to it and paste it into the File Explorer
@@ -406,7 +501,7 @@ but hostnames and usernames are the kind of thing you may not want to post publi
 
 Heimdall checks for updates on its own and tells you when one is available.
 
-To check yourself: **Settings** -> **General** -> **Check now**.
+To check yourself: **Settings** -> **General** -> **Updates** -> **Check now**.
 
 If an update is found, Heimdall can usually download and install it for you. Some builds cannot
 install themselves, in which case it says so and points you at the release page to install it by
@@ -417,7 +512,7 @@ version. Your sessions and settings live outside the program folder and are not 
 recognises such a copy and does not offer to install over it; it shows the release page instead.
 
 If you chose **Skip this version** on the banner and change your mind, the skipped version is listed
-under **Settings** -> **Updates** with a button that offers it again.
+under **Settings** -> **General** -> **Updates** with a button that offers it again.
 
 Installing an update saves your unsaved settings, the tree's expand state and the window position
 before Heimdall exits, exactly as closing the window would. If an update did not apply, the banner
@@ -494,6 +589,10 @@ Press **F1** at any time for the full list. The ones that pay for themselves imm
 | `Ctrl+A` | In the sessions tree, select every session in the open folders |
 | `Alt+Up` / `Alt+Down` | Move the focused session or folder one step among its siblings |
 | `F2` | Rename the selected session or folder |
+
+**Known issue: `Alt+R` does not reach Reconnect.** GPU overlay software binds `Alt+R` globally by default
+(AMD Software: Adrenalin calls it "Toggle Radeon Software", and the NVIDIA overlay uses it too), so the key
+press never reaches Heimdall. Unbind the shortcut in that software, or click **Reconnect** instead.
 
 ---
 

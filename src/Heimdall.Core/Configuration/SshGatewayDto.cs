@@ -27,6 +27,7 @@ namespace Heimdall.Core.Configuration;
 public sealed class SshGatewayDto
 {
     private string? _sshKeyPassphraseEncrypted;
+    private string? _sshAgentKeyFingerprint;
 
     /// <summary>
     /// Fields this build does not know, kept so that saving does not delete them.
@@ -46,6 +47,32 @@ public sealed class SshGatewayDto
     public int Port { get; set; } = DefaultPorts.Ssh;
     public string User { get; set; } = string.Empty;
     public string? KeyPath { get; set; }
+
+    /// <summary>
+    /// Optional explicit OpenSSH user certificate path (<c>-cert.pub</c>) paired with <see cref="KeyPath"/>.
+    /// </summary>
+    public string? SshCertificatePath { get; set; }
+
+    /// <summary>
+    /// Optional per-gateway SSH cryptographic policy override; null inherits <see cref="AppSettings.SshCryptoPolicy"/>.
+    /// </summary>
+    public Ssh.SshCryptoPolicy? SshCryptoPolicy { get; set; }
+
+    /// <summary>Optional outbound proxy type (HTTP CONNECT, SOCKS5, SOCKS4) used to reach this gateway.</summary>
+    public Ssh.SshProxyType SshProxyType { get; set; } = Ssh.SshProxyType.None;
+
+    /// <summary>Proxy hostname or IP address when <see cref="SshProxyType"/> is not <see cref="Ssh.SshProxyType.None"/>.</summary>
+    public string? SshProxyHost { get; set; }
+
+    /// <summary>Proxy TCP port when <see cref="SshProxyType"/> is not <see cref="Ssh.SshProxyType.None"/>.</summary>
+    public int SshProxyPort { get; set; }
+
+    /// <summary>Optional proxy authentication username.</summary>
+    public string? SshProxyUsername { get; set; }
+
+    /// <summary>Optional DPAPI-encrypted proxy authentication password.</summary>
+    public string? SshProxyPasswordEncrypted { get; set; }
+
     public string? SshPasswordEncrypted { get; set; }
     public string? SshKeyPassphraseEncrypted
     {
@@ -69,6 +96,16 @@ public sealed class SshGatewayDto
     public bool IsDefault { get; set; }
     public string? ParentGatewayId { get; set; }
     public string? HostKeyFingerprint { get; set; }
+
+    /// <summary>
+    /// Optional SSH agent key fingerprint pinned for this gateway (<c>SHA256:...</c>).
+    /// Machine-local: stripped on export and import.
+    /// </summary>
+    public string? SshAgentKeyFingerprint
+    {
+        get => _sshAgentKeyFingerprint;
+        set => _sshAgentKeyFingerprint = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
 
     /// <summary>
     /// Returns a complete copy of this gateway, including whether it declared a passphrase field.
@@ -113,6 +150,7 @@ public sealed class SshGatewayDto
         SshGatewayDto copy = CloneFaithfully();
         copy.SshPasswordEncrypted = null;
         copy._sshKeyPassphraseEncrypted = null;
+        copy.SshProxyPasswordEncrypted = null;
         return copy;
     }
 }

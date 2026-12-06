@@ -64,8 +64,10 @@ SelfContained variants, generates the Inno Setup installers and the WiX MSI,
 computes `SHA256SUMS.txt` from the real build outputs, and creates the GitHub
 release.
 
-Continuous integration builds and tests every push and pull request, but it does
-not produce released artifacts and holds no signing credentials.
+Continuous integration builds and tests every pull request and every push to
+`master`, and a packaging workflow builds the installers in dry-run mode on each
+push to `master`. Neither produces released artifacts, and neither holds signing
+credentials.
 
 ## Approval
 

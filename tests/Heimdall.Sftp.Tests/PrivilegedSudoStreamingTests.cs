@@ -288,7 +288,7 @@ public sealed class PrivilegedSudoStreamingTests
 
         RemoteFileEditor.EnsureSudoWriteSucceeded(new PrivilegedCommandResult(0, string.Empty, Marker));
 
-        var installer = Assert.Throws<InvalidOperationException>(
+        var installer = Assert.Throws<SudoMetadataNotPreservedException>(
             () => RemoteFileEditor.EnsureSudoWriteSucceeded(
                 new PrivilegedCommandResult(76, string.Empty, Marker + "Refusing: metadata")));
         Assert.IsNotType<PrivilegedWriteFailedException>(installer);

@@ -54,10 +54,18 @@ public sealed class SharedProfileSanitizerTests
         nameof(ServerProfileDto.WinRmSkipCertificateCheck), nameof(ServerProfileDto.WinRmIdentityMode),
         nameof(ServerProfileDto.SshMode), nameof(ServerProfileDto.SshAgentForwarding),
         nameof(ServerProfileDto.SshAgentKeyFingerprint),
-        nameof(ServerProfileDto.SshKeyPath), nameof(ServerProfileDto.SshPasswordEncrypted),
+        nameof(ServerProfileDto.SshKeyPath), nameof(ServerProfileDto.SshCertificatePath),
+        nameof(ServerProfileDto.SshPasswordEncrypted),
         nameof(ServerProfileDto.SshKeyPassphraseEncrypted), nameof(ServerProfileDto.SshCompression),
-        nameof(ServerProfileDto.SshX11Forwarding), nameof(ServerProfileDto.SocksProxyPort),
+        nameof(ServerProfileDto.SshX11Forwarding), nameof(ServerProfileDto.SshCryptoPolicy),
+        nameof(ServerProfileDto.SshProxyType), nameof(ServerProfileDto.SshProxyHost),
+        nameof(ServerProfileDto.SshProxyPort), nameof(ServerProfileDto.SshProxyUsername),
+        nameof(ServerProfileDto.SshProxyPasswordEncrypted),
+        nameof(ServerProfileDto.SocksProxyPort),
         nameof(ServerProfileDto.RemoteBindPort), nameof(ServerProfileDto.RemoteLocalPort),
+        nameof(ServerProfileDto.SshLocalForwards),
+        nameof(ServerProfileDto.SshStartupCommand),
+        nameof(ServerProfileDto.SshEnvironmentVariables),
         nameof(ServerProfileDto.PostConnectCommand), nameof(ServerProfileDto.PostConnectDelayMs),
         nameof(ServerProfileDto.RdpAntiIdle), nameof(ServerProfileDto.RdpAspectRatio),
         // Obsolete setter-only migration shims: named as text, and checked through the
@@ -103,8 +111,13 @@ public sealed class SharedProfileSanitizerTests
     private static readonly string[] ResetGatewayProperties =
     [
         nameof(SshGatewayDto.ExtensionData), nameof(SshGatewayDto.KeyPath),
+        nameof(SshGatewayDto.SshCertificatePath), nameof(SshGatewayDto.SshCryptoPolicy),
+        nameof(SshGatewayDto.SshProxyType), nameof(SshGatewayDto.SshProxyHost),
+        nameof(SshGatewayDto.SshProxyPort), nameof(SshGatewayDto.SshProxyUsername),
+        nameof(SshGatewayDto.SshProxyPasswordEncrypted),
         nameof(SshGatewayDto.SshPasswordEncrypted), nameof(SshGatewayDto.SshKeyPassphraseEncrypted),
         nameof(SshGatewayDto.IsDefault), nameof(SshGatewayDto.HostKeyFingerprint),
+        nameof(SshGatewayDto.SshAgentKeyFingerprint),
     ];
 
     [Fact]
@@ -436,6 +449,11 @@ public sealed class SharedProfileSanitizerTests
         if (type == typeof(int[]))
         {
             return new[] { 3 };
+        }
+
+        if (type == typeof(List<string>))
+        {
+            return new List<string> { "8080:127.0.0.1:80" };
         }
 
         if (type == typeof(List<PostConnectStep>))

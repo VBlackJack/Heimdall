@@ -8,6 +8,7 @@
         xmlns:services="clr-namespace:Heimdall.App.Services"
         xmlns:views="clr-namespace:Heimdall.App.Views"
         xmlns:models="clr-namespace:Heimdall.Core.Models;assembly=Heimdall.Core"
+        xmlns:ssh="clr-namespace:Heimdall.Ssh;assembly=Heimdall.Ssh"
         xmlns:loc="clr-namespace:Heimdall.App.Localization"
         xmlns:theming="clr-namespace:Heimdall.App.Theming"
         xmlns:tunnels="clr-namespace:Heimdall.App.ViewModels.Tunnels"
@@ -20,6 +21,7 @@
         Width="1400" Height="900"
         MinWidth="800" MinHeight="600"
         behaviors:WorkingAreaMinimumBehavior.IsEnabled="True"
+        behaviors:AccessKeyAltGateBehavior.RequireAlt="True"
         WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI"
         TextOptions.TextFormattingMode="Display"
@@ -587,6 +589,7 @@
                                             <TextBlock Text="&#xE712;" FontFamily="{StaticResource FontFamilyIcons}" FontSize="{StaticResource FontSizeBody}"/>
                                             <Button.ContextMenu>
                                                 <ContextMenu x:Name="SidebarOverflowMenu"
+                                                             Opened="OnSidebarOverflowMenuOpened"
                                                              DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                     <MenuItem Header="{loc:Translate A11yImportMenu}"
                                                               AutomationProperties.Name="{loc:Translate A11yImportMenu}">
@@ -614,6 +617,12 @@
                                                     <MenuItem Header="{loc:Translate SettingsBtnExportServers}"
                                                               Command="{Binding Settings.ExportConfigCommand}"
                                                               AutomationProperties.Name="{loc:Translate AccessSettingsExport}"/>
+                                                    <MenuItem Header="{loc:Translate CastExportLastMenu}"
+                                                              Command="{Binding ExportLastCastRecordingCommand}"
+                                                              AutomationProperties.Name="{loc:Translate CastExportLastMenu}"/>
+                                                    <MenuItem Header="{loc:Translate RecoveredEditsMenu}"
+                                                              Command="{Binding OpenRecoveredEditsCommand}"
+                                                              AutomationProperties.Name="{loc:Translate RecoveredEditsMenu}"/>
                                                     <Separator/>
                                                     <MenuItem Header="{loc:Translate TooltipExpandAll}"
                                                               Click="OnExpandAllClick"
@@ -2013,6 +2022,12 @@
                                                                VerticalAlignment="Center" Margin="0,0,4,0"
                                                                Visibility="{Binding IsPinned, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                AutomationProperties.Name="{loc:Translate SessionPinTab}"/>
+                                                    <TextBlock x:Name="TabBellGlyph" Text="&#xEA8F;" FontFamily="{StaticResource FontFamilyIcons}" FontSize="{StaticResource SessionTabPinGlyphFontSize}"
+                                                               Foreground="{DynamicResource WarningIndicatorBrush}"
+                                                               VerticalAlignment="Center" Margin="0,0,4,0"
+                                                               Visibility="{Binding HasBellNotification, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                               ToolTip="{loc:Translate SessionTabBellTooltip}"
+                                                               AutomationProperties.Name="{loc:Translate SessionTabBellTooltip}"/>
                                                     <TextBlock Text="{Binding DisplayTitle}" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
                                                                Foreground="{DynamicResource TextPrimaryBrush}"
                                                                VerticalAlignment="Center"
@@ -2568,6 +2583,10 @@
                                                       Header="{loc:Translate TunnelCtxCopyPort}"
                                                       Command="{Binding Tunnels.CopyPortCommand}"
                                                       CommandParameter="{Binding Tunnels.SelectedItem}"/>
+                                            <MenuItem x:Name="Mw_TpCtxSaveAsPreset"
+                                                      Header="{loc:Translate TunnelCtxSaveAsPreset}"
+                                                      Command="{Binding Tunnels.SaveAsPresetCommand}"
+                                                      CommandParameter="{Binding Tunnels.SelectedItem}"/>
                                             <Separator/>
                                             <MenuItem x:Name="Mw_TpCtxCloseAll"
                                                       Header="{loc:Translate TunnelCtxCloseAll}"
@@ -2588,6 +2607,12 @@
                                                                 <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                                        <Setter Property="Text" Value="~"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                                         <Setter Property="Text" Value="&#x2716;"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
@@ -2601,11 +2626,39 @@
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
                                         </DataGridTemplateColumn>
-                                        <DataGridTextColumn x:Name="Mw_TpColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding ServerName}" Width="*"/>
+                                        <DataGridTextColumn x:Name="Mw_TpColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding GatewayDisplay}" Width="*"/>
                                         <DataGridTextColumn x:Name="Mw_TpColLabel" Header="{loc:Translate TunnelPanelColLabel}" Binding="{Binding Label}" Width="90"/>
-                                        <DataGridTextColumn x:Name="Mw_TpColLocal" Header="{loc:Translate TunnelPanelColLocal}" Binding="{Binding LocalPort}" Width="60"/>
+                                        <DataGridTextColumn x:Name="Mw_TpColLocal" Header="{loc:Translate TunnelPanelColLocal}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="110"/>
                                         <DataGridTextColumn x:Name="Mw_TpColRemote" Header="{loc:Translate TunnelPanelColRemote}" Binding="{Binding RemoteHost}" Width="*"/>
                                         <DataGridTextColumn x:Name="Mw_TpColPort" Header="{loc:Translate TunnelPanelColPort}" Binding="{Binding RemotePort}" Width="64"/>
+                                        <DataGridTextColumn x:Name="Mw_TpColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="64"/>
+                                        <DataGridTemplateColumn Header="" Width="28">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="&#xE72C;"
+                                                            FontFamily="{StaticResource FontFamilyIcons}"
+                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                            Command="{Binding DataContext.Tunnels.ReconnectCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                            CommandParameter="{Binding}"
+                                                            Padding="{StaticResource SpacingXxs}" Margin="0"
+                                                            ToolTip="{loc:Translate TooltipReconnectTunnel}"
+                                                            VerticalAlignment="Center"
+                                                            HorizontalAlignment="Center"
+                                                            AutomationProperties.Name="{loc:Translate A11yReconnectTunnel}">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource GhostButtonStyle}">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <DataGridTemplateColumn Header="" Width="28">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
@@ -2667,6 +2720,65 @@
                     </StackPanel>
                 </DockPanel>
 
+                <!-- Saved tunnel presets / favorites -->
+                <Border DockPanel.Dock="Top"
+                        Margin="16,0,16,8"
+                        Padding="10,8"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding Tunnels.HasSavedPresets, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <StackPanel>
+                        <TextBlock Text="{loc:Translate TunnelsSavedPresetsTitle}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   Margin="0,0,0,6"/>
+                        <ItemsControl ItemsSource="{Binding Tunnels.SavedPresets}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,8,4"
+                                            Padding="8,4"
+                                            CornerRadius="4"
+                                            Background="{DynamicResource CardBrush}"
+                                            BorderBrush="{DynamicResource BorderBrush}"
+                                            BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayLabel}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0"/>
+                                            <Button Content="{loc:Translate TunnelsPresetStartBtn}"
+                                                    Command="{Binding DataContext.Tunnels.StartPresetCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{DynamicResource SecondaryButtonStyle}"
+                                                    Padding="6,2"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    Margin="0,0,4,0"
+                                                    AutomationProperties.Name="{loc:Translate TunnelsPresetStartBtn}"/>
+                                            <Button Content="{loc:Translate TunnelsPresetDeleteBtn}"
+                                                    Command="{Binding DataContext.Tunnels.DeletePresetCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{DynamicResource SecondaryButtonStyle}"
+                                                    Foreground="{DynamicResource ErrorTextBrush}"
+                                                    Padding="6,2"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    AutomationProperties.Name="{loc:Translate TunnelsPresetDeleteBtn}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
                 <Grid>
                     <!-- Tunnel DataGrid -->
                     <DataGrid ItemsSource="{Binding Tunnels.List}"
@@ -2701,6 +2813,9 @@
                                 <MenuItem Header="{loc:Translate TunnelCtxCopyPort}"
                                           Command="{Binding Tunnels.CopyPortCommand}"
                                           CommandParameter="{Binding Tunnels.SelectedItem}"/>
+                                <MenuItem Header="{loc:Translate TunnelCtxSaveAsPreset}"
+                                          Command="{Binding Tunnels.SaveAsPresetCommand}"
+                                          CommandParameter="{Binding Tunnels.SelectedItem}"/>
                                 <Separator/>
                                 <MenuItem Header="{loc:Translate TunnelCtxCloseAll}"
                                           Command="{Binding Tunnels.CloseAllCommand}"/>
@@ -2720,6 +2835,12 @@
                                                     <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="~"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                             <Setter Property="Text" Value="&#x2716;"/>
                                                             <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
@@ -2733,12 +2854,41 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding ServerName}" Width="*"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColGateway" Header="{loc:Translate TunnelsColGateway}" Binding="{Binding GatewayDisplay}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColLabel" Header="{loc:Translate TunnelsColLabel}" Binding="{Binding Label}" Width="120"/>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalPort}" Width="90"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="130"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemoteHost" Header="{loc:Translate TunnelsColRemoteHost}" Binding="{Binding RemoteHost}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemotePort" Header="{loc:Translate TunnelsColRemotePort}" Binding="{Binding RemotePort}" Width="90"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" Binding="{Binding State}" Width="96"/>
+                            <DataGridTextColumn x:Name="Mw_TunnelsColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="88"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColStarted" Header="{loc:Translate TunnelsColStarted}" Binding="{Binding StartedAt, StringFormat=HH:mm:ss}" Width="80"/>
+                            <DataGridTemplateColumn Header="" Width="28">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="&#xE72C;"
+                                                FontFamily="{StaticResource FontFamilyIcons}"
+                                                FontSize="{StaticResource FontSizeCaption}"
+                                                Command="{Binding DataContext.Tunnels.ReconnectCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                CommandParameter="{Binding}"
+                                                Padding="{StaticResource SpacingXxs}" Margin="0"
+                                                ToolTip="{loc:Translate TooltipReconnectTunnel}"
+                                                VerticalAlignment="Center"
+                                                HorizontalAlignment="Center"
+                                                AutomationProperties.Name="{loc:Translate A11yReconnectTunnel}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource GhostButtonStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="" Width="28">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
@@ -3935,6 +4085,146 @@
                                             </StackPanel>
                                         </Grid>
                                         <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <TextBlock x:Name="Mw_SettingsTerminalScrollbackLabel" Text="{loc:Translate SettingsLabelTerminalScrollback}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBox Text="{Binding Settings.TerminalScrollbackLinesText, UpdateSourceTrigger=PropertyChanged}" Width="100"
+                                                         AutomationProperties.LabeledBy="{x:Reference Mw_SettingsTerminalScrollbackLabel}"/>
+                                                <TextBlock Text="{loc:Translate SettingsUnitLines}" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" IsHitTestVisible="False"/>
+                                            </StackPanel>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[TerminalScrollbackLines]}"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <CheckBox x:Name="Mw_SettingsTerminalHighlights"
+                                                      Content="{loc:Translate SettingsLabelTerminalHighlights}"
+                                                      IsChecked="{Binding Settings.TerminalHighlightsEnabled}"
+                                                      AutomationProperties.Name="{loc:Translate SettingsLabelTerminalHighlights}"/>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[TerminalHighlightsEnabled]}"/>
+                                            <Expander Header="{loc:Translate SettingsTerminalHighlightRulesTitle}"
+                                                      Margin="20,6,0,0"
+                                                      Foreground="{DynamicResource TextSecondaryBrush}"
+                                                      AutomationProperties.Name="{loc:Translate SettingsTerminalHighlightRulesTitle}">
+                                                <StackPanel Margin="0,6,0,0">
+                                                    <ItemsControl ItemsSource="{Binding Settings.TerminalHighlightRules}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Grid Margin="0,0,0,4">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <CheckBox Grid.Column="0"
+                                                                              IsChecked="{Binding Enabled}"
+                                                                              Command="{Binding DataContext.Settings.MarkHighlightRulesDirtyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                              VerticalAlignment="Center"
+                                                                              Margin="0,0,6,0"
+                                                                              AutomationProperties.Name="{Binding Name}"/>
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding Name}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"/>
+                                                                    <TextBlock Grid.Column="2"
+                                                                               Text="{Binding Pattern}"
+                                                                               FontFamily="{StaticResource FontFamilyMonospace}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               ToolTip="{Binding Pattern}"
+                                                                               Margin="6,0"/>
+                                                                    <TextBlock Grid.Column="3"
+                                                                               Text="{Binding Color}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               Foreground="{DynamicResource AccentTextBrush}"
+                                                                               VerticalAlignment="Center"/>
+                                                                    <Button Grid.Column="4"
+                                                                            Command="{Binding DataContext.Settings.RemoveHighlightRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Content="{loc:Translate BtnRemove}"
+                                                                            Style="{StaticResource GhostButtonStyle}"
+                                                                            Padding="6,2"
+                                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                                            AutomationProperties.Name="{loc:Translate BtnRemove}"/>
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <Grid Margin="0,6,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBox Grid.Column="0"
+                                                                 MinWidth="110"
+                                                                 Text="{Binding Settings.NewHighlightRuleName, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource WatermarkTextBoxStyle}"
+                                                                 Tag="{loc:Translate SettingsTerminalHighlightNameHint}"
+                                                                 AutomationProperties.Name="{loc:Translate SettingsTerminalHighlightNameHint}"
+                                                                 Margin="0,0,6,0"/>
+                                                        <TextBox Grid.Column="1"
+                                                                 Text="{Binding Settings.NewHighlightRulePattern, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource WatermarkTextBoxStyle}"
+                                                                 Tag="{loc:Translate SettingsTerminalHighlightPatternHint}"
+                                                                 AutomationProperties.Name="{loc:Translate SettingsTerminalHighlightPatternHint}"
+                                                                 Margin="0,0,6,0"/>
+                                                        <ComboBox Grid.Column="2"
+                                                                  SelectedValue="{Binding Settings.NewHighlightRuleColor}"
+                                                                  SelectedValuePath="Tag"
+                                                                  Margin="0,0,6,0"
+                                                                  AutomationProperties.Name="{loc:Translate SettingsTerminalHighlightColorLabel}">
+                                                            <ComboBoxItem Content="red" Tag="red"/>
+                                                            <ComboBoxItem Content="yellow" Tag="yellow"/>
+                                                            <ComboBoxItem Content="green" Tag="green"/>
+                                                            <ComboBoxItem Content="cyan" Tag="cyan"/>
+                                                            <ComboBoxItem Content="magenta" Tag="magenta"/>
+                                                            <ComboBoxItem Content="blue" Tag="blue"/>
+                                                        </ComboBox>
+                                                        <Button Grid.Column="3"
+                                                                Command="{Binding Settings.AddHighlightRuleCommand}"
+                                                                Content="{loc:Translate BtnAddHighlightRule}"
+                                                                Style="{DynamicResource SecondaryButtonStyle}"
+                                                                Padding="8,3"
+                                                                Margin="0,0,6,0"
+                                                                FontSize="{StaticResource FontSizeCaption}"
+                                                                AutomationProperties.Name="{loc:Translate BtnAddHighlightRule}"/>
+                                                        <Button Grid.Column="4"
+                                                                Command="{Binding Settings.ResetHighlightRulesToDefaultCommand}"
+                                                                Content="{loc:Translate BtnResetHighlightRules}"
+                                                                Style="{StaticResource GhostButtonStyle}"
+                                                                Padding="8,3"
+                                                                FontSize="{StaticResource FontSizeCaption}"
+                                                                AutomationProperties.Name="{loc:Translate BtnResetHighlightRules}"/>
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding Settings.HighlightRuleValidationError}"
+                                                               Foreground="{DynamicResource ErrorTextBrush}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               Margin="0,4,0,0"
+                                                               TextWrapping="Wrap"
+                                                               Visibility="{Binding Settings.HighlightRuleValidationError, Converter={StaticResource NullToVisibilityConverter}}"/>
+                                                </StackPanel>
+                                            </Expander>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <CheckBox x:Name="Mw_SettingsTerminalOsc52"
+                                                      Content="{loc:Translate SettingsLabelTerminalAllowOsc52}"
+                                                      IsChecked="{Binding Settings.TerminalAllowOsc52Clipboard}"
+                                                      AutomationProperties.Name="{loc:Translate SettingsLabelTerminalAllowOsc52}"
+                                                      AutomationProperties.HelpText="{loc:Translate SettingsTerminalAllowOsc52Hint}"/>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[TerminalAllowOsc52Clipboard]}"/>
+                                            <TextBlock Text="{loc:Translate SettingsTerminalAllowOsc52Hint}"
+                                                       Foreground="{DynamicResource TextTertiaryBrush}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       Margin="20,4,0,0"
+                                                       TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
                                             <TextBlock x:Name="Mw_SettingsTerminalColorSchemeLabel" Text="{loc:Translate SettingsLabelTerminalColorScheme}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
                                             <ComboBox x:Name="Mw_ColorSchemeCombo" SelectedValue="{Binding Settings.TerminalColorScheme}" SelectedValuePath="Tag" Width="200" HorizontalAlignment="Left"
                                                       AutomationProperties.LabeledBy="{x:Reference Mw_SettingsTerminalColorSchemeLabel}">
@@ -4029,6 +4319,28 @@
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[PuttyPath]}"/>
                                         <TextBlock x:Name="Mw_SettingsPuttyPathMissing" Text="{loc:Translate SettingsFileNotFound}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding Settings.IsPuttyPathMissing, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                         <TextBlock x:Name="Mw_SettingsPuttyPathHint" Text="{loc:Translate SettingsPuttyPathHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="Mw_SettingsOpenSshPathLabel" Text="{loc:Translate SettingsLabelOpenSshPath}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,12,0,4"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.OpenSshPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsOpenSshPathLabel}"
+                                                     AutomationProperties.HelpText="{loc:Translate SettingsOpenSshPathHint}"/>
+                                            <Button Grid.Column="1" x:Name="Mw_SettingsBrowseOpenSshPath"
+                                                    Padding="6,2" Margin="4,0,0,0" Click="OnBrowseOpenSshPathClick"
+                                                    Style="{DynamicResource SecondaryButtonStyle}"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    AutomationProperties.Name="{loc:Translate A11yBrowseOpenSshPath}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock FontFamily="{StaticResource FontFamilyIcons}" Text="&#xE838;" FontSize="{StaticResource IconSizeSmall}" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{loc:Translate BtnBrowse}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                        <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[OpenSshPath]}"/>
+                                        <TextBlock x:Name="Mw_SettingsOpenSshPathMissing" Text="{loc:Translate SettingsFileNotFound}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding Settings.IsOpenSshPathMissing, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <TextBlock x:Name="Mw_SettingsOpenSshPathHint" Text="{loc:Translate SettingsOpenSshPathHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         <StackPanel Margin="{StaticResource SettingsFieldGap}">
                                             <TextBlock x:Name="Mw_SettingsSshModeLabel" Text="{loc:Translate SettingsLabelSshMode}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
                                             <StackPanel Orientation="Horizontal">
@@ -4036,6 +4348,7 @@
                                                           AutomationProperties.HelpText="{loc:Translate SettingsSshModeHint}">
                                                     <ComboBoxItem x:Name="Mw_SshModeEmbedded" Content="{loc:Translate SettingsSshModeEmbedded}" Tag="Embedded" AutomationProperties.Name="{loc:Translate SettingsSshModeEmbedded}"/>
                                                     <ComboBoxItem x:Name="Mw_SshModeExternal" Content="{loc:Translate SettingsSshModeExternal}" Tag="External" AutomationProperties.Name="{loc:Translate SettingsSshModeExternal}"/>
+                                                    <ComboBoxItem x:Name="Mw_SshModeOpenSsh" Content="{loc:Translate SettingsSshModeOpenSsh}" Tag="OpenSsh" AutomationProperties.Name="{loc:Translate SettingsSshModeOpenSsh}"/>
                                                 </ComboBox>
                                                 <Button x:Name="Mw_ApplySshModeAll"
                                                         Content="{loc:Translate SettingsApplyModeToAll}"
@@ -4060,6 +4373,33 @@
                                             </ComboBox>
                                             <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshAgentPreference]}"/>
                                             <TextBlock Text="{loc:Translate SettingsSshAgentPreferenceHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <TextBlock x:Name="Mw_SettingsSshAgentTimeoutLabel" Text="{loc:Translate SettingsLabelSshAgentLookupTimeout}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBox Text="{Binding Settings.SshAgentLookupTimeoutMsText, UpdateSourceTrigger=PropertyChanged}" Width="{StaticResource SettingsNumericFieldWidth}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsSshAgentTimeoutLabel}"/>
+                                                <TextBlock Text="{loc:Translate SettingsUnitMilliseconds}" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" IsHitTestVisible="False"/>
+                                            </StackPanel>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshAgentLookupTimeoutMs]}"/>
+                                            <TextBlock Text="{loc:Translate SettingsSshAgentLookupTimeoutHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <CheckBox IsChecked="{Binding Settings.SshConfirmAgentSigning}" Content="{loc:Translate SettingsSshConfirmAgentSigningLabel}"
+                                                      AutomationProperties.Name="{loc:Translate SettingsSshConfirmAgentSigningLabel}"
+                                                      AutomationProperties.HelpText="{loc:Translate SettingsSshConfirmAgentSigningHint}"/>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshConfirmAgentSigning]}"/>
+                                            <TextBlock Text="{loc:Translate SettingsSshConfirmAgentSigningHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <TextBlock x:Name="Mw_SettingsSshCryptoPolicyLabel" Text="{loc:Translate SettingsSshCryptoPolicyLabel}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
+                                            <ComboBox SelectedValue="{Binding Settings.SshCryptoPolicy}" SelectedValuePath="Tag" MinWidth="260" HorizontalAlignment="Left" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsSshCryptoPolicyLabel}"
+                                                      AutomationProperties.HelpText="{loc:Translate SettingsSshCryptoPolicyHint}">
+                                                <ComboBoxItem Content="{loc:Translate SettingsSshCryptoPolicyStandard}" Tag="Standard" AutomationProperties.Name="{loc:Translate SettingsSshCryptoPolicyStandard}"/>
+                                                <ComboBoxItem Content="{loc:Translate SettingsSshCryptoPolicyStrictModern}" Tag="StrictModern" AutomationProperties.Name="{loc:Translate SettingsSshCryptoPolicyStrictModern}"/>
+                                                <ComboBoxItem Content="{loc:Translate SettingsSshCryptoPolicyLegacy}" Tag="LegacyCompatible" AutomationProperties.Name="{loc:Translate SettingsSshCryptoPolicyLegacy}"/>
+                                            </ComboBox>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshCryptoPolicy]}"/>
+                                            <TextBlock Text="{loc:Translate SettingsSshCryptoPolicyHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                             </StackPanel>
                                         </Border>
@@ -4111,6 +4451,15 @@
                                             <TextBlock x:Name="Mw_SettingsSshKeepAliveHint" Text="{loc:Translate SettingsSshKeepAliveIntervalHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                         <StackPanel Margin="{StaticResource SettingsFieldGap}">
+                                            <TextBlock x:Name="Mw_SettingsSshHealthIntervalLabel" Text="{loc:Translate SettingsLabelSshHealthMonitorInterval}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBox Text="{Binding Settings.SshHealthMonitorIntervalSecondsText, UpdateSourceTrigger=PropertyChanged}" Width="{StaticResource SettingsNumericFieldWidth}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsSshHealthIntervalLabel}"/>
+                                                <TextBlock Text="{loc:Translate SettingsUnitSeconds}" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" IsHitTestVisible="False"/>
+                                            </StackPanel>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshHealthMonitorIntervalSeconds]}"/>
+                                            <TextBlock Text="{loc:Translate SettingsSshHealthMonitorIntervalHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <StackPanel Margin="{StaticResource SettingsFieldGap}">
                                             <TextBlock x:Name="Mw_SettingsSshAutoReconnectTitle" Text="{loc:Translate SettingsSshAutoReconnect}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
                                             <TextBlock Text="{loc:Translate SettingsSshAutoReconnectDesc}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,6" TextWrapping="Wrap"/>
                                             <CheckBox x:Name="Mw_SettingsSshAutoReconnect"
@@ -4134,6 +4483,18 @@
                                                          AutomationProperties.LabeledBy="{x:Reference Mw_SettingsSshAutoReconnectAttemptsLabel}"/>
                                             </StackPanel>
                                             <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshAutoReconnectAttempts]}"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                                <TextBlock x:Name="Mw_SettingsTunnelAutoReconnectAttemptsLabel"
+                                                           Text="{loc:Translate SettingsLabelTunnelAutoReconnectMaxAttempts}"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Margin="0,0,8,0"/>
+                                                <TextBox Text="{Binding Settings.TunnelAutoReconnectMaxAttemptsText, UpdateSourceTrigger=PropertyChanged}"
+                                                         Width="64"
+                                                         AutomationProperties.LabeledBy="{x:Reference Mw_SettingsTunnelAutoReconnectAttemptsLabel}"/>
+                                            </StackPanel>
+                                            <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[TunnelAutoReconnectMaxAttempts]}"/>
                                         </StackPanel>
                                             </StackPanel>
                                         </Border>
@@ -4283,6 +4644,136 @@
                                                   AutomationProperties.HelpText="{loc:Translate SettingsSyncKnownHostsAtStartupHint}"/>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SyncKnownHostsAtStartup]}"/>
                                         <TextBlock Text="{loc:Translate SettingsSyncKnownHostsAtStartupHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="20,4,0,12" TextWrapping="Wrap"/>
+                                        <CheckBox x:Name="Mw_SettingsSshVerifyHostKeyDnsSshfp"
+                                                  Content="{loc:Translate SettingsLabelSshVerifyHostKeyDnsSshfp}"
+                                                  IsChecked="{Binding Settings.SshVerifyHostKeyDnsSshfp}"
+                                                  Foreground="{DynamicResource TextPrimaryBrush}"
+                                                  AutomationProperties.Name="{loc:Translate SettingsLabelSshVerifyHostKeyDnsSshfp}"
+                                                  AutomationProperties.HelpText="{loc:Translate SettingsSshVerifyHostKeyDnsSshfpHint}"/>
+                                        <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SshVerifyHostKeyDnsSshfp]}"/>
+                                        <TextBlock Text="{loc:Translate SettingsSshVerifyHostKeyDnsSshfpHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="20,4,0,12" TextWrapping="Wrap"/>
+                                        <Expander Background="{DynamicResource SurfaceBrush}"
+                                                  BorderBrush="{DynamicResource BorderBrush}"
+                                                  BorderThickness="1"
+                                                  Padding="10,6"
+                                                  Margin="0,0,0,8"
+                                                  ToolTip="{Binding Settings.TrustedHostKeys.PolicyDetailsTooltip}"
+                                                  AutomationProperties.Name="{loc:Translate TrustedHostKeysPolicySectionTitle}">
+                                            <Expander.Header>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock FontFamily="{StaticResource FontFamilyIcons}"
+                                                               Text="&#xE72E;"
+                                                               FontSize="{StaticResource IconSizeSmall}"
+                                                               Foreground="{DynamicResource AccentTextBrush}"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{loc:Translate TrustedHostKeysPolicySectionTitle}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               Margin="8,0,8,0"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock Text="{Binding Settings.TrustedHostKeys.PolicySummaryText}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               VerticalAlignment="Center"
+                                                               TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </Expander.Header>
+                                            <StackPanel Margin="0,8,0,0">
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox Grid.Column="0"
+                                                             MinWidth="140"
+                                                             Text="{Binding Settings.TrustedHostKeys.NewPolicyHostPatterns, UpdateSourceTrigger=PropertyChanged}"
+                                                             Style="{StaticResource WatermarkTextBoxStyle}"
+                                                             Tag="{loc:Translate TrustedHostKeysPolicyHostHint}"
+                                                             ToolTip="{loc:Translate TrustedHostKeysPolicyHostHint}"
+                                                             AutomationProperties.Name="{loc:Translate TrustedHostKeysPolicyHostHint}"
+                                                             Margin="0,0,6,0"/>
+                                                    <TextBox Grid.Column="1"
+                                                             Text="{Binding Settings.TrustedHostKeys.NewPolicyKeyOrFingerprint, UpdateSourceTrigger=PropertyChanged}"
+                                                             Style="{StaticResource WatermarkTextBoxStyle}"
+                                                             Tag="{loc:Translate TrustedHostKeysPolicyKeyHint}"
+                                                             ToolTip="{loc:Translate TrustedHostKeysPolicyKeyHint}"
+                                                             AutomationProperties.Name="{loc:Translate TrustedHostKeysPolicyKeyHint}"
+                                                             Margin="0,0,6,0"/>
+                                                    <Button Grid.Column="2"
+                                                            Command="{Binding Settings.TrustedHostKeys.AddCertAuthorityCommand}"
+                                                            Content="{loc:Translate BtnAddCertAuthority}"
+                                                            Style="{DynamicResource SecondaryButtonStyle}"
+                                                            Padding="8,3"
+                                                            Margin="0,0,6,0"
+                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                            AutomationProperties.Name="{loc:Translate BtnAddCertAuthority}"/>
+                                                    <Button Grid.Column="3"
+                                                            Command="{Binding Settings.TrustedHostKeys.AddRevokedKeyCommand}"
+                                                            Content="{loc:Translate BtnAddRevokedKey}"
+                                                            Style="{DynamicResource SecondaryButtonStyle}"
+                                                            Padding="8,3"
+                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                            AutomationProperties.Name="{loc:Translate BtnAddRevokedKey}"/>
+                                                </Grid>
+                                                <ItemsControl ItemsSource="{Binding Settings.TrustedHostKeys.PolicyRows}"
+                                                              Visibility="{Binding Settings.TrustedHostKeys.HasSecurityPolicies, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="{DynamicResource CardBrush}"
+                                                                    BorderBrush="{DynamicResource BorderBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="{StaticResource CornerRadiusSm}"
+                                                                    Padding="8,4"
+                                                                    Margin="0,0,0,4">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Grid.Column="0"
+                                                                               Text="{Binding KindDisplay}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource AccentTextBrush}"
+                                                                               Margin="0,0,8,0"
+                                                                               VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="1"
+                                                                               Text="{Binding HostPatterns}"
+                                                                               FontFamily="{StaticResource FontFamilyMonospace}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                               MaxWidth="180"
+                                                                               VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               ToolTip="{Binding HostPatterns}"/>
+                                                                    <TextBlock Grid.Column="2"
+                                                                               Text="{Binding FingerprintDisplay}"
+                                                                               FontFamily="{StaticResource FontFamilyMonospace}"
+                                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                               Margin="8,0,8,0"
+                                                                               VerticalAlignment="Center"
+                                                                               ToolTip="{Binding Fingerprint}"/>
+                                                                    <Button Grid.Column="3"
+                                                                            Command="{Binding DataContext.Settings.TrustedHostKeys.RemovePolicyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                            CommandParameter="{Binding}"
+                                                                            Content="{loc:Translate BtnRemove}"
+                                                                            Style="{StaticResource GhostButtonStyle}"
+                                                                            Padding="6,2"
+                                                                            FontSize="{StaticResource FontSizeCaption}"
+                                                                            AutomationProperties.Name="{loc:Translate BtnRemove}"/>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Expander>
                                         <TextBox Text="{Binding Settings.TrustedHostKeys.SearchText, UpdateSourceTrigger=PropertyChanged}"
                                                  Style="{StaticResource WatermarkTextBoxStyle}"
                                                  Tag="{loc:Translate HintTrustedHostKeysSearch}"
@@ -4314,7 +4805,7 @@
                                                             <Setter.Value>
                                                                 <MultiBinding Converter="{StaticResource AccessibleRowNameConverter}">
                                                                     <Binding Source="{x:Static loc:LocalizationSource.Instance}" Path="[A11yTrustedHostKeyRow]"/>
-                                                                    <Binding Path="HostPort"/>
+                                                                    <Binding Path="HostPortDisplay"/>
                                                                     <Binding Path="Algorithm"/>
                                                                     <Binding Path="SourceDisplay"/>
                                                                 </MultiBinding>
@@ -4327,7 +4818,7 @@
                                                     <KeyBinding Key="Delete" Command="{Binding Settings.TrustedHostKeys.RemoveSelectedCommand}"/>
                                                 </DataGrid.InputBindings>
                                                 <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyHostPort}" Binding="{Binding HostPort}" SortMemberPath="HostPort" Width="170"/>
+                                                    <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyHostPort}" Binding="{Binding HostPortDisplay}" SortMemberPath="HostPort" Width="170"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyAlgorithm}" Binding="{Binding Algorithm}" SortMemberPath="Algorithm" Width="140"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeySource}" Binding="{Binding SourceDisplay}" SortMemberPath="Source" Width="150"/>
                                                     <DataGridTextColumn Header="{loc:Translate ColTrustedHostKeyFirstSeen}" Binding="{Binding FirstSeenDisplay}" SortMemberPath="FirstSeen" Width="130"/>
@@ -6470,22 +6961,49 @@
                 BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource BorderStrongBrush}"
                 AutomationProperties.Name="{loc:Translate A11yStatusBar}">
-            <DockPanel Margin="8,0">
-                <TextBlock Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           VerticalAlignment="Center" FontSize="{StaticResource FontSizeCaption}"
-                           AutomationProperties.Name="{Binding StatusText}"
-                           AutomationProperties.LiveSetting="Polite"
-                           behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                <!-- Subtle F1 shortcut hint - visible when status shows default ready text -->
-                <TextBlock x:Name="Mw_StatusBarShortcutHint" Text="{loc:Translate StatusBarShortcutHint}"
-                           FontSize="{StaticResource FontSizeSmallCaption}"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           VerticalAlignment="Center"
-                           Margin="12,0,0,0"/>
-                <StackPanel Orientation="Horizontal"
-                            DockPanel.Dock="Right"
-                            HorizontalAlignment="Right"
+            <!-- Two columns: the text and the hint take what the badges leave, and trim. In one
+                 DockPanel the badges were the fill child, measured last in whatever the text and the
+                 hint had left, and a long status message pushed them left over the text. -->
+            <Grid Margin="8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <DockPanel Grid.Column="0">
+                    <!-- The full message is the tooltip: a long one is trimmed here. The tooltip is
+                         switched off for an empty message. As a tooltip it also becomes the help text
+                         the automation tree reports. -->
+                    <TextBlock x:Name="Mw_StatusBarText"
+                               DockPanel.Dock="Left"
+                               Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               VerticalAlignment="Center" FontSize="{StaticResource FontSizeCaption}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding StatusText}"
+                               AutomationProperties.Name="{Binding StatusText}"
+                               AutomationProperties.LiveSetting="Polite"
+                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StatusText}" Value="">
+                                        <Setter Property="ToolTipService.IsEnabled" Value="False"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <!-- Subtle F1 shortcut hint - visible when status shows default ready text -->
+                    <TextBlock x:Name="Mw_StatusBarShortcutHint" Text="{loc:Translate StatusBarShortcutHint}"
+                               FontSize="{StaticResource FontSizeSmallCaption}"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               Margin="12,0,0,0"/>
+                </DockPanel>
+                <StackPanel x:Name="Mw_StatusBarBadges"
+                            Grid.Column="1"
+                            Orientation="Horizontal"
                             VerticalAlignment="Center">
                     <!-- File sharing status -->
                     <!-- MaxWidth is what makes TextWrapping work at all in here. This vertical
@@ -6616,7 +7134,7 @@
                         </TextBlock>
                     </Border>
                 </StackPanel>
-            </DockPanel>
+            </Grid>
         </Border>
         <!-- Quick Connect Command Palette (Ctrl+K) - uses a Popup so it gets its own
              HWND and renders above WindowsFormsHost / ActiveX surfaces (airspace fix). -->

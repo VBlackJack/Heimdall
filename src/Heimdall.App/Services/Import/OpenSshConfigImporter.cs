@@ -240,7 +240,22 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
             SshPort = candidate.Port,
             SshUsername = string.IsNullOrWhiteSpace(candidate.User) ? null : candidate.User,
             SshKeyPath = string.IsNullOrWhiteSpace(candidate.IdentityFile) ? null : candidate.IdentityFile,
-            SshGatewayId = string.IsNullOrWhiteSpace(sshGatewayId) ? null : sshGatewayId
+            SshCertificatePath = string.IsNullOrWhiteSpace(candidate.CertificateFile) ? null : candidate.CertificateFile,
+            SshGatewayId = string.IsNullOrWhiteSpace(sshGatewayId) ? null : sshGatewayId,
+            SshAgentForwarding = candidate.ForwardAgent,
+            SshCompression = candidate.Compression,
+            SshX11Forwarding = candidate.ForwardX11,
+            SshStartupCommand = candidate.RemoteCommand,
+            SshEnvironmentVariables = candidate.EnvironmentVariables.ToList(),
+            SocksProxyPort = candidate.DynamicForwardPort ?? 0,
+            RemoteBindPort = candidate.RemoteForwardBindPort ?? 0,
+            RemoteLocalPort = candidate.RemoteForwardLocalPort ?? 0,
+            SshLocalForwards = candidate.LocalForwards
+                .Select(static raw => SshLocalForwardSpec.TryParse(raw, out var spec) ? spec?.ToCanonicalString() : null)
+                .Where(static formatted => formatted is not null)
+                .Cast<string>()
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
         };
     }
 
@@ -268,7 +283,8 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
                 Normalize(hop.HostName),
                 hop.Port,
                 Normalize(hop.User),
-                Normalize(hop.IdentityFile));
+                Normalize(hop.IdentityFile),
+                NormalizeId(parentGatewayId));
             string? reusedName = null;
             SshGatewayDto? gateway;
             if (batchGateways.TryGetValue(batchKey, out var batchMatch))
@@ -277,7 +293,7 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
             }
             else
             {
-                gateway = FindExistingGateway(existingGateways, hop);
+                gateway = FindExistingGateway(existingGateways, hop, parentGatewayId);
                 reusedName = gateway?.Name;
             }
 
@@ -307,12 +323,16 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
 
     private static SshGatewayDto? FindExistingGateway(
         IEnumerable<SshGatewayDto> existingGateways,
-        OpenSshProxyJumpHop hop)
+        OpenSshProxyJumpHop hop,
+        string? parentGatewayId)
     {
+        // A gateway sits at one place in a chain: reusing one that hangs below another parent
+        // would route the host through a different path than the config describes.
         return existingGateways.FirstOrDefault(gateway =>
             string.Equals(gateway.Host, hop.HostName, StringComparison.OrdinalIgnoreCase) &&
             gateway.Port == hop.Port &&
-            string.Equals(Normalize(gateway.User), Normalize(hop.User), StringComparison.OrdinalIgnoreCase));
+            string.Equals(Normalize(gateway.User), Normalize(hop.User), StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Normalize(gateway.ParentGatewayId), Normalize(parentGatewayId), StringComparison.OrdinalIgnoreCase));
     }
 
     private static SshGatewayDto CreateGateway(
@@ -373,7 +393,13 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
         return string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
     }
 
-    private sealed record GatewayBatchKey(string Host, int Port, string User, string KeyPath);
+    /// <summary>Gateway ids are compared without regard to case, so the key carries them upper-cased.</summary>
+    private static string NormalizeId(string? value)
+    {
+        return Normalize(value).ToUpperInvariant();
+    }
+
+    private sealed record GatewayBatchKey(string Host, int Port, string User, string KeyPath, string ParentId);
 
     private sealed record GatewayPlan(
         string? LastGatewayId,

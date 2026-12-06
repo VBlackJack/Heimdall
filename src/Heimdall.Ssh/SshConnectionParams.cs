@@ -50,8 +50,14 @@ public sealed class SshConnectionParams
     /// <summary>SSH username for authentication.</summary>
     public required string Username { get; init; }
 
-    /// <summary>Path to a private key file (PEM or OpenSSH format). Optional.</summary>
+    /// <summary>Path to a private key file (PEM, OpenSSH, or PuTTY PPK format). Optional.</summary>
     public string? KeyPath { get; init; }
+
+    /// <summary>
+    /// Optional path to an OpenSSH user certificate file (<c>-cert.pub</c>) paired with <see cref="KeyPath"/>.
+    /// When omitted, a sibling <c>{KeyPath}-cert.pub</c> file is automatically detected if present.
+    /// </summary>
+    public string? CertificatePath { get; init; }
 
     /// <summary>Plaintext password for SSH password authentication.</summary>
     public string? Password { get; init; }
@@ -79,14 +85,89 @@ public sealed class SshConnectionParams
     /// </summary>
     public string? AgentKeyFingerprint { get; init; }
 
+    /// <summary>
+    /// When true, skips all local SSH agent authentication methods (used by key rotation verification
+    /// so a new key file is validated in strict isolation without falling back to an old agent key).
+    /// </summary>
+    public bool DisableAgentAuthentication { get; init; }
+
+    /// <summary>
+    /// Optional notification invoked right before an SSH agent signs an authentication challenge
+    /// (for example to inform the user to touch a FIDO2 hardware security key).
+    /// </summary>
+    public Action<ISshAgentKey>? OnBeforeAgentSign { get; init; }
+
+    /// <summary>
+    /// Optional confirmation gate invoked before an SSH agent signs an authentication challenge.
+    /// Returning <see langword="false"/> declines that key: the key file and the password are tried
+    /// before the agent keys, and a declined key moves on to the next agent key and to any method of
+    /// the profile that the server still accepts and that has not run yet. The key is never signed
+    /// without a confirmation. When nothing else can sign in, the connection fails with
+    /// <see cref="SshAgentSigningDeclinedException"/>, or with a failure classified as
+    /// <see cref="SshFailureCode.AgentSigningDeclined"/> once another method has been refused too.
+    /// </summary>
+    public Func<ISshAgentKey, bool>? ConfirmAgentSign { get; init; }
+
     /// <summary>Whether to enable SSH agent forwarding.</summary>
     public bool AgentForwarding { get; init; }
 
     /// <summary>Whether to enable zlib compression on the SSH transport.</summary>
     public bool Compression { get; init; }
 
+    /// <summary>Cryptographic algorithm policy applied during the SSH handshake.</summary>
+    public SshCryptoPolicy CryptoPolicy { get; init; } = SshCryptoPolicy.Standard;
+
+    /// <summary>Optional outbound proxy type (HTTP CONNECT, SOCKS5, SOCKS4) for reaching <see cref="Host"/>.</summary>
+    public SshProxyType ProxyType { get; init; } = SshProxyType.None;
+
+    /// <summary>Proxy hostname or IP address when <see cref="ProxyType"/> is enabled.</summary>
+    public string? ProxyHost { get; init; }
+
+    /// <summary>Proxy TCP port when <see cref="ProxyType"/> is enabled.</summary>
+    public int ProxyPort { get; init; }
+
+    /// <summary>Optional proxy authentication username.</summary>
+    public string? ProxyUsername { get; init; }
+
+    /// <summary>Optional plaintext proxy authentication password.</summary>
+    public string? ProxyPassword { get; init; }
+
     /// <summary>Whether to request X11 forwarding from the server.</summary>
     public bool X11Forwarding { get; init; }
+
+    /// <summary>Optional local SOCKS5 dynamic forwarding port (-D) attached directly to this SSH session.</summary>
+    public int SocksProxyPort { get; init; }
+
+    /// <summary>Optional remote bind port (-R) attached directly to this SSH session.</summary>
+    public int RemoteBindPort { get; init; }
+
+    /// <summary>Optional local target port for remote forwarding (-R). Defaults to <see cref="RemoteBindPort"/>.</summary>
+    public int RemoteLocalPort { get; init; }
+
+    /// <summary>Optional local port forward specs (-L) attached directly to this SSH session.</summary>
+    public IReadOnlyList<string> LocalForwards { get; init; } = [];
+
+    /// <summary>Optional single-line startup command (<c>RemoteCommand</c>) sent once the interactive shell opens.</summary>
+    public string? StartupCommand { get; init; }
+
+    /// <summary>Optional validated <c>KEY=VALUE</c> environment assignments (<c>SetEnv</c>) exported on shell start.</summary>
+    public IReadOnlyList<string> EnvironmentVariables { get; init; } = [];
+
+    /// <summary>
+    /// When true and <see cref="HostKeyStore"/> already holds an effective trusted entry for
+    /// <see cref="HostKeyVerificationHost"/>:<see cref="HostKeyVerificationPort"/>, skips the
+    /// preliminary throwaway host-key probe while still enforcing strict pinned verification on
+    /// the real handshake (used by companion SFTP sessions whose parent SSH session just pinned
+    /// the host key).
+    /// </summary>
+    public bool SkipHostKeyProbeIfTrusted { get; init; }
+
+    /// <summary>
+    /// Optional host-key verifier already resolved by a parent SSH session (such as a companion SFTP
+    /// session), allowing zero-reprobe pinned verification even on dual-algorithm or CA-signed hosts.
+    /// Still subject to <c>@revoked</c> enforcement against <see cref="HostKeyStore"/>.
+    /// </summary>
+    public PinnedFingerprintVerifier? PreResolvedHostKeyVerifier { get; init; }
 
     /// <summary>TCP connection timeout. Defaults to 15 seconds.</summary>
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(15);
@@ -118,6 +199,15 @@ public sealed class SshConnectionParams
     /// needs.
     /// </summary>
     public KeyboardInteractiveObservation KeyboardInteractive { get; init; } = new();
+
+    /// <summary>
+    /// Whether the user declined an agent signing confirmation with these parameters. Set by the
+    /// agent authentication method and read by the failure classifier and by every retry that
+    /// would otherwise sign without a prompt (the Plink fallback, a password retry), so a
+    /// declined key is never signed behind the user's back. Never reset, and shared by
+    /// reference with every copy made for a gateway hop.
+    /// </summary>
+    public SshAgentSigningObservation AgentSigning { get; init; } = new();
 
     /// <summary>
     /// Optional, attempt-scoped responder for server authentication questions. Called on

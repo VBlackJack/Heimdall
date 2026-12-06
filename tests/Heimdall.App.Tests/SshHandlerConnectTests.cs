@@ -437,6 +437,8 @@ public sealed class SshHandlerConnectTests : IDisposable
         string? deletedPasswordPath = null;
         List<string?> attested = [];
         bool? pinnedWasHeldDuringTeardown = null;
+        LeaseObservingPuttySessionRegistry sessionRegistry = new(
+            () => pinnedWasHeldDuringTeardown = !TryDelete(pinned));
 
         try
         {
@@ -455,10 +457,6 @@ public sealed class SshHandlerConnectTests : IDisposable
                 probe,
                 deletePlinkPasswordFile: path =>
                 {
-                    // Reached from the release handle inside the launch catch, which sits inside the
-                    // lease scope. If the lease had already been released, this delete would succeed.
-                    pinnedWasHeldDuringTeardown = !TryDelete(pinned);
-
                     deletedPasswordPath = path;
                     if (!string.IsNullOrWhiteSpace(path))
                     {
@@ -472,7 +470,8 @@ public sealed class SshHandlerConnectTests : IDisposable
                     return new PlinkAttestationLease(
                         new FileStream(pinned, FileMode.Open, FileAccess.Read, FileShare.Read),
                         plinkPath);
-                });
+                },
+                puttySessionRegistry: sessionRegistry);
 
             ServerProfileDto server = CreateGatewayServer();
             server.SshPasswordEncrypted = CredentialProtector.Protect("temporary-password");
@@ -514,6 +513,29 @@ public sealed class SshHandlerConnectTests : IDisposable
 
             TryDelete(pinned);
             TemporaryFileCleanup.Delete(plinkPath);
+        }
+    }
+
+    /// <summary>
+    /// Runs a callback when the size session is deleted. The release of that session sits in the
+    /// same lease scope as every other release of a launch, and the password no longer has a file
+    /// whose deletion could be observed instead.
+    /// </summary>
+    private sealed class LeaseObservingPuttySessionRegistry(Action onDelete) : IPuttySessionRegistry
+    {
+        private readonly InMemoryPuttySessionRegistry _inner = new();
+
+        public IReadOnlyList<string> GetSessionNames() => _inner.GetSessionNames();
+
+        public IReadOnlyList<PuttyRegistryValue>? ReadSession(string sessionName) => _inner.ReadSession(sessionName);
+
+        public void WriteSession(string sessionName, IReadOnlyList<PuttyRegistryValue> values)
+            => _inner.WriteSession(sessionName, values);
+
+        public void DeleteSession(string sessionName)
+        {
+            onDelete();
+            _inner.DeleteSession(sessionName);
         }
     }
 
@@ -1222,7 +1244,8 @@ public sealed class SshHandlerConnectTests : IDisposable
         Func<string?, PlinkAttestationLease>? plinkAttestation = null,
         IDialogService? dialogService = null,
         Func<SshAgentPreference, SshAgentRegistry>? agentRegistryFactory = null,
-        SshHandler.ConnectShellSession? connectShellSession = null)
+        SshHandler.ConnectShellSession? connectShellSession = null,
+        IPuttySessionRegistry? puttySessionRegistry = null)
     {
         LocalizationManager effectiveLocalizer = localizer ?? new LocalizationManager();
         IHostKeyTrustService effectiveHostKeyTrustService =
@@ -1243,7 +1266,7 @@ public sealed class SshHandlerConnectTests : IDisposable
             plinkAttestation: plinkAttestation,
             agentRegistryFactory: agentRegistryFactory,
             connectShellSession: connectShellSession,
-            puttySessionRegistry: new InMemoryPuttySessionRegistry());
+            puttySessionRegistry: puttySessionRegistry ?? new InMemoryPuttySessionRegistry());
     }
 
     private static PlinkPasswordFileJanitor CreateNoOpPlinkPasswordFileJanitor()
@@ -1430,6 +1453,8 @@ public sealed class SshHandlerConnectTests : IDisposable
 
     private sealed class NoStoredHostKeyTrustService : IHostKeyTrustService
     {
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent) => 0;
+
         public event Action<string, HostKeyEntry>? EntryTrusted { add { } remove { } }
         public event Action<string>? EntryRemoved { add { } remove { } }
         public event Action<string, HostKeyEntry, HostKeyEntry>? EntryReplaced { add { } remove { } }
@@ -1494,6 +1519,8 @@ public sealed class SshHandlerConnectTests : IDisposable
 
     private sealed class ThrowingHostKeyTrustService : IHostKeyTrustService
     {
+        public int LoadRevokedFromKnownHosts(string knownHostsContent, bool raiseEvent) => 0;
+
         public event Action<string, HostKeyEntry>? EntryTrusted { add { } remove { } }
         public event Action<string>? EntryRemoved { add { } remove { } }
         public event Action<string, HostKeyEntry, HostKeyEntry>? EntryReplaced { add { } remove { } }

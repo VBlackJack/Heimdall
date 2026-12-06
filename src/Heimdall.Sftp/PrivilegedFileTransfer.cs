@@ -36,7 +36,7 @@ public static class PrivilegedFileCommands
     /// </summary>
     /// <remarks>
     /// The rename never runs in that case, so the old target survives untouched. A file that loses
-    /// its ACLs, capabilities or timestamps on replacement is a security regression, not a detail
+    /// its ACLs or capabilities on replacement is a security regression, not a detail
     /// to swallow - so this refuses rather than publishing a file with weaker metadata.
     /// <para>
     /// 76, not 74: the no-follow read path already exits 74 for a non-regular source, and reusing
@@ -342,13 +342,16 @@ public static class PrivilegedFileCommands
         // Owner and mode first, then the extended attributes - never the other way round. On Linux
         // a chown clears the file capabilities stored in security.capability, so running it after
         // the attribute copy would silently strip exactly what that copy just restored.
-        + "chown -- \"$original_owner\" payload; chmod -- \"$original_mode\" payload; "
+        // A refused chown or chmod is the same refusal as a refused attribute copy: one guard, one exit 76.
         // The preserved set is listed explicitly rather than using --preserve=all, because GNU cp
         // does NOT fail when "all" cannot carry the extended attributes or the SELinux context: it
         // warns and exits zero. Naming xattr makes a failure a failure. "original" is a hard link
         // to the target, so it IS the target inode - these are the attributes the replaced file
         // really carried, and ACLs, capabilities and the SELinux context all travel as xattrs.
-        + "if cp --attributes-only --preserve=mode,ownership,timestamps,xattr -- original payload; "
+        // Timestamps are left out on purpose: the payload keeps the modification time of the write,
+        // so an overwritten file is dated by the server's clock instead of inheriting the old one.
+        + "if chown -- \"$original_owner\" payload && chmod -- \"$original_mode\" payload "
+        + "&& cp --attributes-only --preserve=mode,ownership,xattr -- original payload; "
         + "then :; else "
         + "printf '%s\\n' 'Refusing: could not preserve the replaced file metadata.' >&2; "
         + "exit 76; fi; "
@@ -461,12 +464,33 @@ public static class PrivilegedFileCommands
         "set -eu; umask 077; target=$1; "
         + HeldEntryPrologue;
 
+    /// <summary>The sentence the delete script prints when the folder to remove is itself a mount point.</summary>
+    public const string MountPointRefusalSentence = "the folder is a mount point.";
+
+    /// <summary>The sentence the delete script prints when a folder inside the one to remove is on another file system.</summary>
+    public const string OtherFileSystemRefusalSentence = "a folder inside is on another file system.";
+
     // The tail of the delete of a file or a link: a folder at that name is refused, untouched.
     private const string HeldDeleteFileTail =
         "if [ -L \"./$name\" ]; then :; elif [ -d \"./$name\" ]; then refuse "
         + RefusalReasonChanged + " 'the entry is a folder now.'; fi; rm -f -- \"./$name\"";
 
-    private const string HeldDeleteFolderTail = "rm -rf -- \"./$name\"";
+    // The tail of the delete of a folder. A link at the name is removed itself (rm does not follow it).
+    // A real folder is first checked as a whole tree: it must not be a mount point and no folder
+    // inside may be on another device, so nothing is deleted when a mount is found. The flag
+    // --one-file-system stays as a second barrier. GNU find is needed for the check (-printf); a
+    // find without it fails the check and the delete is refused.
+    private const string HeldDeleteFolderTail =
+        "if [ -L \"./$name\" ]; then :; elif [ -d \"./$name\" ]; then "
+        + "command -v find >/dev/null 2>&1 || { printf '%s\\n' 'Refusing: find is not available on the server.' >&2; exit "
+        + ToolingUnavailableExitStatusText + "; }; "
+        + "edev=$(stat -c %d -- \"./$name\" 2>/dev/null) || refuse " + RefusalReasonChanged + " 'the entry changed during the check.'; "
+        + "[ \"$(stat -c %d . 2>/dev/null)\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable + " '" + MountPointRefusalSentence + "'; "
+        + "devs=$(find \"./$name\" -type d -printf '%D\\n' 2>/dev/null) || refuse " + RefusalReasonUnverifiable
+        + " 'the folder could not be checked for mount points.'; "
+        + "for d in $devs; do [ \"$d\" = \"$edev\" ] || refuse " + RefusalReasonUnverifiable
+        + " '" + OtherFileSystemRefusalSentence + "'; done; fi; "
+        + "rm -rf --one-file-system -- \"./$name\"";
 
     /// <summary>
     /// The script root runs to change the permissions of one entry without following a link.
@@ -537,7 +561,7 @@ public static class PrivilegedFileCommands
     /// Builds a root-side streamed write that commits with a same-directory atomic rename.
     /// </summary>
     /// <remarks>
-    /// A replaced file takes the old file's owner, mode, timestamps and extended attributes. A new
+    /// A replaced file takes the old file's owner, mode and extended attributes, and is dated by the time of the write. A new
     /// file is published with mode 0644 where the filesystem allows it, or keeps the folder's
     /// default ACL when it has one (named or base-only); its group is the folder's when the folder is setgid, else
     /// root's. The chmod runs only when neither the work directory nor the payload carries an ACL and the
@@ -574,6 +598,55 @@ public static class PrivilegedFileCommands
         return BuildShellBody(
             NoFollowReadPrefix + sizeCheck + NoFollowReadSuffix,
             sourceRemotePath);
+    }
+
+    /// <summary>
+    /// Builds a root-side read of the size and modification time of one entry, without following a
+    /// symbolic link: the answer is <c>size seconds</c> on one line.
+    /// </summary>
+    /// <remarks>
+    /// Read it with <see cref="TryParseStamp"/>. The path is data, passed as a quoted positional
+    /// parameter, and the script holds no <c>!</c>.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The path is blank.</exception>
+    public static string BuildNoFollowStatBody(string remotePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
+
+        // The path leaves the quotes for a "!" (see PathEscaper.EscapeForLoginShell); the script holds none.
+        string target = PathEscaper.EscapeForLoginShell(remotePath);
+
+        return string.Join(
+            ' ',
+            "sh",
+            "-c",
+            PathEscaper.EscapeForShell(NoFollowStatScript),
+            "sh",
+            target);
+    }
+
+    // Plain stat of the entry itself: without -L it reports a symbolic link, not its target.
+    private const string NoFollowStatScript = "stat -c \"%s %Y\" -- \"$1\"";
+
+    /// <summary>Reads the output of <see cref="BuildNoFollowStatBody"/>.</summary>
+    /// <param name="output">The standard output of the command.</param>
+    /// <param name="stamp">The size and the time, when the output is exactly two non-negative integers.</param>
+    /// <returns>Whether the output was understood.</returns>
+    public static bool TryParseStamp(string? output, out RemoteFileStamp stamp)
+    {
+        stamp = default;
+        string[] parts = (output ?? string.Empty).Split(
+            (char[]?)null,
+            StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2
+            || !long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long size)
+            || !long.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long seconds))
+        {
+            return false;
+        }
+
+        stamp = new RemoteFileStamp(size, seconds);
+        return true;
     }
 
     /// <summary>
@@ -805,6 +878,19 @@ public static class PrivilegedFileCommands
     /// </summary>
     public static bool HasEntryRefusalMarker(string? stderr)
         => !string.IsNullOrEmpty(stderr) && IndexOfLineStart(stderr, EntryRefusedMarker) >= 0;
+
+    private const string MountRefusalLinePrefix = "Refusing: ";
+
+    /// <summary>
+    /// Whether <paramref name="stderr"/> holds, at the start of a line, the refusal the delete script
+    /// prints for a mount point (<see cref="MountPointRefusalSentence"/> or
+    /// <see cref="OtherFileSystemRefusalSentence"/>). The same text in the middle of a line (an
+    /// echoed file name) does not count, and the generic find failure is not a mount refusal.
+    /// </summary>
+    public static bool HasMountRefusal(string? stderr)
+        => !string.IsNullOrEmpty(stderr)
+        && (IndexOfLineStart(stderr, MountRefusalLinePrefix + MountPointRefusalSentence) >= 0
+            || IndexOfLineStart(stderr, MountRefusalLinePrefix + OtherFileSystemRefusalSentence) >= 0);
 
     // The marker counts only at the start of a line: a file name that holds the same text, echoed
     // in the middle of a line of a message, is not a refusal.
