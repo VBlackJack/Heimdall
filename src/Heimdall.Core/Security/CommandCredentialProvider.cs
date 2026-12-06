@@ -253,7 +253,7 @@ public sealed class CommandCredentialProvider : ICredentialProvider
         var expandedCommand = ExpandTemplate(template, serverHost, port, username, title);
         var (executable, arguments) = SplitCommand(expandedCommand);
 
-        Logging.FileLogger.Info($"CommandCredentialProvider: executing command for host={serverHost}");
+        Logging.FileLogger.Info("CommandCredentialProvider: executing the credential command");
 
         // When set, the unlock secret is fed to the child process stdin so tools that
         // prompt for a database/GPG passphrase can run unattended.
