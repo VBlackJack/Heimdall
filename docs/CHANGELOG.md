@@ -14,7 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
-- Fixed a race when closing a recipe tab during a run: the run's own cleanup and the closing of the tab could delete the same work folder at once, and the second one returned (its error swallowed) while the first was still removing files, so closing could finish with the folder still there. Folder deletions are now serialized.
+- Hardened the recipe work folder cleanup: folder deletions are now serialized, so a tab close from another thread can no longer return before the run's folder is gone.
 
 ## 2026-12-06: SSH subsystem audit, recovered edits, native OpenSSH backend, safer logs and trust (v2026.120601)
 
