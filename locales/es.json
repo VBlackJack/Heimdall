@@ -6958,7 +6958,7 @@
   "RecipeImportDoneTitle": "Receta importada",
   "RecipeImportDone": "Se import\u00f3 la receta \"{0}\".",
   "RecipeImportDoneReplaced": "Se reemplaz\u00f3 la receta \"{0}\".",
-  "RecipeImportDonePackOff": "El paquete Recetas est\u00e1 desactivado: la receta se guarda pero no aparece en la pesta\u00f1a Herramientas. Active el paquete en Configuraci\u00f3n > Avanzado > Herramientas e integraciones > Paquetes de herramientas.",
+  "RecipeImportDonePackOff": "El paquete Recetas est\u00e1 desactivado: la receta se guarda pero no aparece en la pesta\u00f1a Herramientas. Active el paquete en Ajustes > Avanzado > Herramientas e integraciones > Paquetes de herramientas.",
   "RecipeExportTitle": "Exportar receta",
   "RecipeExportUnavailable": "El archivo guardado ya no coincide con lo que se import\u00f3, por lo que no se puede exportar. Elimine la receta e imp\u00f3rtela de nuevo.",
   "RecipeExportFailed": "No se pudo escribir el archivo.",

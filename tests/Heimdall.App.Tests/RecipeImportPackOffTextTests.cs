@@ -38,8 +38,13 @@ public class RecipeImportPackOffTextTests
 
         string message = Localize("RecipeImportDonePackOff");
 
-        Assert.Contains(Localize("SettingsAdvancedSubTabTools"), message, StringComparison.Ordinal);
-        Assert.Contains(Localize("SettingsTabAdvanced"), message, StringComparison.Ordinal);
-        Assert.Contains(Localize("SettingsSectionToolPacks"), message, StringComparison.Ordinal);
+        string path = string.Join(
+            " > ",
+            Localize("NavTabSettings"),
+            Localize("SettingsTabAdvanced"),
+            Localize("SettingsAdvancedSubTabTools"),
+            Localize("SettingsSectionToolPacks"));
+
+        Assert.Contains(path, message, StringComparison.Ordinal);
     }
 }
