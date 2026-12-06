@@ -26,7 +26,7 @@ plusieurs machines.
 
 | Vous voulez | Où | Par défaut |
 |---|---|---|
-| Masquer un groupe d'outils dont vous ne vous servez jamais | `Paramètres -> Avancé -> Outils et intégrations -> Packs d'outils` | Tous les packs activés, sauf Recettes (désactivé pour tous) et, sur une nouvelle installation, Audit et reconnaissance |
+| Masquer un ensemble d'outils dont vous ne vous servez jamais | `Paramètres -> Avancé -> Outils et intégrations -> Packs d'outils` | Tous les packs activés, sauf Recettes (désactivé pour tous) et, sur une nouvelle installation, Audit et reconnaissance |
 | Utiliser les outils d'audit et de reconnaissance | Même endroit, interrupteur **Audit et reconnaissance** | Désactivé sur une nouvelle installation, activé sur une installation qui avait déjà ces outils |
 | Ajouter un outil à vous | Activer le pack **Recettes**, puis `Paramètres -> Avancé -> Outils et intégrations -> Recettes -> Importer une recette...` | Désactivé |
 | Interdire un pack sur une machine | Une valeur de registre sous `HKLM\Software\Policies\Heimdall` | Aucune politique |

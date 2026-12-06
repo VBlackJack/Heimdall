@@ -24,7 +24,7 @@ is for the people who manage Heimdall on several machines.
 
 | You want to | Where | Default |
 |---|---|---|
-| Hide a group of tools you never use | `Settings -> Advanced -> Tools & integrations -> Tool packs` | Every pack on, except Recipes (off for everyone) and, on a fresh install, Audit and reconnaissance |
+| Hide a set of tools you never use | `Settings -> Advanced -> Tools & integrations -> Tool packs` | Every pack on, except Recipes (off for everyone) and, on a fresh install, Audit and reconnaissance |
 | Use the audit and reconnaissance tools | Same place, **Audit and reconnaissance** switch | Off on a fresh install, on for an install that already had these tools |
 | Add a tool of your own | Turn the **Recipes** pack on, then `Settings -> Advanced -> Tools & integrations -> Recipes -> Import a recipe...` | Off |
 | Forbid a pack on a machine | A registry value under `HKLM\Software\Policies\Heimdall` | No policy |
