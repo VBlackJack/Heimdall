@@ -412,6 +412,14 @@ review them in the Import trusted SSH hosts dialog, where they are unticked by d
 in the Trusted host keys editor, which asks you to confirm. To lift a `@revoked` rule that came
 from the file, remove it from the file and from the Trusted host keys list.
 
+**Import known_hosts**, at the top of the **Trusted host keys** card (SSH & SFTP > Host keys), first
+asks which file to read: the Open dialog starts on your OpenSSH `known_hosts` when it exists, and
+Cancel imports nothing. The host keys and `@revoked` rules of the chosen file are imported without a
+review step. A key that differs from one Heimdall already trusts opens **Resolve known_hosts
+conflicts**, where you choose which to keep, and `@cert-authority` rules are left out (review them
+in the Import trusted SSH hosts dialog). A line whose key-type label does not match its key, and a
+key that is revoked, are refused and counted in the import status.
+
 **Confirm before SSH agent signs authentication** (SSH & SFTP > Connection) prompts with the target
 host, key type, fingerprint, and comment before an SSH agent signs a sign-in made by Heimdall's
 built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Connections that
@@ -435,7 +443,11 @@ blocked).
 **Tunnel auto-reconnect max attempts** (Tunnels / SSH & SFTP, 1 to 20, default 5) bounds opt-in
 automatic tunnel recovery with exponential backoff (`2s`-`32s`) when a supervised manual tunnel or
 preset drops unexpectedly. Reconnection aborts fail-closed without retrying on host-key mismatches,
-revoked keys, authentication rejections, agent signing declines, or user cancellations.
+revoked keys, authentication rejections, agent signing declines, or user cancellations. A background
+reconnect never opens a prompt: when the server's host key is not already trusted, the gateway asks
+for a sign-in answer or the agent needs a signing confirmation, it stops and the status bar says
+which (for a host key: "Open the tunnel again to review it"); use the **Reconnect tunnel** button on
+the tunnel's row to answer.
 
 ## Third-party tool detection
 

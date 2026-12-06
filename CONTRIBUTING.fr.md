@@ -41,9 +41,8 @@ Cette seule commande fait office de barrière : elle lance les tests, vérifie l
 tout le projet, donc une compilation qui affiche un avertissement ne passe pas. Si elle atteint
 `[5/5] Published`, la CI sera d'accord avec vous.
 
-`Build.ps1` réécrit les métadonnées de version dans `src/Heimdall.App/Heimdall.App.csproj` avant
-de compiler. Restaurez ce fichier avant de committer si vous n'aviez pas l'intention de changer la
-version.
+`Build.ps1 -Mode Debug` ne modifie pas `src/Heimdall.App/Heimdall.App.csproj` : le numéro de build
+atteint les assemblies par des propriétés MSBuild. Seule une vraie exécution Release (`-Mode Release` sans `-DryRun`) écrit la version dans ce fichier.
 
 ## Ce que regarde la relecture
 

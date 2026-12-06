@@ -36,7 +36,7 @@ décompte des 59 outils intégrés.
 
 ## Catalogue des outils intégrés
 
-Les noms ci-dessous proviennent de `locales/en.json` ; les identifiants sont les
+Les noms ci-dessous proviennent de `locales/fr.json` ; les identifiants sont les
 clés de registre stables utilisées par la palette de commandes, les onglets, les
 panneaux divisés et la recherche d'outils.
 
@@ -44,85 +44,85 @@ panneaux divisés et la recherche d'outils.
 
 | ID | Nom | Pack |
 |---|---|---|
-| `PING` | Ping Monitor | Diagnostic réseau |
-| `DNS` | DNS Lookup | Diagnostic réseau |
-| `CERT` | Certificate Inspector | Diagnostic réseau |
-| `PORTSCAN` | Port Scanner | Audit et reconnaissance |
-| `SUBNET` | Subnet Calculator | Essentiels |
-| `IPCONV` | IP Address Converter | Essentiels |
-| `HTTP` | HTTP Status Codes | Essentiels |
-| `WHOIS` | WHOIS Lookup | Diagnostic réseau |
-| `HTTPHEADERS` | HTTP Header Analyzer | Diagnostic réseau |
-| `BANNER` | Banner Grabber | Audit et reconnaissance |
+| `PING` | Moniteur Ping | Diagnostic réseau |
+| `DNS` | Recherche DNS | Diagnostic réseau |
+| `CERT` | Inspecteur de certificat | Diagnostic réseau |
+| `PORTSCAN` | Scanneur de ports | Audit et reconnaissance |
+| `SUBNET` | Calculateur de sous-réseau | Essentiels |
+| `IPCONV` | Convertisseur d'adresses IP | Essentiels |
+| `HTTP` | Codes de statut HTTP | Essentiels |
+| `WHOIS` | Recherche WHOIS | Diagnostic réseau |
+| `HTTPHEADERS` | Analyseur d'en-têtes HTTP | Diagnostic réseau |
+| `BANNER` | Capture de bannières | Audit et reconnaissance |
 | `TCPTRACE` | Traceroute | Diagnostic réseau |
 | `SNMPWALK` | SNMP Walker | Audit et reconnaissance |
-| `ARPMON` | ARP Monitor | Diagnostic réseau |
-| `FWTEST` | Firewall Tester | Audit et reconnaissance |
-| `NETMAP` | Network Cartography | Audit et reconnaissance |
-| `NETCALC` | Network Calculator | Essentiels |
+| `ARPMON` | Moniteur ARP | Diagnostic réseau |
+| `FWTEST` | Testeur de pare-feu | Audit et reconnaissance |
+| `NETMAP` | Cartographie réseau | Audit et reconnaissance |
+| `NETCALC` | Calculateur réseau | Essentiels |
 | `TCPPING` | TCP Ping | Diagnostic réseau |
 
 ### Sécurité
 
 | ID | Nom | Pack |
 |---|---|---|
-| `HASH` | Hash Generator | Essentiels |
-| `HMAC` | HMAC Generator | Essentiels |
-| `PASSWORD` | Password Generator | Essentiels |
-| `SSHKEY` | SSH Key Generator | Essentiels |
-| `CERTGEN` | Certificate Generator | Essentiels |
-| `JWT` | JWT Parser | Essentiels |
-| `TOTP` | TOTP Generator | Essentiels |
-| `PWDAUDIT` | Password Auditor | Essentiels |
-| `SSHAUDIT` | SSH Key Auditor | Essentiels |
+| `HASH` | Générateur de hachage | Essentiels |
+| `HMAC` | Générateur HMAC | Essentiels |
+| `PASSWORD` | Générateur de mots de passe | Essentiels |
+| `SSHKEY` | Générateur de clé SSH | Essentiels |
+| `CERTGEN` | Générateur de certificats | Essentiels |
+| `JWT` | Analyseur JWT | Essentiels |
+| `TOTP` | Générateur TOTP | Essentiels |
+| `PWDAUDIT` | Auditeur de mot de passe | Essentiels |
+| `SSHAUDIT` | Auditeur de clé SSH | Essentiels |
 | `SSHSERVERAUDIT` | Audit serveur SSH | Audit et reconnaissance |
-| `TLSAUDIT` | TLS Auditor | Audit et reconnaissance |
-| `DNSSEC` | DNS Security Checker | Diagnostic réseau |
-| `SMBENUM` | SMB Enumerator | Audit et reconnaissance |
-| `DEFAULTCREDS` | Default Credential Scanner | Audit et reconnaissance |
-| `CVELOOKUP` | CVE Lookup | Essentiels |
-| `SECNUMCLOUD` | SecNumCloud Audit | Audit et reconnaissance |
+| `TLSAUDIT` | Auditeur TLS | Audit et reconnaissance |
+| `DNSSEC` | Vérificateur de sécurité DNS | Diagnostic réseau |
+| `SMBENUM` | Énumérateur SMB | Audit et reconnaissance |
+| `DEFAULTCREDS` | Scanner d'identifiants par défaut | Audit et reconnaissance |
+| `CVELOOKUP` | Recherche CVE | Essentiels |
+| `SECNUMCLOUD` | Audit SecNumCloud | Audit et reconnaissance |
 
 ### Encodage
 
 | ID | Nom | Pack |
 |---|---|---|
-| `BASE64` | Base64 Encoder / Decoder | Essentiels |
-| `URLENC` | URL Encoder / Decoder | Essentiels |
-| `JSON` | JSON Formatter | Essentiels |
-| `REGEX` | Regex Tester | Essentiels |
-| `DIFF` | Text Diff | Essentiels |
-| `TEXTCASE` | Text Case Converter | Essentiels |
+| `BASE64` | Encodeur / Décodeur Base64 | Essentiels |
+| `URLENC` | Encodeur / Décodeur URL | Essentiels |
+| `JSON` | Formateur JSON | Essentiels |
+| `REGEX` | Testeur Regex | Essentiels |
+| `DIFF` | Comparaison de texte | Essentiels |
+| `TEXTCASE` | Convertisseur de casse | Essentiels |
 
 ### Système
 
 | ID | Nom | Pack |
 |---|---|---|
-| `CHMOD` | Chmod Calculator | Essentiels |
-| `DATETIME` | DateTime Converter | Essentiels |
-| `UUID` | UUID Generator | Essentiels |
-| `ULID` | ULID Generator | Essentiels |
-| `CRONTAB` | Crontab Builder | Essentiels |
-| `LOGVIEW` | Log Viewer | Administration |
-| `HOSTS` | Hosts File Editor | Administration |
-| `SSHCONFIG` | SSH Config Generator | Essentiels |
-| `CRONJOB` | Cron Job Manager | Administration |
-| `SERVICES` | Service Status Dashboard | Administration |
+| `CHMOD` | Calculateur Chmod | Essentiels |
+| `DATETIME` | Convertisseur Date/Heure | Essentiels |
+| `UUID` | Générateur UUID | Essentiels |
+| `ULID` | Générateur d'ULID | Essentiels |
+| `CRONTAB` | Constructeur Crontab | Essentiels |
+| `LOGVIEW` | Visionneuse de logs | Administration |
+| `HOSTS` | Éditeur du fichier hosts | Administration |
+| `SSHCONFIG` | Générateur de config SSH | Essentiels |
+| `CRONJOB` | Gestionnaire de tâches cron | Administration |
+| `SERVICES` | Tableau de bord des services | Administration |
 | `NOTES` | Notes | Noyau (permanent) |
-| `DIAGRAM` | Diagram Editor | Administration |
-| `CMDLIB` | Command Library | Noyau (permanent) |
-| `PRIVLAUNCH` | Privilege Launcher | Audit et reconnaissance |
+| `DIAGRAM` | Éditeur de diagrammes | Administration |
+| `CMDLIB` | Bibliothèque de commandes | Noyau (permanent) |
+| `PRIVLAUNCH` | Lanceur de privilèges | Audit et reconnaissance |
 
 ### Natifs externes
 
 | ID | Nom | Pack |
 |---|---|---|
 | `WOL` | Wake-on-LAN | Diagnostic réseau |
-| `OPENPORTS` | Open Ports | Diagnostic réseau |
-| `NETIF` | Network Interfaces | Diagnostic réseau |
-| `ROUTES` | Route Table | Diagnostic réseau |
-| `DNSBATCH` | DNS Batch Resolver | Diagnostic réseau |
-| `WIFI` | WiFi Networks | Diagnostic réseau |
+| `OPENPORTS` | Ports ouverts | Diagnostic réseau |
+| `NETIF` | Interfaces réseau | Diagnostic réseau |
+| `ROUTES` | Table de routage | Diagnostic réseau |
+| `DNSBATCH` | Résolution DNS en lot | Diagnostic réseau |
+| `WIFI` | Réseaux WiFi | Diagnostic réseau |
 
 ## Infrastructure des outils
 
@@ -146,6 +146,11 @@ ajouter une entrée de registre et l'implémentation `IToolView` correspondante.
 - `Pack` : le `ToolPack` auquel l'outil appartient (`Core`, `Essentials`,
   `NetworkDiagnostics`, `Administration`, `Audit` ou `Recipes`) ; nul pour
   les outils externes détectés, qui n'appartiennent à aucun pack
+- `ExternalProviderName` : nom affiché du fournisseur d'un outil externe
+  détecté ; nul pour les outils intégrés
+- `RecipeAuthor`, `RecipeDescription` : l'auteur et la description écrits dans un
+  fichier de recette, renseignés seulement pour un outil issu d'une recette
+  (affichage seulement, jamais vérifiés)
 
 La colonne Pack des tableaux du catalogue ci-dessus donne le pack de chaque
 outil intégré. Un outil dont le pack est désactivé dans les Paramètres, ou
@@ -202,6 +207,10 @@ sélecteur de route `CmbRouteVia` sont les suivantes :
 - `TlsAuditView`
 - `WhoisLookupView`
 
+Dans `SecNumCloudAuditView`, le sélecteur ne fait que remplir la portée avec les
+sous-réseaux que voit la passerelle ; les contrôles de l'audit, ACC-01 compris,
+s'exécutent depuis cet ordinateur.
+
 Les outils qui lancent un shell distant à travers une passerelle doivent
 conserver des délais d'expiration par sonde et une sélection explicite du shell.
 Pour les tests `/dev/tcp`, utilisez `timeout ... bash -c ...` afin que les ports
@@ -235,6 +244,9 @@ dynamiques, avec des identifiants au format :
 ```text
 EXT:PROVIDER:TOOLID
 ```
+
+Une recette importée est enregistrée sous `RCP:<id de la recette>`, catégorie
+`External`, pack `Recipes`.
 
 `ExternalToolWrapperView` lance l'exécutable détecté, applique les
 substitutions `{Host}` et `{Port}` issues de `ToolContext`, capture stdout et
@@ -533,6 +545,9 @@ pas des caractères.
 | `oem` | La page de code OEM de la console | La plupart des outils console de Windows |
 | `ansi` | La page de code ANSI du système, lue auprès de Windows (jamais l'encodage par défaut de l'environnement d'exécution) | Les programmes qui écrivent en page de code ANSI quand leur sortie est redirigée. Mesuré sous Windows 11 : `certutil`, `sort` et `findstr` le font |
 | `utf16le` | UTF-16 petit-boutiste. Une marque d'ordre des octets initiale est retirée | Les programmes qui écrivent en UTF-16, avec ou sans marque. Mesuré sous Windows 11 : `sfc` et `wsl` l'écrivent sans marque |
+
+`certutil` et `wsl` sont refusés comme programmes de recette ; ils ne sont cités
+que comme mesures.
 
 Une marque d'ordre des octets ne sert jamais à deviner un encodage, et l'UTF-16
 gros-boutiste n'est pas pris en charge. Pour `utf8` et `utf16le`, exactement un
@@ -886,23 +901,24 @@ via `ScanHostKeyPins` (`Heimdall.Ssh`), rattaché à `HostKeyReceived` :
 
 ### Un service injoignable n'est pas testé
 
-Le scanner `DEFAULTCREDS` ne signale jamais une connexion échouée comme un
-identifiant modifié (sécurisé). Une connexion refusée, inaccessible, expirée, en
+Hormis les clients de passerelle décrits plus bas, le scanner `DEFAULTCREDS` ne
+signale jamais une connexion échouée comme un identifiant modifié (sécurisé). Une connexion refusée, inaccessible, expirée, en
 échec DNS ou TLS, ou close avant que le service ne réponde, donne une ligne
 `Erreur` dont le détail indique que les identifiants n'ont pas été testés ; seul
 un service qui répond et refuse l'identifiant est `Modifié`.
 
 - Un échec avant l'envoi de tout identifiant arrête ce port : les identifiants
   restants échoueraient de la même façon, aucun n'est donc essayé. Un échec
-  après l'envoi d'un identifiant (connexion perdue, ou pour HTTP une réponse autre
-  que 401/403/407) est signalé sur sa ligne et le port continue.
+  après l'envoi d'un identifiant (connexion perdue, ou pour HTTP une réponse qui n'est ni un succès (2xx ou 3xx)
+  ni 401/403/407) est signalé sur sa ligne et le port continue.
 - Une ligne `Erreur` nomme son port dans le résumé, qui ne dit alors jamais que
   les services semblent sécurisés.
-- Avec la détection automatique désactivée, chaque port TCP fermé du catalogue
-  devient une ligne `Erreur`.
-- Une communauté SNMP se lit sur le datagramme reçu en retour : une réponse SNMP valide est un
-  identifiant par défaut, tout autre datagramme est `Modifié`, et l'ICMP injoignable de l'hôte arrête
-  le port comme un échec de connexion. Le silence est `Erreur` (non testé), car un agent ignore
+- Avec la détection automatique désactivée, une analyse directe fait de chaque port TCP fermé du catalogue une ligne `Erreur`, sauf MySQL et MSSQL, qui sont `Non testé`.
+- Une communauté SNMP se lit sur le datagramme reçu en retour : une réponse SNMP valide à la
+  requête envoyée (même identifiant de requête) est un identifiant par défaut, une réponse valide à une
+  autre requête est ignorée, tout autre datagramme est `Modifié`, et l'ICMP injoignable de l'hôte, ou une
+  erreur de socket avant le départ du datagramme, arrête le port comme un échec de connexion. En analyse
+  directe, le silence est `Erreur` (non testé), car un agent ignore
   une mauvaise communauté sans rien répondre ; une fois qu'un hôte a répondu à une communauté
   dans la même analyse, son silence pour une autre communauté se lit `Modifié`.
 - Un détail ne reprend jamais un message d'exception, qui peut contenir la ligne
@@ -917,6 +933,14 @@ un service qui répond et refuse l'identifiant est `Modifié`.
   passerelle (la clé d'hôte reste vérifiée contre la vraie cible), et SNMP est
   interrogé par le `snmpget` (net-snmp) de la passerelle. Une passerelle sans
   `snmpget` laisse la ligne SNMP en `Non testé`.
+- À travers une passerelle, PostgreSQL, MySQL, MSSQL et SNMP sont testés par le client de la passerelle
+  elle-même (`psql`, `mysql`, `sqlcmd`, `snmpget`). La ligne n'est `Par défaut !` que si le client sort avec
+  le code 0 et affiche le résultat de la requête. Un client absent laisse la ligne en `Non testé`, et une
+  commande que la passerelle ne termine pas à temps donne une ligne `Erreur`. Tout autre résultat donne
+  `Modifié` (un code 0 sans le résultat attendu compte aussi) : par cette voie, un port de base de données
+  que le client n'a pas pu joindre, et un agent SNMP qui reste silencieux, se lisent donc `Modifié`. `psql`
+  est lancé sans `-d`, donc il vise une base nommée d'après l'utilisateur : une base absente se lit `Modifié`
+  même quand le mot de passe a été accepté.
 - Les contrôles HTTP, FTP, Telnet et Redis à travers une passerelle lancent `nc`
   (netcat) sur la passerelle et lisent d'abord son code de sortie. Une passerelle
   sans `nc` laisse la ligne en `Non testé` (le contrôle n'a pas pu s'exécuter).
@@ -934,11 +958,11 @@ connexion et une connexion que le serveur a refusée ne sont jamais un
 identifiant refusé : la ligne est `Erreur` (non testé) et le dit, sauf là où le
 tableau indique `Non testé`.
 
-| Service | Accepté (`Par défaut`) | Refusé (`Modifié`) | Non testé (`Erreur`, ou `Non testé` là où c'est indiqué) |
+| Service | Accepté (`Par défaut !`) | Refusé (`Modifié`) | Non testé (`Erreur`, ou `Non testé` là où c'est indiqué) |
 |---|---|---|---|
 | FTP | `230` après `USER` (aucun `PASS` n'est envoyé), ou `230` ou `202` après `PASS` | `530` | un accueil qui n'est pas `220` (arrête le port), tout autre code, un texte qui n'est pas une réponse FTP, une réponse de plus de 4 Kio |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | les autres erreurs comme `-ERR` ou `-LOADING`, un texte qui n'est pas du Redis, rien |
-| HTTP | une réponse 2xx ou 3xx à une requête avec identifiants, seulement quand le même port refuse (`401`, `403`, `407`) une requête sans | `401`, `403`, `407` | une réponse 2xx à une requête sans identifiants (aucune authentification n'est requise : le port est arrêté, et la ligne indique `Non testé`, pas `Erreur`), toute autre réponse à une requête sans identifiants (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP), une requête qui n'a pas pu être faite, tout autre statut |
+| HTTP | une réponse 2xx ou 3xx à une requête avec identifiants, seulement quand le même port refuse (`401`, `403`, `407`) une requête sans | `401`, `403`, `407` | une réponse 2xx à une requête sans identifiants (aucune authentification n'est requise : le port est arrêté, et la ligne indique `Non testé`, pas `Erreur`), toute autre réponse à une requête sans identifiants (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP), une requête qui n'a pas pu être faite, tout autre statut, un texte qui n'est pas une ligne de statut HTTP |
 | PostgreSQL | AuthenticationOk | une erreur de classe SQLSTATE 28 | une demande de mot de passe (clair, MD5, SASL), que la vérification n'envoie jamais (le port n'est pas arrêté, l'utilisateur change à chaque paire ; la ligne indique `Non testé`, pas `Erreur`), toute autre erreur ou tout autre message, rien, des octets qui ne sont pas du PostgreSQL |
 | VNC | le type de sécurité "None" est proposé | rien | tout type de sécurité sauf "None" (authentification VNC, TLS, VeNCrypt, ARD, ...), qui demande une authentification que la vérification ne sait pas faire et à laquelle elle n'envoie jamais de mot de passe (le port est arrêté, et la ligne indique `Non testé`, pas `Erreur`), pas de bannière `RFB`, aucun type de sécurité proposé, type 0 en RFB 3.3 |
 | Telnet | une invite de shell ou d'équipement | tout autre texte | seulement la négociation d'options, ou aucun texte visible |
@@ -946,17 +970,21 @@ tableau indique `Non testé`.
 
 Les mêmes règles FTP lisent l'échange direct et la transcription que renvoie une passerelle.
 
+Le tableau décrit la voie directe. MySQL et MSSQL n'ont pas de vérification directe : en analyse directe,
+leurs lignes sont `Non testé`. À travers une passerelle, PostgreSQL, MySQL et MSSQL sont testés par le
+client de la passerelle, qui envoie bien le mot de passe (voir plus haut).
+
 Une ligne n'affirme jamais plus que ce qui a été testé :
 
 - Un serveur qui demande un mot de passe ou une authentification que le scanner ne sait pas faire
   (demande de mot de passe PostgreSQL, tout type de sécurité VNC sauf "None") donne `Non testé` avec le
-  détail "mot de passe non envoyé", jamais `Erreur` ni `Modifié` : le scanner n'envoie pas le mot de passe.
+  détail qui dit que le serveur demande un mot de passe que la vérification n'envoie pas, jamais `Erreur` ni `Modifié` : le scanner n'envoie pas le mot de passe.
 - Un port HTTP est interrogé une fois sans identifiants après qu'une requête avec identifiants a reçu un
-  succès. Ce succès n'est une ligne `Par défaut` que si cette requête est refusée (`401`, `403` ou `407`).
+  succès. Ce succès n'est une ligne `Par défaut !` que si cette requête est refusée (`401`, `403` ou `407`).
   S'il répond aussi par un succès, la ligne dit que le port répond sans authentification et que les
   identifiants n'ont pas été testés, et les autres paires du port sont ignorées. Toute autre réponse
   (redirection, `404`, `5xx`, rien, un texte qui n'est pas une ligne de statut HTTP) donne `Erreur`
-  ("réponse inattendue") : le port n'est pas arrêté, puisqu'un identifiant a été envoyé. La réponse est conservée
+  (le détail dit que le service n'a pas répondu comme le fait HTTP) : le port n'est pas arrêté, puisqu'un identifiant a été envoyé. La réponse est conservée
   par hôte et par port pour la durée de l'analyse ; une requête qui n'a pas pu être faite n'est pas conservée, et la paire suivante la pose à nouveau. Cette requête n'est envoyée qu'après qu'un identifiant a
   été accepté : un port qui refuse tous les identifiants reste `Modifié`.
 - Avec la détection automatique, SNMP est sondé en UDP et non en TCP : une requête avec une communauté
@@ -994,12 +1022,12 @@ parle à quoi, et pas seulement ce qui existe :
   L'appartenance et les passerelles viennent de `VlanInfo`, qui porte déjà les
   deux.
 - Une arête de chaque hôte vers son segment. Un hôte qui est lui-même la
-  passerelle est relie dans l'autre sens, depuis le segment, afin qu'il se lise
+  passerelle est relié dans l'autre sens, depuis le segment, afin qu'il se lise
   comme le centre.
-- Des formes qui suivent le role : un cylindre pour une base de données, un
+- Des formes qui suivent le rôle : un cylindre pour une base de données, un
   hexagone pour un équipement de routage, un cube pour un hyperviseur. Ce sont
-  des formes intégrées a mxGraph, jamais des stencils, car le bundle vendoré est
-  élagué et un stencil manquant s'affiche en boite vide.
+  des formes intégrées à mxGraph, jamais des stencils, car le bundle vendoré est
+  élagué et un stencil manquant s'affiche en boîte vide.
   `DrawIoExporterTopologyTests` échoue si un style en nomme un autre.
 
 ### Les noeuds d'hôte ouvrent des sessions
@@ -1011,14 +1039,14 @@ Un hôte dont les ports ouverts offrent une session que Heimdall sait ouvrir est
 cartographie.
 
 Sélectionner un tel noeud et choisir Ouvrir la session dans le menu contextuel
-de la toile connecte. Le mode edition de draw.io ne suit le lien d'une cellule
-sur aucun geste de souris, donc Heimdall donne son entrée propre a l'action
+de la toile connecte. Le mode édition de draw.io ne suit le lien d'une cellule
+sur aucun geste de souris, donc Heimdall donne son entrée propre à l'action
 plutôt que de compter sur un clic.
 
 Le format du lien est `SessionLaunchRequest`, qui l'écrit et le relit. Tout ce
 qu'un lien contient est non fiable, car un fichier .drawio peut venir de
-n'importe ou et le lien est une instruction pour atteindre une machine : seul un
-protocole d'une liste fixe est accepte, l'hôte doit être une adresse ou un nom
+n'importe où et le lien est une instruction pour atteindre une machine : seul un
+protocole d'une liste fixe est accepté, l'hôte doit être une adresse ou un nom
 d'hôte simple, et le port doit être dans la plage. Une demande valide est
 ensuite annoncée à l'utilisateur, protocole et destination, avant toute
 connexion.
@@ -1053,9 +1081,9 @@ Fichier > Fusionner un scan lit un scan fraîchement exporté dans le diagramme 
 l'écran au lieu de le remplacer. `DiagramScanMerge` applique trois règles :
 
 1. Une cellule présente dans les deux documents conserve sa géométrie et prend
-   le libellé, le style et le lien du scan. La mise en page appartient a
+   le libellé, le style et le lien du scan. La mise en page appartient à
    l'utilisateur, les données au scan.
-2. Une cellule dessinée par l'utilisateur n'est jamais touchee. Les cellules de
+2. Une cellule dessinée par l'utilisateur n'est jamais touchée. Les cellules de
    Heimdall se reconnaissent à leur préfixe d'identifiant ; tout le reste
    appartient à l'utilisateur.
 3. Une cellule Heimdall que le scan ne rapporte plus est conservée et grisée,
@@ -1063,7 +1091,7 @@ l'écran au lieu de le remplacer. `DiagramScanMerge` applique trois règles :
 
 Cela fonctionne parce que les identifiants de cellule dérivent de l'adresse de
 l'hôte et non d'un compteur, si bien que le même hôte garde le même identifiant
-d'un export a l'autre.
+d'un export à l'autre.
 
 ### Enregistrement, brouillons et reprise
 
@@ -1073,15 +1101,15 @@ fichier courant ; Enregistrer sous en demande toujours un nouveau. Ctrl+S dans
 l'éditeur fait la même chose que le bouton Enregistrer. Fermer l'onglet, ou
 remplacer le document, demande quoi faire du travail non enregistré.
 
-Chaque modification signalée par l'éditeur est aussi ecrite comme brouillon sous
+Chaque modification signalée par l'éditeur est aussi écrite comme brouillon sous
 le répertoire de données de l'application, indexée par une empreinte du chemin
-du document. Un brouillon est supprime dès que le document atteint son vrai
+du document. Un brouillon est supprimé dès que le document atteint son vrai
 fichier ; un brouillon encore présent à l'ouverture signifie donc que la session
 précédente ne s'est pas terminée, et l'éditeur le repropose. L'état lui-même vit
 dans `DiagramDocumentState`, qui répond à ce qu'un enregistrement doit faire
 ensuite et s'il reste du travail non enregistré.
 
-### Langue, theme et WebView2
+### Langue, thème et WebView2
 
 La page hôte est ouverte sous la forme
 `heimdall-host.html?lang=<en|fr>&theme=<dark|light>` et transmet les deux à
@@ -1102,7 +1130,7 @@ Heimdall (le hook `heimdallDrawioApp` dans `js/bootstrap.js`, la
 Content-Security-Policy dans `index.html`) et réécrit les lignes de version de
 `VENDORED.md` et des deux fichiers `THIRD-PARTY-NOTICES`.
 `DrawioAssetGuardTests` vérifie ensuite que ces manifestes correspondent à la
-version que le bundle declare. Faire un test de fumée complet de l'outil avant
+version que le bundle déclare. Faire un test de fumée complet de l'outil avant
 de commiter : les gardes lisent le source, pas le comportement.
 
 ## Command Library et TwinShell

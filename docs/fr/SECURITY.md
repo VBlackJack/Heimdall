@@ -500,7 +500,7 @@ accepte immédiatement une empreinte stockée ; sinon il demande la clé présen
 avant de lancer plink avec `-hostkey`. Si aucun de ces chemins ne parvient à
 résoudre une empreinte de confiance pour Heimdall, l'opération retourne
 `SshFailureCode.HostKeyUnavailable` et refuse de se rabattre sur le cache
-propre à PuTTY/Plink.
+propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé, mais plink n'a aucune option pour désactiver GSSAPI : un échange de clés GSSAPI n'envoie aucune clé d'hôte, donc cette clé manuelle n'est pas vérifiée, et sur une machine jointe à un domaine face à un serveur qui l'active, plink peut encore s'authentifier avec Kerberos pendant la sonde. Ce résidu n'est pas fermé : le fermer demanderait une session de sonde dédiée.
 
 L'identité d'un tunnel réutilisable inclut la cible distante, le mode de
 transfert et un hachage SHA-256 versionné des identifiants, adresses, comptes,
@@ -1939,7 +1939,7 @@ un. **Un profil qui s'authentifie par clé et sans mot de passe n'est pas concer
 jamais le fichier, il n'a donc rien à protéger ici, et rien n'est affirmé ici au sujet des
 connexions par clé seule.
 
-**Une réponse vide au mot de passe n'écrit aucun fichier.** Quand une session a un nom d'utilisateur mais ni mot de passe enregistré ni clé, la demande de mot de passe peut recevoir une réponse vide, pour se connecter avec Kerberos ou une clé Pageant. Heimdall n'écrit alors aucun fichier de mot de passe et aucun mot de passe n'est envoyé. Plink démarre toujours en mode batch (`-batch`), quels que soient les identifiants : il tourne sur une console que personne ne voit, donc une invite à laquelle il ne peut pas répondre (une clé refusée, un mot de passe enregistré erroné, une phrase secrète de clé, un second facteur, un nouveau mot de passe) attendrait indéfiniment. En mode batch, Plink se termine aussitôt et le terminal en donne la raison ("Échec de l'authentification." avec le motif). Le mot de passe enregistré parvient toujours à Plink par le fichier de mot de passe, que Plink lit avant le contrôle du mode batch.
+**Une réponse vide au mot de passe n'écrit aucun fichier.** Quand une session a un nom d'utilisateur mais ni mot de passe enregistré ni clé, la demande de mot de passe peut recevoir une réponse vide, pour se connecter avec Kerberos ou une clé Pageant. Heimdall n'écrit alors aucun fichier de mot de passe et aucun mot de passe n'est envoyé. Plink démarre toujours en mode batch (`-batch`), quels que soient les identifiants : il tourne sur une console que personne ne voit, donc une invite à laquelle il ne peut pas répondre (une clé refusée, un mot de passe enregistré erroné, une phrase secrète de clé, un second facteur, un nouveau mot de passe) attendrait indéfiniment. En mode batch, Plink se termine aussitôt et le terminal en donne la raison ("Échec de l'authentification." avec le motif). Le mot de passe enregistré parvient au Plink fourni et attesté par un tube nommé, sous Windows, quand il y a un mot de passe à envoyer ; le fichier de mot de passe, que Plink lit avant le contrôle du mode batch, ne sert que pour un lanceur non attesté, comme un `PlinkPath` personnalisé.
 
 La fin du processus reste le filet de sécurité, tous les chemins qui libèrent le fichier passent par
 une barrière unique afin que la suppression s'exécute exactement une fois, et un lancement qui
@@ -1955,8 +1955,8 @@ lu le fichier, et la preuve diffère selon le chemin :
   est lié, ce qui n'est **pas** conditionné par l'attestation ci-dessus. La fenêtre est normalement d'une à quatre secondes, et monte jusqu'à
   trente environ.
 - **Dans une session de terminal, un plink personnalisé et non attesté garde le fichier pendant toute la session**, jusqu'à la fin du
-  processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall ne
-  le signale pas encore.
+  processus. Pointer `PlinkPath` vers un autre exécutable accepte cette exposition. Heimdall le signale
+  une fois la session ouverte : "Ce Plink n'a pas pu être vérifié comme la copie fournie : le mot de passe reste dans un fichier temporaire jusqu'à la fin de la session."
 
 Si Heimdall est tué ou plante dans l'une de ces fenêtres, le fichier reste dans le dossier temporaire,
 réservé à son propriétaire, avec le préfixe `heimdall_ssh_pw_` (ou l'ancien `heimdall_pw_`). Au

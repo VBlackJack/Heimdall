@@ -143,6 +143,10 @@ the corresponding `IToolView` implementation.
 - `Pack`: the `ToolPack` the tool belongs to (`Core`, `Essentials`,
   `NetworkDiagnostics`, `Administration`, `Audit` or `Recipes`); null for
   detected external tools, which belong to no pack
+- `ExternalProviderName`: provider display name of a detected external tool;
+  null for built-in tools
+- `RecipeAuthor`, `RecipeDescription`: the author and the description written in
+  a recipe file, set only for a recipe tool (display only, never verified)
 
 The Pack column of the catalog tables above shows the pack of each built-in
 tool. A tool whose pack is turned off in Settings, or forbidden by the machine
@@ -194,6 +198,9 @@ requires a pinned gateway host key before connecting. Current views with a
 - `TlsAuditView`
 - `WhoisLookupView`
 
+In `SecNumCloudAuditView` the selector only fills the scope with the subnets the
+gateway sees; the audit checks, ACC-01 included, run from this computer.
+
 Tools that shell out through a gateway must keep per-probe timeouts and
 explicit shell selection. For `/dev/tcp` checks, use `timeout ... bash -c ...`
 so filtered ports do not leave remote shell processes running after the SSH
@@ -226,6 +233,9 @@ user-configured search paths from `AppSettings` (`SysinternalsPath`,
 ```text
 EXT:PROVIDER:TOOLID
 ```
+
+An imported recipe is registered as `RCP:<recipe id>`, category `External`, pack
+`Recipes`.
 
 `ExternalToolWrapperView` launches the detected executable, applies `{Host}`
 and `{Port}` placeholders from `ToolContext`, captures stdout/stderr, and
@@ -501,6 +511,9 @@ stream, and that cap counts bytes, not characters.
 | `oem` | The OEM code page of the console | Most console tools of Windows |
 | `ansi` | The system ANSI code page, read from Windows (never the default encoding of the runtime) | Programs that write the ANSI code page when their output is redirected. Measured on Windows 11: `certutil`, `sort` and `findstr` do |
 | `utf16le` | UTF-16 little endian. One leading byte order mark is dropped | Programs that write UTF-16, with or without a mark. Measured on Windows 11: `sfc` and `wsl` write it without a mark |
+
+`certutil` and `wsl` are refused as recipe programs; they are named only as
+measurements.
 
 A byte order mark is never used to guess an encoding, and UTF-16 big endian is
 not supported. For `utf8` and `utf16le`, exactly one leading U+FEFF is dropped
@@ -820,24 +833,24 @@ audit (ACC-01) decide on the host key before any password is sent, through
 
 ### A service that cannot be reached is not tested
 
-The `DEFAULTCREDS` scanner never reports a failed connection as a changed
-(secured) credential. A connection that is refused, unreachable, times out, fails
+Except for the gateway clients described below, the `DEFAULTCREDS` scanner never
+reports a failed connection as a changed (secured) credential. A connection that is refused, unreachable, times out, fails
 DNS or the TLS handshake, or ends before the service answers, is an `Error` row
 whose detail says the credentials were not tested; only a service that answers
 and refuses the credential is `Changed`.
 
 - A failure before any credential was sent stops that port: the remaining
   credentials would fail the same way, so none is tried. A failure after a
-  credential was sent (connection lost, or for HTTP an answer other than 401/403/407) is reported on
+  credential was sent (connection lost, or for HTTP an answer that is neither a success (2xx or 3xx) nor 401/403/407) is reported on
   its row and the port goes on.
 - An `Error` row names its port in the summary, which then never says that the
   services appear secured.
-- With auto-detect off, every closed catalogue TCP port becomes an `Error`
-  row.
-- An SNMP community is read from the datagram it gets back: a valid SNMP reply is
-  a default credential, any other datagram is `Changed`, and the host's ICMP
-  unreachable stops the port as a connection failure. Silence is `Error` (not
-  tested), since an agent drops a wrong community without a word; once a host has
+- With auto-detect off, a direct scan turns every closed catalogue TCP port into an `Error` row, except MySQL and MSSQL, which are `Not tested`.
+- An SNMP community is read from the datagram it gets back: a valid SNMP reply to
+  the request sent (same request id) is a default credential, a valid reply to
+  another request is ignored, any other datagram is `Changed`, and the host's ICMP
+  unreachable, or a socket error before the datagram leaves, stops the port as a
+  connection failure. On a direct scan, silence is `Error` (not tested), since an agent drops a wrong community without a word; once a host has
   answered any community in the same scan, its silence for another community is
   read as `Changed`.
 - A detail never repeats an exception message, which can hold the command line
@@ -852,6 +865,15 @@ and refuses the credential is `Changed`.
   still checked against the real target), and SNMP is asked by the gateway's
   own `snmpget` (net-snmp). A gateway without `snmpget` leaves the SNMP row
   as `Not tested`.
+- Through a gateway, PostgreSQL, MySQL, MSSQL and SNMP are tested by the gateway's
+  own client (`psql`, `mysql`, `sqlcmd`, `snmpget`). The row is `Default!` only
+  when the client exits 0 and prints the query result. A client that is not
+  installed leaves the row `Not tested`, and a command the gateway does not finish
+  in time is an `Error` row. Any other outcome is `Changed` (an exit 0 without the
+  expected result counts too), so on this route a database port the client could
+  not reach, and an SNMP agent that stays silent, read as `Changed`. `psql` is run
+  without `-d`, so it targets a database named after the user: a missing database
+  reads `Changed` even when the password was accepted.
 - The HTTP, FTP, Telnet and Redis checks through a gateway run `nc` (netcat) on
   the gateway and read its exit status first. A gateway without `nc` leaves the
   row `Not tested` (the check could not run). A connection `nc` could not make,
@@ -868,7 +890,7 @@ A reply that is not the service's, an error that is not about the login, and a
 connection the server refused are never a refused credential: the row is `Error`
 (not tested) and says so, except where the table notes `Not tested`.
 
-| Service | Accepted (`Default`) | Refused (`Changed`) | Not tested (`Error`, or `Not tested` where noted) |
+| Service | Accepted (`Default!`) | Refused (`Changed`) | Not tested (`Error`, or `Not tested` where noted) |
 |---|---|---|---|
 | FTP | `230` after `USER` (no `PASS` is sent), or `230` or `202` after `PASS` | `530` | a greeting that is not `220` (stops the port), any other code, text that is not an FTP reply, a reply longer than 4 KiB |
 | Redis | `+PONG` | `-NOAUTH`, `-WRONGPASS`, `-NOPERM`, `-DENIED` | other errors such as `-ERR` or `-LOADING`, text that is not Redis, nothing |
@@ -880,16 +902,20 @@ connection the server refused are never a refused credential: the row is `Error`
 
 The same FTP rules read the direct exchange and the transcript a gateway returns.
 
+The table describes the direct route. MySQL and MSSQL have no direct check: on a
+direct scan their rows are `Not tested`. Through a gateway, PostgreSQL, MySQL and
+MSSQL are tested by the gateway's client, which does send the password (see above).
+
 A row never claims more than was tested:
 
 - A server that asks for a password or an authentication the scanner cannot answer (PostgreSQL password
-  request, any VNC security type but "None") is `Not tested` with the detail "password not sent", never
+  request, any VNC security type but "None") is `Not tested` with a detail that says the server asks for a password the check does not send, never
   `Error` or `Changed`: the scanner does not send the password.
 - An HTTP port is asked once without credentials after a request with credentials was answered with a
-  success. The success is a `Default` row only when that request is refused (`401`, `403` or `407`). If
+  success. The success is a `Default!` row only when that request is refused (`401`, `403` or `407`). If
   the port answers a success there too, the row says that the port answers without authentication and
   that the credentials were not tested, and the remaining pairs of the port are skipped. Any other answer
-  (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line) is `Error` ("unexpected reply"):
+  (redirect, `404`, `5xx`, nothing, text that is not an HTTP status line) is `Error` (the detail says the service did not answer as HTTP does):
   the port is not stopped, since a credential was sent. The answer is kept per host and port for the
   duration of the scan; a request that could not be made is not kept, and the next pair asks again. That request is sent only after a credential was accepted, so a port that
   refuses every credential stays `Changed`.
@@ -958,17 +984,17 @@ The session itself is opened through `ToolContext.OpenSessionAction`, wired by
 
 Right-clicking a row in Network Cartography offers the same two things about the
 host it found. Open session connects without saving anything, through
-`ToolContext.OpenSessionAction`. Add to servers keeps it, through
+`ToolContext.OpenSessionAction`. Add to Sessions keeps it, through
 `ToolContext.AddServerAction`, which opens the ordinary Add Server dialog filled in
 with the address, the name the scan resolved and the session the open ports call
 for. Nothing is written until the dialog is accepted.
 
 Both entries take the protocol from `SessionProtocolChoice`, so they cannot
 disagree with each other or with the diagram's links. A host offering no session at
-all is still worth recording, so Add to servers falls back to SSH on its default
+all is still worth recording, so Add to Sessions falls back to SSH on its default
 port and lets the dialog say otherwise, while Open session is simply not offered.
 
-Add to servers used to ask the shell for a tool named `__ADD_SERVER__`, which no
+Add to Sessions used to ask the shell for a tool named `__ADD_SERVER__`, which no
 registry knew; opening an unknown tool id does not throw, it puts a tab reading
 `Tool: <id>` on screen. `ToolRouteReachabilityGuardTests` now reads every tool id
 written as a literal at a call site and refuses one the registry cannot build.

@@ -817,7 +817,7 @@ Additionally, `/dev/tcp` is a bash-only feature. If the gateway's login shell is
 
 **Root cause**: `servers.testenv.json` contains server profiles, not `SshGatewayDto` entries. Heimdall stores SSH gateways in the runtime build's `config\settings.json` under `AppSettings.SshGateways`, while server profiles in `servers.json` only hold references to those gateway ids. If the active build configuration has no matching gateway in `settings.json`, the edit dialog has nothing to list and gateway-chain resolution cannot bind the referenced id.
 
-This is easy to miss because the repo root also has a `config\settings.json`, but a Debug launch reads from `src\Heimdall.App\bin\Debug\net10.0-windows\config\settings.json`.
+This is easy to miss because the build output also has a `config` folder, but a Debug launch does not read settings from it: the app reads `settings.json` from its data root, `%LOCALAPPDATA%\Heimdall\` by default, or the `--data-dir` folder when Heimdall is started with that option.
 
 **Solution**: Inject the TestEnv gateway into the exact runtime settings file used by the executable, then restart Heimdall:
 

@@ -89,17 +89,19 @@ dotnet build Heimdall.slnx -c Debug -p:nodeReuse=false
 dotnet test Heimdall.slnx --no-build
 ```
 
-Le script de build met à jour les métadonnées de version de
-`src/Heimdall.App/Heimdall.App.csproj` avant de compiler. Si vous lancez
-`Build.ps1` au cours d'une passe de développement et que vous ne souhaitez pas
-conserver la version incrémentée automatiquement, restaurez les valeurs du
-fichier projet avant de committer.
+Le script de build n'écrit les métadonnées de version dans
+`src/Heimdall.App/Heimdall.App.csproj` que lors d'une vraie exécution Release
+(`-Mode Release` sans `-DryRun`), parce que cette écriture devient le commit de
+release. Une compilation Debug et une simulation passent les mêmes valeurs à
+MSBuild (`-p:Version`, `-p:InformationalVersion`) et laissent le fichier intact.
 
 ## Conventions de version
 
 `Heimdall.App.csproj` porte :
 
-- `<Version>1.0.MMDD.xx</Version>`
+- `<Version>1.0.MMDD.N</Version>`, `N` étant la séquence du jour sans zéro initial
+  (`1.0.1127.1`) ; le MSI reçoit sa propre ProductVersion dérivée du numéro de
+  build (`ConvertTo-MsiProductVersion` dans `scripts/BuildVersioning.ps1`)
 - `<InformationalVersion>YYYY.MMDDxx</InformationalVersion>`
 
 `Build.ps1` incrémente automatiquement `xx` en fonction des dossiers de
@@ -122,7 +124,7 @@ produit.
 <type>/<description-courte-en-kebab>
 ```
 
-`<type>` reprend le vocabulaire deja utilise par les sujets de commit, pour qu'une branche et ses
+`<type>` reprend le vocabulaire déjà utilisé par les sujets de commit, pour qu'une branche et ses
 commits s'accordent : `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`, `style`,
 `chore`, `release`.
 
@@ -133,12 +135,12 @@ docs/rdp-memory-measured
 test/credential-protector-isolation
 ```
 
-Ne prefixez **pas** une branche du nom d'un outil ou d'un assistant. `claude/...` et `codex/...`
-ont ete utilises jusqu'au 2026-08-25 et ont disparu : ils disaient qui avait tape, ce dont
+Ne préfixez **pas** une branche du nom d'un outil ou d'un assistant. `claude/...` et `codex/...`
+ont été utilisés jusqu'au 2026-08-25 et ont disparu : ils disaient qui avait tapé, ce dont
 personne n'a besoin, et masquaient ce qui changeait, ce dont tout le monde a besoin. Devant une
-liste de trente branches, on doit pouvoir dire a quoi sert chacune sans l'ouvrir.
+liste de trente branches, on doit pouvoir dire à quoi sert chacune sans l'ouvrir.
 
-Il n'y a volontairement pas de `add/`. Il veut dire la meme chose que `feat/`, et deux prefixes
+Il n'y a volontairement pas de `add/`. Il veut dire la même chose que `feat/`, et deux préfixes
 pour un seul sens, c'est ainsi qu'une convention pourrit.
 
 ## Standards de code
@@ -292,11 +294,28 @@ puis alignez le chemin du dossier dessus. Exemple : utiliser
 
 La CI doit imposer :
 
-- restore/build/test avec les avertissements traités comme des erreurs ;
-- la suite de tests complète de la solution ;
-- la parité des clés de locale JSON ;
-- les contrôles de formatage ;
-- une analyse informative des paquets vulnérables.
+- restore en mode verrouillé (`dotnet restore --locked-mode`), puis build avec
+  les avertissements traités comme des erreurs ;
+- la suite de tests complète de la solution, hors catégories `CIUnstable` et
+  `RequiresDesktop`, exécutées dans des chaînes non bloquantes (voir
+  CI_FLAKY_TESTS.md) ;
+- la parité des clés de locale JSON (via la suite de tests) ;
+- les contrôles de formatage (`dotnet format --verify-no-changes`) ;
+- les tests propres aux modules de l'éditeur milkdown (`npm test`) ;
+- une analyse des paquets vulnérables : un paquet NuGet vulnérable reste un
+  avertissement, une analyse qui ne va pas à son terme échoue, et l'audit npm
+  échoue en sévérité haute ou critique hors de sa base de référence ;
+- des contrôles PowerShell sur les scripts de build et de release.
+
+Les références de paquets sont verrouillées : `Directory.Build.props` active
+`RestorePackagesWithLockFile` et la CI restaure avec `--locked-mode` ; un
+changement de paquet doit donc committer le `packages.lock.json` régénéré de
+chaque projet concerné. Les mises à jour de dépendances arrivent par Dependabot,
+en pull requests vers `dev` : NuGet chaque semaine (cinq ouvertes au plus ;
+correctifs `Microsoft.*` et `System.*` groupés ; versions majeures retenues pour
+`wix` (l'outil en ligne de commande WiX), `WixToolset.*`, JsonSchema.Net,
+Xunit.StaFact, et `Microsoft.*`/`System.*` jusqu'au passage à .NET 11 ;
+FluentAssertions retenu sous 8.0), GitHub Actions chaque mois.
 
 Commande de revue manuelle des dépendances :
 

@@ -16,7 +16,7 @@ Un petit ensemble de tests, stables sur les postes de développement, vire au
 rouge de manière intermittente sur le runner Windows de GitHub Actions. Ces
 tests portent le marqueur `[Trait("Category", "CIUnstable")]` et sont exclus de
 la passe de tests bloquante de la CI via
-`dotnet test --filter "Category!=CIUnstable"`.
+`dotnet test --filter "Category!=CIUnstable&Category!=RequiresDesktop"`.
 
 Une seconde étape non bloquante dans `.github/workflows/ci.yml` exécute les
 mêmes tests avec `continue-on-error: true`, de sorte que la chaîne continue de
@@ -55,8 +55,8 @@ une annotation en `annotation_level: "failure"`, que `gh run view` affiche sans
 `--log`. Mais cette annotation dit seulement
 `Process completed with exit code 1.`, elle est attribuée au job plutôt qu'à
 l'étape, et ses champs `title` et `raw_details` sont vides. Elle ne nomme ni la
-chaîne, ni le test en échec, ni les compteurs. Avec trois étapes
-`continue-on-error` dans le workflow, elle ne dit pas laquelle a échoué.
+chaîne, ni le test en échec, ni les compteurs. Avec plusieurs étapes
+`continue-on-error` dans le workflow (cinq aujourd'hui), elle ne dit pas laquelle a échoué.
 
 Le verdict d'une chaîne informative doit donc être dérivé du log brut, de ses
 totaux de tests et du marqueur de sortie du processus :
@@ -232,7 +232,7 @@ font pas partie de cet inventaire.
 `UpdateRelaunchScriptExecutionTests` (8 théories, un cas par hôte PowerShell) et
 `WinRmLaunchExitGuardExecutionTests` (2 théories) lancent un vrai processus
 PowerShell fils et l'attendent avec une borne de 60 secondes. Voir la cause
-racine 5 ci-dessous.
+racine 5 ci-dessus.
 
 `CiUnstableInventoryGuardTests` garde ce tableau honnête : il parcourt les
 sources de tests à la recherche de chaque `[Trait("Category", "CIUnstable")]` et
@@ -400,12 +400,13 @@ dotnet test Heimdall.slnx --filter "Category=RequiresDesktop"
 ```
 
 Les tests qui lancent le vrai `Heimdall.exe` (`[ProductLaunchFact]`,
-aujourd'hui `E2E/ShellLaunchTests`) sont ignorés sauf si
-`HEIMDALL_UITESTS_LAUNCH_PRODUCT` vaut `1`. L'exécutable n'a aucun moyen
-d'utiliser un autre répertoire de données : sur un poste de développement, il
-tourne donc sur le profil du développeur lui-même. Il y écrit son journal et
-démarre le moteur de tâches planifiées, qui exécute toute tâche en retard dès
-son premier tic. L'étape `RequiresDesktop` de la CI définit la variable, le
+aujourd'hui les trois classes sous `E2E/`) sont ignorés sauf si
+`HEIMDALL_UITESTS_LAUNCH_PRODUCT` vaut `1`. `MaskedCopyTests` et
+`SharedSessionsDayOneTests` le démarrent avec `--data-dir` sur un dossier
+jetable ; `ShellLaunchTests` non : sur un poste de développement, il tourne donc
+sur le profil du développeur lui-même. Il y écrit son journal et démarre le
+moteur de tâches planifiées, qui exécute toute tâche en retard dès son premier
+tic. L'étape `RequiresDesktop` de la CI définit la variable, le
 profil du runner étant jetable. Pour les lancer quand même en local :
 
 ```powershell

@@ -138,11 +138,11 @@ Celles-ci restent préférables en test de fumée manuel :
 - profil RDP RD Gateway : renseigner `RdpGateway` force le mode Externe, les profils de passerelle `.rdp` importés se lancent en externe, et l'onglet mstsc allégé affiche le statut lancement/remplissage automatique/fermeture sans exposer le mot de passe
 - préréglages des Paramètres RDP : ajout/suppression/réinitialisation des lignes largeur-hauteur, les lignes invalides restent visibles, l'enregistrement est bloqué tant qu'elles ne sont pas corrigées
 - divulgation RDP en cours de session au périmètre du volet et effacement lors de la reconnexion, lorsqu'un serveur de test est disponible
-- mode RDP Ajuster à la fenêtre (par défaut) : se connecter à une cible RDP quelconque et vérifier qu'aucune barre de défilement horizontale ou verticale n'apparaît sur la session embarquée, quelle que soit la taille de fenêtre ou après un changement de résolution
+- mode RDP **Adapter à la fenêtre** (à choisir sous **Mode de résolution** ; les nouveaux profils partent sur **Auto (recommandé)**) : se connecter à une cible RDP quelconque et vérifier qu'aucune barre de défilement horizontale ou verticale n'apparaît sur la session embarquée, quelle que soit la taille de fenêtre ou après un changement de résolution
 - sortie du plein écran RDP via la pastille, F11, Échap et Ctrl+Shift+F11, avec le focus tantôt sur le chrome WPF, tantôt dans la session RDP
 - filtre de premier plan du plein écran RDP : lorsque Heimdall est en plein écran mais qu'une autre application est au premier plan, Échap / F11 doivent atteindre cette application et ne pas être absorbés par Heimdall
 - les bandes de letterbox RDP en mode résolution fixe s'affichent avec la couleur de fond du thème, et non avec la surface hôte gris clair par défaut
-- section Résolution du profil dans ServerDialog : visibilité conditionnelle des quatre modes, localisation EN/FR, badges de validation, alignement sur un multiple de 4, et aller-retour d'enregistrement comme valeur par défaut via le menu contextuel d'onglet
+- section Résolution du profil dans ServerDialog : visibilité conditionnelle des cinq modes (Auto et les quatre modes sous **Plus d'options d'affichage**), localisation EN/FR, badges de validation, alignement sur un multiple de 4, et aller-retour d'enregistrement comme valeur par défaut via le menu contextuel d'onglet
 - exactitude du diagnostic par volet dans une vue scindée (déconnecter un seul volet, vérifier que le volet frère reste propre)
 - curseur de glissement de l'arbre des sessions et affordance de la zone de dépôt sans groupe
 - flux d'épinglage/désépinglage via le ContextMenu des outils de la barre latérale et comportement du clic droit sans lancement
