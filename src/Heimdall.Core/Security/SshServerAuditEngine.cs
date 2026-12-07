@@ -143,10 +143,25 @@ public sealed record SshFleetServerAuditEntry(
 public static class SshServerAuditEngine
 {
     private const string StrictKexServerExtension = "kex-strict-s-v00@openssh.com";
+    private const string ChaCha20Poly1305 = "chacha20-poly1305@openssh.com";
+    private const string UnknownAlgorithmNote = "Not in Heimdall's algorithm tables; check it manually";
+
+    /// <summary>
+    /// Names a server lists among its key exchange methods that only signal a protocol feature and
+    /// are never negotiated as a key exchange (besides <c>ext-info-*</c> and strict KEX).
+    /// </summary>
+    private static readonly HashSet<string> KexPseudoAlgorithms = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Dropbear: "first KEX packet follows" guess extension.
+        "kexguess2@matt.ucc.asn.au"
+    };
 
     private static readonly HashSet<string> PostQuantumKexAlgorithms = new(StringComparer.OrdinalIgnoreCase)
     {
+        // RFC 10042 (PQ/T hybrid ML-KEM key exchange for SSH).
         "mlkem768x25519-sha256",
+        "mlkem768nistp256-sha256",
+        "mlkem1024nistp384-sha384",
         "sntrup761x25519-sha512",
         "sntrup761x25519-sha512@openssh.com"
     };
@@ -237,7 +252,8 @@ public static class SshServerAuditEngine
         foreach (string kex in snapshot.KeyExchange)
         {
             if (kex.StartsWith("ext-info-", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(kex, StrictKexServerExtension, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(kex, StrictKexServerExtension, StringComparison.OrdinalIgnoreCase)
+                || KexPseudoAlgorithms.Contains(kex))
             {
                 continue;
             }
@@ -282,7 +298,7 @@ public static class SshServerAuditEngine
             a.Category == SshAlgorithmCategory.Encryption && a.Name.Contains("-cbc", StringComparison.OrdinalIgnoreCase));
         bool hasChacha = assessments.Any(a =>
             a.Category == SshAlgorithmCategory.Encryption
-            && string.Equals(a.Name, "chacha20-poly1305@openssh.com", StringComparison.OrdinalIgnoreCase));
+            && string.Equals(a.Name, ChaCha20Poly1305, StringComparison.OrdinalIgnoreCase));
         bool hasEtmMac = assessments.Any(a =>
             a.Category == SshAlgorithmCategory.Mac && a.Name.Contains("-etm@", StringComparison.OrdinalIgnoreCase));
         bool terrapinExposed = !hasStrictKex && (hasChacha || (hasCbcCipher && hasEtmMac));
@@ -328,6 +344,15 @@ public static class SshServerAuditEngine
                 SshAuditFindingSeverity.Warning,
                 "TERRAPIN_EXPOSED",
                 "Strict KEX extension missing while ChaCha20-Poly1305 or CBC+EtM is offered (CVE-2023-48795 Terrapin)."));
+        }
+
+        int unknownCount = assessments.Count(a => ReferenceEquals(a.Note, UnknownAlgorithmNote));
+        if (unknownCount > 0)
+        {
+            findings.Add(new SshAuditFinding(
+                SshAuditFindingSeverity.Info,
+                "UNKNOWN_ALGORITHMS",
+                $"{unknownCount} algorithm(s) not in Heimdall's tables: check them manually. Until Heimdall rates them, they keep the server from A+ and from the ANSSI pass."));
         }
 
         if (hasEd25519)
@@ -663,7 +688,7 @@ public static class SshServerAuditEngine
 
     private static readonly string[] DropInCipherOrder =
     [
-        "chacha20-poly1305@openssh.com",
+        ChaCha20Poly1305,
         "aes256-gcm@openssh.com",
         "aes128-gcm@openssh.com",
         "aes256-ctr",
@@ -724,7 +749,7 @@ public static class SshServerAuditEngine
         AppendFilteredDirective(sb, "KexAlgorithms", DropInKexOrder, snapshot.KeyExchange);
         AppendHostKeyDirective(sb, snapshot.HostKeys);
         sb.AppendLine("PubkeyAcceptedAlgorithms ssh-ed25519,ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512,rsa-sha2-256,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com");
-        AppendFilteredDirective(sb, "Ciphers", DropInCipherOrder, snapshot.EncryptionC2S, snapshot.EncryptionS2C);
+        AppendCipherDirective(sb, report.HasStrictKex, snapshot.EncryptionC2S, snapshot.EncryptionS2C);
         AppendFilteredDirective(sb, "MACs", DropInMacOrder, snapshot.MacC2S, snapshot.MacS2C);
         sb.AppendLine("Compression delayed");
         return sb.ToString();
@@ -749,6 +774,29 @@ public static class SshServerAuditEngine
         }
 
         sb.AppendLine($"{keyword} {string.Join(',', kept)}");
+    }
+
+    /// <summary>
+    /// Appends <c>Ciphers</c> like <see cref="AppendFilteredDirective"/>, except that ChaCha20-Poly1305 is
+    /// left out, with a comment, when the server does not offer strict KEX: without it ChaCha20-Poly1305
+    /// is what leaves the server open to Terrapin (CVE-2023-48795), and CBC is never kept anyway.
+    /// </summary>
+    private static void AppendCipherDirective(
+        StringBuilder sb,
+        bool hasStrictKex,
+        IReadOnlyList<string> offeredC2S,
+        IReadOnlyList<string> offeredS2C)
+    {
+        string[] order = DropInCipherOrder;
+        if (!hasStrictKex && (offeredC2S.Contains(ChaCha20Poly1305, StringComparer.Ordinal)
+            || offeredS2C.Contains(ChaCha20Poly1305, StringComparer.Ordinal)))
+        {
+            order = [.. DropInCipherOrder.Where(name => !string.Equals(name, ChaCha20Poly1305, StringComparison.Ordinal))];
+            sb.AppendLine($"# {ChaCha20Poly1305} left out: this server does not offer strict KEX, so it would stay open to Terrapin (CVE-2023-48795).");
+            sb.AppendLine("# Update OpenSSH to 9.6 or later (or a distribution build with the strict KEX backport), then audit again before adding it back.");
+        }
+
+        AppendFilteredDirective(sb, "Ciphers", order, offeredC2S, offeredS2C);
     }
 
     /// <summary>
@@ -1080,7 +1128,7 @@ public static class SshServerAuditEngine
             return new SshAlgorithmAssessment(name, SshAlgorithmCategory.KeyExchange, SshAlgorithmRating.Acceptable, "2048-bit DH group; prefer Curve25519 or ML-KEM");
         }
 
-        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.KeyExchange, SshAlgorithmRating.Acceptable);
+        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.KeyExchange, SshAlgorithmRating.Acceptable, UnknownAlgorithmNote);
     }
 
     private static SshAlgorithmAssessment AssessHostKey(string name)
@@ -1095,7 +1143,7 @@ public static class SshServerAuditEngine
             return new SshAlgorithmAssessment(name, SshAlgorithmCategory.HostKey, SshAlgorithmRating.Insecure, "Legacy SHA-1 or DSA signature");
         }
 
-        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.HostKey, SshAlgorithmRating.Acceptable);
+        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.HostKey, SshAlgorithmRating.Acceptable, UnknownAlgorithmNote);
     }
 
     private static SshAlgorithmAssessment AssessCipher(string name)
@@ -1119,7 +1167,7 @@ public static class SshServerAuditEngine
             return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Encryption, SshAlgorithmRating.Weak, "CBC mode deprecated; prefer AEAD or CTR");
         }
 
-        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Encryption, SshAlgorithmRating.Acceptable);
+        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Encryption, SshAlgorithmRating.Acceptable, UnknownAlgorithmNote);
     }
 
     private static SshAlgorithmAssessment AssessMac(string name)
@@ -1143,7 +1191,7 @@ public static class SshServerAuditEngine
             return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Mac, SshAlgorithmRating.Insecure, "Weak or truncated MAC");
         }
 
-        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Mac, SshAlgorithmRating.Weak);
+        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Mac, SshAlgorithmRating.Weak, UnknownAlgorithmNote);
     }
 
     private static SshAlgorithmAssessment AssessCompression(string name)
@@ -1159,7 +1207,7 @@ public static class SshServerAuditEngine
             return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Compression, SshAlgorithmRating.Weak, "Pre-authentication zlib; prefer zlib@openssh.com or none");
         }
 
-        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Compression, SshAlgorithmRating.Acceptable);
+        return new SshAlgorithmAssessment(name, SshAlgorithmCategory.Compression, SshAlgorithmRating.Acceptable, UnknownAlgorithmNote);
     }
 
     private static string BuildRecommendedSshdConfig() =>

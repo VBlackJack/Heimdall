@@ -96,8 +96,9 @@ window-class spoofing.
 
 RDP, SSH, SFTP, and credential-handling code paths never log usernames,
 domains, password presence, password length, passwords, passphrases, or
-credential edit-field contents. Connect log lines may identify the target host
-and protocol only. On the SSH side, a dedicated static logging guard test
+credential edit-field contents. Connect log lines may name the protocol; whether
+they may also name the target host depends on the component, and the next
+paragraph lists the SSH and SFTP lines that never do. On the SSH side, a dedicated static logging guard test
 enforces that SSH connection paths never interpolate or log usernames.
 
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
@@ -1468,6 +1469,26 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   advertised KEX, HostKey, Encryption, and MAC algorithm to be `PostQuantum` or
   `Strong` for `IsAnssiCompliant` and `A+` grading, HTML-encoding all report
   fields, and neutralizing CSV formula prefixes (including batch fleet reports).
+  An algorithm missing from Heimdall's tables is rated `Acceptable` (an unknown
+  MAC `Weak`) with the note "not in Heimdall's algorithm tables" and an
+  `UNKNOWN_ALGORITHMS` information finding, so it still blocks `A+` and the ANSSI
+  pass but says why. The RFC 10042 hybrid ML-KEM methods
+  (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`)
+  are rated post-quantum, and Dropbear's `kexguess2@matt.ucc.asn.au` marker is
+  not rated as a key exchange. A server whose banner announces SSH-1 only
+  (`SSH-1.x-` other than `SSH-1.99-`) sends no `SSH_MSG_KEXINIT`: the probe stops
+  after the banner and the report grades it F with the critical `SSH_PROTO_V1`
+  finding instead of showing a probe error. The proposed
+  `00-heimdall-hardening.conf` drop-in leaves `chacha20-poly1305@openssh.com` out
+  of `Ciphers`, with a comment that says to update OpenSSH (9.6 or later, or a
+  distribution build with the strict KEX backport), when the server does not
+  offer strict KEX (`kex-strict-s-v00@openssh.com`): otherwise the hardened
+  server would still be reported as exposed to Terrapin (CVE-2023-48795). CBC
+  ciphers are never kept. In a fleet audit, servers behind the same gateway share
+  one gateway connection; adding and removing each probe's local forward on that
+  connection is serialized by the gateway's lock (SSH.NET keeps the forwards in an
+  unsynchronized list), the probes themselves still run in parallel, and a dropped
+  shared connection is replaced and only disposed when the whole fleet audit ends.
 - **Session `.cast` v2 recording, ReDoS guard, & OSC 133**: `AsciinemaCastRecorder`
   buffers multi-byte UTF-8 across arbitrary chunk boundaries, enforces a character
   cap, and performs span-aware fail-closed `TextRedactor` secret masking across

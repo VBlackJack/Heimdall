@@ -211,12 +211,14 @@ public sealed class PlinkPasswordPipe : IDisposable
             // gets its pipe disconnected, which discards the unread bytes and ends a pending write
             // or drain.
             using CancellationTokenRegistration release = deadline.Token.Register(DisconnectQuietly);
+            bool drained = false;
             try
             {
                 await _server.WriteAsync(bytes, deadline.Token).ConfigureAwait(false);
                 // Blocking is fine here: the launcher reads at once, and this runs on a pool thread.
                 // The deadline registration above disconnects the pipe if the launcher does not.
                 _server.WaitForPipeDrain();
+                drained = true;
                 // Stop the deadline callback first (this waits for one that is running), so it
                 // cannot disconnect a pipe the success path is about to disconnect itself.
                 release.Dispose();
@@ -226,7 +228,11 @@ public sealed class PlinkPasswordPipe : IDisposable
                 && ex is OperationCanceledException or IOException or ObjectDisposedException
                     or InvalidOperationException)
             {
-                FileLogger.Warn("[PlinkPasswordPipe] Client did not read within the timeout: pipe closed.");
+                string? line = TimeoutLogLine(drained);
+                if (line is not null)
+                {
+                    FileLogger.Warn(line);
+                }
             }
         }
         catch (Exception ex)
@@ -244,6 +250,14 @@ public sealed class PlinkPasswordPipe : IDisposable
             Dispose();
         }
     }
+
+    /// <summary>
+    /// The line to log when the deadline ended the hand-over. When the launcher had already read the
+    /// whole password (the drain returned) and only the deadline callback won the race to disconnect,
+    /// the hand-over succeeded: nothing is logged, so the log never claims an unread password.
+    /// </summary>
+    internal static string? TimeoutLogLine(bool drained) =>
+        drained ? null : "[PlinkPasswordPipe] Client did not read within the timeout: pipe closed.";
 
     private void DisconnectQuietly()
     {

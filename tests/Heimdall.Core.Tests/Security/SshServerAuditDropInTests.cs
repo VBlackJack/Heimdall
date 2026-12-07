@@ -69,7 +69,7 @@ public sealed class SshServerAuditDropInTests
     public void DropIn_KeepsRecommendedOrderWhateverOrderTheServerAnnounces()
     {
         string[] lines = DropInLines(
-            ["diffie-hellman-group18-sha512", "curve25519-sha256", "mlkem768x25519-sha256"],
+            ["diffie-hellman-group18-sha512", "curve25519-sha256", "mlkem768x25519-sha256", "kex-strict-s-v00@openssh.com"],
             ["ssh-ed25519"],
             ["aes128-ctr", "chacha20-poly1305@openssh.com"],
             ["aes128-ctr", "chacha20-poly1305@openssh.com"],
@@ -149,7 +149,7 @@ public sealed class SshServerAuditDropInTests
     public void DropIn_CipherAndMacListsAreTheUnionOfBothDirections()
     {
         string[] lines = DropInLines(
-            ["curve25519-sha256"],
+            ["curve25519-sha256", "kex-strict-s-v00@openssh.com"],
             ["ssh-ed25519"],
             ["aes256-gcm@openssh.com"],
             ["chacha20-poly1305@openssh.com"],
@@ -292,5 +292,68 @@ public sealed class SshServerAuditDropInTests
         Assert.Contains(
             "# HostKeyAlgorithms lists only the recommended host key algorithms this server offered when audited.",
             lines);
+    }
+    [Fact]
+    public void DropIn_WithoutStrictKex_LeavesChaChaOutAndSaysToUpdateOpenSsh()
+    {
+        string[] lines = DropInLines(
+            ["curve25519-sha256"],
+            ["ssh-ed25519"],
+            ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-ctr"],
+            ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-ctr"],
+            ["hmac-sha2-512-etm@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"]);
+
+        Assert.Equal("Ciphers aes256-gcm@openssh.com,aes128-ctr", Directive(lines, "Ciphers"));
+        Assert.Contains(lines, l => l.StartsWith("# chacha20-poly1305@openssh.com left out", StringComparison.Ordinal)
+            && l.Contains("CVE-2023-48795", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("# Update OpenSSH to 9.6 or later", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DropIn_WithoutStrictKex_OnlyChaChaOffered_WritesNoCipherDirective()
+    {
+        string[] lines = DropInLines(
+            ["curve25519-sha256"],
+            ["ssh-ed25519"],
+            ["chacha20-poly1305@openssh.com"],
+            ["chacha20-poly1305@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"]);
+
+        Assert.Null(Directive(lines, "Ciphers"));
+        Assert.Contains("# Ciphers not set: none of the recommended algorithms is offered by this server", lines);
+        Assert.Contains(lines, l => l.StartsWith("# chacha20-poly1305@openssh.com left out", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DropIn_WithoutStrictKexAndWithoutChaCha_WritesNoTerrapinComment()
+    {
+        string[] lines = DropInLines(
+            ["curve25519-sha256"], ["ssh-ed25519"], ["aes256-gcm@openssh.com"], ["aes256-gcm@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"], ["hmac-sha2-512-etm@openssh.com"]);
+
+        Assert.Equal("Ciphers aes256-gcm@openssh.com", Directive(lines, "Ciphers"));
+        Assert.DoesNotContain(lines, l => l.Contains("CVE-2023-48795", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DropIn_WithoutStrictKex_HardenedServerIsNoLongerTerrapinExposed()
+    {
+        // Applying the proposed Ciphers and MACs must clear the Terrapin warning on the next audit.
+        string[] offeredCiphers = ["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-cbc"];
+        string[] offeredMacs = ["hmac-sha2-512-etm@openssh.com", "hmac-sha1"];
+        string[] lines = DropInLines(
+            ["curve25519-sha256"], ["ssh-ed25519"], offeredCiphers, offeredCiphers, offeredMacs, offeredMacs);
+
+        string[] ciphers = Directive(lines, "Ciphers")!["Ciphers ".Length..].Split(',');
+        string[] macs = Directive(lines, "MACs")!["MACs ".Length..].Split(',');
+        var hardened = new SshKexInitSnapshot(
+            "srv.corp", 22, "SSH-2.0-OpenSSH_9.3", ["curve25519-sha256"], ["ssh-ed25519"],
+            ciphers, ciphers, macs, macs, ["none"], ["none"]);
+
+        SshServerAuditReport report = SshServerAuditEngine.Evaluate(hardened);
+
+        Assert.DoesNotContain(report.Findings, f => f.Code == "TERRAPIN_EXPOSED");
     }
 }

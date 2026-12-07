@@ -138,6 +138,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
 
         var gatewayLocks = new System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
         var pooledGateways = new System.Collections.Concurrent.ConcurrentDictionary<string, SshClient>(StringComparer.OrdinalIgnoreCase);
+        var retiredGateways = new System.Collections.Concurrent.ConcurrentBag<SshClient>();
 
         try
         {
@@ -191,7 +192,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                     try
                     {
                         SshKexInitSnapshot snapshot = gw is not null && usePooledRunner
-                            ? await ProbeThroughPooledGatewayAsync(host, port, gw, gatewayLocks, pooledGateways, ct).ConfigureAwait(false)
+                            ? await ProbeThroughPooledGatewayAsync(host, port, gw, gatewayLocks, pooledGateways, retiredGateways, ct).ConfigureAwait(false)
                             : await _probeRunner(host, port, gw, ct).ConfigureAwait(false);
                         SshServerAuditReport report = SshServerAuditEngine.Evaluate(snapshot);
                         ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, report);
@@ -269,7 +270,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
         }
         finally
         {
-            foreach (SshClient pooledClient in pooledGateways.Values)
+            foreach (SshClient pooledClient in pooledGateways.Values.Concat(retiredGateways))
             {
                 try { pooledClient.Dispose(); }
                 catch (Exception) { }
@@ -402,15 +403,24 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
 
         using var gatewayClient = await ToolGatewayConnector.ConnectAsync(gateway, ct)
             .ConfigureAwait(false);
-        return await ProbeThroughGatewayClientAsync(gatewayClient, host, port, ct).ConfigureAwait(false);
+        return await ProbeThroughGatewayClientAsync(gatewayClient, gatewayLock: null, host, port, ct)
+            .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Probes through the fleet's shared connection to <paramref name="gateway"/>. The gateway lock
+    /// covers the connection and every change to the client's forwarded port list; the probe itself
+    /// runs outside the lock so servers behind the same gateway are still audited in parallel.
+    /// A dropped pooled connection is replaced, not disposed, because other probes may still hold
+    /// it: it is retired and disposed with the rest when the fleet audit ends.
+    /// </summary>
     private static async Task<SshKexInitSnapshot> ProbeThroughPooledGatewayAsync(
         string host,
         int port,
         SshGatewayDto gateway,
         System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> gatewayLocks,
         System.Collections.Concurrent.ConcurrentDictionary<string, SshClient> pooledGateways,
+        System.Collections.Concurrent.ConcurrentBag<SshClient> retiredGateways,
         CancellationToken ct)
     {
         SemaphoreSlim gwLock = gatewayLocks.GetOrAdd(gateway.Id, static _ => new SemaphoreSlim(1, 1));
@@ -422,8 +432,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
             {
                 if (existing is not null)
                 {
-                    try { existing.Dispose(); }
-                    catch (Exception) { }
+                    retiredGateways.Add(existing);
                 }
 
                 existing = await ToolGatewayConnector.ConnectAsync(gateway, ct).ConfigureAwait(false);
@@ -437,42 +446,102 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
             gwLock.Release();
         }
 
-        return await ProbeThroughGatewayClientAsync(gatewayClient, host, port, ct).ConfigureAwait(false);
+        return await ProbeThroughGatewayClientAsync(gatewayClient, gwLock, host, port, ct).ConfigureAwait(false);
     }
 
-    private static async Task<SshKexInitSnapshot> ProbeThroughGatewayClientAsync(
+    private static Task<SshKexInitSnapshot> ProbeThroughGatewayClientAsync(
         SshClient gatewayClient,
+        SemaphoreSlim? gatewayLock,
         string host,
         int port,
         CancellationToken ct)
     {
-        using var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
-        gatewayClient.AddForwardedPort(forward);
-        try
-        {
-            forward.Start();
-            return await SshKexInitProbe.ProbeAsync(
+        var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
+        return ProbeThroughSharedForwardAsync(
+            gatewayLock,
+            attach: () =>
+            {
+                gatewayClient.AddForwardedPort(forward);
+                forward.Start();
+            },
+            probe: () => SshKexInitProbe.ProbeAsync(
                 LoopbackBinding.DefaultHost,
                 (int)forward.BoundPort,
                 host,
                 port,
-                cancellationToken: ct).ConfigureAwait(false);
+                cancellationToken: ct),
+            detach: () =>
+            {
+                try
+                {
+                    if (forward.IsStarted)
+                    {
+                        forward.Stop();
+                    }
+
+                    gatewayClient.RemoveForwardedPort(forward);
+                }
+                finally
+                {
+                    forward.Dispose();
+                }
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="attach"/>, then <paramref name="probe"/>, then <paramref name="detach"/>.
+    /// When <paramref name="gatewayLock"/> is given, attach and detach each run under it, because
+    /// SSH.NET keeps a client's forwarded ports in a plain list that concurrent probes through the
+    /// same client would otherwise change at once. The probe runs outside the lock. Detach always
+    /// runs, even when attach or the probe failed or was cancelled, and its own failure is ignored.
+    /// </summary>
+    internal static async Task<T> ProbeThroughSharedForwardAsync<T>(
+        SemaphoreSlim? gatewayLock,
+        Action attach,
+        Func<Task<T>> probe,
+        Action detach,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(attach);
+        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(detach);
+
+        try
+        {
+            await RunUnderOptionalLockAsync(gatewayLock, attach, ct).ConfigureAwait(false);
+            return await probe().ConfigureAwait(false);
         }
         finally
         {
             try
             {
-                if (forward.IsStarted)
-                {
-                    forward.Stop();
-                }
-
-                gatewayClient.RemoveForwardedPort(forward);
+                // Cleanup must not be skipped because the audit was cancelled.
+                await RunUnderOptionalLockAsync(gatewayLock, detach, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception)
             {
                 // Best-effort cleanup on probe close.
             }
+        }
+    }
+
+    private static async Task RunUnderOptionalLockAsync(SemaphoreSlim? gatewayLock, Action action, CancellationToken ct)
+    {
+        if (gatewayLock is null)
+        {
+            action();
+            return;
+        }
+
+        await gatewayLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            gatewayLock.Release();
         }
     }
 

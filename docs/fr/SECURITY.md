@@ -105,7 +105,9 @@ Les chemins de code RDP, SSH, SFTP et de gestion d'identifiants ne journalisent
 jamais les noms d'utilisateur, les domaines, la présence d'un mot de passe, la
 longueur d'un mot de passe, les mots de passe, les phrases secrètes ni le
 contenu des champs de saisie d'identifiants. Les lignes de journal de connexion
-peuvent identifier uniquement l'hôte cible et le protocole. Côté SSH, un test
+peuvent nommer le protocole ; le droit d'y nommer aussi l'hôte cible dépend du
+composant, et le paragraphe suivant liste les lignes SSH et SFTP qui ne le font
+jamais. Côté SSH, un test
 de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
 ni ne journalisent jamais de nom d'utilisateur.
 
@@ -1651,6 +1653,28 @@ d'éviter toute fuite DNS split-horizon.
   chaque algorithme KEX, HostKey, Encryption et MAC annoncé soit `PostQuantum` ou
   `Strong` pour `IsAnssiCompliant` et la note `A+`, encodage HTML de tous les
   champs et neutralisation des formules CSV (rapports de parc inclus).
+  Un algorithme absent des tables de Heimdall est classé `Acceptable` (un MAC
+  inconnu `Weak`) avec la note « absent des tables d'algorithmes de Heimdall » et
+  un constat d'information `UNKNOWN_ALGORITHMS` : il bloque toujours `A+` et la
+  conformité ANSSI, mais l'outil dit pourquoi. Les méthodes hybrides ML-KEM de la
+  RFC 10042 (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`,
+  `mlkem1024nistp384-sha384`) sont classées post-quantiques, et le marqueur
+  `kexguess2@matt.ucc.asn.au` de Dropbear n'est pas évalué comme un échange de
+  clés. Un serveur dont la bannière annonce uniquement SSH-1 (`SSH-1.x-` autre que
+  `SSH-1.99-`) n'envoie pas de `SSH_MSG_KEXINIT` : la sonde s'arrête après la
+  bannière et le rapport le note F avec le constat critique `SSH_PROTO_V1` au lieu
+  d'afficher une erreur de sonde. Le fichier `00-heimdall-hardening.conf` proposé
+  retire `chacha20-poly1305@openssh.com` de `Ciphers`, avec un commentaire qui
+  demande de mettre à jour OpenSSH (9.6 ou plus, ou une version de distribution
+  avec le correctif strict KEX rétroporté), quand le serveur n'annonce pas le
+  strict KEX (`kex-strict-s-v00@openssh.com`) : sinon le serveur durci resterait
+  signalé exposé à Terrapin (CVE-2023-48795). Les chiffrements CBC ne sont jamais
+  gardés. Dans un audit de parc, les serveurs derrière une même passerelle
+  partagent une seule connexion à cette passerelle ; l'ajout et le retrait de la
+  redirection locale de chaque sonde sur cette connexion sont sérialisés par le
+  verrou de la passerelle (SSH.NET garde les redirections dans une liste non
+  synchronisée), les sondes elles-mêmes restent parallèles, et une connexion
+  partagée tombée est remplacée et n'est libérée qu'à la fin de l'audit de parc.
 - **Enregistrement `.cast` v2, garde ReDoS et OSC 133** : `AsciinemaCastRecorder`
   tamponne les séquences UTF-8 multi-octets à cheval sur n'importe quel découpage
   de tampon, applique un plafond de caractères et effectue un masquage des secrets

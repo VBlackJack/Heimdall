@@ -57,6 +57,23 @@ public sealed class PlinkPasswordPipeDeadlineTests
         await AssertNameGoneAsync(pipe.Name);
     }
 
+    [Fact]
+    public void DeadlineAfterAFullRead_LogsNothing()
+    {
+        // The deadline can fire between a successful drain and the success path's own disconnect:
+        // the password was read, so the "did not read" line would be false.
+        Assert.Null(PlinkPasswordPipe.TimeoutLogLine(drained: true));
+    }
+
+    [Fact]
+    public void DeadlineBeforeTheRead_LogsThatTheClientDidNotRead()
+    {
+        string? line = PlinkPasswordPipe.TimeoutLogLine(drained: false);
+
+        Assert.NotNull(line);
+        Assert.StartsWith("[PlinkPasswordPipe] Client did not read within the timeout", line, StringComparison.Ordinal);
+    }
+
     private static async Task AssertNameGoneAsync(string name)
     {
         // Lists the pipe namespace instead of connecting: a connect would occupy the instance.
