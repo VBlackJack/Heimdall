@@ -2568,6 +2568,7 @@
   "RdpLetterboxHintFormat": "Fixed {0}x{1} - resize the window or change resolution to fill.",
   "RdpReconnectSucceededAfterCancelToast": "Reconnection completed before your cancellation took effect. The session was kept.",
   "RdpResolutionReconnectFallbackToast": "Resolution change required reconnect.",
+  "RdpResolutionHeldUntilSignInToast": "The new resolution will be applied once you are signed in to the remote computer.",
   "RdpResolutionUpdateFailedToast": "Resolution change failed. The session keeps its current size.",
   "RdpMultimonFallbackSingleMonitor": "Multi-monitor was requested, but this host cannot provide it. Falling back to single-monitor mode.",
   "RdpMultimonFallbackInvalidSelection": "Selected monitor configuration is invalid for this host. Falling back to single-monitor mode.",

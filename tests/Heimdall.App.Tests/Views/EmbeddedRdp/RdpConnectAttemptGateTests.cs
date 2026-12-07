@@ -183,6 +183,10 @@ public sealed class RdpConnectAttemptGateTests
     /// <c>&lt;SessionLoggingOverride&gt;k__BackingField</c> is the tri-state profile override for
     /// session transcripts - inherit, on, off - written by whoever opens the tab and read once
     /// when logging starts; it is never touched by a connect, a cancel or a retry.</para>
+    /// <para><c>_resizeHeldUntilSignIn</c> records that a resize refused before the remote
+    /// sign-in is waiting to be applied (issue 1041). It is about the display of a connected
+    /// session, set by a resize and cleared by the sign-in release or by the session ending, and
+    /// says nothing about whether an attempt was abandoned.</para>
     /// </remarks>
     private static readonly string[] AllowedViewBoolFields =
     [
@@ -205,6 +209,7 @@ public sealed class RdpConnectAttemptGateTests
         "_eventConnectEmitted",
         "_eventDisconnectEmitted",
         "_userInitiatedDisconnect",
+        "_resizeHeldUntilSignIn",
     ];
 
     /// <summary>

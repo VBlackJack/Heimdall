@@ -130,6 +130,8 @@ WinForms.Application.DoEvents();
 - La valeur 0 désactive le délai.
 - Le délai ne s'applique que lorsque les mises à jour dynamiques de résolution sont activées pour le serveur. Le champ par serveur s'affiche pour les modes de résolution "Adapter à la fenêtre" et "Fixe".
 
+**Redimensionnement avant l'ouverture de session** : tant que l'écran de connexion distant est affiché, la session refuse un redimensionnement en direct. Heimdall se rabattait alors sur une reconnexion complète, et cette reconnexion échouait avec le code 4360 quand le délai prenait fin avant que l'utilisateur ait ouvert sa session. Depuis ce correctif, un redimensionnement refusé avant l'ouverture de session reste en attente : il est appliqué 5 secondes après l'ouverture de la session distante, sans reconnexion. Si vous choisissez une résolution ou basculez en plein écran avant d'ouvrir la session, un message vous le signale. Un serveur qui ne signale jamais l'ouverture de session retrouve la reconnexion de secours 3 minutes après la connexion.
+
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
 ---
