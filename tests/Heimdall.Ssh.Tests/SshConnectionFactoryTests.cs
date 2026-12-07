@@ -26,7 +26,7 @@ namespace Heimdall.Ssh.Tests;
 
 /// <summary>
 /// Unit tests for <see cref="SshConnectionFactory"/>.
-/// Focuses on auth method composition — the critical path for the
+/// Focuses on auth method composition - the critical path for the
 /// SSH password-auth bug (missing KeyboardInteractiveAuthenticationMethod).
 /// </summary>
 public sealed class SshConnectionFactoryTests
@@ -46,7 +46,7 @@ public sealed class SshConnectionFactoryTests
                 m.GetParameters() is [{ ParameterType: var first }, { ParameterType: var second }] &&
                 first == typeof(SshConnectionParams) &&
                 second == typeof(SshAgentRegistry))
-            ?? throw new InvalidOperationException("BuildAuthMethods not found — check method name or visibility.");
+            ?? throw new InvalidOperationException("BuildAuthMethods not found - check method name or visibility.");
 
         var registry = new SshAgentRegistry(Array.Empty<ISshAgent>());
         var result = method.Invoke(null, [connectionParams, registry])
@@ -139,7 +139,7 @@ public sealed class SshConnectionFactoryTests
     private static Exception UnwrapReflectionFailure(Exception ex) =>
         ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
 
-    // ── BuildAuthMethods — password-only ──────────────────────────────
+    // ── BuildAuthMethods - password-only ──────────────────────────────
 
     [Fact]
     public void BuildAuthMethods_PasswordOnly_IncludesPasswordMethod()
@@ -204,7 +204,7 @@ public sealed class SshConnectionFactoryTests
             "PasswordAuthenticationMethod must come before KeyboardInteractiveAuthenticationMethod");
     }
 
-    // ── BuildAuthMethods — key file ───────────────────────────────────
+    // ── BuildAuthMethods - key file ───────────────────────────────────
 
     [Fact]
     public void BuildAuthMethods_WithKeyPath_UsesPrivateKeyMethod()
@@ -497,7 +497,7 @@ public sealed class SshConnectionFactoryTests
         }
     }
 
-    // ── BuildAuthMethods — no credentials ────────────────────────────
+    // ── BuildAuthMethods - no credentials ────────────────────────────
 
     [Fact]
     public void BuildAuthMethods_NoCredentials_ContainsNoneMethod()
@@ -528,7 +528,7 @@ public sealed class SshConnectionFactoryTests
         Assert.True(hasFallback, "Expected either NoneAuthenticationMethod or Pageant key method.");
     }
 
-    // ── Create — public API ───────────────────────────────────────────
+    // ── Create - public API ───────────────────────────────────────────
 
     [Fact]
     public void Create_ReturnsConnectionInfo_WithCorrectHostAndPort()

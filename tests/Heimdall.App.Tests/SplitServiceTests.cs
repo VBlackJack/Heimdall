@@ -439,7 +439,7 @@ public sealed class SplitServiceTests : IDisposable
     {
         var session = new SessionTabViewModel();
         // Default RootContent is a single empty SessionPaneModel with
-        // ServerId="" and ConnectionType="" — no server cleanup path hit.
+        // ServerId="" and ConnectionType="" - no server cleanup path hit.
 
         var result = _sut.CloseAllPanes(session, CloseRequest.Interactive(DisconnectReason.UserAction));
 
