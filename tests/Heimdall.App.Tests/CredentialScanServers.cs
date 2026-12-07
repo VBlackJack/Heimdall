@@ -99,6 +99,13 @@ internal static class CredentialScanTestScanner
     public const string Loopback = "127.0.0.1";
 
     /// <summary>
+    /// Far past the product's 5 s limit on a VNC exchange: the fake VNC servers answer from a pool
+    /// thread, and a busy test host held one back until the limit fired, which read as an error
+    /// instead of the server's answer.
+    /// </summary>
+    public const int VncExchangeTimeoutMs = 60000;
+
+    /// <summary>
     /// A scanner whose localizer prints the key followed by the arguments its text takes: the
     /// service, and for most details one more.
     /// </summary>
@@ -109,5 +116,8 @@ internal static class CredentialScanTestScanner
                 or DefaultCredentialScanner.GatewayTimedOutDetailKey
                 or DefaultCredentialScanner.PasswordNotSentDetailKey
                 ? key + "|{0}"
-                : key + "|{0}|{1}");
+                : key + "|{0}|{1}")
+        {
+            VncExchangeTimeoutMs = VncExchangeTimeoutMs,
+        };
 }
