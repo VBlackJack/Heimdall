@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
 using Heimdall.App.UiTests.Infrastructure;
@@ -76,35 +75,16 @@ public sealed class TrustedHostKeyDetailsDialogSmokeTests
         });
     }
 
-    private static TrustedHostKeyRowViewModel CreateRow(HostKeyEntry entry)
-    {
-        var constructor = typeof(TrustedHostKeyRowViewModel).GetConstructor(
-            BindingFlags.Instance | BindingFlags.NonPublic,
-            binder: null,
-            [
-                typeof(string),
-                typeof(string),
-                typeof(int),
-                typeof(HostKeyEntry),
-                typeof(string),
-                typeof(string),
-                typeof(string),
-                typeof(string)
-            ],
-            modifiers: null);
-
-        Assert.NotNull(constructor);
-
-        return (TrustedHostKeyRowViewModel)constructor.Invoke(
-        [
-            "localhost:2222",
-            "localhost",
-            2222,
-            entry,
-            "User confirmed",
-            "24/04/2026 22:10",
-            "25/04/2026 08:30",
-            "(not available)"
-        ]);
-    }
+    // A direct call, not a reflected one: the constructor gained a parameter on 2026-12-02 and the
+    // reflected lookup kept failing at run time, in a lane that does not fail the build.
+    private static TrustedHostKeyRowViewModel CreateRow(HostKeyEntry entry) => new(
+        hostPort: "localhost:2222",
+        host: "localhost",
+        port: 2222,
+        portDisplay: "2222",
+        entry: entry,
+        sourceDisplay: "User confirmed",
+        firstSeenDisplay: "24/04/2026 22:10",
+        lastSeenDisplay: "25/04/2026 08:30",
+        publicKeyUnavailableDisplay: "(not available)");
 }

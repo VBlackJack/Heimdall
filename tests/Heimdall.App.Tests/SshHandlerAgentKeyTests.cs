@@ -68,6 +68,9 @@ public sealed class SshHandlerAgentKeyTests
 
     private const int TunnelLocalPort = 54321;
 
+    // The upper bound of SshAgentLookupTimeoutMs (SettingRangesTests).
+    private const int HarnessAgentLookupTimeoutMs = 15000;
+
     private static string FingerprintOf(byte[] blob) => SshAgentKeyFingerprints.Compute(blob);
 
     [Fact]
@@ -1006,7 +1009,13 @@ public sealed class SshHandlerAgentKeyTests
             File.Delete(_plinkPath);
         }
 
-        private AppSettings Settings() => new() { PlinkPath = _plinkPath };
+        // The longest agent lookup the setting allows: at the 750 ms default, a fake agent whose
+        // answer waits for a pool thread on a busy test host was read as "key not loaded".
+        private AppSettings Settings() => new()
+        {
+            PlinkPath = _plinkPath,
+            SshAgentLookupTimeoutMs = HarnessAgentLookupTimeoutMs,
+        };
 
         // A lease pinning the real file, the way an attested build is held, or one that grants
         // nothing: the two answers the handler distinguishes.

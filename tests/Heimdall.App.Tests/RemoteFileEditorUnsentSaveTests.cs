@@ -35,6 +35,9 @@ public sealed class RemoteFileEditorUnsentSaveTests
     private const string RemotePath = "/remote/notes.txt";
     private const string FileName = "notes.txt";
 
+    // How long the upload keeps running after the drain cancels it: well inside the drain's 2 s wait.
+    private static readonly TimeSpan UploadTailAfterCancel = TimeSpan.FromMilliseconds(100);
+
     private static readonly RemoteFileStamp Opened = new(Size: 10, MtimeUnixSeconds: 1_000);
     private static readonly RemoteFileStamp ChangedByAnother = new(Size: 10, MtimeUnixSeconds: 2_000);
 
@@ -209,11 +212,23 @@ public sealed class RemoteFileEditorUnsentSaveTests
         Assert.Equal([FileName], harness.Kept);
     }
 
+    /// <remarks>
+    /// The upload finishes only once the drain has cancelled it, on a thread of its own: a
+    /// <c>Task.Delay</c> needs a pool worker to complete, and on a busy test host none came within
+    /// the drain's wait, so the test saw a timed-out drain instead of a finished upload.
+    /// </remarks>
     [Fact]
     public void AnUploadThatFinishesDuringTheDrain_IsNotUnsent_SoTheCopyIsDeleted()
     {
         using Harness harness = Harness.Create(Opened, remote: Opened);
-        harness.Session.TrackUploadIfReplaceable(Task.Delay(300));
+        TaskCompletionSource upload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Session.UploadCts.Token.Register(() => new Thread(() =>
+        {
+            Thread.Sleep(UploadTailAfterCancel);
+            upload.TrySetResult();
+        })
+        { IsBackground = true }.Start());
+        harness.Session.TrackUploadIfReplaceable(upload.Task);
 
         harness.Editor.CloseEdit(RemotePath);
 

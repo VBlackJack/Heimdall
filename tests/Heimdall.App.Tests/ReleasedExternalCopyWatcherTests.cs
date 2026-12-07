@@ -36,8 +36,6 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 
     private static readonly TimeSpan SlowMachineCeiling = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan AdvanceWindow = TimeSpan.FromMilliseconds(250);
-
     private static readonly ExternalKeeperContext Origin =
         new("profile-watch", "host-watch.example.test", "pane watch");
 
@@ -260,10 +258,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         long armed = _rig.Watcher.ArmedCount;
         _rig.Save(path, "saved while the store cannot be written");
         await WaitWithinCeilingAsync(() => _rig.Watcher.ArmedCount > armed, "the change to be seen");
-        await AdvanceUntilACheckEndsAsync();
+        await _rig.AdvanceAndSettleAsync();
         Assert.Empty(_rig.Notices());
         _rig.UnblockTheStore();
-        await AdvanceUntilACheckEndsAsync();
+        await _rig.AdvanceAndSettleAsync();
 
         RecoveredEditEntry entry = Assert.Single(_rig.Store.List(DateTimeOffset.UtcNow));
         Assert.Equal("saved while the store cannot be written", _rig.Store.TryReadText(entry.Id));
@@ -282,32 +280,6 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         }
 
         Assert.True(condition(), "timed out waiting for " + what);
-    }
-
-    /// <summary>
-    /// Advances the debounce until a check has ended. A file event that arrives after the first
-    /// advance moves the timer out by one more debounce, so a single advance may fire nothing.
-    /// </summary>
-    private async Task AdvanceUntilACheckEndsAsync()
-    {
-        long done = _rig.Watcher.CompletedChecks;
-        DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
-        while (DateTime.UtcNow < deadline)
-        {
-            _rig.Time.Advance(Debounce);
-            DateTime window = DateTime.UtcNow + AdvanceWindow;
-            while (_rig.Watcher.CompletedChecks <= done && DateTime.UtcNow < window)
-            {
-                await Task.Delay(5);
-            }
-
-            if (_rig.Watcher.CompletedChecks > done)
-            {
-                return;
-            }
-        }
-
-        Assert.Fail("timed out waiting for the check to end");
     }
 
     [Fact]
@@ -423,7 +395,7 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 
         public static async Task WaitForAsync(Func<bool> condition, string what)
         {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
             while (!condition() && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(5);
@@ -498,11 +470,35 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
             await AdvanceAndSettleAsync();
         }
 
+        /// <summary>
+        /// Advances the debounce until a check has ended. One save raises several file events, and
+        /// one that lands while the clock is being advanced moves the timer out by one more debounce,
+        /// so a single advance may fire nothing. The clock moves again only when such an event was
+        /// seen, never just because the check is slow, so no check is ever fired twice. That holds
+        /// because the fake clock runs the check on the thread that advances it: a failed keep arms
+        /// its retry and counts its check before <c>Advance</c> returns. A check moved off that
+        /// thread would let the retry's arm send the clock forward again.
+        /// </summary>
         public async Task AdvanceAndSettleAsync()
         {
             long done = Watcher.CompletedChecks;
-            Time.Advance(Debounce);
-            await WaitForAsync(() => Watcher.CompletedChecks > done, "the check to end");
+            DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
+            while (DateTime.UtcNow < deadline)
+            {
+                long armed = Watcher.ArmedCount;
+                Time.Advance(Debounce);
+                while (Watcher.CompletedChecks <= done && Watcher.ArmedCount == armed && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(5);
+                }
+
+                if (Watcher.CompletedChecks > done)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail("timed out waiting for the check to end");
         }
 
         public void BlockTheStore()
