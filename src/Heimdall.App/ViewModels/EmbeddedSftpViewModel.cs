@@ -1434,7 +1434,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (logUnrecognised)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}] 0x{ex.HResult:X8}");
         }
 
         return L10n("SftpStatusTransferFailed");
@@ -3394,7 +3394,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 Core.Logging.FileLogger.Warn(
                     $"EmbeddedSFTP sudo deletion failed for '{file.FullPath}' "
-                    + $"[{sudoException.GetType().Name}]: {sudoException.GetType().Name} 0x{sudoException.HResult:X8}");
+                    + $"[{sudoException.GetType().Name}] 0x{sudoException.HResult:X8}");
                 sudoGuard.Record(sudoException);
                 EntryRefusalReason? refusal = sudoException switch
                 {
@@ -3423,7 +3423,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP deletion failed for '{file.FullPath}' "
-                + $"[{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                + $"[{ex.GetType().Name}] 0x{ex.HResult:X8}");
             return new DeleteEntryFailure(file.Name, null);
         }
     }
@@ -3614,7 +3614,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 catch (Exception ex) when (ex is not (OperationCanceledException or NotSupportedException))
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP chmod failed for '{entry.FullPath}' [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                        $"EmbeddedSFTP chmod failed for '{entry.FullPath}' [{ex.GetType().Name}] 0x{ex.HResult:X8}");
                     failedNames.Add(entry.Name);
                     firstFailure ??= ex;
                 }

@@ -440,7 +440,9 @@ public sealed class OwnershipRefusalSudoLogTests : IDisposable
             fallback,
             StringComparison.Ordinal);
         Assert.Contains("one.txt", fallback, StringComparison.Ordinal);
-        Assert.Contains("Parameter 'hostKeyStore'", log, StringComparison.Ordinal);
+        Assert.Contains("ArgumentNullException", log, StringComparison.Ordinal);
+        Assert.Contains("0x80004003", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("Parameter 'hostKeyStore'", log, StringComparison.Ordinal);
         Assert.DoesNotContain(AccountName, log, StringComparison.Ordinal);
         Assert.DoesNotContain("alice-secret-dir", log, StringComparison.Ordinal);
     }
