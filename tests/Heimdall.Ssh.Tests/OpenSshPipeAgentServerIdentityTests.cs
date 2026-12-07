@@ -72,19 +72,19 @@ public sealed class OpenSshPipeAgentServerIdentityTests
     public async Task IsAvailable_WhenServerPipeIsOwnedByCurrentUser_ReturnsTrue()
     {
         var pipeName = $"heimdall-test-{Guid.NewGuid():N}";
-        var serverTask = Task.Run(async () =>
-        {
-            await using var server = CreateCurrentUserOwnedServer(pipeName);
-            using var cts = new CancellationTokenSource(ServerTimeout);
-            await server.WaitForConnectionAsync(cts.Token).ConfigureAwait(false);
+        await using var server = CreateCurrentUserOwnedServer(pipeName);
+        using var cts = new CancellationTokenSource(ServerTimeout);
 
-            // Returns 0 once the client has closed its end.
-            await server.ReadAsync(new byte[1], cts.Token).ConfigureAwait(false);
-        });
+        // The wait is registered before the client probes: IsAvailable connects and closes at once,
+        // and a client gone before the server waits fails the wait with "The pipe is being closed".
+        var connected = server.WaitForConnectionAsync(cts.Token);
         var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 30000, requestTimeoutMs: 30000);
 
         var available = agent.IsAvailable();
-        await serverTask;
+        await connected;
+
+        // Returns 0 once the client has closed its end.
+        _ = await server.ReadAsync(new byte[1], cts.Token);
 
         Assert.True(available);
     }
