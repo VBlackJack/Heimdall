@@ -97,6 +97,11 @@
                     <TextBlock x:Name="TxtDetected" Text="" FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                Margin="0,4,0,0"/>
+                    <!-- Shown while a gateway is selected: the checks never go through it. -->
+                    <TextBlock x:Name="TxtGatewayChecksLocal" Text="" Visibility="Collapsed"
+                               FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               Margin="0,4,0,0"/>
 
                     <!-- Options row -->
                     <WrapPanel Margin="{StaticResource MarginSubsectionTop}" VerticalAlignment="Center">

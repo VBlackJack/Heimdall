@@ -31,6 +31,9 @@ public static class HtmlReportGenerator
     /// <summary>The document language written when the caller does not name one.</summary>
     internal const string DefaultLanguageCode = "en";
 
+    /// <summary>The report line saying where the checks were run from.</summary>
+    internal const string ChecksRunLocallyKey = "AuditReportChecksRunLocally";
+
     /// <summary>
     /// Generates the full HTML report from an <see cref="AuditReport"/>.
     /// All user-supplied data is HTML-encoded to prevent XSS.
@@ -378,6 +381,10 @@ code {
           .Append(" | ").Append(Encode(l("AuditReportDate"))).Append(": ").Append(Encode(date))
           .Append(" | ").Append(Encode(l("AuditReportDuration"))).Append(": ").Append(Encode(duration))
           .AppendLine("</p>");
+
+        // The engine opens every connection from the computer that ran the audit, whatever
+        // gateway was selected, so the report says where its findings were observed from.
+        sb.Append("<p>").Append(Encode(l(ChecksRunLocallyKey))).AppendLine("</p>");
         sb.AppendLine("</div>");
     }
 
