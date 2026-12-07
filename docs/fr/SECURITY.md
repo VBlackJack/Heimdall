@@ -124,6 +124,17 @@ ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les se
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
 par une variable locale ont été relues à la main.
 
+Les lignes de journal de la bibliothèque RDP (`src/Heimdall.Rdp`) et des fichiers RDP de
+l'application (gestionnaire, vue intégrée, confiance des certificats, résolveur de profil, crochet
+clavier) n'écrivent pas non plus le texte d'une exception : un échec est journalisé avec le type de
+l'exception et son HResult seulement, y compris le diagnostic du courtier d'identifiants, qui garde le
+type et le HResult au lieu du message. Une garde statique (`RdpLogExceptionTextGuardTests`) vérifie
+chaque appel de journal de ces fichiers : `.Message`, une exception entière, son `ToString` ou son
+exception interne, et les surcharges du journaliseur qui en ajoutent une. Contrairement au côté SSH,
+les lignes de connexion et de lancement RDP écrivent encore le nom affiché du profil, l'hôte et le
+port et l'identifiant de passerelle ; l'infobulle d'échec de la vue intégrée affiche encore le texte
+de l'exception à l'écran.
+
 Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 
 `CredentialAutofill.cs` est l'exemple RDP canonique. Depuis `1d7c78c`, les

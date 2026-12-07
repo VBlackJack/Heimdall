@@ -382,6 +382,9 @@ public sealed class CredentialAutofillTests : IDisposable
             "CredentialAutofillBrokerEnumerationFailed "));
 
         Assert.Equal("InvalidOperationException", document.RootElement.GetProperty("exceptionType").GetString());
+        Assert.False(document.RootElement.TryGetProperty("message", out _));
+        Assert.True(document.RootElement.TryGetProperty("hResult", out _));
+        Assert.DoesNotContain("broker enumeration failed", warningLine, StringComparison.Ordinal);
     }
 
     private string[] ReadLogLines()

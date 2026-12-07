@@ -335,7 +335,7 @@ public static partial class CredentialAutofill
                         scan,
                         targetHost ?? string.Empty,
                         evaluation.BrokerEnumerationException.GetType().Name,
-                        evaluation.BrokerEnumerationException.Message),
+                        evaluation.BrokerEnumerationException.HResult),
                     DiagnosticJsonOptions));
         }
 
@@ -567,7 +567,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] IsCredentialBroker: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] IsCredentialBroker: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -662,12 +662,12 @@ public static partial class CredentialAutofill
         }
         catch (ElementNotAvailableException ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA element disappeared: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA element disappeared: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -859,7 +859,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA SetFocus failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePatternObject)
@@ -889,7 +889,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var invokeObject)
@@ -960,7 +960,7 @@ public static partial class CredentialAutofill
         int Scan,
         string TargetHost,
         string ExceptionType,
-        string Message);
+        int HResult);
 
     /// <summary>
     /// Enumerates ALL visible top-level windows with non-empty titles via EnumWindows.
@@ -1029,7 +1029,7 @@ public static partial class CredentialAutofill
                 }, IntPtr.Zero);
             }
         }
-        catch (Exception ex) { FileLogger.Warn($"[CredentialAutofill] thread enumeration: {ex.Message}"); }
+        catch (Exception ex) { FileLogger.Warn($"[CredentialAutofill] thread enumeration: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
         return result;
     }
@@ -1110,7 +1110,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] GetProcessName: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] GetProcessName: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return string.Empty;
         }
     }
@@ -1123,7 +1123,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] SafeAutomationName: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] SafeAutomationName: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return string.Empty;
         }
     }
@@ -1137,7 +1137,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] SafeAutomationBool: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] SafeAutomationBool: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }

@@ -780,7 +780,7 @@ public partial class EmbeddedRdpView
         DisposeSequence.Run(
             RdpViewDisposeSteps.Releases(this, reason),
             () => CompleteDispose(reason),
-            ex => Core.Logging.FileLogger.WarnDetailed($"EmbeddedRDP Dispose release failed reason={reason}", ex));
+            ex => Core.Logging.FileLogger.Warn($"EmbeddedRDP Dispose release failed reason={reason} {ex.GetType().Name} 0x{ex.HResult:X8}"));
     }
 
     /// <summary>The teardown that must run: the COM host, then the last handles.</summary>
@@ -1187,7 +1187,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnWindowDpiChanged: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnWindowDpiChanged: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1247,7 +1247,7 @@ public partial class EmbeddedRdpView
                             ?? "RdpConfirmDisconnectMessage",
                             "warning"),
                         ex => Core.Logging.FileLogger.Warn(
-                            $"[EmbeddedRdpView] Disconnect confirmation failed: {ex.Message}"));
+                            $"[EmbeddedRdpView] Disconnect confirmation failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
                 }
                 finally
                 {
@@ -1548,7 +1548,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             ShowTransientToast(L("RdpSendKeysSentFailedToast"));
-            Core.Logging.FileLogger.Error("Send keys to the remote session failed.", ex);
+            Core.Logging.FileLogger.Error($"Send keys to the remote session failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1665,7 +1665,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResizeTimerTick: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResizeTimerTick: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1974,7 +1974,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RDP display update ({reason}): {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RDP display update ({reason}): {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowTransientToast(L("RdpResolutionUpdateFailedToast"));
         }
     }
@@ -2043,7 +2043,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize cap release: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize cap release: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2077,7 +2077,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize release: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize release: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2107,7 +2107,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedRdpView] Resolution reconnect confirmation failed: {ex.Message}");
+                $"[EmbeddedRdpView] Resolution reconnect confirmation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
         finally
@@ -2337,7 +2337,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] retry delay: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] retry delay: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -2412,7 +2412,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event connect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event connect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2448,7 +2448,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event disconnect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event disconnect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2492,7 +2492,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event teardown emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event teardown emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2629,7 +2629,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] resolution delay: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] resolution delay: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -3081,7 +3081,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Embedded RDP credential autofill failed: {ex.Message}");
+                $"Embedded RDP credential autofill failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_disposed)
             {
                 Dispatcher.Invoke(() => UpdateAutofillState(RdpAutofillState.Failed));
@@ -3107,7 +3107,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] autofill cancel: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] autofill cancel: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -3961,7 +3961,7 @@ public partial class EmbeddedRdpView
                 return outcome;
             },
             ex => Core.Logging.FileLogger.Warn(
-                $"EmbeddedRDP certificate verification could not run: {ex.Message}"),
+                $"EmbeddedRDP certificate verification could not run: {ex.GetType().Name} 0x{ex.HResult:X8}"),
             _certificateVerificationCts.Token);
     }
 
@@ -4158,7 +4158,7 @@ public partial class EmbeddedRdpView
             // answer that can no longer arrive.
             Core.Logging.FileLogger.Warn(
                 "EmbeddedRDP could not post the certificate question's withdrawal to the UI "
-                + $"thread ({ex.Message}); applying it here instead.");
+                + $"thread ({ex.GetType().Name} 0x{ex.HResult:X8}); applying it here instead.");
             withdrawal();
         }
     }
@@ -4311,7 +4311,7 @@ public partial class EmbeddedRdpView
 
     private void HandleFailure(string message, Exception ex)
     {
-        Core.Logging.FileLogger.Error(message, ex);
+        Core.Logging.FileLogger.Error($"{message}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         _allowResolutionUpdates = false;
         StopReconnectElapsedTracking();
         TransitionPhase(RdpConnectionPhase.None);
@@ -4530,7 +4530,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResolutionMenuClick: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResolutionMenuClick: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -4868,7 +4868,7 @@ public partial class EmbeddedRdpView
                 catch (FormatException ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"[EmbeddedRdpView] Format failed for key '{diagnostic.MessageKey}': {ex.Message}");
+                        $"[EmbeddedRdpView] Format failed for key '{diagnostic.MessageKey}': {ex.GetType().Name} 0x{ex.HResult:X8}");
                     primary = template;
                 }
             }
@@ -5177,7 +5177,7 @@ public partial class EmbeddedRdpView
             report => Clipboard.SetDataObject(report, copy: true),
             BuildReconnectErrorReport(messageLines),
             ex => Core.Logging.FileLogger.Warn(
-                $"[EmbeddedRdpView] Copy reconnect overlay error failed: {ex.Message}"));
+                $"[EmbeddedRdpView] Copy reconnect overlay error failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
 
         ShowTransientToast(L(copied
             ? LocaleKeys.CopyErrorToast
@@ -5624,7 +5624,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedRDP abandoned-connect disconnect failed: {ex.Message}");
+                $"EmbeddedRDP abandoned-connect disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -5729,7 +5729,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP watchdog abort disconnect failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP watchdog abort disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -5786,7 +5786,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RDP anti-idle tick failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RDP anti-idle tick failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

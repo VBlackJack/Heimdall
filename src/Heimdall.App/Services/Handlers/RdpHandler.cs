@@ -402,7 +402,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 catch (Exception swEx)
                 {
                     Core.Logging.FileLogger.Error(
-                        $"Atomic ACL write failed for .rdp file; launch stopped: {swEx.Message}");
+                        $"Atomic ACL write failed for .rdp file; launch stopped: {swEx.GetType().Name} 0x{swEx.HResult:X8}");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
@@ -418,7 +418,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
                 catch (Exception writeEx)
                 {
-                    Core.Logging.FileLogger.Error("Failed to write .rdp file", writeEx);
+                    Core.Logging.FileLogger.Error($"Failed to write .rdp file: {writeEx.GetType().Name} 0x{writeEx.HResult:X8}");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
@@ -434,7 +434,7 @@ internal sealed class RdpHandler : IProtocolHandler
             }
             catch (Exception launchEx)
             {
-                Core.Logging.FileLogger.Error("RDP launch failed", launchEx);
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     _localizer["RdpErrorMstscLaunch"],
@@ -445,7 +445,7 @@ internal sealed class RdpHandler : IProtocolHandler
             if (mstscProcess is null)
             {
                 var launchEx = new InvalidOperationException(_localizer["RdpErrorMstscLaunch"]);
-                Core.Logging.FileLogger.Error("RDP launch failed", launchEx);
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     launchEx.Message,
@@ -504,7 +504,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"Autofill watcher cancellation on mstsc.exe exit failed: {ex.Message}");
+                            $"Autofill watcher cancellation on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
 
                     try
@@ -518,7 +518,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"State transition on mstsc.exe exit failed: {ex.Message}");
+                            $"State transition on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
 
                     try
@@ -528,7 +528,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"Tunnel release on mstsc.exe exit failed: {ex.Message}");
+                            $"Tunnel release on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                 }
                 finally
@@ -541,7 +541,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
                     catch (Exception ex)
                     {
-                        Core.Logging.FileLogger.Warn($"mstsc.exe Process.Dispose failed: {ex.Message}");
+                        Core.Logging.FileLogger.Warn($"mstsc.exe Process.Dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                 }
             };
@@ -585,7 +585,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
                     catch (Exception ex)
                     {
-                        Core.Logging.FileLogger.Warn($"External RDP CredUI autofill failed: {ex.Message}");
+                        Core.Logging.FileLogger.Warn($"External RDP CredUI autofill failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                     finally
                     {
@@ -611,7 +611,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Warn($"RDP cleanup failed: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"RDP cleanup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }, CancellationToken.None);
             deferredCleanupScheduled = true;
@@ -620,7 +620,7 @@ internal sealed class RdpHandler : IProtocolHandler
         }
         catch (Heimdall.Rdp.RdpGatewayAttestationException gex)
         {
-            Core.Logging.FileLogger.Error("RDP gateway attestation failed", gex);
+            Core.Logging.FileLogger.Error($"RDP gateway attestation failed: {gex.GetType().Name} 0x{gex.HResult:X8}");
             return new ConnectionResult(
                 false,
                 _localizer["RdpGatewayAttestationFailed"],
@@ -629,7 +629,7 @@ internal sealed class RdpHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("RDP launch failed", ex);
+            Core.Logging.FileLogger.Error($"RDP launch failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new ConnectionResult(
                 false,
                 _localizer["RdpErrorLaunchFailed"],
@@ -790,13 +790,13 @@ internal sealed class RdpHandler : IProtocolHandler
                 catch (Exception ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"Stale RDP artifact sweep: failed to delete '{path}': {ex.Message}");
+                        $"Stale RDP artifact sweep: failed to delete '{path}': {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Stale RDP artifact sweep failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Stale RDP artifact sweep failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (deleted > 0)
@@ -822,7 +822,7 @@ internal sealed class RdpHandler : IProtocolHandler
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RDP artifact cleanup: failed to delete temp .rdp file '{rdpFile}': {ex.Message}");
+                $"RDP artifact cleanup: failed to delete temp .rdp file '{rdpFile}': {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
