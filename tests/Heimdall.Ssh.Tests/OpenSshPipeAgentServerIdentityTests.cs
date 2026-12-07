@@ -81,12 +81,13 @@ public sealed class OpenSshPipeAgentServerIdentityTests
         var agent = new OpenSshPipeAgent(pipeName, availabilityTimeoutMs: 30000, requestTimeoutMs: 30000);
 
         var available = agent.IsAvailable();
+
+        // Before the server waits: a probe that never connected would otherwise wait out the timeout.
+        Assert.True(available);
         await connected;
 
         // Returns 0 once the client has closed its end.
         _ = await server.ReadAsync(new byte[1], cts.Token);
-
-        Assert.True(available);
     }
 
     [Fact]

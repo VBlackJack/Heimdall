@@ -474,7 +474,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         /// Advances the debounce until a check has ended. One save raises several file events, and
         /// one that lands while the clock is being advanced moves the timer out by one more debounce,
         /// so a single advance may fire nothing. The clock moves again only when such an event was
-        /// seen, never just because the check is slow, so no check is ever fired twice.
+        /// seen, never just because the check is slow, so no check is ever fired twice. That holds
+        /// because the fake clock runs the check on the thread that advances it: a failed keep arms
+        /// its retry and counts its check before <c>Advance</c> returns. A check moved off that
+        /// thread would let the retry's arm send the clock forward again.
         /// </summary>
         public async Task AdvanceAndSettleAsync()
         {
