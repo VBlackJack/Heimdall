@@ -1665,7 +1665,7 @@ d'éviter toute fuite DNS split-horizon.
   `Strong` pour `IsAnssiCompliant` et la note `A+`, encodage HTML de tous les
   champs et neutralisation des formules CSV (rapports de parc inclus).
   Un algorithme absent des tables de Heimdall est classé `Acceptable` (un MAC
-  inconnu `Weak`) avec la note « absent des tables d'algorithmes de Heimdall » et
+  inconnu `Weak`) avec la note "absent des tables d'algorithmes de Heimdall" et
   un constat d'information `UNKNOWN_ALGORITHMS` : il bloque toujours `A+` et la
   conformité ANSSI, mais l'outil dit pourquoi. Les méthodes hybrides ML-KEM de la
   RFC 10042 (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`,
