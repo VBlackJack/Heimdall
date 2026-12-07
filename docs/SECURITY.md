@@ -106,8 +106,10 @@ agent preflight and SFTP connect paths never write the host, the remote port, th
 key fingerprint or the text of an exception: a failure is logged as fixed text with the exception
 type and HResult. Known exceptions: the two SFTP browser host-key refusal lines and the host-key
 dialog's rejection line when no window is available write host:port, and the legacy credential mapping line writes the server's display name, or host:port when it has
-none. Other SSH and SFTP log lines of the application (terminal view, SFTP browser, server list,
-known_hosts import) may still write exception text. A static guard over these files checks the
+none. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
+browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
+so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`; they may
+still name a host or a profile. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
 

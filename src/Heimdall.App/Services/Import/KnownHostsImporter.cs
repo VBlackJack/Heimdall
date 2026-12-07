@@ -88,17 +88,17 @@ public sealed class KnownHostsImporter
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: I/O error reading '{filePath}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: I/O error reading '{filePath}': {ex.GetType().Name} 0x{ex.HResult:X8}");
             return EmptyResultWithReadError(ex);
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: access denied to '{filePath}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: access denied to '{filePath}': {ex.GetType().Name} 0x{ex.HResult:X8}");
             return EmptyResultWithReadError(ex);
         }
         catch (DecoderFallbackException ex)
         {
-            FileLogger.Warn($"known_hosts import skipped: decoding error in '{filePath}': {ex.Message}");
+            FileLogger.Warn($"known_hosts import skipped: decoding error in '{filePath}': {ex.GetType().Name} 0x{ex.HResult:X8}");
             return EmptyResultWithReadError(ex);
         }
     }

@@ -166,7 +166,7 @@ internal static class SshAgentSignConfirmHelper
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshAgent] Signing confirmation prompt failed: {ex.Message}");
+            FileLogger.Warn($"[SshAgent] Signing confirmation prompt failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }

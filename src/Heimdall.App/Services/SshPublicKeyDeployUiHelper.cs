@@ -430,7 +430,7 @@ internal static class SshPublicKeyDeployUiHelper
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"External credential lookup for SSH helper failed on {target.DisplayName}: {ex.Message}");
+            FileLogger.Warn($"External credential lookup for SSH helper failed on {target.DisplayName}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }

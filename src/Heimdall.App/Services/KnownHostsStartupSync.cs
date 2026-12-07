@@ -85,7 +85,7 @@ public sealed class KnownHostsStartupSync
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            FileLogger.Warn($"Startup known_hosts policy load skipped: {ex.Message}");
+            FileLogger.Warn($"Startup known_hosts policy load skipped: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return 0;
         }
     }
@@ -113,7 +113,7 @@ public sealed class KnownHostsStartupSync
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"known_hosts startup sync failed: {ex.Message}");
+            FileLogger.Warn($"known_hosts startup sync failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

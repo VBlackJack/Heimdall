@@ -326,7 +326,7 @@ public sealed partial class EmbeddedSftpViewModel
                 catch (Exception ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP transfer job failed unexpectedly [{ex.GetType().Name}]: {ex.Message}");
+                        $"EmbeddedSFTP transfer job failed unexpectedly [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     SetJobState(job, SftpTransferJobStatus.Failed, DescribeTransferError(ex));
                 }
 
@@ -693,7 +693,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP upload failed [{ex.GetType().Name}]: {ex.Message} (sshParams={(_sshParams is not null ? "present" : "null")})");
+                $"EmbeddedSFTP upload failed [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8} (sshParams={(_sshParams is not null ? "present" : "null")})");
             status = SftpTransferJobStatus.Failed;
             string failure = DescribeBatchFailure(
                 ex,
@@ -1116,7 +1116,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP drag move failed [{ex.GetType().Name}]: {ex.Message}");
+                $"EmbeddedSFTP drag move failed [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await RefreshAfterOperationAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => SetTransferError(ex)).ConfigureAwait(false);
         }

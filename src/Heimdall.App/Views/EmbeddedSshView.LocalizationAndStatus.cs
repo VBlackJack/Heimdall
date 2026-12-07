@@ -467,7 +467,7 @@ public partial class EmbeddedSshView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH file-drop inspection failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSSH file-drop inspection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 

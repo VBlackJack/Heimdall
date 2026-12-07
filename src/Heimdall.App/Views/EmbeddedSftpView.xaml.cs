@@ -1798,7 +1798,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] upload dialog failed: {ex.Message}");
+                $"[EmbeddedSftpView] upload dialog failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -1823,7 +1823,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] download selection read failed: {ex.Message}");
+                $"[EmbeddedSftpView] download selection read failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -1867,7 +1867,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] download folder dialog failed: {ex.Message}");
+                $"[EmbeddedSftpView] download folder dialog failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -1963,7 +1963,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] paste from Explorer clipboard read failed: {ex.Message}");
+                $"[EmbeddedSftpView] paste from Explorer clipboard read failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -2738,7 +2738,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] edit temp directory cleanup failed: {ex.Message}");
+                $"[EmbeddedSftpView] edit temp directory cleanup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -2913,7 +2913,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedSftpView] drop payload preparation failed: {ex.Message}");
+                $"[EmbeddedSftpView] drop payload preparation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -3154,7 +3154,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSFTP manual disconnect failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP manual disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (!_disposed && ReferenceEquals(_browser, browser))
@@ -3664,7 +3664,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP: failed to record sudo editor save for {evt.RemotePath}: {ex.Message}");
+                $"EmbeddedSFTP: failed to record sudo editor save for {evt.RemotePath}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

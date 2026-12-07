@@ -295,7 +295,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] fleet audit failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] fleet audit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_disposed) ReportStatusText(ex.Message);
         }
     }
@@ -327,7 +327,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] Fleet HTML export failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] Fleet HTML export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -350,7 +350,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] Fleet CSV export failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] Fleet CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -467,7 +467,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] Copy sshd_config drop-in failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] Copy sshd_config drop-in failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -516,13 +516,13 @@ public partial class SshServerAuditView : UserControl, IToolView
         catch (IOException ex)
         {
             TryDeleteTempFile(tmp);
-            FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
         catch (UnauthorizedAccessException ex)
         {
             TryDeleteTempFile(tmp);
-            FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -620,7 +620,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] clipboard copy failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -643,7 +643,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] HTML export failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] HTML export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }
@@ -666,7 +666,7 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[SshServerAudit] CSV export failed: {ex.Message}");
+            FileLogger.Warn($"[SshServerAudit] CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ReportStatusText(ex.Message);
         }
     }

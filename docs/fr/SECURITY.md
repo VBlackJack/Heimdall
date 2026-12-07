@@ -118,8 +118,11 @@ un échec est journalisé en texte fixe avec le type de l'exception et son HResu
 connues : les deux lignes de refus de clé d'hôte du navigateur SFTP et la ligne de rejet de la
 boîte de dialogue de clé d'hôte quand aucune fenêtre n'est disponible écrivent hôte:port, et la ligne
 de mappage d'identifiant hérité écrit le nom affiché du serveur, ou hôte:port s'il n'en a pas. Les
-autres lignes de journal SSH et SFTP de l'application (vue terminal, navigateur SFTP, liste des
-serveurs, import known_hosts) peuvent encore écrire le texte d'une exception. Une garde statique sur
+fichiers SSH, SFTP, tunnel, Plink et known_hosts de l'application elle-même (vue terminal, navigateur
+SFTP, outils de clés et d'audit, import known_hosts : chaque fichier de `src/Heimdall.App` dont le nom
+le dit) n'écrivent plus non plus le texte d'une exception, vérifié par
+`SshAppLogExceptionTextGuardTests` ; ils peuvent encore nommer un hôte ou un profil. Les lignes de
+journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
 par une variable locale ont été relues à la main.

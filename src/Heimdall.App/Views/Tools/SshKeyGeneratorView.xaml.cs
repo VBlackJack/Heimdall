@@ -205,7 +205,7 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"SSH key generation failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"SSH key generation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowValidation(string.Format(CultureInfo.CurrentCulture, L("ToolSshKeyGenGenerateFailed"), ex.Message));
         }
         finally
@@ -344,7 +344,7 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowValidation(string.Format(
                 CultureInfo.CurrentCulture,
                 L("ToolSshKeyGenDeployFailed"),
@@ -435,7 +435,7 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"SSH agent load failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"SSH agent load failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowValidation(string.Format(
                 CultureInfo.CurrentCulture,
                 L("ToolSshAgentAddFailed"),
@@ -459,7 +459,7 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"Saving an SSH key failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"Saving an SSH key failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowValidation(L("ToolSshKeyGenSaveFailed"));
         }
     }

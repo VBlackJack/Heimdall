@@ -1434,7 +1434,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (logUnrecognised)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.Message}");
+                $"EmbeddedSFTP transfer failed [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         return L10n("SftpStatusTransferFailed");
@@ -2859,7 +2859,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"EmbeddedSftpViewModel: sudo SSH disconnect failed: {ex.Message}");
+                $"EmbeddedSftpViewModel: sudo SSH disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -3394,7 +3394,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 Core.Logging.FileLogger.Warn(
                     $"EmbeddedSFTP sudo deletion failed for '{file.FullPath}' "
-                    + $"[{sudoException.GetType().Name}]: {sudoException.Message}");
+                    + $"[{sudoException.GetType().Name}]: {sudoException.GetType().Name} 0x{sudoException.HResult:X8}");
                 sudoGuard.Record(sudoException);
                 EntryRefusalReason? refusal = sudoException switch
                 {
@@ -3423,7 +3423,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP deletion failed for '{file.FullPath}' "
-                + $"[{ex.GetType().Name}]: {ex.Message}");
+                + $"[{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new DeleteEntryFailure(file.Name, null);
         }
     }
@@ -3614,7 +3614,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 catch (Exception ex) when (ex is not (OperationCanceledException or NotSupportedException))
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSFTP chmod failed for '{entry.FullPath}' [{ex.GetType().Name}]: {ex.Message}");
+                        $"EmbeddedSFTP chmod failed for '{entry.FullPath}' [{ex.GetType().Name}]: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     failedNames.Add(entry.Name);
                     firstFailure ??= ex;
                 }
@@ -4095,14 +4095,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             if (suppressErrorStatus)
             {
-                Core.Logging.FileLogger.Info($"EmbeddedSFTP LoadDirectory failed silently: {ex.Message}");
+                Core.Logging.FileLogger.Info($"EmbeddedSFTP LoadDirectory failed silently: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 await RunOnUiAsync(() => PathBarText = CurrentPath);
             }
             else
             {
                 Core.Logging.FileLogger.Warn(redactPathInLogs
                     ? $"EmbeddedSFTP LoadDirectory failed ({ex.GetType().Name})."
-                    : $"EmbeddedSFTP LoadDirectory failed: {ex.Message}");
+                    : $"EmbeddedSFTP LoadDirectory failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 await RunOnUiAsync(() =>
                 {
                     // The list still shows the previous folder: the path bar must not claim otherwise.
