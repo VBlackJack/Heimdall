@@ -28,6 +28,15 @@ namespace Heimdall.App.Tests;
 /// The recipe overlay of the tool registry: composed with the external overlay in both orders,
 /// found by its <c>RCP:</c> id, never localised, iconed from the closed key set, and announced.
 /// </summary>
+/// <remarks>
+/// Two tests here read the static recipe icon lookup, which every registry overwrites when it
+/// registers recipes: one registry exists in the application, so the last registration is the
+/// truth. Other test classes register recipes on registries of their own, and run in
+/// parallel with this one; one of them registering between this class's registration and its
+/// read replaced the recipe it had just published (seen on CI on 2026-12-07). The collection
+/// below runs this class after every parallel collection, alone.
+/// </remarks>
+[Collection(RecipeGeometryLookupCollection.Name)]
 public sealed class RecipeToolRegistryTests
 {
     private static readonly Func<Recipe, IToolView> NoView = _ => throw new InvalidOperationException("never built");
@@ -379,4 +388,14 @@ public sealed class RecipeToolRegistryTests
         {
         }
     }
+}
+
+/// <summary>
+/// Runs its tests alone, after every parallel collection, so no other registry republishes the
+/// static recipe icon lookup while they read it.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class RecipeGeometryLookupCollection
+{
+    public const string Name = "RecipeGeometryLookup";
 }
