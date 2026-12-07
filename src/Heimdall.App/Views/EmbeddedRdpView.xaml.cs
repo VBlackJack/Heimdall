@@ -232,6 +232,12 @@ public partial class EmbeddedRdpView
     private int _manualResolutionWidth;
     private int _manualResolutionHeight;
     private DateTime _connectedAtUtc;
+
+    // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
+    private DateTime? _signedInAtUtc;
+
+    // A resize was refused before the sign-in settled and is waiting to be applied.
+    private bool _resizeHeldUntilSignIn;
     private DateTime _stabilizationDeadlineUtc;
     private DateTime? _reconnectStartUtc;
 
@@ -397,7 +403,8 @@ public partial class EmbeddedRdpView
             effective.Width,
             effective.Height,
             $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}",
-            force: true);
+            force: true,
+            userDriven: true);
     }
 
     /// <summary>
@@ -421,6 +428,7 @@ public partial class EmbeddedRdpView
         internal const string ResolutionHeaderFormat = "RdpResolutionHeaderFormat";
         internal const string ResolutionHeaderWithSizeFormat = "RdpResolutionHeaderWithSizeFormat";
         internal const string LetterboxHintFormat = "RdpLetterboxHintFormat";
+        internal const string ResolutionHeldUntilSignInToast = "RdpResolutionHeldUntilSignInToast";
     }
 
     private void ShowTransientToast(string message)
@@ -1850,13 +1858,21 @@ public partial class EmbeddedRdpView
         _letterboxHintTimer = null;
     }
 
-    private async Task ApplyCurrentResolutionAsync(string reason, bool force = false)
+    private async Task ApplyCurrentResolutionAsync(string reason, bool force = false, bool userDriven = false)
     {
         var (width, height) = GetDisplayDimensions();
-        await ApplyResolvedResolutionAsync(width, height, reason, force);
+        await ApplyResolvedResolutionAsync(width, height, reason, force, userDriven);
     }
 
-    private async Task ApplyResolvedResolutionAsync(int width, int height, string reason, bool force = false)
+    /// <param name="userDriven">
+    /// The user asked for this size, so a hold until sign-in is announced rather than silent.
+    /// </param>
+    private async Task ApplyResolvedResolutionAsync(
+        int width,
+        int height,
+        string reason,
+        bool force = false,
+        bool userDriven = false)
     {
         if (_disposed || _rdpHost is null || _server is null)
         {
@@ -1899,7 +1915,13 @@ public partial class EmbeddedRdpView
             Core.Logging.FileLogger.Info(
                 $"EmbeddedRDP UpdateResolution requested: reason={reason} target={width}x{height} physical={updateSettings.PhysicalWidthMm}x{updateSettings.PhysicalHeightMm}mm scale={updateSettings.DesktopScaleFactor}/{updateSettings.DeviceScaleFactor} connectedFor={(DateTime.UtcNow - _connectedAtUtc).TotalSeconds:0.0}s");
 
-            var allowFallback = _settings?.RdpConfirmReconnectOnResize != true;
+            DateTime now = DateTime.UtcNow;
+            RdpResizeFallbackDecision fallback = RdpResizeFallbackPolicy.Decide(
+                _settings?.RdpConfirmReconnectOnResize == true,
+                _signedInAtUtc is { } signedInAt ? now - signedInAt : null,
+                now - _connectedAtUtc);
+            bool allowFallback = fallback == RdpResizeFallbackDecision.AllowFallback;
+
             var result = _rdpHost.UpdateResolution(
                 width,
                 height,
@@ -1908,6 +1930,14 @@ public partial class EmbeddedRdpView
                 updateSettings.DesktopScaleFactor,
                 updateSettings.DeviceScaleFactor,
                 allowFallback);
+
+            bool holdUntilSignIn = result == RdpDisplayUpdateResult.ReconnectRequired
+                && fallback == RdpResizeFallbackDecision.HoldUntilSignIn;
+            if (holdUntilSignIn)
+            {
+                HoldResizeUntilSignIn(width, height, reason, userDriven);
+                return;
+            }
 
             if (result == RdpDisplayUpdateResult.ReconnectRequired
                 && await ConfirmResolutionReconnectAsync(width, height))
@@ -1933,6 +1963,7 @@ public partial class EmbeddedRdpView
             {
                 _lastAppliedWidth = width;
                 _lastAppliedHeight = height;
+                _resizeHeldUntilSignIn = false;
             }
 
             if (result == RdpDisplayUpdateResult.ReconnectFallback)
@@ -1945,6 +1976,108 @@ public partial class EmbeddedRdpView
         {
             Core.Logging.FileLogger.Warn($"RDP display update ({reason}): {ex.Message}");
             ShowTransientToast(L("RdpResolutionUpdateFailedToast"));
+        }
+    }
+
+    /// <summary>Keeps a refused resize pending until the remote sign-in has settled.</summary>
+    /// <remarks>
+    /// A reconnect at this point drops the session while the user is still at the logon screen
+    /// (reason 4360). When the sign-in was already reported, its settle delay may still be running,
+    /// so a release is scheduled for this hold too: the one scheduled at sign-in may have fired
+    /// before this hold existed.
+    /// </remarks>
+    private void HoldResizeUntilSignIn(int width, int height, string reason, bool userDriven)
+    {
+        bool alreadyHeld = _resizeHeldUntilSignIn;
+        _resizeHeldUntilSignIn = true;
+        Core.Logging.FileLogger.Info(
+            $"EmbeddedRDP {reason} held until sign-in settles: target={width}x{height} signedIn={_signedInAtUtc.HasValue}");
+
+        if (userDriven && !alreadyHeld)
+        {
+            ShowTransientToast(L(LocaleKeys.ResolutionHeldUntilSignInToast));
+        }
+
+        if (_signedInAtUtc is { } signedInAt)
+        {
+            _ = ReleaseHeldResizeAfterSignInAsync(signedInAt);
+        }
+        else if (!alreadyHeld)
+        {
+            _ = ReleaseHeldResizeAtHoldCapAsync(_connectedAtUtc);
+        }
+    }
+
+    /// <summary>
+    /// Applies a held resize when the hold cap passes on a session that never reported a sign-in.
+    /// </summary>
+    /// <remarks>
+    /// Past the cap the policy restores the reconnect fallback, but nothing else would retry the
+    /// held size: it would wait for the next resize event. Does nothing when the session that
+    /// connected at <paramref name="connectedAtUtc"/> has ended, has reported a sign-in (its own
+    /// release applies), or no longer holds anything.
+    /// </remarks>
+    private async Task ReleaseHeldResizeAtHoldCapAsync(DateTime connectedAtUtc)
+    {
+        try
+        {
+            TimeSpan remaining = RdpResizeFallbackPolicy.HoldCap - (DateTime.UtcNow - connectedAtUtc);
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining);
+            }
+
+            if (_disposed
+                || _connectedAtUtc != connectedAtUtc
+                || _signedInAtUtc is not null
+                || !_resizeHeldUntilSignIn
+                || _rdpHost?.IsConnected != true
+                || !_allowResolutionUpdates)
+            {
+                return;
+            }
+
+            _resizeHeldUntilSignIn = false;
+            Core.Logging.FileLogger.Info("EmbeddedRDP no sign-in reported before the hold cap; applying the held resize.");
+            await ApplyCurrentResolutionAsync("hold-cap", force: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize cap release: {ex.Message}");
+        }
+    }
+
+    /// <summary>Applies a held resize once the sign-in reported at <paramref name="signedInAtUtc"/> has settled.</summary>
+    /// <remarks>
+    /// Does nothing when that sign-in belongs to an earlier session, when nothing is held any more,
+    /// or while the post-connect stabilization is still running: its end applies the queued size.
+    /// </remarks>
+    private async Task ReleaseHeldResizeAfterSignInAsync(DateTime signedInAtUtc)
+    {
+        try
+        {
+            TimeSpan remaining = RdpResizeFallbackPolicy.SignInSettleDelay - (DateTime.UtcNow - signedInAtUtc);
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining);
+            }
+
+            if (_disposed
+                || _signedInAtUtc != signedInAtUtc
+                || !_resizeHeldUntilSignIn
+                || _rdpHost?.IsConnected != true
+                || !_allowResolutionUpdates)
+            {
+                return;
+            }
+
+            _resizeHeldUntilSignIn = false;
+            Core.Logging.FileLogger.Info("EmbeddedRDP applying the resize held until sign-in.");
+            await ApplyCurrentResolutionAsync("post-sign-in", force: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize release: {ex.Message}");
         }
     }
 
@@ -2485,7 +2618,9 @@ public partial class EmbeddedRdpView
 
             _dpiChangeDroppedDuringLockout = false;
 
-            if (resumeAction != RdpStabilizationResumeAction.None)
+            // A resize held until sign-in is owed as well, even when the queued size matches the
+            // last one applied: the held update never reached the session.
+            if (resumeAction != RdpStabilizationResumeAction.None || _resizeHeldUntilSignIn)
             {
                 Core.Logging.FileLogger.Info(
                     $"EmbeddedRDP applying resolution after stabilization ({resumeAction}): {queuedWidth}x{queuedHeight}");
@@ -2533,6 +2668,7 @@ public partial class EmbeddedRdpView
             Core.Logging.FileLogger.Info(
                 $"EmbeddedRDP OnDisconnected from watchdog abort: reason={reason}; preserving connect-timeout error state");
             _userInitiatedDisconnect = false;
+            Dispatcher.Invoke(ForgetSignIn);
             return;
         }
 
@@ -2559,6 +2695,7 @@ public partial class EmbeddedRdpView
             TransitionPhase(RdpConnectionPhase.None);
             HideRedirectionIndicators();
             _allowResolutionUpdates = false;
+            ForgetSignIn();
 
             if (suppressOverlay)
             {
@@ -2608,6 +2745,7 @@ public partial class EmbeddedRdpView
             TransitionPhase(RdpConnectionPhase.None);
             HideRedirectionIndicators();
             _allowResolutionUpdates = false;
+            ForgetSignIn();
             SetPaneDiagnostic(RdpHostDiagnosticFactory.FromFatalError(errorCode));
             UpdateSessionStatus(RdpSessionStatus.Error);
             ShowReconnectOverlay();
@@ -2642,6 +2780,14 @@ public partial class EmbeddedRdpView
             + $"error={result.FailureTypeName ?? "n/a"} hr={hResult}");
     }
 
+    /// <summary>Drops the sign-in of an ended session, and any resize it was holding.</summary>
+    /// <remarks>Not called on an auto-reconnect: the remote sign-in survives the bounce.</remarks>
+    private void ForgetSignIn()
+    {
+        _signedInAtUtc = null;
+        _resizeHeldUntilSignIn = false;
+    }
+
     private void OnRdpLoginComplete()
     {
         Core.Logging.FileLogger.Info("EmbeddedRDP OnLoginComplete fired");
@@ -2653,6 +2799,11 @@ public partial class EmbeddedRdpView
             {
                 TransitionPhase(RdpConnectionPhase.Loading);
             }
+
+            // Reset on disconnect, not on connect, so a sign-in reported before OnConnected is kept.
+            DateTime signedInAt = DateTime.UtcNow;
+            _signedInAtUtc = signedInAt;
+            _ = ReleaseHeldResizeAfterSignInAsync(signedInAt);
         });
     }
 
@@ -4436,7 +4587,7 @@ public partial class EmbeddedRdpView
 
         if (_rdpHost?.IsConnected == true)
         {
-            await ApplyCurrentResolutionAsync("manual-resolution", force: true);
+            await ApplyCurrentResolutionAsync("manual-resolution", force: true, userDriven: true);
         }
     }
 

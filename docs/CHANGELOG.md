@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Fixed embedded RDP sessions dropping with code 4360 when the resize stabilization delay ended at the remote logon screen: a resize the session refuses before the sign-in no longer falls back to a full reconnect, it is applied 5 seconds after the sign-in instead, and a manual resolution or full-screen toggle made before signing in says so (issue 1041).
 - Fixed the message shown after importing a recipe while the Recipes pack is off: it now names the real settings path (Settings > Advanced > Tools & integrations > Tool packs) in English, French and Spanish, instead of a tab that does not exist.
 - Fixed a settings notification race: `SettingsChanged` is now delivered in the order the saves reached disk, one at a time, so two quick saves (for example two tab grouping toggles) can no longer leave a subscriber on the older snapshot.
 - Hardened the recipe work folder cleanup: folder deletions are now serialized, so a tab close from another thread can no longer return before the run's folder is gone.

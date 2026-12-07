@@ -2568,6 +2568,7 @@
   "RdpLetterboxHintFormat": "Fija {0}x{1}: cambia el tama\u00f1o de la ventana o la resoluci\u00f3n para rellenar.",
   "RdpReconnectSucceededAfterCancelToast": "La reconexi\u00f3n se complet\u00f3 antes de que tu cancelaci\u00f3n surtiera efecto. La sesi\u00f3n se mantuvo.",
   "RdpResolutionReconnectFallbackToast": "El cambio de resoluci\u00f3n requiri\u00f3 reconexi\u00f3n.",
+  "RdpResolutionHeldUntilSignInToast": "La nueva resolución se aplicará cuando hayas iniciado sesión en el equipo remoto.",
   "RdpResolutionUpdateFailedToast": "El cambio de resoluci\u00f3n ha fallado. La sesi\u00f3n mantiene su tama\u00f1o actual.",
   "RdpMultimonFallbackSingleMonitor": "Se solicit\u00f3 multimonitor, pero este host no puede ofrecerlo. Se pasa al modo de un solo monitor.",
   "RdpMultimonFallbackInvalidSelection": "La configuraci\u00f3n de monitor seleccionada no es v\u00e1lida para este host. Se pasa al modo de un solo monitor.",
