@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # dev collects merged pull requests before a release. Each pull request run
+  # tests that pull request against the dev of its own moment, so after several
+  # merges in a row only a run on the dev push itself tests what dev now holds.
   push:
-    branches: [main, master, develop]
+    branches: [main, master, develop, dev]
   # Deliberately unfiltered. A `branches:` list here exempts every pull request
   # whose base is a topic branch, which is how a stack of five review-sized pull
   # requests ended up with four of them carrying no checks at all. A pull request
