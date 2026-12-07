@@ -44,10 +44,6 @@ public class DefaultCredentialUnauthenticatedReadingTests
         { Rfb33Banner, new byte[] { 0, 0, 0, 30 } },
     };
 
-    // Far past the product's 5 s: the fake VNC server answers from a pool thread, and a busy test
-    // host once held it back until the limit fired, which read as an error, not as the server's answer.
-    private const int TestVncExchangeTimeoutMs = 60000;
-
     private static DefaultCredentialScanner NewScanner()
         => new(gateway: null, hostKeyTrust: null, localize: key =>
             key is DefaultCredentialScanner.PasswordNotSentDetailKey
@@ -55,7 +51,7 @@ public class DefaultCredentialUnauthenticatedReadingTests
                 ? key + "|{0}"
                 : key + "|{0}|{1}")
         {
-            VncExchangeTimeoutMs = TestVncExchangeTimeoutMs,
+            VncExchangeTimeoutMs = CredentialScanTestScanner.VncExchangeTimeoutMs,
         };
 
     // ── HTTP ────────────────────────────────────────────────────────
