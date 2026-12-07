@@ -88,12 +88,41 @@ public sealed class SecNumCloudAuditEngine
     private string CountHosts(int count) =>
         _countLocalizer.FormatCount(count, "AuditCountHostsOne", "AuditCountHosts", count);
 
+    /// <summary>Probes the engine runs against the network; a test replaces them to drive the checks offline.</summary>
+    internal Func<string, int, SslProtocols, CancellationToken, Task<bool>> TlsProtocolProbe { get; set; } =
+        TestTlsProtocolAsync;
+
+    internal Func<string, int, CancellationToken, Task<string?>> CipherProbe { get; set; } =
+        GetNegotiatedCipherAsync;
+
+    internal Func<string, int, bool, CancellationToken, Task<Dictionary<string, string>>> HttpHeadersProbe { get; set; } =
+        FetchHttpHeadersAsync;
+
+    internal Func<string, int, int, CancellationToken, Task<string?>> SshHashProbe { get; set; } =
+        SshFingerprinter.ComputeHashAsync;
+
+    internal Func<string, int, CancellationToken, Task<SmbNegotiateInfo?>> SmbProbe { get; set; } =
+        async (host, timeoutMs, ct) =>
+        {
+            var (_, smb) = await NtlmProbe.ProbeWithSmbInfoAsync(host, timeoutMs, ct).ConfigureAwait(false);
+            return smb;
+        };
+
+    /// <summary>
+    /// The TLS endpoints the protocol check handshook on, with whether they speak TLS 1.3 but not TLS 1.2.
+    /// The cipher check pins TLS 1.2, so it reads this to tell a TLS 1.3-only server from an unreadable one.
+    /// </summary>
+    private readonly Dictionary<(string Ip, int Port), bool> _tlsHandshakes = [];
+
     // ── Constants ────────────────────────────────────────────────────
 
     private const int DefaultTimeoutMs = 5_000;
     private const int SshTimeoutMs = 8_000;
     private const int DnsTimeoutMs = 10_000;
     private const int MaxConcurrency = 20;
+
+    /// <summary>The start of every HTTP status line.</summary>
+    private const string HttpStatusLinePrefix = "HTTP/";
 
     /// <summary>Ports considered standard/expected in a secure enterprise environment.</summary>
     private static readonly HashSet<int> StandardPorts =
@@ -254,6 +283,9 @@ public sealed class SecNumCloudAuditEngine
             .ConfigureAwait(false);
         report.NetworkSnapshot = snapshot;
 
+        // A target that did not answer has no services: the chapters that read services get the reached hosts only.
+        var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
+
         // Phase 2: Network Security
         if (options.CheckNetwork)
         {
@@ -268,7 +300,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseCrypto"));
             var chapter = BuildCryptoChapter();
-            await RunCryptoChecksAsync(chapter, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunCryptoChecksAsync(chapter, reachedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -277,7 +309,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseAccess"));
             var chapter = BuildAccessChapter();
-            await RunAccessChecksAsync(chapter, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunAccessChecksAsync(chapter, reachedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -286,7 +318,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseOperations"));
             var chapter = BuildOperationsChapter();
-            await RunOperationsChecksAsync(chapter, hosts, scope, snapshot, ct).ConfigureAwait(false);
+            await RunOperationsChecksAsync(chapter, reachedHosts, scope, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -479,12 +511,26 @@ public sealed class SecNumCloudAuditEngine
         var completed = 0;
         var total = chapter.Checks.Count;
 
+        // A target that did not answer has no services: it is reported as not tested, never counted as clean.
+        var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
+        var unreachedHosts = hosts.Where(h => !h.IsAlive).ToList();
+        var noHostSummary = NoReachedHostSummary(snapshot);
+
         // NET-01: Open ports inventory
         var net01 = chapter.Checks[0];
         try
         {
             var totalOpen = 0;
-            foreach (var host in hosts)
+            foreach (var host in unreachedHosts)
+            {
+                net01.Evidence.Add(new AuditEvidence
+                {
+                    Host = host.IpAddress,
+                    Detail = _l("AuditEvidenceHostNotReached"),
+                });
+            }
+
+            foreach (var host in reachedHosts)
             {
                 var openPorts = host.Services.Where(s => s.IsOpen).ToList();
                 totalOpen += openPorts.Count;
@@ -502,11 +548,28 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
-            net01.Status = AuditStatus.Pass;
-            net01.Summary = string.Format(
-                _l("AuditCheckNet01Summary"),
-                _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen),
-                CountHosts(hosts.Count));
+            var openPortsText = _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen);
+            if (reachedHosts.Count == 0)
+            {
+                net01.Status = AuditStatus.Skipped;
+                net01.Summary = noHostSummary;
+            }
+            else if (unreachedHosts.Count > 0)
+            {
+                net01.Status = AuditStatus.Warning;
+                net01.Summary = _countLocalizer.FormatCount(
+                    unreachedHosts.Count,
+                    "AuditCheckNet01SummaryPartlyOne",
+                    "AuditCheckNet01SummaryPartly",
+                    openPortsText,
+                    CountHosts(reachedHosts.Count),
+                    unreachedHosts.Count);
+            }
+            else
+            {
+                net01.Status = AuditStatus.Pass;
+                net01.Summary = string.Format(_l("AuditCheckNet01Summary"), openPortsText, CountHosts(reachedHosts.Count));
+            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -522,7 +585,7 @@ public sealed class SecNumCloudAuditEngine
         try
         {
             var flaggedCount = 0;
-            foreach (var host in hosts)
+            foreach (var host in reachedHosts)
             {
                 var nonStandard = host.Services
                     .Where(s => s.IsOpen && !StandardPorts.Contains(s.Port))
@@ -544,7 +607,12 @@ public sealed class SecNumCloudAuditEngine
                 }
             }
 
-            if (flaggedCount == 0)
+            if (reachedHosts.Count == 0)
+            {
+                net02.Status = AuditStatus.Skipped;
+                net02.Summary = noHostSummary;
+            }
+            else if (flaggedCount == 0)
             {
                 net02.Status = AuditStatus.Pass;
                 net02.Summary = _l("AuditCheckNet02SummaryPass");
@@ -568,7 +636,7 @@ public sealed class SecNumCloudAuditEngine
         var net03 = chapter.Checks[2];
         try
         {
-            await CheckHttpSecurityHeadersAsync(net03, hosts, ct).ConfigureAwait(false);
+            await CheckHttpSecurityHeadersAsync(net03, reachedHosts, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -584,7 +652,7 @@ public sealed class SecNumCloudAuditEngine
         try
         {
             var subnets = new HashSet<string>();
-            foreach (var host in hosts)
+            foreach (var host in reachedHosts)
             {
                 var parts = host.IpAddress.Split('.');
                 if (parts.Length == 4)
@@ -609,8 +677,12 @@ public sealed class SecNumCloudAuditEngine
                 }
             }
 
-            net04.Status = subnets.Count > 1 ? AuditStatus.Pass : AuditStatus.Warning;
-            net04.Summary = snapshot?.DetectedVlans is { Count: > 0 }
+            net04.Status = reachedHosts.Count == 0
+                ? AuditStatus.Skipped
+                : subnets.Count > 1 ? AuditStatus.Pass : AuditStatus.Warning;
+            net04.Summary = reachedHosts.Count == 0
+                ? noHostSummary
+                : snapshot?.DetectedVlans is { Count: > 0 }
                 ? string.Format(
                     _l("AuditCheckNet04SummaryVlan"),
                     _countLocalizer.FormatCount(subnets.Count, "AuditCountSubnetsOne", "AuditCountSubnets", subnets.Count),
@@ -632,14 +704,55 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
+    /// The text of a check that found no reached host to read. A subnet scan carries a snapshot and a
+    /// target list does not, so the snapshot tells which of the two wordings is true.
+    /// </summary>
+    private string NoReachedHostSummary(NetworkScanSnapshot? snapshot) =>
+        _l(snapshot is null ? "AuditSummaryNoTargetReached" : "AuditSummaryNoHostFound");
+
+    /// <summary>
+    /// Sets the verdict of a check that has endpoints it could not read: none read at all is skipped,
+    /// some read with no finding is a warning. Returns false when the check keeps its ordinary verdict.
+    /// </summary>
+    private bool TryApplyUnreadVerdict(AuditCheck check, int checkedCount, int unreadCount, int findingCount)
+    {
+        if (unreadCount == 0)
+            return false;
+
+        if (checkedCount == 0)
+        {
+            check.Status = AuditStatus.Skipped;
+            check.Summary = _countLocalizer.FormatCount(
+                unreadCount, "AuditSummaryNoneReadOne", "AuditSummaryNoneRead", unreadCount);
+            return true;
+        }
+
+        if (findingCount > 0)
+            return false;
+
+        check.Status = AuditStatus.Warning;
+        check.Summary = _countLocalizer.FormatCount(
+            unreadCount, "AuditSummaryPartlyReadOne", "AuditSummaryPartlyRead", checkedCount, unreadCount);
+        return true;
+    }
+
+    /// <summary>The evidence line of an endpoint that was found but could not be read from this computer.</summary>
+    private AuditEvidence EndpointNotRead(string ip, int port) => new()
+    {
+        Host = ip,
+        Detail = string.Format(_l("AuditEvidenceEndpointNotRead"), port),
+    };
+
+    /// <summary>
     /// For each HTTP/HTTPS port across all hosts, fetch headers via raw TCP
     /// and verify the presence of required security headers.
     /// </summary>
-    private async Task CheckHttpSecurityHeadersAsync(
+    internal async Task CheckHttpSecurityHeadersAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var missingCount = 0;
         var checkedCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -650,13 +763,13 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in webServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
                 var useTls = TlsPorts.Contains(svc.Port);
 
                 try
                 {
-                    var headers = await FetchHttpHeadersAsync(
+                    var headers = await HttpHeadersProbe(
                         host.IpAddress, svc.Port, useTls, ct).ConfigureAwait(false);
+                    checkedCount++;
 
                     var missing = RequiredSecurityHeaders
                         .Where(h => !headers.ContainsKey(h))
@@ -680,8 +793,17 @@ public sealed class SecNumCloudAuditEngine
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { /* host/port unreachable during header fetch */ }
+                catch
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -725,6 +847,7 @@ public sealed class SecNumCloudAuditEngine
         NetworkScanSnapshot? snapshot,
         CancellationToken ct)
     {
+        _tlsHandshakes.Clear();
         var completed = 0;
         var total = chapter.Checks.Count;
 
@@ -792,11 +915,12 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Tests each TLS port for support of deprecated protocol versions (SSL3, TLS1.0, TLS1.1).
     /// </summary>
-    private async Task CheckTlsProtocolVersionsAsync(
+    internal async Task CheckTlsProtocolVersionsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var weakFound = 0;
         var checkedEndpoints = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -807,17 +931,37 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in tlsServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedEndpoints++;
                 var weakProtocols = new List<string>();
+                var anyHandshake = false;
+                var tls13Handshake = false;
+                var tls12Handshake = false;
 
                 foreach (var (name, protocol, isWeak) in TlsProtocols)
                 {
-                    var supported = await TestTlsProtocolAsync(
+                    var supported = await TlsProtocolProbe(
                         host.IpAddress, svc.Port, protocol, ct).ConfigureAwait(false);
 
-                    if (supported && isWeak)
+                    if (!supported)
+                        continue;
+
+                    anyHandshake = true;
+                    if (protocol == SslProtocols.Tls13)
+                        tls13Handshake = true;
+                    if (protocol == SslProtocols.Tls12)
+                        tls12Handshake = true;
+                    if (isWeak)
                         weakProtocols.Add(name);
                 }
+
+                if (!anyHandshake)
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                    continue;
+                }
+
+                checkedEndpoints++;
+                _tlsHandshakes[(host.IpAddress, svc.Port)] = tls13Handshake && !tls12Handshake;
 
                 if (weakProtocols.Count > 0)
                 {
@@ -834,6 +978,11 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedEndpoints, unreadCount, weakFound))
+        {
+            return;
         }
 
         if (checkedEndpoints == 0)
@@ -857,11 +1006,12 @@ public sealed class SecNumCloudAuditEngine
     /// Tests each TLS 1.2 port for negotiation of known weak cipher suites by inspecting
     /// the negotiated cipher name after a successful handshake.
     /// </summary>
-    private async Task CheckWeakCiphersAsync(
+    internal async Task CheckWeakCiphersAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var weakFound = 0;
         var checkedEndpoints = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -872,13 +1022,23 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in tlsServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedEndpoints++;
 
                 try
                 {
-                    var cipherName = await GetNegotiatedCipherAsync(
+                    var cipherName = await CipherProbe(
                         host.IpAddress, svc.Port, ct).ConfigureAwait(false);
 
+                    // The cipher probe pins TLS 1.2: no cipher is a read failure, unless the protocol
+                    // check saw this endpoint speak TLS 1.3 and refuse TLS 1.2 (nothing to flag there).
+                    if (cipherName is null &&
+                        !(_tlsHandshakes.TryGetValue((host.IpAddress, svc.Port), out var tls13Only) && tls13Only))
+                    {
+                        unreadCount++;
+                        check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                        continue;
+                    }
+
+                    checkedEndpoints++;
                     if (cipherName is not null &&
                         WeakCipherPatterns.Any(p =>
                             cipherName.Contains(p, StringComparison.OrdinalIgnoreCase)))
@@ -892,8 +1052,17 @@ public sealed class SecNumCloudAuditEngine
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { /* cipher check failed for this endpoint */ }
+                catch
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedEndpoints, unreadCount, weakFound))
+        {
+            return;
         }
 
         if (checkedEndpoints == 0)
@@ -996,11 +1165,12 @@ public sealed class SecNumCloudAuditEngine
     /// Uses the SSH fingerprinter to check SSH key algorithms on discovered SSH ports.
     /// Flags hosts offering weak algorithms (DSA, RSA < 2048 implied by short hashes).
     /// </summary>
-    private async Task CheckSshKeyStrengthAsync(
+    internal async Task CheckSshKeyStrengthAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var checkedCount = 0;
         var weakCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1011,7 +1181,6 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in sshServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
 
                 // Extract algorithm info from banner
                 var banner = svc.Banner ?? "";
@@ -1025,8 +1194,18 @@ public sealed class SecNumCloudAuditEngine
                 }
 
                 // Also compute HASSH fingerprint for verification
-                var hassh = await SshFingerprinter.ComputeHashAsync(
+                var hassh = await SshHashProbe(
                     host.IpAddress, svc.Port, SshTimeoutMs, ct).ConfigureAwait(false);
+
+                // A weak algorithm read from the banner is a finding even when the key exchange is unreadable.
+                if (hassh is null && !hasWeakAlgo)
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                    continue;
+                }
+
+                checkedCount++;
 
                 if (hasWeakAlgo)
                 {
@@ -1049,6 +1228,11 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, weakCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -1305,11 +1489,12 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Probes SMB on port 445 via NtlmProbe to check whether signing is required.
     /// </summary>
-    private async Task CheckSmbSigningAsync(
+    internal async Task CheckSmbSigningAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var notRequiredCount = 0;
         var checkedCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1317,7 +1502,6 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in smbServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
 
                 // Prefer SmbInfo from snapshot if available
                 var smbInfo = host.SmbInfo;
@@ -1325,20 +1509,17 @@ public sealed class SecNumCloudAuditEngine
                 if (smbInfo is null)
                 {
                     // Probe directly if not in snapshot
-                    var (_, smb) = await NtlmProbe.ProbeWithSmbInfoAsync(
-                        host.IpAddress, DefaultTimeoutMs, ct).ConfigureAwait(false);
-                    smbInfo = smb;
+                    smbInfo = await SmbProbe(host.IpAddress, DefaultTimeoutMs, ct).ConfigureAwait(false);
                 }
 
                 if (smbInfo is null)
                 {
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = _l("AuditEvidenceSmbNoInfo"),
-                    });
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
                     continue;
                 }
+
+                checkedCount++;
 
                 if (!smbInfo.SigningRequired)
                 {
@@ -1351,6 +1532,11 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, notRequiredCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -1702,6 +1888,13 @@ public sealed class SecNumCloudAuditEngine
     internal void BuildServiceInventory(
         AuditCheck check, List<HostScanResult> hosts, NetworkScanSnapshot? snapshot)
     {
+        if (hosts.Count == 0)
+        {
+            check.Status = AuditStatus.Skipped;
+            check.Summary = NoReachedHostSummary(snapshot);
+            return;
+        }
+
         var serviceMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var osMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -1828,7 +2021,7 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Sends a HEAD request via raw TCP (with optional TLS) and parses response headers.
     /// </summary>
-    private static async Task<Dictionary<string, string>> FetchHttpHeadersAsync(
+    internal static async Task<Dictionary<string, string>> FetchHttpHeadersAsync(
         string host, int port, bool useTls, CancellationToken ct)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1881,6 +2074,10 @@ public sealed class SecNumCloudAuditEngine
             var headerEnd = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
             if (headerEnd < 0) headerEnd = raw.Length;
             var headerBlock = raw[..headerEnd];
+
+            // A reply with no status line is not an HTTP answer: it must not read as "every header missing".
+            if (!headerBlock.StartsWith(HttpStatusLinePrefix, StringComparison.Ordinal))
+                throw new InvalidDataException("The reply is not an HTTP response.");
 
             foreach (var line in headerBlock.Split("\r\n"))
             {
