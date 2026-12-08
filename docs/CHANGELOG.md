@@ -12,7 +12,7 @@
 
 All notable changes to Heimdall are documented in this file.
 
-## Unreleased
+## 2026-12-08: A SecNumCloud audit that says what it tested, RDP resize before sign-in, safer SSH and RDP logs (v2026.120801)
 
 - SecNumCloud audit: a scope made of a host list now reads the TLS certificate of each open TLS port, so CRY-03 (certificate validity) and OPS-01 / OPS-02 (domains found in certificates) are no longer always skipped in that mode. An IP address in a SAN, such as an IPv4-mapped one, is no longer taken for a domain.
 - Network scan: the network map and the SecNumCloud audit now read the Subject Alternative Names of a certificate without depending on the language of Windows (they came back empty on a non-English system).
@@ -27,7 +27,7 @@ All notable changes to Heimdall are documented in this file.
 - SSH server audit: the RFC 10042 hybrid key exchanges `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384` are now rated post-quantum like `mlkem768x25519-sha256`, Dropbear's `kexguess2@matt.ucc.asn.au` marker is no longer rated as a key exchange, and an algorithm that Heimdall does not know is labelled "not in Heimdall's algorithm tables" with an information finding that says it keeps the server from A+ and from the ANSSI pass.
 - Fixed the Plink password pipe logging "Client did not read within the timeout" when the launcher had read the password and the deadline only ended right after.
 - Security: the application's SSH, SFTP, tunnel and known_hosts log lines (terminal view, SFTP browser, key and audit tools, known_hosts import) no longer write the text of an exception: a failure is logged with its type and HResult, as in the SSH and SFTP libraries, and a source guard covers every such file of the application by name.
-- Security: RDP log lines no longer write the text of an exception. The RDP library, the RDP launch handler, the embedded RDP view, the certificate trust screens, the profile resolver and the keyboard hook now log a failure with its type and HResult only, the credential broker diagnostic records the HResult instead of the message, and a source guard keeps it that way. Connect lines still name the profile, host and port.
+- Security: RDP log lines no longer write the text of an exception. The RDP library, the RDP launch handler, the embedded RDP view, the certificate trust screens, the profile resolver and the keyboard hook now log a failure with its type and HResult only, the credential broker diagnostic records the HResult instead of the message, and a source guard keeps it that way. Connect lines are covered by the profile id rule above.
 - Documentation: the credential logging section of SECURITY.md (English and French) no longer says that connect log lines may name the target host just above the paragraph that lists the SSH and SFTP lines that never do.
 - SecNumCloud audit: CRY-01 and CRY-02 now ask for SSL 3.0, TLS 1.0, TLS 1.1 and the weak cipher suites (RC4, 3DES, DES, NULL, EXPORT, anonymous) with a hand-built ClientHello instead of this computer's TLS stack, which Windows may set to refuse them: such a computer used to pass every server. CRY-02 lists every weak suite a server accepts.
 - SecNumCloud audit: CRY-04 now reads the host key algorithms each SSH server offers in its key exchange and the size of its RSA key (no credential is sent), on every port identified as SSH: DSA, SHA-1 RSA signatures and RSA keys under 2048 bits fail. It used to look for "dsa" in the banner, which never lists algorithms, so it always passed.
