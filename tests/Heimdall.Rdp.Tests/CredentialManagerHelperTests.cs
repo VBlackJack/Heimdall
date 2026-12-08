@@ -20,6 +20,13 @@ namespace Heimdall.Rdp.Tests;
 
 public sealed class CredentialManagerHelperTests
 {
+    /// <summary>
+    /// Far past any stall of a busy test host. The first launch holds the gate until the test
+    /// releases it: a 10 s hold expired on a starved pool, the second launch then ran through and
+    /// read as a launch that did not wait.
+    /// </summary>
+    private static readonly TimeSpan HoldLimit = TimeSpan.FromSeconds(60);
+
     [Fact]
     public async Task ConcurrentLaunchCannotWriteBetweenAnotherLaunchProbeAndWrite()
     {
@@ -36,7 +43,7 @@ public sealed class CredentialManagerHelperTests
             if (Interlocked.Increment(ref reads) == 1)
             {
                 entered.Set();
-                Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(release.Wait(HoldLimit));
             }
             return new(true, snapshot is not null, true, null, snapshot);
         }
@@ -54,20 +61,23 @@ public sealed class CredentialManagerHelperTests
                 Probe, Write, Environment.ProcessId, now, out DomainCredentialWriteOutcome outcome, out _)
                 && outcome == DomainCredentialWriteOutcome.Written;
         }
-        Task<bool> first = Task.Run(Launch);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
-        Task<bool> second = Task.Run(() => { secondStarted.SetResult(); return Launch(); });
+        // Both launches block their thread on purpose: dedicated threads, so neither waits for the pool.
+        Task<bool> first = Task.Factory.StartNew(Launch, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.True(entered.Wait(HoldLimit));
+        Task<bool> second = Task.Factory.StartNew(() => { secondStarted.SetResult(); return Launch(); },
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await secondStarted.Task.WaitAsync(HoldLimit);
             Assert.NotSame(second, await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(200))));
         }
         finally
         {
             release.Set();
         }
-        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.False(await second.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await first.WaitAsync(HoldLimit));
+        Assert.False(await second.WaitAsync(HoldLimit));
         Assert.Equal(1, writes);
     }
 
