@@ -78,6 +78,45 @@ public sealed class DiagramWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public void WriteUserDocument_KeepsTheByteOrderMark_ReplacesTheContent_AndLeavesNoTempFile()
+    {
+        Directory.CreateDirectory(_root);
+        string path = Path.Combine(_root, "user.drawio");
+        File.WriteAllText(path, "old content");
+
+        DiagramDraftStore.WriteUserDocument(path, "<mxfile/>");
+
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
+        Assert.Equal("<mxfile/>", System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3));
+        Assert.Single(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public void WriteUserDocument_DoesNotProtectTheFileAcl()
+    {
+        Directory.CreateDirectory(_root);
+        string path = Path.Combine(_root, "acl.drawio");
+        File.WriteAllText(path, "old content");
+
+        DiagramDraftStore.WriteUserDocument(path, "<mxfile/>");
+
+        Assert.False(new FileInfo(path).GetAccessControl().AreAccessRulesProtected);
+    }
+
+    [Fact]
+    public void WriteUserDocument_CreatesAMissingFile()
+    {
+        Directory.CreateDirectory(_root);
+        string path = Path.Combine(_root, "new.drawio");
+
+        DiagramDraftStore.WriteUserDocument(path, "<mxfile/>");
+
+        Assert.Equal("<mxfile/>", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(_root));
+    }
+
+    [Fact]
     public void Draft_IsAbsentUntilOneIsWritten()
     {
         Assert.Null(Drafts().TryRead(@"C:\diagrams\never-seen.drawio"));

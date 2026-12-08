@@ -38,7 +38,7 @@ public static class HostResolver
 {
     /// <summary>
     /// Returns the address of <paramref name="host"/>: the literal itself, or the first address the
-    /// resolver returns.
+    /// resolver returns, an IPv4 one being preferred.
     /// </summary>
     /// <exception cref="HostResolutionException">The name does not resolve to any address.</exception>
     public static async Task<IPAddress> ResolveFirstAsync(string host, CancellationToken ct)
@@ -53,16 +53,36 @@ public static class HostResolver
         try
         {
             var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-            if (addresses.Length == 0)
-            {
-                throw new HostResolutionException("The host name resolved to no address.");
-            }
-
-            return addresses[0];
+            return SelectAddress(addresses);
         }
         catch (SocketException ex)
         {
             throw new HostResolutionException("The host name could not be resolved.", ex);
         }
+    }
+
+    /// <summary>
+    /// Picks the address to probe: the first IPv4 address when there is one, since the probes are
+    /// IPv4 first, and the first address otherwise.
+    /// </summary>
+    /// <exception cref="HostResolutionException">The list is empty.</exception>
+    public static IPAddress SelectAddress(IReadOnlyList<IPAddress> addresses)
+    {
+        ArgumentNullException.ThrowIfNull(addresses);
+
+        foreach (var address in addresses)
+        {
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                return address;
+            }
+        }
+
+        if (addresses.Count == 0)
+        {
+            throw new HostResolutionException("The host name resolved to no address.");
+        }
+
+        return addresses[0];
     }
 }

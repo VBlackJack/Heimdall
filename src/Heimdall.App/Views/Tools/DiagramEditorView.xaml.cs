@@ -638,7 +638,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         try
         {
-            DiagramDraftStore.WriteUtf8Atomic(path, xml);
+            DiagramDraftStore.WriteUserDocument(path, xml);
             _document.MarkWritten(path, xml);
             _drafts.Discard(path);
             _drafts.Discard(null);

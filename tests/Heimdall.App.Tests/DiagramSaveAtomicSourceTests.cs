@@ -31,8 +31,8 @@ public sealed class DiagramSaveAtomicSourceTests
     public void TheDocumentWrite_GoesThroughTheAtomicWriter()
     {
         Assert.Equal(
-            "DiagramDraftStore.WriteUtf8Atomic(path, xml);",
-            StatementAt(["try"], "DiagramDraftStore.WriteUtf8Atomic("));
+            "DiagramDraftStore.WriteUserDocument(path, xml);",
+            StatementAt(["try"], "DiagramDraftStore.WriteUserDocument("));
     }
 
     [Fact]

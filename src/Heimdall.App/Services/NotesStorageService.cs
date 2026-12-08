@@ -674,7 +674,16 @@ public sealed class NotesStorageService : INotesStorageService
         }
         catch
         {
-            File.Move(temporaryPath, filePath);
+            try
+            {
+                File.Move(temporaryPath, filePath);
+            }
+            catch (Exception restoreEx)
+            {
+                FileLogger.Error(
+                    $"Case-only note rename: restoring the original name failed: {restoreEx.GetType().Name} 0x{restoreEx.HResult:X8}");
+            }
+
             throw;
         }
     }

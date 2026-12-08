@@ -139,6 +139,13 @@ internal sealed class RdpHandler : IProtocolHandler
         }
     }
 
+    /// <summary>
+    /// The native error number of a failed process start, which tells apart the causes that share
+    /// one HResult. A number only, never the text of the exception.
+    /// </summary>
+    private static string NativeErrorCodeSuffix(Exception ex)
+        => ex is System.ComponentModel.Win32Exception win32 ? $" native={win32.NativeErrorCode}" : string.Empty;
+
     private static void SweepStaleOwnedCredentials()
     {
         try
@@ -441,7 +448,7 @@ internal sealed class RdpHandler : IProtocolHandler
             }
             catch (Exception launchEx)
             {
-                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}{NativeErrorCodeSuffix(launchEx)}");
                 return new ConnectionResult(
                     false,
                     _localizer["RdpErrorMstscLaunch"],

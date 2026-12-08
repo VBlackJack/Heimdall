@@ -270,7 +270,15 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
 
         // Resolve the name once: the probe takes an address, and a name that does not resolve is an
         // error to report, not a host where no community was accepted.
-        var address = (await HostResolver.ResolveFirstAsync(host, ct).ConfigureAwait(false)).ToString();
+        var resolved = await HostResolver.ResolveFirstAsync(host, ct).ConfigureAwait(false);
+        if (resolved.AddressFamily != AddressFamily.InterNetwork)
+        {
+            // The community probe sends from an IPv4 socket: an IPv6-only host is not reachable
+            // by it, which is an invalid target and not a host that accepted no community.
+            throw new HostResolutionException("The host has no IPv4 address.");
+        }
+
+        var address = resolved.ToString();
         foreach (var community in NetworkToolPresets.SnmpCommonCommunities)
         {
             ct.ThrowIfCancellationRequested();

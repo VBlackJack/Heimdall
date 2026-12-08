@@ -978,7 +978,7 @@
   "RdpCertificateRefusedStatus": "Conexi\u00f3n cancelada: no aprobaste el certificado que present\u00f3 este servidor.",
   "RdpCopyErrorFailedToast": "No se pudo copiar: otra aplicaci\u00f3n est\u00e1 usando el portapapeles.",
   "RdpCertificateNotVerifiableToast": "Certificado no comprobado: este perfil se conecta a trav\u00e9s de una puerta de enlace de RD, a la que la comprobaci\u00f3n no puede acceder.",
-  "RdpStoredPasswordWithheldToast": "Contrase\u00f1a guardada no enviada: no se pudo verificar la identidad del servidor y NLA est\u00e1 desactivado. Escriba la contrase\u00f1a en la sesi\u00f3n.",
+  "RdpStoredPasswordWithheldToast": "Contrase\u00f1a guardada no enviada: no se pudo verificar la identidad del servidor y NLA est\u00e1 desactivado. Escribe la contrase\u00f1a en la sesi\u00f3n.",
   "RdpCertPromptTitle": "Certificado de servidor no reconocido",
   "RdpCertPromptMessage": "\"{0}\" respondi\u00f3 en {1}, presentando un certificado que este perfil nunca ha aprobado.\n\nHeimdall no puede saber si esta es la m\u00e1quina que esperas. Apru\u00e9balo solo si reconoces la huella de abajo, o si sabes que varias m\u00e1quinas responden a este nombre.",
   "RdpCertPromptAlreadyTrustedOne": "Este perfil ya conf\u00eda en otro certificado para este nombre, lo que normalmente significa que m\u00e1s de una m\u00e1quina responde a \u00e9l.",
