@@ -182,6 +182,12 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// </summary>
     internal int VncExchangeTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
 
+    /// <summary>
+    /// The limit on one whole Telnet exchange, its three 500 ms pauses included. Tests lengthen it:
+    /// their fake server answers from a pool thread, which a busy test host can hold back past the default.
+    /// </summary>
+    internal int TelnetExchangeTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
+
     public async Task<bool> ProbePortAsync(string host, int port, CancellationToken ct)
     {
         // The SNMP port is UDP: it is probed with a datagram, never with a TCP connection.
@@ -995,7 +1001,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         try
         {
             using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultCredentialEngine.ConnectTimeoutMs);
+            using var timeout = new CancellationTokenSource(TelnetExchangeTimeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
             var stream = tcp.GetStream();
