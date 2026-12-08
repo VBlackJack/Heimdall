@@ -95,7 +95,7 @@ public sealed class PlinkHostKeyRejectionProbeTests
             Assert.Contains(values, v => v.Name == gssapi && v.Kind == RegistryValueKind.DWord && v.Value.Equals(0));
         }
 
-        Assert.Equal(PlinkCleanSession.SafeValues.Count + 2, values.Count);
+        Assert.Equal(PlinkCleanSession.SafeValues.Count + 1, values.Count);
         Assert.DoesNotContain(values, v => v.Name == "HostName");
     }
 

@@ -215,8 +215,11 @@ settings say. The forward is always written with its bind address
 `-a` and `-x` forbid agent and X11 forwarding, and plink loads a temporary clean
 saved session (`-load`) that copies nothing from "Default Settings" and writes
 only safe values (`LocalPortAcceptAll`, `AgentFwd`, `X11Forward`,
-`PortForwardings`, `ProxyMethod`, `RemoteCommand`, `LogType` and the other
-settings that could expose or redirect the tunnel). If that session cannot be
+`PortForwardings`, `ProxyMethod`, `RemoteCommand`, `LogType`, `AuthGSSAPIKEX`
+and the other settings that could expose or redirect the tunnel).
+`AuthGSSAPIKEX` is forced to 0 because a GSSAPI key exchange sends no host key,
+so it would bypass the host key pin (GSSAPI user authentication is left as it
+is). If that session cannot be
 written to `HKCU\Software\SimonTatham\PuTTY\Sessions`, the tunnel is refused
 and plink is not started. The ownership check is exact: a listener on `0.0.0.0`
 is never taken for the loopback endpoint, and the tunnel is refused as not
@@ -480,7 +483,7 @@ stored fingerprint immediately, otherwise asks an injectable
 before launching plink with `-hostkey`. If neither path can resolve a
 Heimdall-trusted fingerprint, the operation returns
 `SshFailureCode.HostKeyUnavailable` and refuses to fall back to PuTTY/Plink's
-own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values plus `AuthGSSAPI=0` and `AuthGSSAPIKEX=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
+own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values (which include `AuthGSSAPIKEX=0`) plus `AuthGSSAPI=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
 
 Reusable tunnel identity includes the remote target, forwarding mode, and a
 versioned SHA-256 gateway chain key over length-prefixed IDs, endpoints,
@@ -1827,7 +1830,8 @@ A profile from a file can start a program on this computer (local shell executab
 
 Import also turns off the trust switches of `ImportedTrustFlags` on every
 profile it creates, whatever the file says: SSH agent forwarding, SSH X11
-forwarding, RDP drive redirection and RDP USB redirection. The OpenSSH import
+forwarding, RDP drive redirection, RDP USB redirection, RDP webcam redirection
+and RDP COM port redirection. The OpenSSH import
 reads `ForwardAgent` and `ForwardX11` and turns both off, the import report lists
 what was turned off, and an import that replaces an existing profile turns off
 only the switches the file would turn on, so a switch the user had already turned

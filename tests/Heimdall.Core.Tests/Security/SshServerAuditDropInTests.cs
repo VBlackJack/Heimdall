@@ -327,6 +327,23 @@ public sealed class SshServerAuditDropInTests
     }
 
     [Fact]
+    public void DropIn_WithoutStrictKex_OnlyChaChaOffered_DoesNotProposeRemovingTheOnlyCipher()
+    {
+        string[] lines = DropInLines(
+            ["curve25519-sha256"],
+            ["ssh-ed25519"],
+            ["chacha20-poly1305@openssh.com"],
+            ["chacha20-poly1305@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"],
+            ["hmac-sha2-512-etm@openssh.com"]);
+
+        Assert.Contains(lines, l => l.Contains("only recommended cipher this server offers", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("First make the server offer another cipher", StringComparison.Ordinal)
+            && l.Contains("enable strict KEX", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.StartsWith("# Update OpenSSH to 9.6 or later", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void DropIn_WithoutStrictKexAndWithoutChaCha_WritesNoTerrapinComment()
     {
         string[] lines = DropInLines(
