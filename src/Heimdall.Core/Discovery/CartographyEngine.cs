@@ -1020,16 +1020,8 @@ public sealed class CartographyEngine
     /// </summary>
     public static List<string> ParseCidr(string cidr)
     {
-        var parts = cidr.Trim().Split('/');
-        if (parts.Length != 2 ||
-            !IPAddress.TryParse(parts[0], out var ip) ||
-            ip.AddressFamily != AddressFamily.InterNetwork ||
-            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix))
-            return [];
-        if (prefix < MinScanPrefixLength || prefix > MaxPrefixLength) return [];
+        if (!TryReadScannableCidr(cidr, out var ipUint, out var prefix)) return [];
 
-        var ipBytes = ip.GetAddressBytes();
-        var ipUint = (uint)(ipBytes[0] << 24 | ipBytes[1] << 16 | ipBytes[2] << 8 | ipBytes[3]);
         var mask = prefix == 0 ? 0u : uint.MaxValue << (MaxPrefixLength - prefix);
         var network = ipUint & mask;
         var broadcast = network | ~mask;
@@ -1045,6 +1037,32 @@ public sealed class CartographyEngine
             result.Add(FormatIpv4(addr));
         }
         return result;
+    }
+
+    /// <summary>
+    /// True exactly when <see cref="ParseCidr"/> would return a non-empty list for this text,
+    /// without building the address list.
+    /// </summary>
+    public static bool IsScannableCidr(string cidr) =>
+        TryReadScannableCidr(cidr, out _, out _);
+
+    /// <summary>Shared parsing of an IPv4 CIDR: the address as an integer and a prefix inside the scannable bounds.</summary>
+    private static bool TryReadScannableCidr(string cidr, out uint ipUint, out int prefix)
+    {
+        ipUint = 0;
+        prefix = 0;
+
+        var parts = cidr.Trim().Split('/');
+        if (parts.Length != 2 ||
+            !IPAddress.TryParse(parts[0], out var ip) ||
+            ip.AddressFamily != AddressFamily.InterNetwork ||
+            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out prefix))
+            return false;
+        if (prefix < MinScanPrefixLength || prefix > MaxPrefixLength) return false;
+
+        var ipBytes = ip.GetAddressBytes();
+        ipUint = (uint)(ipBytes[0] << 24 | ipBytes[1] << 16 | ipBytes[2] << 8 | ipBytes[3]);
+        return true;
     }
 
     private static string FormatIpv4(uint addr) =>

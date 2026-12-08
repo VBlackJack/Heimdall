@@ -28,6 +28,7 @@ public sealed class SecNumCloudScopeAndSummaryTests
 {
     private const string SubnetErrorKey = "ToolAuditErrorSubnet";
     private const string MixedErrorKey = "ToolAuditErrorMixedScope";
+    private const string TargetErrorKey = "ToolAuditErrorTarget";
 
     [Fact]
     public void ParseScope_AcceptsASingleHostSubnetAlone()
@@ -44,11 +45,49 @@ public sealed class SecNumCloudScopeAndSummaryTests
     [InlineData("not-a-subnet/24")]
     [InlineData("10.0.0.0/8")]
     [InlineData("fe80::/64")]
+    [InlineData("10.0.0.0/24/")]
+    [InlineData("10.0.0.0/ 24")]
+    [InlineData("10.0.0.0/")]
     public void ParseScope_RefusesASubnetItCannotRead(string line)
     {
         var result = SecNumCloudAuditView.ParseScope(line);
 
         Assert.Equal(SubnetErrorKey, result.ErrorKey);
+    }
+
+    [Theory]
+    [InlineData("https://example.com/x")]
+    [InlineData("https://example.com")]
+    [InlineData("server.example.test/")]
+    [InlineData("\\\\server\\share")]
+    [InlineData("host:443")]
+    [InlineData("[::1]:443")]
+    [InlineData("[::1]")]
+    [InlineData("/")]
+    public void ParseScope_RefusesAnEntryThatIsNotAHost(string line)
+    {
+        var result = SecNumCloudAuditView.ParseScope(line);
+
+        Assert.Equal(TargetErrorKey, result.ErrorKey);
+    }
+
+    [Theory]
+    [InlineData("2001:db8::1")]
+    [InlineData("server.example.test")]
+    public void ParseScope_AcceptsAnIpv6AddressOrHostNameAsTarget(string line)
+    {
+        var result = SecNumCloudAuditView.ParseScope(line);
+
+        Assert.Null(result.ErrorKey);
+        Assert.Equal([line], result.Targets);
+    }
+
+    [Fact]
+    public void ParseScope_ReportsTheTargetErrorBeforeTheMixedScopeError()
+    {
+        var result = SecNumCloudAuditView.ParseScope("192.168.1.0/24\nhttps://example.com/x");
+
+        Assert.Equal(TargetErrorKey, result.ErrorKey);
     }
 
     [Fact]

@@ -95,6 +95,42 @@ public class VlanDetectorTests
     }
 
     [Fact]
+    public void InferFromHosts_Slash32OnDot1_HasNoGateway()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.1"), "10.0.0.1/32");
+
+        Assert.Single(vlans);
+        Assert.Null(vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash31_HasNoGateway()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.0", "10.0.0.1"), "10.0.0.0/31");
+
+        Assert.Single(vlans);
+        Assert.Null(vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash30_StillNamesDot1()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.1", "10.0.0.2"), "10.0.0.0/30");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.1", vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash24WithOnlyDot254_NamesIt()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.254"), "10.0.0.0/24");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.254", vlans[0].Gateway);
+    }
+
+    [Fact]
     public void InferFromHosts_NoGateway_ReturnsNull()
     {
         var hosts = CreateHosts("192.168.1.10", "192.168.1.20");
