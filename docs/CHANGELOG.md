@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Security: an external RDP launch with NLA off now writes `authentication level:i:2` into the generated `.rdp` file instead of `0`, so mstsc checks the server certificate and warns when it cannot authenticate the server. The embedded view keeps level 0 with its own certificate check, the password is still not handed to mstsc without NLA, and the file still re-imports with NLA off.
 - SSH server audit: a fleet audit of several servers behind the same gateway no longer changes the shared gateway connection's port forwards from several probes at once. Adding and removing each probe's forward now waits for the gateway's lock (SSH.NET keeps them in an unsynchronized list, which could give random "Error" rows or leave a forward behind), the probes themselves still run in parallel, and a gateway connection that dropped is replaced without being closed under another probe that still uses it.
 - SSH server audit: the proposed `00-heimdall-hardening.conf` no longer keeps `chacha20-poly1305@openssh.com` when the server does not offer strict KEX. It now leaves it out with a comment that says to update OpenSSH (9.6 or later, or a distribution build with the strict KEX backport), so a server hardened with the file is no longer reported as exposed to Terrapin (CVE-2023-48795) on the next audit.
 - SSH server audit: a server that announces SSH-1 only (`SSH-1.5-`, not `SSH-1.99-`) is now graded F with the critical "Legacy SSH-1 protocol" finding instead of showing a probe error.

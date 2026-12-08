@@ -1846,7 +1846,7 @@
   "WarnFtpCleartextBadge": "Sent in clear text (no TLS)",
   "RdpExistingWindowsCredentialNotice": "An existing Windows credential is being used; Heimdall's stored credential was not injected.",
   "RdpErrorLaunchInFlightForAnotherAccount": "A launch to this host with another account is still in progress. Retry in a few seconds.",
-  "RdpExternalNoServerAuthenticationNotice": "Network Level Authentication is off for this connection, so the server's identity is not checked: Heimdall did not hand over the stored password. Enter it in the Remote Desktop prompt.",
+  "RdpExternalNoServerAuthenticationNotice": "Network Level Authentication is off for this connection, so the server's identity is only checked with a warning you can skip: Heimdall did not hand over the stored password. Enter it in the Remote Desktop prompt.",
   "RdpErrorEventSinkAttachFailed": "Heimdall could not subscribe to the Remote Desktop control's events.",
   "WarnFtpsDataChannelIdentityBadge": "FTPS data-channel identity is not verified",
   "WarnRemoteEntriesSkippedUnsupported": "Skipped {0} entries that are neither files nor directories. See the log for details.",

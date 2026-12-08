@@ -100,8 +100,9 @@ public static class RdpFileGenerator
         sb.AppendLine($"audiomode:i:{RdpRedirectionOptions.MapAudioModeToRdpValue(r.AudioMode)}");
         sb.AppendLine($"audiocapturemode:i:{BoolToInt(r.AudioCapture)}");
 
-        // NLA - shared resolver keeps this in parity with the embedded ActiveX host
-        RdpAuthenticationSettings auth = RdpAuthenticationResolver.Resolve(
+        // NLA - shared resolver; with NLA off the file asks for server authentication (level 2)
+        // because the external client has no certificate gate of its own (see the resolver).
+        RdpAuthenticationSettings auth = RdpAuthenticationResolver.ResolveForExternalFile(
             r.Nla,
             r.StrictServerAuthentication);
         sb.AppendLine($"authentication level:i:{auth.AuthenticationLevel}");

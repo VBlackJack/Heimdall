@@ -598,14 +598,20 @@ réseau.
 n'a de site d'appel que dans `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs`,
 nulle part ailleurs. Un lancement qui aboutit au client externe - un profil dont
 le mode RDP vaut `External`, ou un lancement forcé en externe - démarre
-`mstsc.exe` sans aucune vérification de certificat côté Heimdall, tandis que
-`RdpFileGenerator` inscrit dans le fichier `.rdp` généré le même
-`authentication level:i:0` que le chemin embarqué applique au contrôle quand NLA
-est désactivé. Sur ce chemin, la vérification de Windows est relâchée et rien ne
-la remplace.
+`mstsc.exe` sans aucune vérification de certificat côté Heimdall. C'est pourquoi
+le fichier `.rdp` généré ne recopie pas le niveau embarqué quand NLA est
+désactivé : le contrôle embarqué reçoit `authentication level:i:0` et s'appuie
+sur `RdpCertificateGate`, tandis que `RdpFileGenerator` écrit
+`authentication level:i:2` avec `enablecredsspsupport:i:0`
+(`RdpAuthenticationResolver.ResolveForExternalFile`). mstsc vérifie alors le
+certificat du serveur et avertit quand il ne peut pas l'authentifier. C'est une
+exception documentée à la parité embarqué/externe. L'avertissement peut encore
+être ignoré par l'utilisateur, et l'import lit NLA dans `enablecredsspsupport`
+seulement : le profil se réimporte toujours avec NLA désactivé.
 
-Ce qui a changé, c'est le mot de passe, pas la vérification. Au niveau 0
-(`RdpAuthenticationSettings.AuthenticatesServer` vaut false), le gestionnaire ne
+Le mot de passe suit l'état de NLA, pas le niveau du fichier. Avec NLA désactivé
+(`RdpAuthenticationResolver.Resolve` donne le niveau 0 et
+`RdpAuthenticationSettings.AuthenticatesServer` vaut false), le gestionnaire ne
 déchiffre pas le mot de passe stocké, n'écrit pas l'identifiant `TERMSRV` et ne
 remplit pas l'invite d'identification : mstsc le demande à l'utilisateur, et le
 lancement porte un avis qui explique pourquoi. Fournir le mot de passe à cet

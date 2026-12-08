@@ -1846,7 +1846,7 @@
   "WarnFtpCleartextBadge": "Transmis en clair (sans TLS)",
   "RdpExistingWindowsCredentialNotice": "Un identifiant Windows existant est utilis\u00e9 ; l'identifiant stock\u00e9 par Heimdall n'a pas \u00e9t\u00e9 inject\u00e9.",
   "RdpErrorLaunchInFlightForAnotherAccount": "Un lancement vers cet h\u00f4te avec un autre compte est encore en cours. R\u00e9essayez dans quelques secondes.",
-  "RdpExternalNoServerAuthenticationNotice": "L'authentification au niveau du r\u00e9seau est d\u00e9sactiv\u00e9e pour cette connexion, l'identit\u00e9 du serveur n'est donc pas v\u00e9rifi\u00e9e : Heimdall n'a pas transmis le mot de passe enregistr\u00e9. Saisissez-le dans l'invite Bureau \u00e0 distance.",
+  "RdpExternalNoServerAuthenticationNotice": "L'authentification au niveau du r\u00e9seau est d\u00e9sactiv\u00e9e pour cette connexion, l'identit\u00e9 du serveur n'est donc v\u00e9rifi\u00e9e qu'avec un avertissement que l'on peut ignorer : Heimdall n'a pas transmis le mot de passe enregistr\u00e9. Saisissez-le dans l'invite Bureau \u00e0 distance.",
   "RdpErrorEventSinkAttachFailed": "Heimdall n'a pas pu s'abonner aux \u00e9v\u00e9nements du contr\u00f4le Bureau \u00e0 distance.",
   "WarnFtpsDataChannelIdentityBadge": "L'identit\u00e9 du canal de donn\u00e9es FTPS n'est pas v\u00e9rifi\u00e9e",
   "WarnRemoteEntriesSkippedUnsupported": "Entr\u00e9es ignor\u00e9es car elles ne sont ni des fichiers ni des r\u00e9pertoires : {0}. Consultez le journal pour plus de d\u00e9tails.",

@@ -535,13 +535,19 @@ trip.
 `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs` and nowhere else. A launch that
 resolves to the external client - a profile whose RDP mode is `External`, or a
 Force-External launch - starts `mstsc.exe` with no Heimdall-side certificate
-check at all, while `RdpFileGenerator` puts the same `authentication level:i:0`
-into the generated `.rdp` file that the embedded path applies to the control
-when NLA is off. On that path the Windows check is relaxed and nothing replaces
-it.
+check at all. For that reason the generated `.rdp` file does not copy the
+embedded level when NLA is off: the embedded control gets
+`authentication level:i:0` and relies on `RdpCertificateGate`, while
+`RdpFileGenerator` writes `authentication level:i:2` with
+`enablecredsspsupport:i:0` (`RdpAuthenticationResolver.ResolveForExternalFile`).
+mstsc then checks the server certificate and warns when it cannot authenticate
+the server. This is a documented exception to embedded/external parity. The
+warning can still be clicked through, and the import reads NLA from
+`enablecredsspsupport` only, so the profile still re-imports with NLA off.
 
-What changed is the password, not the check. At level 0
-(`RdpAuthenticationSettings.AuthenticatesServer` is false) the handler neither
+The password follows the NLA state, not the file's level. With NLA off
+(`RdpAuthenticationResolver.Resolve` gives level 0 and
+`RdpAuthenticationSettings.AuthenticatesServer` is false) the handler neither
 decrypts the stored password, nor writes the `TERMSRV` credential, nor fills in
 the credential prompt: mstsc asks the user, and the launch carries a notice
 saying why. Supplying the password there meant signing in to whatever answered

@@ -295,8 +295,8 @@ internal sealed class RdpHandler : IProtocolHandler
                 !string.IsNullOrEmpty(server.RdpPasswordEncrypted);
             if (hasStoredSecret && !clientAuthenticatesServer)
             {
-                // With NLA off the .rdp file says "authentication level:i:0": mstsc connects
-                // to whoever answers without checking the server, and this path has no
+                // With NLA off the .rdp file asks mstsc to check the server and warn on failure
+                // (level 2), but the user can click through that warning and this path has no
                 // certificate gate of its own. Neither staging the entry nor filling the
                 // prompt: the user types the password into the client, knowingly.
                 Core.Logging.FileLogger.Warn(

@@ -70,4 +70,23 @@ public static class RdpAuthenticationResolver
             ? new RdpAuthenticationSettings(RequireServerAuthenticationLevel, true)
             : new RdpAuthenticationSettings(WarnOnServerAuthenticationFailureLevel, true);
     }
+
+    /// <summary>
+    /// Resolves the settings written into an external .rdp file. Identical to
+    /// <see cref="Resolve"/> except with NLA off: the embedded host keeps level 0 because its
+    /// own certificate gate checks the server, but the external client has no such gate, so
+    /// the file asks mstsc to authenticate the server and warn on failure (level 2) instead
+    /// of connecting to whoever answers. CredSSP stays off, so the NLA state still round-trips.
+    /// </summary>
+    public static RdpAuthenticationSettings ResolveForExternalFile(
+        bool nlaEnabled,
+        bool strictServerAuthentication = false)
+    {
+        if (!nlaEnabled)
+        {
+            return new RdpAuthenticationSettings(WarnOnServerAuthenticationFailureLevel, false);
+        }
+
+        return Resolve(nlaEnabled, strictServerAuthentication);
+    }
 }

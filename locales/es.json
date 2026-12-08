@@ -1846,7 +1846,7 @@
   "WarnFtpCleartextBadge": "Enviado en texto claro (sin TLS)",
   "RdpExistingWindowsCredentialNotice": "Se est\u00e1 usando una credencial de Windows existente; no se inyect\u00f3 la credencial almacenada de Heimdall.",
   "RdpErrorLaunchInFlightForAnotherAccount": "Todav\u00eda hay un inicio en curso hacia este host con otra cuenta. Vuelva a intentarlo en unos segundos.",
-  "RdpExternalNoServerAuthenticationNotice": "La autenticaci\u00f3n a nivel de red est\u00e1 desactivada para esta conexi\u00f3n, por lo que no se verifica la identidad del servidor: Heimdall no entreg\u00f3 la contrase\u00f1a almacenada. Introd\u00fazcala en el aviso de Escritorio remoto.",
+  "RdpExternalNoServerAuthenticationNotice": "La autenticaci\u00f3n a nivel de red est\u00e1 desactivada para esta conexi\u00f3n, por lo que la identidad del servidor solo se verifica con una advertencia que se puede omitir: Heimdall no entreg\u00f3 la contrase\u00f1a almacenada. Introd\u00fazcala en el aviso de Escritorio remoto.",
   "RdpErrorEventSinkAttachFailed": "Heimdall no pudo suscribirse a los eventos del control de Escritorio remoto.",
   "WarnFtpsDataChannelIdentityBadge": "No se verific\u00f3 la identidad del canal de datos FTPS",
   "WarnRemoteEntriesSkippedUnsupported": "Se omitieron {0} entradas que no son ni archivos ni directorios. Consulta el registro para m\u00e1s detalles.",
