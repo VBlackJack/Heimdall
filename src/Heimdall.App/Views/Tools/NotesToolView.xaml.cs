@@ -332,7 +332,9 @@ public partial class NotesToolView : UserControl, IToolView
         var confirmed = await dialogService.ShowConfirmAsync(
             L("ConfirmTitle"),
             string.Format(L("ToolNotesDeleteConfirm"), SelectedNoteTitleText.Text),
-            "warning");
+            "warning",
+            L("BtnDelete"),
+            L("BtnCancel"));
         if (!confirmed)
         {
             return;

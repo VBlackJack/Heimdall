@@ -165,7 +165,7 @@ public partial class HashGeneratorView : UserControl, IToolView
 
     private void OnDrop(object sender, System.Windows.DragEventArgs e)
     {
-        DropZoneBorder.BorderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
+        DropZoneBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
         if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) &&
             e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files &&
             files.Length > 0 &&
@@ -177,10 +177,10 @@ public partial class HashGeneratorView : UserControl, IToolView
         if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) &&
             e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files &&
             files.Length > 0 &&
-            _vm.HashFileCommand.CanExecute(files[0])) { DropZoneBorder.BorderBrush = (System.Windows.Media.Brush)FindResource("AccentBorderBrush"); }
+            _vm.HashFileCommand.CanExecute(files[0])) { DropZoneBorder.SetResourceReference(Border.BorderBrushProperty, "AccentBorderBrush"); }
     }
 
-    private void OnDragLeave(object sender, System.Windows.DragEventArgs e) => DropZoneBorder.BorderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
+    private void OnDragLeave(object sender, System.Windows.DragEventArgs e) => DropZoneBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
 
     private void BeginFileHash(string filePath)
     {

@@ -320,7 +320,7 @@ public sealed class ReusableHostPool<T> : IDisposable
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"ReusableHostPool: parking a host failed: {ex.GetType().Name}: {ex.Message}");
+            _log?.Invoke($"ReusableHostPool: parking a host failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -344,7 +344,7 @@ public sealed class ReusableHostPool<T> : IDisposable
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"ReusableHostPool: unparking a host failed: {ex.GetType().Name}: {ex.Message}");
+            _log?.Invoke($"ReusableHostPool: unparking a host failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -384,7 +384,7 @@ public sealed class ReusableHostPool<T> : IDisposable
         }
         catch (Exception ex)
         {
-            DisposeQuietly(host, $"resetting it threw: {ex.Message}");
+            DisposeQuietly(host, $"resetting it threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -475,7 +475,7 @@ public sealed class ReusableHostPool<T> : IDisposable
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"ReusableHostPool: disposing a host failed: {ex.Message}");
+            _log?.Invoke($"ReusableHostPool: disposing a host failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

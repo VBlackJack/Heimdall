@@ -100,7 +100,7 @@ internal sealed class CredentialGuardService : ICredentialGuardService
         {
             return new CredentialGuardStatus(
                 CredentialGuardState.Indeterminate,
-                $"{ex.GetType().Name}: {ex.Message}");
+                $"{ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

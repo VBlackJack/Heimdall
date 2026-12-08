@@ -956,7 +956,9 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
                 bool confirmed = await _dialogService.ShowConfirmAsync(
                     _localizer["CitrixConfirmTerminateTitle"],
                     _localizer["CitrixConfirmTerminateMessage"],
-                    "warning");
+                    "warning",
+                    _localizer["BtnTerminateSession"],
+                    _localizer["BtnCancel"]);
 
                 if (!confirmed || _disposed) return;
             }

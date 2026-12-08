@@ -191,6 +191,75 @@ public class SnmpWalkerViewModelTests
     }
 
     [Fact]
+    public async Task Walk_AgentStopsAnswering_KeepsTheEntriesAndShowsATimeoutError()
+    {
+        SnmpEntry[] partial =
+        [
+            new SnmpEntry { Oid = "1.3.6.1.2.1.1.1.0", Name = "sysDescr.0", Type = "STRING", Value = "Linux" },
+            new SnmpEntry { Oid = "1.3.6.1.2.1.1.5.0", Name = "sysName.0", Type = "STRING", Value = "router" },
+        ];
+        var service = new FakeWalkerService { ThrowOnWalk = new SnmpWalkTimeoutException(partial) };
+        var vm = new SnmpWalkerViewModel(service);
+        vm.Initialize(null);
+
+        await vm.WalkAsync("10.0.0.1", "public", "1.3.6.1.2.1.1");
+
+        Assert.Equal(2, vm.GetEntries().Count);
+        Assert.True(vm.ShowError);
+        Assert.True(vm.ShowResults);
+        Assert.Equal("ToolSnmpErrorTimeout", vm.ErrorText);
+        Assert.False(vm.IsWalking);
+    }
+
+    [Fact]
+    public async Task Walk_UserCancel_IsNotATimeoutError()
+    {
+        var service = new FakeWalkerService { ThrowOnWalk = new OperationCanceledException() };
+        var vm = new SnmpWalkerViewModel(service);
+        vm.Initialize(null);
+
+        await vm.WalkAsync("10.0.0.1", "public", "1.3.6.1.2.1.1");
+
+        Assert.False(vm.ShowError);
+    }
+
+    [Theory]
+    [InlineData("1.3.6.1.2.1.1.2", "1.3.6.1.2.1.1.1", true)]
+    [InlineData("1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.1", true)]
+    [InlineData("1.3.6.1.2.1.1.1", "1.3.6.1.2.1.1.1", false)]
+    [InlineData("1.3.6.1.2.1.1", "1.3.6.1.2.1.1.1", false)]
+    [InlineData("1.3.6.1.2.1.1.10", "1.3.6.1.2.1.1.9", true)]
+    [InlineData("1.3.6.1.2.1.1.2", "1.3.6.1.2.1.2", false)]
+    [InlineData("not.an.oid", "1.3.6.1", false)]
+    public void IsStrictlyGreater_FollowsOidOrder(string candidate, string reference, bool expected)
+    {
+        Assert.Equal(expected, SnmpWalkerService.IsStrictlyGreater(candidate, reference));
+    }
+
+    [Fact]
+    public async Task TestCommunities_UnresolvableHost_ShowsTheInvalidHostError()
+    {
+        var service = new FakeWalkerService { ThrowOnCommunityTest = new HostResolutionException("no address") };
+        var vm = new SnmpWalkerViewModel(service);
+        vm.Initialize(null);
+
+        await vm.TestCommunitiesAsync("nohost.invalid");
+
+        Assert.True(vm.ShowError);
+        Assert.Equal("ErrorInvalidHost", vm.ErrorText);
+        Assert.Empty(vm.GetCommunityResults());
+    }
+
+    [Fact]
+    public async Task Service_TestCommunities_UnresolvableHost_Throws()
+    {
+        var service = new SnmpWalkerService();
+
+        await Assert.ThrowsAsync<HostResolutionException>(() =>
+            service.TestCommunitiesAsync("nohost.invalid", null, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task TestCommunities_DelegatesToService()
     {
         var service = new FakeWalkerService
@@ -269,6 +338,7 @@ public class SnmpWalkerViewModelTests
         public IReadOnlyList<SnmpEntry>? WalkResult { get; set; }
         public IReadOnlyList<CommunityResult>? CommunityTestResult { get; set; }
         public Exception? ThrowOnWalk { get; set; }
+        public Exception? ThrowOnCommunityTest { get; set; }
         public int WalkCallCount { get; private set; }
         public int TunnelWalkCallCount { get; private set; }
         public int CommunityTestCallCount { get; private set; }
@@ -330,6 +400,11 @@ public class SnmpWalkerViewModelTests
             CancellationToken ct)
         {
             CommunityTestCallCount++;
+            if (ThrowOnCommunityTest is not null)
+            {
+                return Task.FromException<IReadOnlyList<CommunityResult>>(ThrowOnCommunityTest);
+            }
+
             return Task.FromResult(CommunityTestResult ?? (IReadOnlyList<CommunityResult>)Array.Empty<CommunityResult>());
         }
 

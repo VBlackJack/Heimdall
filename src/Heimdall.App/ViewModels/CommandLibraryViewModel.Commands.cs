@@ -475,7 +475,9 @@ public sealed partial class CommandLibraryViewModel
         var confirmed = await _dialogService.ShowConfirmAsync(
             LocalizeKey("ToolCmdLibDeleteConfirmTitle"),
             string.Format(LocalizeKey("ToolCmdLibDeleteConfirmMessage"), entry.Title),
-            "warning");
+            "warning",
+            LocalizeKey("BtnDelete"),
+            LocalizeKey("BtnCancel"));
         if (!confirmed) return;
 
         await RunActionServiceOperationAsync(

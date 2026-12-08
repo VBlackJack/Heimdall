@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using Heimdall.App.Views.EmbeddedRdp;
 using Heimdall.Core.SessionDiagnostics;
 
 namespace Heimdall.App.Services.Handlers;
@@ -41,7 +42,18 @@ internal static class RdpSessionDiagnosticFactory
             detail);
     }
 
-    internal static SessionDiagnostic FromRdpFileWriteException(Exception ex)
+    /// <summary>
+    /// Maps an .rdp file write failure to its diagnostic.
+    /// </summary>
+    /// <param name="ex">The failure.</param>
+    /// <param name="format">
+    /// Formats a locale key with its arguments. When given, the detail is the neutral sentence of
+    /// <see cref="RdpFailureDetail"/> instead of the exception text, which can carry a gateway host
+    /// or a temporary path with the Windows user name.
+    /// </param>
+    internal static SessionDiagnostic FromRdpFileWriteException(
+        Exception ex,
+        Func<string, object[], string>? format = null)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -49,10 +61,16 @@ internal static class RdpSessionDiagnosticFactory
             SessionFailureStage.RdpFileWrite,
             "SessionFailureStageRdpFileWrite",
             null,
-            ex.Message);
+            DetailOf(ex, format));
     }
 
-    internal static SessionDiagnostic FromMstscLaunchException(Exception ex)
+    /// <summary>
+    /// Maps an external client launch failure to its diagnostic; see
+    /// <see cref="FromRdpFileWriteException"/> for <paramref name="format"/>.
+    /// </summary>
+    internal static SessionDiagnostic FromMstscLaunchException(
+        Exception ex,
+        Func<string, object[], string>? format = null)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -60,10 +78,16 @@ internal static class RdpSessionDiagnosticFactory
             SessionFailureStage.RdpLaunch,
             "SessionFailureStageRdpLaunch",
             null,
-            ex.Message);
+            DetailOf(ex, format));
     }
 
-    internal static SessionDiagnostic FromGenericException(Exception ex)
+    /// <summary>
+    /// Maps any other pre-launch failure to its diagnostic; see
+    /// <see cref="FromRdpFileWriteException"/> for <paramref name="format"/>.
+    /// </summary>
+    internal static SessionDiagnostic FromGenericException(
+        Exception ex,
+        Func<string, object[], string>? format = null)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -71,8 +95,11 @@ internal static class RdpSessionDiagnosticFactory
             SessionFailureStage.GenericFailure,
             "SessionFailureStageGeneric",
             null,
-            ex.Message);
+            DetailOf(ex, format));
     }
+
+    private static string DetailOf(Exception ex, Func<string, object[], string>? format) =>
+        format is null ? ex.Message : RdpFailureDetail.For(ex, format);
 
     private static int? TryExtractWin32Error(string? detail)
     {

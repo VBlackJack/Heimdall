@@ -470,7 +470,7 @@ public partial class BannerGrabberView : UserControl, IToolView
         else
         {
             BtnGrab.Content = L("ToolBannerBtnGrab");
-            BtnGrab.Foreground = (System.Windows.Media.Brush)FindResource("TextPrimaryBrush");
+            BtnGrab.ClearValue(Button.ForegroundProperty);
             BtnGrab.Style = (Style)FindResource("PrimaryButtonStyle");
             System.Windows.Automation.AutomationProperties.SetName(BtnGrab, L("ToolBannerBtnGrab"));
         }

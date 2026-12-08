@@ -791,7 +791,16 @@ public static class SshServerAuditEngine
         if (!hasStrictKex && (offeredC2S.Contains(ChaCha20Poly1305, StringComparer.Ordinal)
             || offeredS2C.Contains(ChaCha20Poly1305, StringComparer.Ordinal)))
         {
-            order = [.. DropInCipherOrder.Where(name => !string.Equals(name, ChaCha20Poly1305, StringComparison.Ordinal))];
+            string[] withoutChaCha = [.. DropInCipherOrder.Where(name => !string.Equals(name, ChaCha20Poly1305, StringComparison.Ordinal))];
+            if (KeepRecommended(withoutChaCha, offeredC2S, offeredS2C).Count == 0)
+            {
+                sb.AppendLine($"# {ChaCha20Poly1305} left out of Ciphers: it is the only recommended cipher this server offers, so no Ciphers line is written (a list without it would leave no cipher).");
+                sb.AppendLine("# This server does not offer strict KEX, so it stays open to Terrapin (CVE-2023-48795). First make the server offer another cipher (for example aes256-gcm@openssh.com) or enable strict KEX (OpenSSH 9.6 or later), then audit again.");
+                AppendFilteredDirective(sb, "Ciphers", withoutChaCha, offeredC2S, offeredS2C);
+                return;
+            }
+
+            order = withoutChaCha;
             sb.AppendLine($"# {ChaCha20Poly1305} left out: this server does not offer strict KEX, so it would stay open to Terrapin (CVE-2023-48795).");
             sb.AppendLine("# Update OpenSSH to 9.6 or later (or a distribution build with the strict KEX backport), then audit again before adding it back.");
         }

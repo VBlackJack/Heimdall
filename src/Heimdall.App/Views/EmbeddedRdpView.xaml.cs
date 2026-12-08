@@ -194,6 +194,11 @@ public partial class EmbeddedRdpView
 
     private Core.Localization.LocalizationManager? _localizer;
     private int? _tunnelPort;
+
+    // Whether the stored password may reach the control. Its default is the safe answer: only
+    // StartVerifiedConnectAsync sets it, after the certificate gate has answered, so a connect
+    // that never went through the gate sends no password.
+    private bool _storedPasswordMayBeSent;
     private Func<int, Heimdall.Ssh.TunnelForwardedPortFailure?>? _tunnelFailureLookup;
     private string? _connectStatusOverrideKey;
     private RdpAutofillState _autofillState;
@@ -425,6 +430,7 @@ public partial class EmbeddedRdpView
         internal const string ErrorStartEmbeddedSessionFailed = "RdpErrorStartEmbeddedSessionFailed";
         internal const string ErrorEventSinkAttachFailed = "RdpErrorEventSinkAttachFailed";
         internal const string CertificateNotVerifiableToast = "RdpCertificateNotVerifiableToast";
+        internal const string StoredPasswordWithheldToast = "RdpStoredPasswordWithheldToast";
         internal const string ResolutionHeaderFormat = "RdpResolutionHeaderFormat";
         internal const string ResolutionHeaderWithSizeFormat = "RdpResolutionHeaderWithSizeFormat";
         internal const string LetterboxHintFormat = "RdpLetterboxHintFormat";
@@ -2227,6 +2233,21 @@ public partial class EmbeddedRdpView
                 _server.RdpUsername,
                 _server.RdpDomain);
             var password = TryDecryptPassword(_server);
+            if (!_storedPasswordMayBeSent)
+            {
+                // The server's identity was not verified and nothing else verifies it (NLA off):
+                // the control gets no password and the autofill does not start. The user name
+                // stays, and the user types the password into the session.
+                if (!string.IsNullOrEmpty(password))
+                {
+                    Core.Logging.FileLogger.Warn(
+                        "EmbeddedRDP stored password withheld: server identity not verified and NLA is off.");
+                    ShowTransientToast(L(LocaleKeys.StoredPasswordWithheldToast));
+                }
+
+                password = null;
+            }
+
             var (width, height) = GetDisplayDimensions();
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
 
@@ -3834,6 +3855,10 @@ public partial class EmbeddedRdpView
         // that asked it and is not modal to the application.
         TransitionPhase(RdpConnectionPhase.Preparing);
 
+        // Withheld until the gate has answered, and again on every attempt that follows a
+        // reconnect: a verdict from an earlier connect never carries over.
+        _storedPasswordMayBeSent = false;
+
         RdpCertificateCheckResult check;
         try
         {
@@ -3870,7 +3895,30 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        // A path that returns no outcome (verifier missing, gateway route, probe that threw)
+        // verified nothing, so with NLA off it does not release the password either.
+        int? authenticationLevel = ResolveAuthenticationLevel();
+        _storedPasswordMayBeSent = authenticationLevel is int level
+            && RdpCertificateGate.MayHandStoredPassword(level, check.Outcome);
+
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => BeginConnect(attempt)));
+    }
+
+    /// <summary>The authentication level the profile resolves to, or null when it cannot be resolved.</summary>
+    private int? ResolveAuthenticationLevel()
+    {
+        AppSettings? settings = _settings;
+        ServerProfileDto? server = _server;
+        if (server is null || settings is null)
+        {
+            return null;
+        }
+
+        RdpRedirectionOptions redirections =
+            RdpProfileResolver.BuildRedirections(server, settings);
+        return RdpAuthenticationResolver.Resolve(
+            redirections.Nla,
+            redirections.StrictServerAuthentication).AuthenticationLevel;
     }
 
     /// <summary>Runs the certificate check for this profile, when one is owed.</summary>

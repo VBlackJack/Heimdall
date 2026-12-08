@@ -48,20 +48,21 @@ internal static class PlinkCleanSession
         new("LogType", 0, RegistryValueKind.DWord),
         new("ConnectionSharing", 0, RegistryValueKind.DWord),
         new("GssapiFwd", 0, RegistryValueKind.DWord),
-        new("SshManualHostKeys", string.Empty, RegistryValueKind.String)
+        new("SshManualHostKeys", string.Empty, RegistryValueKind.String),
+        new("AuthGSSAPIKEX", 0, RegistryValueKind.DWord)
     ];
 
     /// <summary>
     /// The values written to the clean session of the pre-authentication host key probe: the safe
-    /// set plus GSSAPI authentication and GSSAPI key exchange turned off. plink has no command-line
-    /// switch for either, and a GSSAPI key exchange sends no host key, so the probe's manual key
-    /// would never be checked and Kerberos could authenticate before the key is trusted.
+    /// set (which already turns GSSAPI key exchange off) plus GSSAPI authentication turned off. plink
+    /// has no command-line switch for either, and a GSSAPI key exchange sends no host key, so the
+    /// probe's manual key would never be checked and Kerberos could authenticate before the key is
+    /// trusted.
     /// </summary>
     internal static IReadOnlyList<PuttyRegistryValue> ProbeValues { get; } =
     [
         .. SafeValues,
-        new("AuthGSSAPI", 0, RegistryValueKind.DWord),
-        new("AuthGSSAPIKEX", 0, RegistryValueKind.DWord)
+        new("AuthGSSAPI", 0, RegistryValueKind.DWord)
     ];
 
     /// <summary>

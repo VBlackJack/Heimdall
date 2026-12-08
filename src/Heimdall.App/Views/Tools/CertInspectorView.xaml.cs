@@ -387,7 +387,7 @@ public partial class CertInspectorView : UserControl, IToolView
         }
 
         BtnCheck.Content = _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
-        BtnCheck.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnCheck.ClearValue(Button.ForegroundProperty);
         BtnCheck.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnCheck, _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck"));
         SetScanInputsEnabled(true);
@@ -418,7 +418,7 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtHostnameMatch.Text = summary.HostnameMatches
             ? "\u2714 " + L("ToolCertHostnameMatch")
             : "\u2716 " + L("ToolCertHostnameMismatch");
-        TxtHostnameMatch.Foreground = (Brush)FindResource(summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush");
+        TxtHostnameMatch.SetResourceReference(TextBlock.ForegroundProperty, summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush");
         TlsHostPanel.Visibility = Visibility.Visible;
 
         ChainList.ItemsSource = summary.Chain;

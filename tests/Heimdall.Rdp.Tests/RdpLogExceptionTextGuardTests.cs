@@ -30,7 +30,10 @@ namespace Heimdall.Rdp.Tests;
 /// comments, character literals, regular, verbatim and raw strings (interpolated or not) and
 /// nested holes, so a word in the fixed part of a message is never an offence. Unlike the SSH
 /// guard it does not police hosts, ports or profile names: on the RDP side those are still
-/// written by connect lines, which is an open decision, not a defect this guard pins.
+/// written by connect lines, which is an open decision, not a defect this guard pins. Two files log
+/// through an injected delegate instead of FileLogger, and their delegate calls are read like a
+/// FileLogger call. The external launch must also build every diagnostic it shows the user from
+/// the neutral failure sentence, not from the exception text.
 /// </remarks>
 public sealed class RdpLogExceptionTextGuardTests
 {
@@ -54,6 +57,15 @@ public sealed class RdpLogExceptionTextGuardTests
         @"src\Heimdall.App\Views\EmbeddedRdpView.xaml.cs",
     };
 
+    // Files that log through an injected delegate rather than through FileLogger: the helper that
+    // sweeps stale credentials (warn) and the host pool (_log). Their delegate calls are scanned
+    // like a FileLogger call.
+    private static readonly string[] DelegateLoggerFileNames =
+    {
+        "CredentialManagerHelper.cs",
+        "ReusableHostPool.cs",
+    };
+
     // Files that must be reached and carry at least one log call, so an empty scan cannot pass.
     private static readonly string[] ReachedFileNames =
     {
@@ -63,9 +75,25 @@ public sealed class RdpLogExceptionTextGuardTests
         "EmbeddedRdpView.xaml.cs",
         "RdpKeyboardEscapeHook.cs",
         "TrustedRdpCertificatesSettingsViewModel.cs",
+        "CredentialManagerHelper.cs",
+        "ReusableHostPool.cs",
     };
 
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
+
+    // A call through an injected logging delegate: warn(, warn?.Invoke(, _log(, _log?.Invoke(.
+    // Never preceded by a word character or a dot, so a member such as options.warn( is not taken
+    // for it.
+    private static readonly Regex DelegateLogCallStart = new(
+        @"(?<![\w.])_?(?:warn|log)\s*(?:\?\s*\.\s*Invoke\s*)?\(",
+        RegexOptions.Compiled);
+
+    // The calls of RdpHandler that turn an exception into the diagnostic shown to the user. The
+    // second argument is the formatter of RdpFailureDetail; without it the diagnostic carries the
+    // exception text, which can hold a gateway host or a temporary path with the Windows user name.
+    private static readonly Regex DiagnosticFromExceptionStart = new(
+        @"RdpSessionDiagnosticFactory\s*\.\s*From(?:RdpFileWrite|MstscLaunch|Generic)Exception\s*\(",
+        RegexOptions.Compiled);
 
     private static readonly Regex ExceptionMessage = new(@"\.Message\b", RegexOptions.Compiled);
 
@@ -164,6 +192,82 @@ public sealed class RdpLogExceptionTextGuardTests
     }
 
     [Fact]
+    public void ACallThroughALoggingDelegateIsCaught()
+    {
+        string[] fixtures =
+        {
+            """warn?.Invoke($"Stale RDP credential sweep: could not delete '{credential.TargetName}': {ex.Message}");""",
+            """_log?.Invoke($"ReusableHostPool: parking a host failed: {ex.GetType().Name}: {ex.Message}");""",
+            """_log($"ReusableHostPool: disposing a host failed: {ex}");""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => Offenders(CallsIn("Other.cs", fixture, DelegateLogCallStart)).Count == 0)
+            .ToList();
+
+        Assert.True(
+            missed.Count == 0,
+            "Exception text went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+    }
+
+    [Fact]
+    public void ADelegateCallWithoutExceptionTextOrAMemberNamedLogIsNotAnOffence()
+    {
+        string[] fixtures =
+        {
+            """_log?.Invoke($"ReusableHostPool: parking a host failed: {ex.GetType().Name} 0x{ex.HResult:X8}");""",
+            """warn?.Invoke("Stale RDP credential sweep: ownership could not be verified for one entry");""",
+        };
+
+        List<string> flagged = fixtures
+            .Where(fixture =>
+            {
+                List<LogCall> calls = CallsIn("Other.cs", fixture, DelegateLogCallStart);
+                return calls.Count != 1 || Offenders(calls).Count != 0;
+            })
+            .ToList();
+
+        Assert.True(
+            flagged.Count == 0,
+            "A clean call was flagged:" + Environment.NewLine + string.Join(Environment.NewLine, flagged));
+        Assert.Empty(CallsIn("Other.cs", "Math.Log(value); options.warn(ex.Message);", DelegateLogCallStart));
+    }
+
+    [Fact]
+    public void TheExternalLaunchPassesTheFailureFormatterToEveryDiagnosticFromAnException()
+    {
+        string path = Path.Combine(FindRepoRoot(), @"src\Heimdall.App\Services\Handlers\RdpHandler.cs");
+        Assert.True(File.Exists(path), $"Source file not found: {path}");
+
+        List<LogCall> calls = CallsIn("RdpHandler.cs", File.ReadAllText(path), DiagnosticFromExceptionStart);
+
+        Assert.True(calls.Count >= 5, $"Only {calls.Count} diagnostic calls were found, the guard expects at least 5.");
+        List<string> bare = calls
+            .Where(call => !HasTopLevelComma(call.Code))
+            .Select(call => Compact(call.Raw))
+            .ToList();
+
+        Assert.True(
+            bare.Count == 0,
+            "A diagnostic is built from the exception text; pass the failure formatter:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, bare));
+    }
+
+    [Fact]
+    public void ADiagnosticCallWithoutTheFormatterIsCaught()
+    {
+        List<LogCall> calls = CallsIn(
+            "Other.cs",
+            "RdpSessionDiagnosticFactory.FromRdpFileWriteException(swEx); RdpSessionDiagnosticFactory.FromGenericException(ex, FormatFailureDetail);",
+            DiagnosticFromExceptionStart);
+
+        Assert.Equal(2, calls.Count);
+        Assert.False(HasTopLevelComma(calls[0].Code));
+        Assert.True(HasTopLevelComma(calls[1].Code));
+    }
+
+    [Fact]
     public void TheTypeAndHResultAndOrdinaryHolesAreNotAnOffence()
     {
         string[] fixtures =
@@ -221,7 +325,13 @@ public sealed class RdpLogExceptionTextGuardTests
         {
             Assert.True(File.Exists(path), $"Source file not found: {path}");
             string name = Path.GetFileName(path);
-            List<LogCall> calls = CallsIn(name, File.ReadAllText(path));
+            string source = File.ReadAllText(path);
+            List<LogCall> calls = CallsIn(name, source, LogCallStart);
+            if (DelegateLoggerFileNames.Contains(name, StringComparer.Ordinal))
+            {
+                calls.AddRange(CallsIn(name, source, DelegateLogCallStart));
+            }
+
             if (byFile.TryGetValue(name, out List<LogCall>? existing))
             {
                 existing.AddRange(calls);
@@ -273,11 +383,13 @@ public sealed class RdpLogExceptionTextGuardTests
             .Select(finding => $"{finding.Call.File}: {finding.Rule} '{finding.Match}' in: {Compact(finding.Call.Raw)}")
             .ToList();
 
-    private static List<LogCall> CallsIn(string file, string source)
+    private static List<LogCall> CallsIn(string file, string source) => CallsIn(file, source, LogCallStart);
+
+    private static List<LogCall> CallsIn(string file, string source, Regex callStart)
     {
         LexedSource lexed = Lex(source);
         List<LogCall> calls = new();
-        foreach (Match start in LogCallStart.Matches(lexed.Code))
+        foreach (Match start in callStart.Matches(lexed.Code))
         {
             int end = ArgumentsEnd(lexed.Code, start.Index + start.Length);
             List<string> holes = lexed.Holes

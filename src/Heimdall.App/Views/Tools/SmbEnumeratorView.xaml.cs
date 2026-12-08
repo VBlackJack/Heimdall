@@ -248,7 +248,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         }
 
         BtnEnumerate.Content = L("ToolSmbBtnEnum");
-        BtnEnumerate.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnEnumerate.ClearValue(Button.ForegroundProperty);
         BtnEnumerate.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnEnumerate, L("ToolSmbBtnEnum"));
     }

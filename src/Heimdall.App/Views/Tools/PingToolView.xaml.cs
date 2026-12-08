@@ -403,12 +403,8 @@ public partial class PingToolView : UserControl, IToolView
 
     private void AppendLogLine(string text, bool isError)
     {
-        var run = new Run(text + Environment.NewLine)
-        {
-            Foreground = isError
-                ? (Brush)FindResource("ErrorTextBrush")
-                : (Brush)FindResource("TextPrimaryBrush"),
-        };
+        var run = new Run(text + Environment.NewLine);
+        run.SetResourceReference(TextElement.ForegroundProperty, isError ? "ErrorTextBrush" : "TextPrimaryBrush");
 
         TxtLog.Inlines.Add(run);
         LogScrollViewer.ScrollToEnd();
@@ -456,10 +452,10 @@ public partial class PingToolView : UserControl, IToolView
                 Y1 = y,
                 X2 = width - marginRight,
                 Y2 = y,
-                Stroke = (Brush)FindResource("BorderBrush"),
                 StrokeThickness = 0.5,
                 Opacity = 0.5,
             };
+            gridLine.SetResourceReference(Shape.StrokeProperty, "BorderBrush");
             GraphCanvas.Children.Add(gridLine);
         }
 

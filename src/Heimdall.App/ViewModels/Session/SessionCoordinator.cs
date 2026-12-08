@@ -845,7 +845,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Only the layout is at stake: the SSH connect goes ahead, without a placeholder.
-            FileLogger.Warn($"SFTP companion decision failed, opening the terminal at full width: {ex.Message}");
+            FileLogger.Warn($"SFTP companion decision failed, opening the terminal at full width: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -2708,7 +2708,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Unexpected exception during session result disposal: {ex.Message}");
+            FileLogger.Warn($"Unexpected exception during session result disposal: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2935,7 +2935,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Could not read the titles of the linked Command Library entries: {ex.Message}");
+            FileLogger.Warn($"Could not read the titles of the linked Command Library entries: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return EmptyLinkedTitles;
         }
     }
@@ -3085,7 +3085,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            FileLogger.Warn($"Withdrawing the SFTP companion pane before the Plink retry failed: {ex.Message}");
+            FileLogger.Warn($"Withdrawing the SFTP companion pane before the Plink retry failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

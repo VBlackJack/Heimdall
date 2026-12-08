@@ -202,7 +202,7 @@ public static class CredentialManagerHelper
                 CredentialProbeResult current = probeCredential(credential.TargetName, credential.Comment!);
                 if (!current.Success)
                 {
-                    warn?.Invoke($"Stale RDP credential sweep: ownership could not be verified for '{credential.TargetName}'");
+                    warn?.Invoke("Stale RDP credential sweep: ownership could not be verified for one entry");
                     continue;
                 }
 

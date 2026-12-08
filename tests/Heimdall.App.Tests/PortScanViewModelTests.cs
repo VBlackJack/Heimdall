@@ -54,6 +54,30 @@ public class PortScanViewModelTests
     }
 
     [Fact]
+    public async Task Scan_UnresolvableHost_ShowsTheInvalidHostError_NotClosedPorts()
+    {
+        var service = new FakeScanService { ExceptionToThrow = new HostResolutionException("no address") };
+        var vm = new PortScanViewModel(service);
+        vm.Initialize(null);
+
+        await vm.ScanAsync("nohost.invalid", [22, 80]);
+
+        Assert.True(vm.ShowError);
+        Assert.Equal("ErrorInvalidHost", vm.ErrorText);
+        Assert.Equal(0, vm.ClosedCount);
+        Assert.False(vm.IsScanning);
+    }
+
+    [Fact]
+    public async Task Service_UnresolvableHost_ThrowsInsteadOfReportingClosedPorts()
+    {
+        var service = new PortScanService();
+
+        await Assert.ThrowsAsync<HostResolutionException>(() =>
+            service.ScanAsync("nohost.invalid", [22], null, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Scan_ValidInput_DelegatesToService()
     {
         var service = new FakeScanService();

@@ -196,9 +196,49 @@ public sealed class ImportedProfileSanitizerTests
     }
 
     [Fact]
+    public void Sanitize_ResetsWebcamAndComPortRedirection_AndReportsThem()
+    {
+        var profiles = new List<ServerProfileDto>
+        {
+            new()
+            {
+                DisplayName = "Desktop",
+                ConnectionType = "RDP",
+                RdpRedirectWebcam = true,
+                RdpRedirectComPorts = true,
+                RdpRedirectSmartCards = true,
+            },
+        };
+
+        ImportedProfileSanitizationReport report = ImportedProfileSanitizer.Sanitize(profiles);
+
+        Assert.False(profiles[0].RdpRedirectWebcam);
+        Assert.False(profiles[0].RdpRedirectComPorts);
+        Assert.True(profiles[0].RdpRedirectSmartCards);
+        Assert.Equal(
+            [nameof(ServerProfileDto.RdpRedirectWebcam), nameof(ServerProfileDto.RdpRedirectComPorts)],
+            report.Items[0].ResetFlags.Select(flag => flag.PropertyName));
+        Assert.Equal(
+            ["ServerDialogRedirectWebcam", "ServerDialogRedirectComPorts"],
+            report.Items[0].ResetFlags.Select(flag => flag.LabelKey));
+    }
+
+    [Fact]
+    public void ResetTurnedOn_WebcamAndComPorts_AreTurnedOffWhenTheImportTurnedThemOn()
+    {
+        var before = new ServerProfileDto();
+        var updated = new ServerProfileDto { RdpRedirectWebcam = true, RdpRedirectComPorts = true };
+
+        ImportedTrustFlags.ResetTurnedOn(before, updated);
+
+        Assert.False(updated.RdpRedirectWebcam);
+        Assert.False(updated.RdpRedirectComPorts);
+    }
+
+    [Fact]
     public void TrustDenylist_NamesRealBooleanProperties()
     {
-        Assert.Equal(4, ImportedTrustFlags.Denylist.Count);
+        Assert.Equal(6, ImportedTrustFlags.Denylist.Count);
         foreach (ImportedTrustFlag flag in ImportedTrustFlags.Denylist)
         {
             System.Reflection.PropertyInfo? property = typeof(ServerProfileDto).GetProperty(flag.PropertyName);

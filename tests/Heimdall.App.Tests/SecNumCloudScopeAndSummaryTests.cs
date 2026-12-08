@@ -63,6 +63,8 @@ public sealed class SecNumCloudScopeAndSummaryTests
     [InlineData("host:443")]
     [InlineData("[::1]:443")]
     [InlineData("[::1]")]
+    [InlineData("fe80::1%12")]
+    [InlineData("[fe80::1%eth0]")]
     [InlineData("/")]
     public void ParseScope_RefusesAnEntryThatIsNotAHost(string line)
     {
@@ -73,6 +75,7 @@ public sealed class SecNumCloudScopeAndSummaryTests
 
     [Theory]
     [InlineData("2001:db8::1")]
+    [InlineData("fe80::1")]
     [InlineData("server.example.test")]
     public void ParseScope_AcceptsAnIpv6AddressOrHostNameAsTarget(string line)
     {
