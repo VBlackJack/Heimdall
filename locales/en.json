@@ -978,6 +978,7 @@
   "RdpCertificateRefusedStatus": "Connection cancelled: you did not approve the certificate this server presented.",
   "RdpCopyErrorFailedToast": "Could not copy: another application is holding the clipboard.",
   "RdpCertificateNotVerifiableToast": "Certificate not checked: this profile connects through an RD Gateway, which the check cannot reach.",
+  "RdpStoredPasswordWithheldToast": "Saved password not sent: the server's identity could not be verified and NLA is off. Type the password in the session.",
   "RdpCertPromptTitle": "Unrecognised Server Certificate",
   "RdpCertPromptMessage": "\"{0}\" answered at {1}, presenting a certificate this profile has never approved.\n\nHeimdall cannot tell whether this is the machine you expect. Approve it only if you recognise the fingerprint below, or if you know that several machines answer to this name.",
   "RdpCertPromptAlreadyTrustedOne": "This profile already trusts 1 other certificate for this name, which usually means more than one machine answers to it.",

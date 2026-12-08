@@ -187,6 +187,9 @@ public sealed class RdpConnectAttemptGateTests
     /// sign-in is waiting to be applied (issue 1041). It is about the display of a connected
     /// session, set by a resize and cleared by the sign-in release or by the session ending, and
     /// says nothing about whether an attempt was abandoned.</para>
+    /// <para><c>_storedPasswordMayBeSent</c> holds the certificate verdict for the stored
+    /// password. It is set only by <c>StartVerifiedConnectAsync</c>, never by a cancel, the
+    /// watchdog or a retry, so it is not a copy of the abandonment state.</para>
     /// </remarks>
     private static readonly string[] AllowedViewBoolFields =
     [
@@ -210,6 +213,7 @@ public sealed class RdpConnectAttemptGateTests
         "_eventDisconnectEmitted",
         "_userInitiatedDisconnect",
         "_resizeHeldUntilSignIn",
+        "_storedPasswordMayBeSent", // certificate verdict for the stored password; set only by StartVerifiedConnectAsync, never by cancel, watchdog or retry
     ];
 
     /// <summary>

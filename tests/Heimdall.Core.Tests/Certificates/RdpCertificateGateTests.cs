@@ -228,6 +228,38 @@ public sealed class RdpCertificateGateTests
     }
 
     [Fact]
+    public void MayHandStoredPassword_LevelZero_OnlyATrustedCertificateReleasesIt()
+    {
+        // Reflected over the enum so an outcome added later is withheld by default.
+        foreach (RdpVerificationOutcome outcome in Enum.GetValues<RdpVerificationOutcome>())
+        {
+            Assert.Equal(
+                outcome == RdpVerificationOutcome.TrustedByUser,
+                RdpCertificateGate.MayHandStoredPassword(
+                    RdpCertificateGate.NoServerAuthenticationRequired,
+                    outcome));
+        }
+    }
+
+    [Fact]
+    public void MayHandStoredPassword_LevelZeroWithNoOutcome_Withholds()
+    {
+        Assert.False(RdpCertificateGate.MayHandStoredPassword(
+            RdpCertificateGate.NoServerAuthenticationRequired,
+            null));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void MayHandStoredPassword_WindowsAuthenticatesTheServer_KeepsIt(int level)
+    {
+        Assert.True(RdpCertificateGate.MayHandStoredPassword(level, null));
+        Assert.True(RdpCertificateGate.MayHandStoredPassword(level, RdpVerificationOutcome.CouldNotVerify));
+        Assert.True(RdpCertificateGate.MayHandStoredPassword(level, RdpVerificationOutcome.TrustedByUser));
+    }
+
+    [Fact]
     public void Decide_EveryOutcome_IsAccountedFor()
     {
         // Reflected over the enum so an outcome added later cannot silently fall into the

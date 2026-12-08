@@ -550,6 +550,14 @@ many, and a prompt users learn to click through is worse than no prompt. This
 also means no connection that has verification today gains a network round
 trip.
 
+**With NLA off, the saved password follows the verdict, not the session.** The
+session opens whatever the check concluded, except when the user refuses the
+certificate. The saved password is another matter: it is sent to the control only
+when the user trusted the certificate. In every other case (an unreachable probe,
+no certificate offered, a gateway-routed profile, a missing verifier) the session
+still opens, the user name stays filled in, a short notice says the password was
+not sent, and the user types the password in the session.
+
 **The check is embedded-only.** `RdpCertificateGate` has call sites in
 `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs` and nowhere else. A launch that
 resolves to the external client - a profile whose RDP mode is `External`, or a

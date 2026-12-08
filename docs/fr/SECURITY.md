@@ -614,6 +614,16 @@ l'utilisateur apprend à valider sans lire vaut moins que pas d'invite du tout.
 Cela signifie aussi qu'aucune connexion déjà vérifiée ne gagne d'aller-retour
 réseau.
 
+**Avec NLA désactivé, le mot de passe enregistré suit le verdict, pas la
+session.** La session s'ouvre quel que soit le résultat de la vérification, sauf
+quand l'utilisateur refuse le certificat. Le mot de passe enregistré est une
+autre affaire : il n'est transmis au contrôle que si l'utilisateur a approuvé le
+certificat. Dans tous les autres cas (sonde injoignable, aucun certificat
+présenté, profil passant par une passerelle, vérificateur absent), la session
+s'ouvre quand même, le nom d'utilisateur reste renseigné, un court avis indique
+que le mot de passe n'a pas été envoyé, et l'utilisateur le saisit dans la
+session.
+
 **La vérification n'existe que sur le chemin embarqué.** `RdpCertificateGate`
 n'a de site d'appel que dans `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs`,
 nulle part ailleurs. Un lancement qui aboutit au client externe - un profil dont
