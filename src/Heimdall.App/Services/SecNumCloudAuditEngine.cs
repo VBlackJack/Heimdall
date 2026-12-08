@@ -38,9 +38,6 @@ namespace Heimdall.App.Services;
 /// </summary>
 public sealed class SecNumCloudAuditEngine
 {
-    /// <summary>Executable that resolves DNS records locally.</summary>
-    internal const string NslookupExecutableName = "nslookup.exe";
-
     // ── Events ───────────────────────────────────────────────────────
 
     /// <summary>Fires per-host within each audit phase (phaseName, completed, total).</summary>
@@ -109,6 +106,11 @@ public sealed class SecNumCloudAuditEngine
     /// counts only when the same port refuses a request that carries no credential.
     /// </summary>
     internal Func<string, int, string, string, CancellationToken, Task<CredCheckResult>> HttpBasicProbe { get; set; }
+
+    /// <summary>Looks up TXT or CAA records of a name on this computer's resolvers.</summary>
+    internal Func<string, ushort, CancellationToken, Task<DnsLookupResult>> DnsProbe { get; set; } =
+        (name, type, ct) => DnsRecordLookup.QueryAsync(
+            name, type, DnsRecordLookup.SystemResolvers(), TimeSpan.FromMilliseconds(DnsTimeoutMs), ct);
 
     /// <summary>Reads an SSH server's advertised algorithms (its <c>SSH_MSG_KEXINIT</c>); null when unread.</summary>
     internal Func<string, int, CancellationToken, Task<SshKexInitSnapshot?>> SshAlgorithmsProbe { get; set; } =
@@ -1714,10 +1716,10 @@ public sealed class SecNumCloudAuditEngine
         SecNumCloudRef = "SecNumCloud 3.2 - 12.1 Operational Procedures",
         Checks =
         [
-            new() { Id = "OPS-01", Name = _l("AuditCheckOps01Name"), SecNumCloudClause = "12.1.1" },
-            new() { Id = "OPS-02", Name = _l("AuditCheckOps02Name"), SecNumCloudClause = "12.1.2" },
-            new() { Id = "OPS-03", Name = _l("AuditCheckOps03Name"), SecNumCloudClause = "12.6.1" },
-            new() { Id = "OPS-04", Name = _l("AuditCheckOps04Name"), SecNumCloudClause = "12.1.3" },
+            new() { Id = "OPS-01", Name = _l("AuditCheckOps01Name"), SecNumCloudClause = "12.1.1" , IsInformational = true },
+            new() { Id = "OPS-02", Name = _l("AuditCheckOps02Name"), SecNumCloudClause = "12.1.2" , IsInformational = true },
+            new() { Id = "OPS-03", Name = _l("AuditCheckOps03Name"), SecNumCloudClause = "12.6.1" , IsInformational = true },
+            new() { Id = "OPS-04", Name = _l("AuditCheckOps04Name"), SecNumCloudClause = "12.1.3" , IsInformational = true },
         ],
     };
 
@@ -1793,13 +1795,16 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Extracts domains from certificate SANs and checks SPF, DKIM, and DMARC
-    /// DNS TXT records via nslookup.
+    /// Reads SPF and DMARC records of the organizational domains (the last two labels) of the names
+    /// in the TLS certificates found. A lookup that fails is not read, never a missing record.
+    /// DKIM is not checked: its selector cannot be discovered from outside. Informational.
     /// </summary>
-    private async Task CheckEmailAuthRecordsAsync(
+    internal async Task CheckEmailAuthRecordsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
-        var domains = ExtractDomainsFromCertificates(hosts);
+        var domains = ExtractDomainsFromCertificates(hosts)
+            .Select(OrganizationalDomain)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (domains.Count == 0)
         {
@@ -1809,26 +1814,33 @@ public sealed class SecNumCloudAuditEngine
         }
 
         var missingCount = 0;
+        var checkedCount = 0;
+        var unreadCount = 0;
 
-        foreach (var domain in domains)
+        foreach (var domain in domains.Order(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
+
+            var spf = await DnsProbe(domain, DnsRecordLookup.TypeTxt, ct).ConfigureAwait(false);
+            var dmarc = await DnsProbe($"_dmarc.{domain}", DnsRecordLookup.TypeTxt, ct).ConfigureAwait(false);
+
+            if (!spf.IsAnswered || !dmarc.IsAnswered)
+            {
+                unreadCount++;
+                check.Evidence.Add(new AuditEvidence
+                {
+                    Host = domain,
+                    Detail = _l("AuditEvidenceDnsLookupFailed"),
+                });
+                continue;
+            }
+
+            checkedCount++;
             var missing = new List<string>();
-
-            // SPF check
-            var spf = await QueryDnsTxtAsync(domain, ct).ConfigureAwait(false);
-            if (!spf.Contains("v=spf1", StringComparison.OrdinalIgnoreCase))
+            if (!HasRecordStartingWith(spf, "v=spf1"))
                 missing.Add("SPF");
-
-            // DMARC check
-            var dmarc = await QueryDnsTxtAsync($"_dmarc.{domain}", ct).ConfigureAwait(false);
-            if (!dmarc.Contains("v=DMARC1", StringComparison.OrdinalIgnoreCase))
+            if (!HasRecordStartingWith(dmarc, "v=DMARC1"))
                 missing.Add("DMARC");
-
-            // DKIM check (try default selector)
-            var dkim = await QueryDnsTxtAsync($"default._domainkey.{domain}", ct).ConfigureAwait(false);
-            if (!dkim.Contains("v=DKIM1", StringComparison.OrdinalIgnoreCase))
-                missing.Add("DKIM (default selector)");
 
             if (missing.Count > 0)
             {
@@ -1845,27 +1857,34 @@ public sealed class SecNumCloudAuditEngine
             }
         }
 
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
+        }
+
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(domains.Count, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", domains.Count);
+            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", checkedCount);
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, domains.Count);
+            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, checkedCount);
         }
     }
 
     /// <summary>
-    /// Checks for CAA (Certificate Authority Authorization) DNS records on discovered domains.
+    /// Checks that a CAA record covers each name of the TLS certificates found. As certificate
+    /// authorities do (RFC 8659), a name without CAA takes the record of its closest parent, up to
+    /// its organizational domain. A lookup that fails is not read, never a missing record. Informational.
     /// </summary>
-    private async Task CheckCaaRecordsAsync(
+    internal async Task CheckCaaRecordsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
-        var domains = ExtractDomainsFromCertificates(hosts);
+        var names = ExtractDomainsFromCertificates(hosts);
 
-        if (domains.Count == 0)
+        if (names.Count == 0)
         {
             check.Status = AuditStatus.Skipped;
             check.Summary = _l("AuditCheckOps02SummarySkip");
@@ -1873,32 +1892,82 @@ public sealed class SecNumCloudAuditEngine
         }
 
         var missingCount = 0;
+        var checkedCount = 0;
+        var unreadCount = 0;
 
-        foreach (var domain in domains)
+        foreach (var name in names.Order(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
 
-            var caa = await QueryDnsCaaAsync(domain, ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(caa) || !caa.Contains("issue", StringComparison.OrdinalIgnoreCase))
+            bool? covered = false;
+            foreach (var candidate in SelfAndParents(name))
+            {
+                var caa = await DnsProbe(candidate, DnsRecordLookup.TypeCaa, ct).ConfigureAwait(false);
+                if (!caa.IsAnswered)
+                {
+                    covered = null;
+                    break;
+                }
+
+                if (caa.Outcome == DnsLookupOutcome.Found)
+                {
+                    covered = caa.Records.Any(r => r.Contains(" issue", StringComparison.OrdinalIgnoreCase));
+                    break;
+                }
+            }
+
+            if (covered is null)
+            {
+                unreadCount++;
+                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceDnsLookupFailed") });
+                continue;
+            }
+
+            checkedCount++;
+            if (covered == false)
             {
                 missingCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = domain,
-                    Detail = _l("AuditEvidenceNoCaa"),
-                });
+                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceNoCaa") });
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
         }
 
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(domains.Count, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", domains.Count);
+            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", checkedCount);
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, domains.Count);
+            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, checkedCount);
+        }
+    }
+
+    private static bool HasRecordStartingWith(DnsLookupResult result, string prefix) =>
+        result.Records.Any(r => r.TrimStart().StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The last two labels of a name. A two-label public suffix (co.uk) is not known, so such a
+    /// domain is read one label too short; the check is informational.
+    /// </summary>
+    internal static string OrganizationalDomain(string name)
+    {
+        var labels = name.TrimEnd('.').Split('.');
+        return labels.Length <= 2 ? name.TrimEnd('.') : string.Join('.', labels[^2..]);
+    }
+
+    /// <summary>The name, then each parent down to its organizational domain.</summary>
+    internal static IEnumerable<string> SelfAndParents(string name)
+    {
+        var labels = name.TrimEnd('.').Split('.');
+        for (int start = 0; start <= Math.Max(0, labels.Length - 2); start++)
+        {
+            yield return string.Join('.', labels[start..]);
         }
     }
 
@@ -1953,7 +2022,9 @@ public sealed class SecNumCloudAuditEngine
         }
         else
         {
-            check.Status = AuditStatus.Fail;
+            // A version read from a banner misses the fixes a distribution backports: a match is a
+            // lead to verify, not a proven vulnerability.
+            check.Status = AuditStatus.Warning;
             check.Summary = _countLocalizer.FormatCount(cveCount, "AuditCheckOps03SummaryFailOne", "AuditCheckOps03SummaryFail", cveCount);
         }
     }
@@ -2329,83 +2400,6 @@ public sealed class SecNumCloudAuditEngine
         CredCheckNotTestedReason.AuthMethodNotOffered => "AuditAcc01NotTestedReasonAuthMethodNotOffered",
         _ => "AuditAcc01NotTestedReasonUnexpected",
     };
-
-    /// <summary>
-    /// Queries DNS TXT records via nslookup process.
-    /// </summary>
-    private static async Task<string> QueryDnsTxtAsync(string domain, CancellationToken ct)
-    {
-        return await RunDnsQueryAsync("TXT", domain, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Queries DNS CAA records via nslookup process.
-    /// </summary>
-    private static async Task<string> QueryDnsCaaAsync(string domain, CancellationToken ct)
-    {
-        return await RunDnsQueryAsync("CAA", domain, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Builds the start info for the DNS record query.
-    /// </summary>
-    internal static ProcessStartInfo CreateNslookupStartInfo(string recordType, string domain)
-    {
-        return new ProcessStartInfo
-        {
-            FileName = SystemExecutablePath.InSystemDirectory(NslookupExecutableName),
-            Arguments = $"-type={recordType} {domain}",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = SystemExecutablePath.SystemDirectory,
-        };
-    }
-
-    /// <summary>
-    /// Executes nslookup with the specified record type and returns the raw output.
-    /// </summary>
-    private static async Task<string> RunDnsQueryAsync(
-        string recordType, string domain, CancellationToken ct)
-    {
-        if (!InputValidator.ValidateDomain(domain))
-            return string.Empty;
-
-        try
-        {
-            using var process = new Process { StartInfo = CreateNslookupStartInfo(recordType, domain) };
-            process.Start();
-
-            using var cts = new CancellationTokenSource(DnsTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, cts.Token);
-
-            try
-            {
-                var output = await process.StandardOutput.ReadToEndAsync(linked.Token)
-                    .ConfigureAwait(false);
-
-                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
-                return output;
-            }
-            finally
-            {
-                if (!process.HasExited)
-                {
-                    try { process.Kill(); } catch { }
-                }
-            }
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return string.Empty;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch
-        {
-            return string.Empty;
-        }
-    }
 
     // ═══════════════════════════════════════════════════════════════════
     //  Domain extraction from certificates
