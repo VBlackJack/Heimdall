@@ -119,5 +119,6 @@ internal static class CredentialScanTestScanner
                 : key + "|{0}|{1}")
         {
             VncExchangeTimeoutMs = VncExchangeTimeoutMs,
+            TelnetExchangeTimeoutMs = VncExchangeTimeoutMs,
         };
 }
