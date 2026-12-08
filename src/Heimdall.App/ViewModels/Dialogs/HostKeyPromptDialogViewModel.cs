@@ -181,7 +181,7 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Debug($"[HostKeyPrompt] SSHFP lookup failed: {ex.Message}");
+            FileLogger.Debug($"[HostKeyPrompt] SSHFP lookup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowSshfpStatus = false;
         }
     }
@@ -251,7 +251,7 @@ public partial class HostKeyPromptDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[HostKeyPrompt] clipboard copy failed: {ex.Message}");
+            FileLogger.Warn($"[HostKeyPrompt] clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

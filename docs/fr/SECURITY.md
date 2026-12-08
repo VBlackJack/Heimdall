@@ -133,7 +133,12 @@ mappage d'identifiant hérité nomme le profil par son id court. Les
 fichiers SSH, SFTP, tunnel, Plink et known_hosts de l'application elle-même (vue terminal, navigateur
 SFTP, outils de clés et d'audit, import known_hosts : chaque fichier de `src/Heimdall.App` dont le nom
 le dit) n'écrivent plus non plus le texte d'une exception, vérifié par
-`SshAppLogExceptionTextGuardTests`, et ne nomment une connexion que selon la règle ci-dessus. Les lignes de
+`SshAppLogExceptionTextGuardTests`, et ne nomment une connexion que selon la règle ci-dessus. Les fichiers où le texte d'une exception
+pourrait porter un identifiant, un jeton, un chemin ou un hôte ne l'écrivent plus non plus : boîtes
+de dialogue du coffre et Windows Hello, amorçage d'identifiant WinRM et son nettoyeur, fournisseur
+d'identifiant par commande, recherche d'identifiant de la liste des serveurs, serveur de fichiers
+éphémère, vue et proxy VNC, vue Citrix, outil d'identifiants par défaut, invite et persistance des
+clés d'hôte SSH, vérifié par `TargetedLogExceptionTextGuardTests`. Les lignes de
 journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées

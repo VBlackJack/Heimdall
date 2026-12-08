@@ -61,7 +61,7 @@ public sealed class WindowsVaultHelloService : IVaultHelloService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WindowsVaultHelloService: availability check failed: {ex.Message}");
+            FileLogger.Warn($"WindowsVaultHelloService: availability check failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -176,7 +176,7 @@ public sealed class WindowsVaultHelloService : IVaultHelloService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WindowsVaultHelloService: credential removal failed: {ex.Message}");
+            FileLogger.Warn($"WindowsVaultHelloService: credential removal failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

@@ -59,12 +59,12 @@ internal sealed class WinRmBootstrapJanitor
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate failed: {ex.Message}");
+            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new SensitiveFileJanitorSweepResult(0, null);
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate unauthorized: {ex.Message}");
+            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate unauthorized: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new SensitiveFileJanitorSweepResult(0, null);
         }
 
@@ -93,21 +93,21 @@ internal sealed class WinRmBootstrapJanitor
                 }
                 catch (IOException ex)
                 {
-                    FileLogger.Warn($"[WinRmBootstrapJanitor] Delete failed: {ex.Message}");
+                    FileLogger.Warn($"[WinRmBootstrapJanitor] Delete failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
                 catch (UnauthorizedAccessException ex)
                 {
-                    FileLogger.Warn($"[WinRmBootstrapJanitor] Delete unauthorized: {ex.Message}");
+                    FileLogger.Warn($"[WinRmBootstrapJanitor] Delete unauthorized: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate failed: {ex.Message}");
+            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate unauthorized: {ex.Message}");
+            FileLogger.Warn($"[WinRmBootstrapJanitor] Enumerate unauthorized: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (removed > 0)

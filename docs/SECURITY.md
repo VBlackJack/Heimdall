@@ -120,7 +120,12 @@ key fingerprint or the text of an exception: a failure is logged as fixed text w
 type and HResult. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
 browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
 so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`, and
-name a connection only by the rule above. Log lines of the server list may still write exception text. A static guard over these files checks the
+name a connection only by the rule above. The files where an exception text could carry a
+credential, a token, a path or a host no longer write it either: vault dialogs and Windows Hello,
+WinRM credential bootstrap and its janitor, the command credential provider, the server list's
+credential lookup, the ephemeral file server, the VNC view and proxy, the Citrix view, the default
+credential tool, and the SSH host key prompt and persistence, checked by
+`TargetedLogExceptionTextGuardTests`. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
 

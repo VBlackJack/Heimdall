@@ -181,11 +181,11 @@ internal sealed class WinRmCredentialBootstrap
         }
         catch (IOException ex)
         {
-            FileLogger.Warn($"[WinRmCredentialBootstrap] Delete bootstrap file failed: {ex.Message}");
+            FileLogger.Warn($"[WinRmCredentialBootstrap] Delete bootstrap file failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         catch (UnauthorizedAccessException ex)
         {
-            FileLogger.Warn($"[WinRmCredentialBootstrap] Delete bootstrap file unauthorized: {ex.Message}");
+            FileLogger.Warn($"[WinRmCredentialBootstrap] Delete bootstrap file unauthorized: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

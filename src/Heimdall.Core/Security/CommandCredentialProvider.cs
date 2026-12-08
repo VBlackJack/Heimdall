@@ -360,7 +360,7 @@ public sealed class CommandCredentialProvider : ICredentialProvider
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Warn($"CommandCredentialProvider: failed to execute command: {ex.Message}");
+            Logging.FileLogger.Warn($"CommandCredentialProvider: failed to execute command: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }

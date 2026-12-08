@@ -514,7 +514,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Citrix: auth-watch shutdown wait failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Citrix: auth-watch shutdown wait failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -827,7 +827,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         {
             // Managed failures only. A Win32 call that fails by return code raises nothing and is
             // handled by the verdict above, so this message must not blame SetParent for them.
-            Core.Logging.FileLogger.Warn($"Citrix: window embedding threw: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Citrix: window embedding threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             // Fall back to external mode
             _embedded = false;
             ShowExternalFallback();
@@ -848,7 +848,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
                 _hostPanel.ClientSize.Height,
                 true);
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] resize: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] resize: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
     }
 
     /// <summary>
@@ -900,7 +900,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
 
             SetForegroundWindow(hWnd);
         }
-        catch (InvalidOperationException ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] bring to front: {ex.Message}"); }
+        catch (InvalidOperationException ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] bring to front: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
     }
 
     /// <summary>
@@ -973,7 +973,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         {
             // An async void handler: anything escaping here would reach the dispatcher. A failed
             // confirmation terminates nothing.
-            Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] terminate: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] terminate: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1005,7 +1005,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedCitrix session-event connect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedCitrix session-event connect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1028,7 +1028,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedCitrix session-event disconnect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedCitrix session-event disconnect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1116,7 +1116,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] style restore: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] style restore: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1136,7 +1136,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
                 SetParent(_capturedHwnd, IntPtr.Zero);
                 WindowNative.ShowWindow(_capturedHwnd, SwShowNormal);
             }
-            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] window release: {ex.Message}"); }
+            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedCitrixView] window release: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         }
 
         _capturedHwnd = IntPtr.Zero;
@@ -1156,11 +1156,11 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
             string message = $"[EmbeddedCitrixView] Dispose step '{step}' failed";
             if (isSessionTermination)
             {
-                Core.Logging.FileLogger.ErrorDetailed(message, ex);
+                Core.Logging.FileLogger.Error($"{message}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             else
             {
-                Core.Logging.FileLogger.WarnDetailed(message, ex);
+                Core.Logging.FileLogger.Warn($"{message}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
     }
