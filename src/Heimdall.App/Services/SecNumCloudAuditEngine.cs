@@ -112,6 +112,10 @@ public sealed class SecNumCloudAuditEngine
         (name, type, ct) => DnsRecordLookup.QueryAsync(
             name, type, DnsRecordLookup.SystemResolvers(), TimeSpan.FromMilliseconds(DnsTimeoutMs), ct);
 
+    /// <summary>Reads the TLS certificate an endpoint presents; null when it presents none or cannot be reached.</summary>
+    internal Func<string, int, CancellationToken, Task<CertificateInfo?>> CertificateProbe { get; set; } =
+        CartographyEngine.InspectCertificateAsync;
+
     /// <summary>Reads an SSH server's advertised algorithms (its <c>SSH_MSG_KEXINIT</c>); null when unread.</summary>
     internal Func<string, int, CancellationToken, Task<SshKexInitSnapshot?>> SshAlgorithmsProbe { get; set; } =
         ReadSshAlgorithmsAsync;
@@ -407,6 +411,7 @@ public sealed class SecNumCloudAuditEngine
             async (target, token) =>
             {
                 var services = await ProbeHostPortsAsync(target, token).ConfigureAwait(false);
+                await AttachCertificatesAsync(target, services, token).ConfigureAwait(false);
                 var host = new HostScanResult(
                     IpAddress: target,
                     Hostname: null,
@@ -426,6 +431,38 @@ public sealed class SecNumCloudAuditEngine
             }).ConfigureAwait(false);
 
         return (hosts, null);
+    }
+
+    /// <summary>
+    /// Reads the certificate of each open TLS port that has none yet, so the certificate and domain
+    /// checks have data when the scope is a host list. A port that presents no certificate, or whose
+    /// probe fails, is left unchanged; cancellation requested by the caller propagates.
+    /// </summary>
+    internal async Task AttachCertificatesAsync(
+        string host, List<ServiceResult> services, CancellationToken ct)
+    {
+        for (var i = 0; i < services.Count; i++)
+        {
+            var service = services[i];
+            if (!service.IsOpen || service.Certificate is not null || !TlsPorts.Contains(service.Port))
+                continue;
+
+            try
+            {
+                var cert = await CertificateProbe(host, service.Port, ct).ConfigureAwait(false);
+                if (cert is not null)
+                    services[i] = service with { Certificate = cert };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // An unreadable certificate leaves the service as probed; nothing is logged because
+                // the exception text and the host name must not reach the log.
+            }
+        }
     }
 
     /// <summary>
@@ -2449,6 +2486,7 @@ public sealed class SecNumCloudAuditEngine
         // Skip IP addresses and localhost
         if (string.IsNullOrWhiteSpace(domain)) return;
         if (domain.All(c => char.IsDigit(c) || c == '.')) return;
+        if (System.Net.IPAddress.TryParse(domain, out _)) return;
         if (domain.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return;
 
         // Must contain at least one dot (proper domain)
