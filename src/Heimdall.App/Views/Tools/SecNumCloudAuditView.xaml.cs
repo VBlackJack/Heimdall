@@ -368,8 +368,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 DisplayResults(report);
 
                 var totalChecks = report.Chapters.Sum(c => c.Checks.Count);
-                var passChecks = report.Chapters.Sum(c => c.PassCount);
-                var compliance = totalChecks > 0 ? (int)Math.Round(100.0 * passChecks / totalChecks) : 0;
+                var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
 
                 var duration = report.EndTime - report.StartTime;
                 var hostCount = (scope.Targets.Count > 0 ? scope.Targets.Count : 0) +
@@ -382,7 +381,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 };
                 TxtFooterStats.Text = string.Join(" | ", stats);
 
-                var completeMsg = string.Format(L("ToolAuditComplete"), compliance);
+                var completeMsg = compliance is { } score
+                    ? string.Format(L("ToolAuditComplete"), score)
+                    : L("ToolAuditCompleteNoScore");
                 TxtPhase.Text = completeMsg;
                 TxtCurrentCheck.Text = "";
             });
@@ -484,14 +485,16 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         HideInlineError();
 
         // Overall compliance
-        var totalChecks = report.Chapters.Sum(c => c.Checks.Count);
         var passChecks = report.Chapters.Sum(c => c.PassCount);
         var warnChecks = report.Chapters.Sum(c => c.WarnCount);
         var failChecks = report.Chapters.Sum(c => c.FailCount);
-        var compliance = totalChecks > 0 ? (int)Math.Round(100.0 * passChecks / totalChecks) : 0;
+        var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
 
-        TxtCompliancePercent.Text = $"{compliance}%";
-        TxtCompliancePercent.Foreground = GetComplianceBrush(compliance);
+        // No scored check (nothing answered, or only informational checks): no score, not 0 %.
+        TxtCompliancePercent.Text = compliance is { } score ? $"{score}%" : NoScoreText;
+        TxtCompliancePercent.Foreground = compliance is { } percent
+            ? GetComplianceBrush(percent)
+            : (Brush)FindResource("TextDisabledBrush");
 
         TxtPassCount.Text = $"{L("ToolAuditPass")}: {passChecks}";
         TxtPassCount.Foreground = (Brush)FindResource("SuccessTextBrush");
@@ -635,7 +638,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
         var clauseText = new TextBlock
         {
-            Text = check.SecNumCloudClause,
+            Text = check.IsInformational
+                ? $"{check.SecNumCloudClause} - {L("AuditCheckInformational")}"
+                : check.SecNumCloudClause,
             FontSize = (double)FindResource("FontSizeCaption"),
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             Margin = new Thickness(0, 2, 0, 2),
@@ -851,6 +856,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         AuditStatus.Skipped => (Brush)FindResource("TextDisabledBrush"),
         _ => (Brush)FindResource("TextDisabledBrush"),
     };
+
+    /// <summary>Shown in place of the percentage when no check could be scored.</summary>
+    private const string NoScoreText = "-";
 
     private Brush GetComplianceBrush(int percent) => percent switch
     {

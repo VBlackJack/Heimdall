@@ -118,7 +118,7 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
     public async Task AnAcceptedService_IsAFail_AndNamesTheServiceThatWasNotTested()
     {
         if (!TargetIsFree()) return;
-        using LoopbackService? accepting = Start(PlainHttpPort, p => LoopbackService.AnswerLikeAWebServer(p, "200 OK"));
+        using LoopbackService? accepting = Start(PlainHttpPort, LoopbackService.AnswerLikeABasicAuthServer);
         if (accepting is null) return;
         using LoopbackService? unreachable = Start(TlsHttpPort, LoopbackService.AnswerTheProbeThenStop);
         if (unreachable is null) return;
@@ -195,7 +195,24 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
         Assert.Equal(AuditStatus.Warning, check.Status);
         Assert.Equal(NotTestedOne, check.Summary);
         AuditEvidence evidence = Assert.Single(check.Evidence);
-        Assert.Equal($"Port {PlainHttpPort}: credentials not tested, the connection was lost", evidence.Detail);
+        // The HTTP check is the Default Credential Scanner's: a close without a reply says nothing
+        // about the credential, worded as a reply that is not the service's.
+        Assert.Equal($"Port {PlainHttpPort}: credentials not tested, the service did not answer as expected", evidence.Detail);
+    }
+
+    [Fact]
+    public async Task AnOpenPage_IsNotADefaultCredential()
+    {
+        if (!TargetIsFree()) return;
+        using LoopbackService? web = Start(PlainHttpPort, p => LoopbackService.AnswerLikeAWebServer(p, "200 OK"));
+        if (web is null) return;
+
+        AuditCheck check = await RunAcc01Async();
+
+        Assert.Equal(AuditStatus.Skipped, check.Status);
+        Assert.Equal("No service asks for a credential: 1 web port answers without authentication.", check.Summary);
+        AuditEvidence evidence = Assert.Single(check.Evidence);
+        Assert.Equal($"Port {PlainHttpPort}: credentials not tested, the service does not require authentication", evidence.Detail);
     }
 
     [Fact]
@@ -276,13 +293,18 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         private readonly bool _stopAfterTheProbe;
-        private readonly string? _reply;
+        private readonly Func<string, string>? _replyTo;
         private int _connections;
 
         private LoopbackService(int port, bool stopAfterTheProbe, string? reply)
+            : this(port, stopAfterTheProbe, reply is null ? null : _ => reply)
+        {
+        }
+
+        private LoopbackService(int port, bool stopAfterTheProbe, Func<string, string>? replyTo)
         {
             _stopAfterTheProbe = stopAfterTheProbe;
-            _reply = reply;
+            _replyTo = replyTo;
             _listener = new TcpListener(IPAddress.Parse(Target), port);
             _listener.Start();
             _ = Task.Run(AcceptLoopAsync);
@@ -297,6 +319,17 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
         /// <summary>Found open by discovery, then answering each request with the given status.</summary>
         public static LoopbackService AnswerLikeAWebServer(int port, string status) =>
             AnswerWithText(port, $"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+
+        /// <summary>
+        /// Found open by discovery, then answering 401 to a request without an Authorization header
+        /// and 200 to one with it, like a page behind HTTP Basic authentication.
+        /// </summary>
+        public static LoopbackService AnswerLikeABasicAuthServer(int port) => new(
+            port,
+            stopAfterTheProbe: false,
+            replyTo: request => request.Contains("Authorization: Basic ", StringComparison.Ordinal)
+                ? "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                : "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 
         /// <summary>Found open by discovery, then answering each request with the given text as is.</summary>
         public static LoopbackService AnswerWithText(int port, string text) => new(port, stopAfterTheProbe: false, text);
@@ -332,7 +365,7 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
                 using (client)
                 {
                     // The first connection is the discovery probe: it only has to find the port open.
-                    if (number > 1 && _reply is not null)
+                    if (number > 1 && _replyTo is not null)
                     {
                         await AnswerAsync(client);
                     }
@@ -352,10 +385,11 @@ public sealed class SecNumCloudDefaultCredentialsNotTestedTests
             {
                 var buffer = new byte[1024];
                 NetworkStream stream = client.GetStream();
-                _ = await stream.ReadAsync(buffer, _stop.Token);
-                if (_reply!.Length > 0)
+                int read = await stream.ReadAsync(buffer, _stop.Token);
+                string reply = _replyTo!(Encoding.ASCII.GetString(buffer, 0, read));
+                if (reply.Length > 0)
                 {
-                    await stream.WriteAsync(Encoding.ASCII.GetBytes(_reply), _stop.Token);
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(reply), _stop.Token);
                 }
             }
             catch (Exception)
