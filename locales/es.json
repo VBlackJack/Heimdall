@@ -4669,6 +4669,7 @@
   "ToolSnmpA11yLoading": "Cargando exploraci\u00f3n SNMP",
   "ToolSnmpProgress": "{0} OID obtenidos",
   "ToolSnmpErrorConnection": "Fall\u00f3 la consulta SNMP: {0}",
+  "ToolSnmpErrorTimeout": "Sin respuesta del agente SNMP ({0} OID obtenidos antes de que dejara de responder).",
   "ErrorInvalidSnmpOid": "OID SNMP no v\u00e1lido. Use un OID num\u00e9rico (1.3.6.1.2.1). Los nombres MIB simb\u00f3licos (SNMPv2-MIB::sysDescr.0) solo funcionan a trav\u00e9s de una pasarela SSH.",
   "PaletteExternalToolsHeader": "Herramientas externas",
   "PaletteToolCertGen": "Generador de certificados",

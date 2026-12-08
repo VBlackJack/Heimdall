@@ -284,6 +284,22 @@ public class NotesStorageServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RenameNote_CaseOnlyChange_RenamesFileAndHeading()
+    {
+        _service.EnsureInitialized();
+        var path = Path.Combine(_testDir, "test.md");
+        await _service.SaveNoteAsync(path, "# test");
+
+        var newPath = await _service.RenameNoteAsync(path, "Test.md");
+
+        Assert.Equal(Path.Combine(_testDir, "Test.md"), newPath);
+        var names = Directory.GetFiles(_testDir, "*.md").Select(Path.GetFileName).ToArray();
+        Assert.Equal(new[] { "Test.md" }, names);
+        Assert.Equal("# Test", await File.ReadAllTextAsync(newPath));
+        Assert.Empty(Directory.GetFiles(_testDir, "*.tmp"));
+    }
+
+    [Fact]
     public async Task DuplicateNote_CreatesNewFile()
     {
         _service.EnsureInitialized();

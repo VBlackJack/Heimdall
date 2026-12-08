@@ -72,7 +72,7 @@ internal sealed class DiagramDraftStore
         try
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllText(DraftPathFor(documentPath), xml, Encoding.UTF8);
+            WriteUtf8Atomic(DraftPathFor(documentPath), xml);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -80,6 +80,22 @@ internal sealed class DiagramDraftStore
             Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not write the draft: {ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="path"/> through a temporary file so a failure leaves the previous
+    /// file intact. The bytes are UTF-8 with a byte order mark, as the file has always been written.
+    /// </summary>
+    public static void WriteUtf8Atomic(string path, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        byte[] preamble = Encoding.UTF8.GetPreamble();
+        byte[] body = Encoding.UTF8.GetBytes(text);
+        byte[] bytes = new byte[preamble.Length + body.Length];
+        preamble.CopyTo(bytes, 0);
+        body.CopyTo(bytes, preamble.Length);
+        Core.Security.SecureFileWriter.WriteBytesAtomic(path, bytes);
     }
 
     /// <summary>

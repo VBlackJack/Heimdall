@@ -16,7 +16,6 @@
 
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -639,7 +638,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         try
         {
-            File.WriteAllText(path, xml, Encoding.UTF8);
+            DiagramDraftStore.WriteUtf8Atomic(path, xml);
             _document.MarkWritten(path, xml);
             _drafts.Discard(path);
             _drafts.Discard(null);

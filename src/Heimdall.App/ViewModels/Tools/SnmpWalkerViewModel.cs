@@ -137,6 +137,27 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 
             StatusText = string.Format(Lk("ToolSnmpProgress"), _entries.Count);
         }
+        catch (SnmpWalkTimeoutException timeout)
+        {
+            // Keep what the agent returned before it went quiet, and say that it did.
+            lock (_lock)
+            {
+                _entries.Clear();
+                _entries.AddRange(timeout.Entries);
+            }
+
+            var timeoutText = string.Format(Lk("ToolSnmpErrorTimeout"), timeout.Entries.Count);
+            if (timeout.Entries.Count == 0)
+            {
+                SetError(timeoutText);
+            }
+            else
+            {
+                ShowError = true;
+                ErrorText = timeoutText;
+                StatusText = timeoutText;
+            }
+        }
         catch (OperationCanceledException)
         {
             StatusText = string.Format(Lk("ToolSnmpProgress"), GetEntries().Count);
@@ -196,6 +217,10 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         catch (OperationCanceledException)
         {
             // User cancelled.
+        }
+        catch (HostResolutionException)
+        {
+            SetError(Lk("ErrorInvalidHost"));
         }
         finally
         {

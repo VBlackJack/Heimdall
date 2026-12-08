@@ -106,7 +106,17 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(timeoutMs);
 
-            var result = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+            UdpReceiveResult result;
+            try
+            {
+                result = await udp.ReceiveAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Only the idle timeout fired: the agent stopped answering, which is not a user cancel.
+                throw new SnmpWalkTimeoutException(entries);
+            }
+
             var response = SnmpCodec.ParseSnmpGetNextResponse(result.Buffer);
             if (response.Oid is null)
             {
@@ -115,6 +125,12 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
 
             if (!response.Oid.StartsWith(prefix, StringComparison.Ordinal) &&
                 !string.Equals(response.Oid, startOid, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            // An agent that answers with an OID that does not move forward would loop for ever.
+            if (!IsStrictlyGreater(response.Oid, currentOid))
             {
                 break;
             }
@@ -145,6 +161,32 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// True when <paramref name="candidate"/> sorts strictly after <paramref name="reference"/> in OID
+    /// order (component by component, a longer OID after its own prefix). An OID that cannot be parsed
+    /// is never greater.
+    /// </summary>
+    internal static bool IsStrictlyGreater(string candidate, string reference)
+    {
+        var left = SnmpCodec.ParseOidString(candidate);
+        var right = SnmpCodec.ParseOidString(reference);
+        if (left is null || right is null)
+        {
+            return false;
+        }
+
+        var shared = Math.Min(left.Length, right.Length);
+        for (var i = 0; i < shared; i++)
+        {
+            if (left[i] != right[i])
+            {
+                return left[i] > right[i];
+            }
+        }
+
+        return left.Length > right.Length;
     }
 
     public async Task<IReadOnlyList<SnmpEntry>> WalkViaTunnelAsync(
@@ -225,12 +267,16 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
         CancellationToken ct)
     {
         var results = new List<CommunityResult>();
+
+        // Resolve the name once: the probe takes an address, and a name that does not resolve is an
+        // error to report, not a host where no community was accepted.
+        var address = (await HostResolver.ResolveFirstAsync(host, ct).ConfigureAwait(false)).ToString();
         foreach (var community in NetworkToolPresets.SnmpCommonCommunities)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var info = await UdpProbeEngine.QuerySnmpAsync(host, community, 2000, ct).ConfigureAwait(false);
+                var info = await UdpProbeEngine.QuerySnmpAsync(address, community, 2000, ct).ConfigureAwait(false);
                 if (info is null)
                 {
                     continue;

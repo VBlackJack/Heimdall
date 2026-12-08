@@ -4669,6 +4669,7 @@
   "ToolSnmpA11yLoading": "Loading SNMP walk",
   "ToolSnmpProgress": "{0} OIDs retrieved",
   "ToolSnmpErrorConnection": "SNMP query failed: {0}",
+  "ToolSnmpErrorTimeout": "No answer from the SNMP agent ({0} OIDs retrieved before it went silent).",
   "ErrorInvalidSnmpOid": "Invalid SNMP OID. Use a numeric OID (1.3.6.1.2.1). Symbolic MIB names (SNMPv2-MIB::sysDescr.0) work only through an SSH gateway.",
   "PaletteExternalToolsHeader": "External Tools",
   "PaletteToolCertGen": "Certificate Generator",

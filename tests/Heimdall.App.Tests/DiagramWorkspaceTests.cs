@@ -63,6 +63,21 @@ public sealed class DiagramWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public void WriteUtf8Atomic_KeepsTheByteOrderMark_AndReplacesAnExistingFile()
+    {
+        Directory.CreateDirectory(_root);
+        string path = Path.Combine(_root, "doc.drawio");
+        File.WriteAllText(path, "old content");
+
+        DiagramDraftStore.WriteUtf8Atomic(path, "<mxfile/>");
+
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
+        Assert.Equal("<mxfile/>", System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3));
+        Assert.Single(Directory.GetFiles(_root));
+    }
+
+    [Fact]
     public void Draft_IsAbsentUntilOneIsWritten()
     {
         Assert.Null(Drafts().TryRead(@"C:\diagrams\never-seen.drawio"));
