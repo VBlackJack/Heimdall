@@ -77,7 +77,7 @@ internal sealed class PlinkSizeSessionJanitor
         }
         catch (Exception ex)
         {
-            _warn($"[{nameof(PlinkSizeSessionJanitor)}] Enumerate failed: {ex.Message}");
+            _warn($"[{nameof(PlinkSizeSessionJanitor)}] Enumerate failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return 0;
         }
 
@@ -102,7 +102,7 @@ internal sealed class PlinkSizeSessionJanitor
             }
             catch (Exception ex)
             {
-                _warn($"[{nameof(PlinkSizeSessionJanitor)}] Delete failed for {name}: {ex.Message}");
+                _warn($"[{nameof(PlinkSizeSessionJanitor)}] Delete failed for {name}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
 

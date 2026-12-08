@@ -16,6 +16,7 @@
 
 using System.IO;
 using Heimdall.App.Services;
+using Heimdall.App.Views.EmbeddedRdp;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
@@ -101,6 +102,9 @@ internal sealed class RdpHandler : IProtocolHandler
         _sweepStaleRdpArtifacts = sweepStaleRdpArtifacts ?? SweepStaleArtifactsBeforeLaunch;
         _writeProtectedRdpFile = writeProtectedRdpFile ?? Core.Security.SecureFileWriter.WriteAndProtect;
     }
+
+    /// <summary>Formats a locale key for the neutral failure sentence of <see cref="RdpFailureDetail"/>.</summary>
+    private string FormatFailureDetail(string key, object[] args) => _localizer.Format(key, args);
 
     /// <summary>
     /// Reclaims what earlier processes left behind: the temporary .rdp files in the temp
@@ -224,7 +228,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
 
                 Core.Logging.FileLogger.Warn(
-                    _localizer.Format("LogEmbeddedCredentialGuardBlocked", server.DisplayName));
+                    _localizer.Format("LogEmbeddedCredentialGuardBlocked", profileTag));
                 return new ConnectionResult(
                     false,
                     _localizer["ErrorEmbeddedCredentialGuardRequired"],
@@ -410,7 +414,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
                         null,
-                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(swEx));
+                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(swEx, FormatFailureDetail));
                 }
             }
             else
@@ -426,7 +430,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
                         null,
-                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(writeEx));
+                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(writeEx, FormatFailureDetail));
                 }
             }
 
@@ -442,18 +446,18 @@ internal sealed class RdpHandler : IProtocolHandler
                     false,
                     _localizer["RdpErrorMstscLaunch"],
                     null,
-                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx));
+                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx, FormatFailureDetail));
             }
 
             if (mstscProcess is null)
             {
-                var launchEx = new InvalidOperationException(_localizer["RdpErrorMstscLaunch"]);
+                var launchEx = new RdpLocalizedFailureException(_localizer["RdpErrorMstscLaunch"]);
                 Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     launchEx.Message,
                     null,
-                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx));
+                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx, FormatFailureDetail));
             }
 
             var mstscPid = mstscProcess.Id;
@@ -627,7 +631,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 false,
                 _localizer["RdpGatewayAttestationFailed"],
                 null,
-                RdpSessionDiagnosticFactory.FromGenericException(gex));
+                RdpSessionDiagnosticFactory.FromGenericException(gex, FormatFailureDetail));
         }
         catch (Exception ex)
         {
@@ -636,7 +640,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 false,
                 _localizer["RdpErrorLaunchFailed"],
                 null,
-                RdpSessionDiagnosticFactory.FromGenericException(ex));
+                RdpSessionDiagnosticFactory.FromGenericException(ex, FormatFailureDetail));
         }
         finally
         {
