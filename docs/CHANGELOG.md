@@ -14,6 +14,8 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- SecNumCloud audit: a URL, a path or a host with a port (including a bracketed address such as `[::1]:443`) in the scope is now refused with its own message (host name or IP address, one per line) instead of being called an invalid subnet, and the hint under the scope box no longer announces a subnet for such a line.
+- Network map: no gateway is named on a /31 or /32 scan any more, since the segment holds one host or a point-to-point pair.
 - SecNumCloud audit and network map: a scope of `/31` or `/32` (a point-to-point link or a single host) is now accepted. It used to find no host, silently. The network map error message now says it supports `/16` to `/32`.
 - SecNumCloud audit: a subnet the audit cannot read (malformed, wider than `/16`, or not IPv4) and a scope that mixes a subnet with host lines, or holds more than one subnet, are now refused with a message before the audit starts, instead of running an audit that finds nothing or dropping lines silently.
 - Network map: an IPv6 address is no longer read as an IPv4 one.

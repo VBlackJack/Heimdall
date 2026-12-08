@@ -228,15 +228,18 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             return;
         }
 
-        if (text.Contains('/'))
+        var parsed = ParseScope(text);
+        if (parsed.ErrorKey is not null)
         {
-            TxtDetected.Text = string.Format(L("ToolAuditDetectedCidr"), text.Split('\n', '\r')[0].Trim());
+            TxtDetected.Text = "";
+        }
+        else if (parsed.Subnet is { } subnet)
+        {
+            TxtDetected.Text = string.Format(L("ToolAuditDetectedCidr"), subnet);
         }
         else
         {
-            var lines = text.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-            var count = lines.Count(l => !string.IsNullOrWhiteSpace(l));
-            TxtDetected.Text = DescribeDetectedHosts(_localizer, count);
+            TxtDetected.Text = DescribeDetectedHosts(_localizer, parsed.Targets.Count);
         }
     }
 
@@ -276,8 +279,13 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     internal sealed record ScopeParseResult(IReadOnlyList<string> Targets, string? Subnet, string? ErrorKey);
 
     /// <summary>
-    /// Reads the scope text: one entry per line, an entry with a slash is a subnet. A scope is either
-    /// host lines or exactly one readable subnet; anything else is refused instead of dropping lines.
+    /// Reads the scope text, one entry per line. An entry holding a square bracket is refused as a target
+    /// (a bracketed address, with or without a port). An entry without "://" whose text before the first
+    /// slash is an IPv4 address, or whose text after the last slash is made of digits, is a subnet
+    /// candidate. Any other entry holding a slash, a backslash, or a colon (unless it is a bare IP
+    /// address) is not a host name and is refused. The rest are host targets.
+    /// A scope is either host lines or exactly one readable subnet; anything else is refused instead of
+    /// dropping lines. Error precedence: target, then subnet, then mixed scope.
     /// </summary>
     internal static ScopeParseResult ParseScope(string scopeText)
     {
@@ -285,15 +293,25 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
         var subnets = new List<string>();
         var targets = new List<string>();
+        var hasBadTarget = false;
 
         foreach (var line in scopeText.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
         {
             var entry = line.Trim();
             if (entry.Length == 0) continue;
 
-            if (entry.Contains('/'))
+            if (entry.Contains('[') || entry.Contains(']'))
+            {
+                hasBadTarget = true;
+            }
+            else if (IsSubnetCandidate(entry))
             {
                 subnets.Add(entry);
+            }
+            else if (entry.Contains('/') || entry.Contains('\\')
+                || (entry.Contains(':') && !System.Net.IPAddress.TryParse(entry, out _)))
+            {
+                hasBadTarget = true;
             }
             else
             {
@@ -301,7 +319,12 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             }
         }
 
-        if (subnets.Any(s => CartographyEngine.ParseCidr(s).Count == 0))
+        if (hasBadTarget)
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorTarget");
+        }
+
+        if (subnets.Any(s => !CartographyEngine.IsScannableCidr(s)))
         {
             return new ScopeParseResult([], null, "ToolAuditErrorSubnet");
         }
@@ -312,6 +335,27 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
 
         return new ScopeParseResult(targets, subnets.Count == 1 ? subnets[0] : null, null);
+    }
+
+    /// <summary>
+    /// An entry is a subnet candidate when it has no "://" and either its text before the first slash is an
+    /// IPv4 address (so a mistyped subnet such as "10.0.0.0/24/" or "10.0.0.0/" gets the subnet error), or
+    /// the text after the last slash is a non-empty run of ASCII digits. A bare "/" is not a candidate.
+    /// </summary>
+    private static bool IsSubnetCandidate(string entry)
+    {
+        if (entry.Contains("://", StringComparison.Ordinal)) return false;
+        var firstSlash = entry.IndexOf('/');
+        if (firstSlash < 0) return false;
+
+        if (System.Net.IPAddress.TryParse(entry[..firstSlash], out var address)
+            && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return true;
+        }
+
+        var suffix = entry[(entry.LastIndexOf('/') + 1)..];
+        return suffix.Length > 0 && suffix.All(char.IsAsciiDigit);
     }
 
     private async Task StartAuditAsync()

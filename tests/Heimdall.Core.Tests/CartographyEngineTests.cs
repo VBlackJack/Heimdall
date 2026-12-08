@@ -142,6 +142,27 @@ public class CartographyEngineTests
         Assert.Empty(CartographyEngine.ParseCidr(cidr));
     }
 
+    [Theory]
+    [InlineData("10.0.0.0/16", true)]
+    [InlineData("10.0.0.0/24", true)]
+    [InlineData("10.0.0.0/30", true)]
+    [InlineData("10.0.0.4/31", true)]
+    [InlineData("10.0.0.5/32", true)]
+    [InlineData("10.0.0.0/15", false)]
+    [InlineData("10.0.0.0/33", false)]
+    [InlineData("10.0.0.0/-1", false)]
+    [InlineData("10.0.0.0/ 24", false)]
+    [InlineData("10.0.0.0/+24", false)]
+    [InlineData("fe80::/64", false)]
+    [InlineData("not-a-subnet/24", false)]
+    [InlineData("garbage", false)]
+    [InlineData("", false)]
+    public void IsScannableCidr_AndParseCidr_GiveTheExpectedVerdict(string cidr, bool expected)
+    {
+        Assert.Equal(expected, CartographyEngine.IsScannableCidr(cidr));
+        Assert.Equal(expected, CartographyEngine.ParseCidr(cidr).Count > 0);
+    }
+
     // ── Scan history diff with typed HostChange ──────────────────────
 
     [Fact]
