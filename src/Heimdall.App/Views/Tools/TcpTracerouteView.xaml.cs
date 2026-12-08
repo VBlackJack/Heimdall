@@ -199,7 +199,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
     {
         _setBusy?.Invoke(false);
         BtnTrace.Content = L("ToolTraceBtnTrace");
-        BtnTrace.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnTrace.ClearValue(Button.ForegroundProperty);
         BtnTrace.Style = (Style)FindResource("PrimaryButtonStyle");
         System.Windows.Automation.AutomationProperties.SetName(BtnTrace, L("ToolTraceBtnTrace"));
         TxtHost.IsReadOnly = false;
@@ -261,7 +261,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
     private void SetStatus(string message, string brushResourceKey = "TextSecondaryBrush")
     {
         TxtStatus.Text = message;
-        TxtStatus.Foreground = (Brush)FindResource(brushResourceKey);
+        TxtStatus.SetResourceReference(TextBlock.ForegroundProperty, brushResourceKey);
     }
 
     private void ShowTraceError(string message, bool keepResultsVisible = false)

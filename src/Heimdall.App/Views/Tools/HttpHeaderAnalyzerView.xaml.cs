@@ -230,7 +230,7 @@ public partial class HttpHeaderAnalyzerView : UserControl, IToolView
         }
 
         BtnCheck.Content = L("ToolHttpHeadersBtnCheck");
-        BtnCheck.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnCheck.ClearValue(Button.ForegroundProperty);
         BtnCheck.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnCheck, L("ToolHttpHeadersBtnCheck"));
     }

@@ -164,7 +164,14 @@ public partial class ArpMonitorView : UserControl, IToolView
     {
         var toggleKey = _vm.IsRunning ? "ToolArpBtnStop" : "ToolArpBtnStart";
         BtnToggle.Content = L(toggleKey);
-        BtnToggle.Foreground = (Brush)FindResource(_vm.IsRunning ? "ErrorTextBrush" : "TextPrimaryBrush");
+        if (_vm.IsRunning)
+        {
+            BtnToggle.SetResourceReference(Button.ForegroundProperty, "ErrorTextBrush");
+        }
+        else
+        {
+            BtnToggle.ClearValue(Button.ForegroundProperty);
+        }
         BtnToggle.Style = (Style)FindResource(_vm.IsRunning ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         AutomationProperties.SetName(BtnToggle, L(toggleKey));
 

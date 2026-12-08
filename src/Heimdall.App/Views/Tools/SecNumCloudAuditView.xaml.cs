@@ -280,7 +280,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
     /// <summary>
     /// Reads the scope text, one entry per line. An entry holding a square bracket is refused as a target
-    /// (a bracketed address, with or without a port). An entry without "://" whose text before the first
+    /// (a bracketed address, with or without a port), and so is an entry holding a percent sign (an IPv6
+    /// zone id). An entry without "://" whose text before the first
     /// slash is an IPv4 address, or whose text after the last slash is made of digits, is a subnet
     /// candidate. Any other entry holding a slash, a backslash, or a colon (unless it is a bare IP
     /// address) is not a host name and is refused. The rest are host targets.
@@ -300,7 +301,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             var entry = line.Trim();
             if (entry.Length == 0) continue;
 
-            if (entry.Contains('[') || entry.Contains(']'))
+            if (entry.Contains('[') || entry.Contains(']') || entry.Contains('%'))
             {
                 hasBadTarget = true;
             }
@@ -575,13 +576,13 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             : (Brush)FindResource("TextDisabledBrush");
 
         TxtPassCount.Text = $"{L("ToolAuditPass")}: {tally.Pass}";
-        TxtPassCount.Foreground = (Brush)FindResource("SuccessTextBrush");
+        TxtPassCount.SetResourceReference(TextBlock.ForegroundProperty, "SuccessTextBrush");
         TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {tally.Warning}";
-        TxtWarnCount.Foreground = (Brush)FindResource("WarningTextBrush");
+        TxtWarnCount.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
         TxtFailCount.Text = $"{L("ToolAuditFail")}: {tally.Fail}";
-        TxtFailCount.Foreground = (Brush)FindResource("ErrorTextBrush");
+        TxtFailCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
         TxtErrorCount.Text = $"{L("ToolAuditError")}: {tally.Error}";
-        TxtErrorCount.Foreground = (Brush)FindResource("ErrorTextBrush");
+        TxtErrorCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
 
         // The percentage is the live region, and it speaks for the whole badge: four regions
         // updated together would queue four announcements for one audit.
