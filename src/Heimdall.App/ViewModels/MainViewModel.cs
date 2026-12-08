@@ -833,8 +833,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
             _hostKeyStore.LoadFromConfig(hostKeyEntries);
 
+            // A save can be published while the servers load: an echo then already holds a newer
+            // snapshot, which the document read above must not overwrite.
+            settings = NewestSettingsOr(settings);
             _currentSettings = settings;
             await Tunnels.ResolveAndApplyPanelStateAsync();
+            settings = NewestSettingsOr(settings);
             ServerList.LoadServers(servers, settings);
             ApplyTabGroupingPreference(settings);
             Settings.LoadFromSettings(settings);
@@ -1559,8 +1563,15 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     }
 
     /// <summary>Reloads the whole configuration from the store after a settings save.</summary>
+    /// <remarks>
+    /// The servers are read first, so that no await separates the choice of the settings snapshot
+    /// from its application: a save published during the servers read is then the one applied.
+    /// </remarks>
     internal async Task ReloadConfigurationFromStoreAsync()
-        => await ReloadConfigurationAsync(await LoadNewestSettingsAsync());
+    {
+        List<ServerProfileDto> servers = await _configManager.LoadServersAsync();
+        await ReloadConfigurationAsync(await LoadNewestSettingsAsync(), servers);
+    }
 
     /// <summary>
     /// Loads the settings and returns the newest snapshot the manager has published since.
@@ -1572,8 +1583,18 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     private async Task<AppSettings> LoadNewestSettingsAsync()
     {
         AppSettings loaded = await _configManager.LoadSettingsAsync();
-        return _configManager.CurrentSettings ?? loaded;
+        return NewestSettingsOr(loaded);
     }
+
+    /// <summary>
+    /// The manager's published snapshot, or <paramref name="fallback"/> for a manager that keeps none.
+    /// </summary>
+    /// <remarks>
+    /// Read again after every await that sits between a settings read and its application: an
+    /// echo can publish a newer snapshot meanwhile, and the older one must not overwrite it.
+    /// </remarks>
+    private AppSettings NewestSettingsOr(AppSettings fallback)
+        => _configManager.CurrentSettings ?? fallback;
 
     /// <summary>Reloads the whole configuration from the settings and servers given.</summary>
     /// <remarks>
