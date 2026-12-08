@@ -436,6 +436,54 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
     }
 
     /// <summary>
+    /// A save published while the startup load reads the servers is not overwritten by the
+    /// document the load read before it.
+    /// </summary>
+    [Fact]
+    public async Task Load_SavePublishedWhileTheServersLoad_KeepsTheNewerSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.True((await harness.Config.LoadSettingsAsync()).PreventSleepDuringSession);
+        harness.Config.ServersGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task load = harness.Main.LoadCommand.ExecuteAsync(null);
+        await harness.Config.ServersReadStarted.Task.WaitAsync(TestTimeout);
+        AppSettings newer = new() { PreventSleepDuringSession = false };
+        harness.Config.Current = newer;
+        harness.Config.RaiseEcho(newer);
+        harness.Config.ServersGate.SetResult(true);
+        await load.WaitAsync(TestTimeout);
+
+        Assert.Same(newer, harness.Main.CurrentSettings);
+        Assert.False(harness.Main.Settings.PreventSleepDuringSession);
+    }
+
+    /// <summary>
+    /// A save published while the reload after a settings save reads the servers is the one the
+    /// settings panel is reseeded from.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_SavePublishedWhileTheServersLoad_ReseedsThePanelFromTheNewerSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.True((await harness.Config.LoadSettingsAsync()).PreventSleepDuringSession);
+        harness.Config.ServersGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task reload = harness.Main.ReloadConfigurationFromStoreAsync();
+        await harness.Config.ServersReadStarted.Task.WaitAsync(TestTimeout);
+        AppSettings newer = new() { PreventSleepDuringSession = false };
+        harness.Config.Current = newer;
+        harness.Config.RaiseEcho(newer);
+        harness.Config.ServersGate.SetResult(true);
+        await reload.WaitAsync(TestTimeout);
+
+        Assert.Same(newer, harness.Main.CurrentSettings);
+        Assert.False(harness.Main.Settings.PreventSleepDuringSession);
+    }
+
+    /// <summary>
     /// A reload after a settings save reads the store, and that read can predate an echo already
     /// published: the published snapshot wins over the older load.
     /// </summary>
@@ -1138,8 +1186,25 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
             SettingsChanged?.Invoke(_settings);
         }
 
-        public Task<List<ServerProfileDto>> LoadServersAsync() =>
-            Task.FromResult(_servers.ToList());
+        /// <summary>
+        /// When set, every servers read signals <see cref="ServersReadStarted"/> and waits for it,
+        /// so a test can publish a save while a load is between its settings and servers reads.
+        /// </summary>
+        public TaskCompletionSource<bool>? ServersGate { get; set; }
+
+        public TaskCompletionSource<bool> ServersReadStarted { get; } = new(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<List<ServerProfileDto>> LoadServersAsync()
+        {
+            if (ServersGate is { } gate)
+            {
+                ServersReadStarted.TrySetResult(true);
+                await gate.Task.ConfigureAwait(false);
+            }
+
+            return _servers.ToList();
+        }
 
         public Task<TResult> MutateServersAsync<TResult>(
             Func<List<ServerProfileDto>, TResult> mutate)
