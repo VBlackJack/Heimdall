@@ -106,6 +106,37 @@ public sealed class PlinkTunnelRunnerPasswordPipeTests
         await AssertPipeGoneAsync(PipeName(source.Captured.Single()));
     }
 
+    [Theory]
+    [InlineData("io")]
+    [InlineData("access")]
+    [InlineData("state")]
+    public async Task APipeThatCannotBeCreatedFailsTheStartWithItsKeyAndWritesNoFile(string failure)
+    {
+        using PasswordFileDirectory passwordFiles = new();
+        FakeProcessSource source = new(Environment.ProcessId);
+        Exception refusal = failure switch
+        {
+            "io" => new IOException("pipe name taken"),
+            "access" => new UnauthorizedAccessException("access denied"),
+            _ => new InvalidOperationException("no user SID"),
+        };
+        using PlinkTunnelRunner runner = new(
+            new PlinkTunnelRunnerOptions(1, 100),
+            new FixedProbe(TcpListenerOwnership.OwnedByExpectedProcess),
+            source.Create,
+            () => passwordFiles.Path)
+        {
+            PasswordPipeFactory = _ => throw refusal,
+        };
+
+        PlinkTunnelResult result = await StartAsync(runner, usePasswordPipe: true);
+
+        Assert.False(result.Success);
+        Assert.Equal(TunnelMessageKeys.MessageKeyPlinkLaunchPreparationFailed, result.MessageKey);
+        Assert.Empty(source.Captured);
+        Assert.Empty(passwordFiles.EnumeratePasswordFiles());
+    }
+
     [Fact]
     public async Task ACancellationLeavesNoPipe()
     {

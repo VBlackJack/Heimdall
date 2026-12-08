@@ -1055,11 +1055,9 @@ public static class SshConnectionFactory
             && !string.IsNullOrEmpty(connectionParams.Password)
             && !string.IsNullOrWhiteSpace(connectionParams.KeyPath))
         {
-            var name = string.IsNullOrWhiteSpace(connectionParams.LegacyCredentialName)
-                ? $"{connectionParams.Host}:{connectionParams.Port}"
-                : connectionParams.LegacyCredentialName;
+            // The profile's short id, never its display name or the host (see LogIdentity).
             Core.Logging.FileLogger.Info(
-                $"Legacy credential mapping for server {name} - configure KeyPassphrase explicitly.");
+                $"Legacy credential mapping for {Core.Logging.LogIdentity.Profile(connectionParams.ProfileId)} - configure KeyPassphrase explicitly.");
             return connectionParams.Password;
         }
 

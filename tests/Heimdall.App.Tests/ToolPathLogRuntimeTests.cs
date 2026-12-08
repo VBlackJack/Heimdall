@@ -66,7 +66,8 @@ public sealed class ToolPathLogRuntimeTests : IDisposable
             ProbePort,
             username: null,
             timeoutMs: ProbeTimeoutMs,
-            CancellationToken.None);
+            CancellationToken.None,
+            new InMemoryPuttySessionRegistry());
 
         string log = ReadLog();
 

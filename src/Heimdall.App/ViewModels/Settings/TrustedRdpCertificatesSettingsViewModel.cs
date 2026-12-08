@@ -222,7 +222,7 @@ public sealed partial class TrustedRdpCertificatesSettingsViewModel : Observable
             // the exception types are the caller's, not this screen's, to enumerate; and every
             // one of them has the same correct answer - keep the list, lose the names.
             FileLogger.Warn(
-                $"Trusted RDP certificates: the server inventory could not be read: {ex.Message}");
+                $"Trusted RDP certificates: the server inventory could not be read: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return (null, _localizer.Format("ToastTrustedRdpCertificatesLoadFailed", ex.Message));
         }
     }
@@ -271,7 +271,7 @@ public sealed partial class TrustedRdpCertificatesSettingsViewModel : Observable
             // among them - so the catch is unfiltered on purpose.
             FileLogger.Warn(
                 $"Trusted RDP certificates: the confirmation could not be shown, so "
-                + $"{row.Thumbprint} was kept: {ex.Message}");
+                + $"{row.Thumbprint} was kept: {ex.GetType().Name} 0x{ex.HResult:X8}");
             StatusMessage = _localizer.Format("ToastTrustedRdpCertificateForgetFailed", ex.Message);
             return;
         }
@@ -290,7 +290,7 @@ public sealed partial class TrustedRdpCertificatesSettingsViewModel : Observable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"RDP certificate revocation was not saved: {ex.Message}");
+            FileLogger.Warn($"RDP certificate revocation was not saved: {ex.GetType().Name} 0x{ex.HResult:X8}");
             StatusMessage = _localizer.Format("ToastTrustedRdpCertificateSaveFailed", ex.Message);
         }
     }

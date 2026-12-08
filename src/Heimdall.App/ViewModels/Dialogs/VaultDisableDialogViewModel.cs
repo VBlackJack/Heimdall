@@ -152,7 +152,7 @@ public partial class VaultDisableDialogViewModel : ObservableObject, IPasswordRe
         }
         catch (Exception ex)
         {
-            FileLogger.Error("Vault restore retry failed", ex);
+            FileLogger.Error($"Vault restore retry failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ErrorMessage = _localizer.GetString("VaultDisableIncompleteError");
         }
         finally
@@ -215,7 +215,7 @@ public partial class VaultDisableDialogViewModel : ObservableObject, IPasswordRe
             }
             catch (Exception ex)
             {
-                FileLogger.Error("Vault disable failed", ex);
+                FileLogger.Error($"Vault disable failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultDisableError");
             }
             finally

@@ -153,7 +153,7 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            FileLogger.Warn($"[SftpBrowserStateStore] The saved state could not be read: {ex.Message}");
+            FileLogger.Warn($"[SftpBrowserStateStore] The saved state could not be read: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new State();
         }
     }
@@ -176,7 +176,7 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"[SftpBrowserStateStore] The state could not be saved: {ex.Message}");
+            FileLogger.Warn($"[SftpBrowserStateStore] The state could not be saved: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

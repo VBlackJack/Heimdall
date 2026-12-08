@@ -227,8 +227,9 @@ public static partial class CredentialAutofill
         // that was a handle per window every half second for up to ninety seconds.
         var processNames = new Dictionary<int, string>();
 
+        string hintState = string.IsNullOrWhiteSpace(targetHost) ? "none" : "set";
         FileLogger.Info(
-            $"CredentialAutofill started: pid={mstscProcessId} hostHint={targetHost} timeout={timeout.TotalSeconds:0}s interval={DefaultScanInterval.TotalMilliseconds:0}ms surface=0x{sessionSurfaceHandle.ToInt64():X}");
+            $"CredentialAutofill started: pid={mstscProcessId} hostHint={hintState} timeout={timeout.TotalSeconds:0}s interval={DefaultScanInterval.TotalMilliseconds:0}ms surface=0x{sessionSurfaceHandle.ToInt64():X}");
 
         try
         {
@@ -333,14 +334,14 @@ public static partial class CredentialAutofill
                 + JsonSerializer.Serialize(
                     new CredentialBrokerEnumerationFailureLog(
                         scan,
-                        targetHost ?? string.Empty,
+                        !string.IsNullOrWhiteSpace(targetHost),
                         evaluation.BrokerEnumerationException.GetType().Name,
-                        evaluation.BrokerEnumerationException.Message),
+                        evaluation.BrokerEnumerationException.HResult),
                     DiagnosticJsonOptions));
         }
 
         FileLogger.Info(
-            $"CredentialAutofill broker match outcome: scan={scan} targetHost={targetHost ?? string.Empty} outcome={evaluation.Diagnostics.Outcome} matchedHandle={evaluation.Diagnostics.MatchedHandle}");
+            $"CredentialAutofill broker match outcome: scan={scan} outcome={evaluation.Diagnostics.Outcome} matchedHandle={evaluation.Diagnostics.MatchedHandle}");
 
         return evaluation.Selected;
     }
@@ -482,7 +483,7 @@ public static partial class CredentialAutofill
             brokerEnumerationException,
             new CredentialBrokerMatchLog(
                 scan,
-                targetHost ?? string.Empty,
+                !string.IsNullOrWhiteSpace(targetHost),
                 mstscProcessId,
                 visibleWindowCount.GetValueOrDefault(candidates.Count),
                 candidates.Count,
@@ -567,7 +568,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] IsCredentialBroker: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] IsCredentialBroker: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -662,12 +663,12 @@ public static partial class CredentialAutofill
         }
         catch (ElementNotAvailableException ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA element disappeared: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA element disappeared: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -859,7 +860,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA SetFocus failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePatternObject)
@@ -889,7 +890,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.Message}");
+            FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var invokeObject)
@@ -937,9 +938,10 @@ public static partial class CredentialAutofill
         Exception? BrokerEnumerationException,
         CredentialBrokerMatchLog Diagnostics);
 
+    // Whether a host hint was given, never the host itself: log lines name no host.
     private sealed record CredentialBrokerMatchLog(
         int Scan,
-        string TargetHost,
+        bool HasHostHint,
         int MstscProcessId,
         int VisibleWindowCount,
         int CandidateCount,
@@ -958,9 +960,9 @@ public static partial class CredentialAutofill
 
     private sealed record CredentialBrokerEnumerationFailureLog(
         int Scan,
-        string TargetHost,
+        bool HasHostHint,
         string ExceptionType,
-        string Message);
+        int HResult);
 
     /// <summary>
     /// Enumerates ALL visible top-level windows with non-empty titles via EnumWindows.
@@ -1029,7 +1031,7 @@ public static partial class CredentialAutofill
                 }, IntPtr.Zero);
             }
         }
-        catch (Exception ex) { FileLogger.Warn($"[CredentialAutofill] thread enumeration: {ex.Message}"); }
+        catch (Exception ex) { FileLogger.Warn($"[CredentialAutofill] thread enumeration: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
         return result;
     }
@@ -1110,7 +1112,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] GetProcessName: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] GetProcessName: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return string.Empty;
         }
     }
@@ -1123,7 +1125,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] SafeAutomationName: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] SafeAutomationName: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return string.Empty;
         }
     }
@@ -1137,7 +1139,7 @@ public static partial class CredentialAutofill
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CredentialAutofill] SafeAutomationBool: {ex.Message}");
+            FileLogger.Warn($"[CredentialAutofill] SafeAutomationBool: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }

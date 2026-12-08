@@ -52,26 +52,53 @@ internal static class PlinkCleanSession
     ];
 
     /// <summary>
+    /// The values written to the clean session of the pre-authentication host key probe: the safe
+    /// set plus GSSAPI authentication and GSSAPI key exchange turned off. plink has no command-line
+    /// switch for either, and a GSSAPI key exchange sends no host key, so the probe's manual key
+    /// would never be checked and Kerberos could authenticate before the key is trusted.
+    /// </summary>
+    internal static IReadOnlyList<PuttyRegistryValue> ProbeValues { get; } =
+    [
+        .. SafeValues,
+        new("AuthGSSAPI", 0, RegistryValueKind.DWord),
+        new("AuthGSSAPIKEX", 0, RegistryValueKind.DWord)
+    ];
+
+    /// <summary>
     /// Creates a clean session and returns its name, or <see langword="null"/> when the registry
     /// refused any step. A key left half written is removed before returning.
     /// </summary>
     /// <param name="registry">The PuTTY session store.</param>
     /// <param name="warn">Receives the warning when the session cannot be created.</param>
-    internal static string? TryCreate(IPuttySessionRegistry registry, Action<string>? warn = null)
+    internal static string? TryCreate(IPuttySessionRegistry registry, Action<string>? warn = null) =>
+        TryCreate(registry, SafeValues, warn);
+
+    /// <summary>
+    /// Creates a clean session holding exactly <paramref name="values"/> and returns its name, or
+    /// <see langword="null"/> when the registry refused any step.
+    /// </summary>
+    /// <param name="registry">The PuTTY session store.</param>
+    /// <param name="values">The values to write, such as <see cref="SafeValues"/> or <see cref="ProbeValues"/>.</param>
+    /// <param name="warn">Receives the warning when the session cannot be created.</param>
+    internal static string? TryCreate(
+        IPuttySessionRegistry registry,
+        IReadOnlyList<PuttyRegistryValue> values,
+        Action<string>? warn = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(values);
         warn ??= FileLogger.Warn;
 
         string sessionName = PlinkSizeSessionNaming.CreateName();
         try
         {
-            registry.WriteSession(sessionName, SafeValues);
+            registry.WriteSession(sessionName, values);
             FileLogger.Info($"[{nameof(PlinkCleanSession)}] Created Plink clean session {sessionName}");
             return sessionName;
         }
         catch (Exception ex)
         {
-            warn($"[{nameof(PlinkCleanSession)}] Could not create the Plink clean session: {ex.Message}");
+            warn($"[{nameof(PlinkCleanSession)}] Could not create the Plink clean session: {ex.GetType().Name} 0x{ex.HResult:X8}");
             Delete(registry, sessionName, warn);
             return null;
         }
@@ -92,7 +119,7 @@ internal static class PlinkCleanSession
         }
         catch (Exception ex)
         {
-            warn($"[{nameof(PlinkCleanSession)}] Could not delete the Plink clean session {sessionName}: {ex.Message}");
+            warn($"[{nameof(PlinkCleanSession)}] Could not delete the Plink clean session {sessionName}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

@@ -228,7 +228,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(
                 string.Format(
                     CultureInfo.CurrentCulture,
@@ -321,7 +321,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"SSH agent inspector failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"SSH agent inspector failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 _vm.ShowStatus(ex.Message, isError: true);
                 return;
             }
@@ -422,7 +422,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent remove failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent remove failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(
                 string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), ex.Message),
                 isError: true);
@@ -470,7 +470,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent clear failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent clear failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(
                 string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentClearFailed"), ex.Message),
                 isError: true);
@@ -535,7 +535,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Debug($"SSH agent inspector profile correlation failed: {ex.Message}");
+                    Core.Logging.FileLogger.Debug($"SSH agent inspector profile correlation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
 
@@ -571,7 +571,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent inspector refresh failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent inspector refresh failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             AgentKeysList.ItemsSource = Array.Empty<AgentKeyRowItem>();
             AgentInspectorEmptyText.Visibility = Visibility.Visible;
         }
@@ -608,7 +608,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent key deploy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent key deploy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshKeyGenDeployFailed"), ex.Message), isError: true);
         }
     }
@@ -639,7 +639,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent key removal failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent key removal failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentRemoveFailed"), ex.Message), isError: true);
         }
     }
@@ -747,7 +747,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent load key file failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent load key file failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshAgentAddFailed"), ex.Message), isError: true);
         }
         finally
@@ -770,7 +770,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH agent inspector: settings load failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH agent inspector: settings load failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return Core.Ssh.SshAgentPreference.AutoOpenSshFirst;
         }
     }
@@ -909,7 +909,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet compliance scan failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet compliance scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_disposed)
             {
                 FleetComplianceStatusText.Text = string.Format(
@@ -970,7 +970,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet CSV export failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             FleetComplianceStatusText.Text = string.Format(
                 CultureInfo.CurrentCulture,
                 L("ToolSshAuditFleetError"),

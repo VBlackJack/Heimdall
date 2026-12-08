@@ -323,4 +323,70 @@ public sealed class SshServerAuditEngineTests
         Assert.Contains("<th>Drift</th>", html, StringComparison.Ordinal);
         Assert.Contains("Improved", html, StringComparison.Ordinal);
     }
+
+    private static SshKexInitSnapshot ModernSnapshot(string[] kex, string[]? hostKeys = null) => new(
+        "srv.corp.local",
+        22,
+        "SSH-2.0-OpenSSH_10.0",
+        kex,
+        hostKeys ?? ["ssh-ed25519"],
+        ["aes256-gcm@openssh.com"],
+        ["aes256-gcm@openssh.com"],
+        ["hmac-sha2-512-etm@openssh.com"],
+        ["hmac-sha2-512-etm@openssh.com"],
+        ["none"],
+        ["none"]);
+
+    [Theory]
+    [InlineData("mlkem768x25519-sha256")]
+    [InlineData("mlkem768nistp256-sha256")]
+    [InlineData("mlkem1024nistp384-sha384")]
+    public void Evaluate_Rfc10042HybridKex_IsPostQuantumAndKeepsAPlus(string kex)
+    {
+        var report = SshServerAuditEngine.Evaluate(
+            ModernSnapshot([kex, "curve25519-sha256", "kex-strict-s-v00@openssh.com"]));
+
+        Assert.Contains(report.Algorithms, a => a.Name == kex && a.Rating == SshAlgorithmRating.PostQuantum);
+        Assert.Equal(SshAuditGrade.APlus, report.Grade);
+        Assert.True(report.IsAnssiCompliant);
+        Assert.DoesNotContain(report.Findings, f => f.Code == "UNKNOWN_ALGORITHMS");
+    }
+
+    [Fact]
+    public void Evaluate_DropbearKexGuessMarker_IsNotRatedAsAnAlgorithm()
+    {
+        var report = SshServerAuditEngine.Evaluate(
+            ModernSnapshot(["mlkem768x25519-sha256", "kexguess2@matt.ucc.asn.au", "kex-strict-s-v00@openssh.com"]));
+
+        Assert.DoesNotContain(report.Algorithms, a => a.Name == "kexguess2@matt.ucc.asn.au");
+        Assert.Equal(SshAuditGrade.APlus, report.Grade);
+        Assert.True(report.IsAnssiCompliant);
+    }
+
+    [Fact]
+    public void Evaluate_UnknownAlgorithm_IsLabelledAndReportedInsteadOfSilentlyAcceptable()
+    {
+        var report = SshServerAuditEngine.Evaluate(
+            ModernSnapshot(
+                ["mlkem768x25519-sha256", "future-kex-sha512@example.org", "kex-strict-s-v00@openssh.com"],
+                ["ssh-ed25519", "future-hostkey@example.org"]));
+
+        SshAlgorithmAssessment kex = Assert.Single(report.Algorithms, a => a.Name == "future-kex-sha512@example.org");
+        SshAlgorithmAssessment hostKey = Assert.Single(report.Algorithms, a => a.Name == "future-hostkey@example.org");
+        Assert.Contains("Heimdall", kex.Note, StringComparison.Ordinal);
+        Assert.Contains("Heimdall", hostKey.Note, StringComparison.Ordinal);
+
+        SshAuditFinding finding = Assert.Single(report.Findings, f => f.Code == "UNKNOWN_ALGORITHMS");
+        Assert.Equal(SshAuditFindingSeverity.Info, finding.Severity);
+        Assert.StartsWith("2 ", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Evaluate_KnownAlgorithmsOnly_HasNoUnknownFinding()
+    {
+        var report = SshServerAuditEngine.Evaluate(
+            ModernSnapshot(["curve25519-sha256", "diffie-hellman-group14-sha256"]));
+
+        Assert.DoesNotContain(report.Findings, f => f.Code == "UNKNOWN_ALGORITHMS");
+    }
 }

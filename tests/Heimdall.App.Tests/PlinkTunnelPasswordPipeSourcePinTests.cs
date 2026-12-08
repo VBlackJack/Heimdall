@@ -48,7 +48,7 @@ public sealed class PlinkTunnelPasswordPipeSourcePinTests
                 "ValidateConnectionInputs(gatewayHost, gatewayPort, username, keyPath, remoteHost, remotePort, localPort, localBindHost);"
                 + "if (usePasswordPipe && OperatingSystem.IsWindows() && !string.IsNullOrEmpty(password))"),
             "try",
-            Flatten("_passwordPipe = PlinkPasswordPipe.Create(password);"));
+            Flatten("_passwordPipe = PasswordPipeFactory is { } createPipe ? createPipe(password) : PlinkPasswordPipe.Create(password);"));
     }
 
     [Fact]

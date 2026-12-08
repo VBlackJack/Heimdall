@@ -105,7 +105,11 @@ public sealed class EmbeddedRdpGatewayFailureTests
                 statusTextBlock.Text,
                 StringComparison.Ordinal);
             Assert.DoesNotContain(exception.Message, statusTextBlock.Text, StringComparison.Ordinal);
-            Assert.Contains(exception.Message, Assert.IsType<string>(statusTextBlock.ToolTip), StringComparison.Ordinal);
+            // RDP-5: the tooltip names the failed step, never the exception text or the gateway host.
+            string toolTip = Assert.IsType<string>(statusTextBlock.ToolTip);
+            Assert.Contains("SettingsComparison", toolTip, StringComparison.Ordinal);
+            Assert.DoesNotContain(exception.Message, toolTip, StringComparison.Ordinal);
+            Assert.DoesNotContain("gateway.example.com", toolTip, StringComparison.Ordinal);
             view.Dispose();
         });
     }

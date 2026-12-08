@@ -748,6 +748,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             AgentKeyFingerprint = target.SshAgentKeyFingerprint,
             UseLegacyPasswordAsKeyPassphrase = target.UsesLegacySshCredentialMapping,
             LegacyCredentialName = target.DisplayName,
+            ProfileId = target.InventoryProfileId,
             CryptoPolicy = SshCryptoPolicyResolver.Resolve(target.SshCryptoPolicy, settings.SshCryptoPolicy),
             ProxyType = logicalHost is not null ? SshProxyType.None : target.SshProxyType,
             ProxyHost = logicalHost is not null || string.IsNullOrWhiteSpace(target.SshProxyHost) ? null : target.SshProxyHost.Trim(),

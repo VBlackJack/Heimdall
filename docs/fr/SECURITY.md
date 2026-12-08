@@ -104,23 +104,59 @@ qui limite l'usurpation de classe de fenêtre.
 Les chemins de code RDP, SSH, SFTP et de gestion d'identifiants ne journalisent
 jamais les noms d'utilisateur, les domaines, la présence d'un mot de passe, la
 longueur d'un mot de passe, les mots de passe, les phrases secrètes ni le
-contenu des champs de saisie d'identifiants. Les lignes de journal de connexion
-peuvent identifier uniquement l'hôte cible et le protocole. Côté SSH, un test
+contenu des champs de saisie d'identifiants. Côté SSH, un test
 de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
 ni ne journalisent jamais de nom d'utilisateur.
+
+**Une seule règle nomme une connexion dans le journal, pour tous les protocoles couverts (SSH, SFTP,
+RDP).** Une ligne de journal nomme une connexion par l'id court de son profil (`profile=3f9a1b2c`,
+les 8 premiers chiffres hexadécimaux du GUID du profil) et de sa passerelle SSH (`gateway=...`), et
+par le protocole. Elle n'écrit jamais le nom affiché du profil, texte libre qui peut nommer un
+client, ni l'hôte, ni l'hôte de la passerelle. Une connexion sans profil enregistré s'écrit
+`quick connect`, car l'id d'une connexion rapide est construit à partir de l'hôte saisi. Un id qui
+n'est pas un GUID (un profil importé garde l'id que son fichier portait) s'écrit `#` suivi des 8
+premiers chiffres hexadécimaux de son SHA-256. Un seul utilitaire écrit tout cela, `LogIdentity`
+dans `src/Heimdall.Core/Logging`, et une garde statique (`ConnectionIdentityLogGuardTests`) refuse
+un appel de journal des bibliothèques SSH, SFTP et RDP, des fichiers SSH, SFTP, RDP, tunnel, Plink,
+passerelle et clé d'hôte de l'application, et du chemin de connexion commun, qui interpole un nom
+affiché, un serveur distant, une passerelle RD, un hôte ou un membre `.Host`. Exceptions acceptées :
+l'adresse de liaison en boucle locale et le port local d'un tunnel ne nomment rien (P3-9), et les
+chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10). Pas encore
+couverts : les lignes WinRM, web, Citrix et de découverte réseau, et certaines lignes de la liste des
+serveurs.
 
 Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
 SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais
 l'hôte, le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception :
-un échec est journalisé en texte fixe avec le type de l'exception et son HResult. Exceptions
-connues : les deux lignes de refus de clé d'hôte du navigateur SFTP et la ligne de rejet de la
-boîte de dialogue de clé d'hôte quand aucune fenêtre n'est disponible écrivent hôte:port, et la ligne
-de mappage d'identifiant hérité écrit le nom affiché du serveur, ou hôte:port s'il n'en a pas. Les
-autres lignes de journal SSH et SFTP de l'application (vue terminal, navigateur SFTP, liste des
-serveurs, import known_hosts) peuvent encore écrire le texte d'une exception. Une garde statique sur
+un échec est journalisé en texte fixe avec le type de l'exception et son HResult. La ligne de
+mappage d'identifiant hérité nomme le profil par son id court. Les
+fichiers SSH, SFTP, tunnel, Plink et known_hosts de l'application elle-même (vue terminal, navigateur
+SFTP, outils de clés et d'audit, import known_hosts : chaque fichier de `src/Heimdall.App` dont le nom
+le dit) n'écrivent plus non plus le texte d'une exception, vérifié par
+`SshAppLogExceptionTextGuardTests`, et ne nomment une connexion que selon la règle ci-dessus. Les fichiers où le texte d'une exception
+pourrait porter un identifiant, un jeton, un chemin ou un hôte ne l'écrivent plus non plus : boîtes
+de dialogue du coffre et Windows Hello, amorçage d'identifiant WinRM et son nettoyeur, fournisseur
+d'identifiant par commande, recherche d'identifiant de la liste des serveurs, serveur de fichiers
+éphémère, vue et proxy VNC, vue Citrix, outil d'identifiants par défaut, invite et persistance des
+clés d'hôte SSH, vérifié par `TargetedLogExceptionTextGuardTests`. Les lignes de
+journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
 par une variable locale ont été relues à la main.
+
+Les lignes de journal de la bibliothèque RDP (`src/Heimdall.Rdp`) et des fichiers RDP de
+l'application (gestionnaire, vue intégrée, confiance des certificats, résolveur de profil, crochet
+clavier) n'écrivent pas non plus le texte d'une exception : un échec est journalisé avec le type de
+l'exception et son HResult seulement, y compris le diagnostic du courtier d'identifiants, qui garde le
+type et le HResult au lieu du message. Une garde statique (`RdpLogExceptionTextGuardTests`) vérifie
+chaque appel de journal de ces fichiers : `.Message`, une exception entière, son `ToString` ou son
+exception interne, et les surcharges du journaliseur qui en ajoutent une. Les lignes RDP de
+connexion, de lancement, de remplissage automatique et de certificat suivent la même règle que SSH :
+l'id court du profil, jamais le nom affiché, l'hôte, la passerelle RD ni la cible d'identifiant
+`TERMSRV/<hôte>`. La ligne d'état de la vue intégrée et son infobulle d'échec
+n'affichent plus non plus le texte de l'exception : elles affichent une phrase fixe choisie selon le
+type d'échec (`RdpFailureDetail` : une erreur du contrôle avec son HResult, un délai dépassé, un accès
+refusé, l'étape d'attestation de passerelle en échec, ou le type et le HResult de tout autre échec).
 
 Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 
@@ -500,7 +536,7 @@ accepte immédiatement une empreinte stockée ; sinon il demande la clé présen
 avant de lancer plink avec `-hostkey`. Si aucun de ces chemins ne parvient à
 résoudre une empreinte de confiance pour Heimdall, l'opération retourne
 `SshFailureCode.HostKeyUnavailable` et refuse de se rabattre sur le cache
-propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé, mais plink n'a aucune option pour désactiver GSSAPI : un échange de clés GSSAPI n'envoie aucune clé d'hôte, donc cette clé manuelle n'est pas vérifiée, et sur une machine jointe à un domaine face à un serveur qui l'active, plink peut encore s'authentifier avec Kerberos pendant la sonde. Ce résidu n'est pas fermé : le fermer demanderait une session de sonde dédiée.
+propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé. plink n'a aucune option pour désactiver GSSAPI, et un échange de clés GSSAPI n'envoie aucune clé d'hôte : cette clé manuelle ne serait pas vérifiée et, sur une machine jointe à un domaine face à un serveur qui l'active, plink pourrait s'authentifier avec Kerberos pendant la sonde. La sonde charge donc avec `-load` une session enregistrée propre et dédiée (`PlinkCleanSession.ProbeValues`) : les valeurs sûres du tunnel plus `AuthGSSAPI=0` et `AuthGSSAPIKEX=0`, et rien des "Default Settings" PuTTY de l'utilisateur. La session est supprimée après l'exécution, et la sonde ne démarre pas quand elle ne peut pas être créée. L'analyseur refuse toujours une transcription qui montre un échange de clés GSSAPI.
 
 L'identité d'un tunnel réutilisable inclut la cible distante, le mode de
 transfert et un hachage SHA-256 versionné des identifiants, adresses, comptes,
@@ -582,14 +618,20 @@ réseau.
 n'a de site d'appel que dans `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs`,
 nulle part ailleurs. Un lancement qui aboutit au client externe - un profil dont
 le mode RDP vaut `External`, ou un lancement forcé en externe - démarre
-`mstsc.exe` sans aucune vérification de certificat côté Heimdall, tandis que
-`RdpFileGenerator` inscrit dans le fichier `.rdp` généré le même
-`authentication level:i:0` que le chemin embarqué applique au contrôle quand NLA
-est désactivé. Sur ce chemin, la vérification de Windows est relâchée et rien ne
-la remplace.
+`mstsc.exe` sans aucune vérification de certificat côté Heimdall. C'est pourquoi
+le fichier `.rdp` généré ne recopie pas le niveau embarqué quand NLA est
+désactivé : le contrôle embarqué reçoit `authentication level:i:0` et s'appuie
+sur `RdpCertificateGate`, tandis que `RdpFileGenerator` écrit
+`authentication level:i:2` avec `enablecredsspsupport:i:0`
+(`RdpAuthenticationResolver.ResolveForExternalFile`). mstsc vérifie alors le
+certificat du serveur et avertit quand il ne peut pas l'authentifier. C'est une
+exception documentée à la parité embarqué/externe. L'avertissement peut encore
+être ignoré par l'utilisateur, et l'import lit NLA dans `enablecredsspsupport`
+seulement : le profil se réimporte toujours avec NLA désactivé.
 
-Ce qui a changé, c'est le mot de passe, pas la vérification. Au niveau 0
-(`RdpAuthenticationSettings.AuthenticatesServer` vaut false), le gestionnaire ne
+Le mot de passe suit l'état de NLA, pas le niveau du fichier. Avec NLA désactivé
+(`RdpAuthenticationResolver.Resolve` donne le niveau 0 et
+`RdpAuthenticationSettings.AuthenticatesServer` vaut false), le gestionnaire ne
 déchiffre pas le mot de passe stocké, n'écrit pas l'identifiant `TERMSRV` et ne
 remplit pas l'invite d'identification : mstsc le demande à l'utilisateur, et le
 lancement porte un avis qui explique pourquoi. Fournir le mot de passe à cet
@@ -1651,6 +1693,28 @@ d'éviter toute fuite DNS split-horizon.
   chaque algorithme KEX, HostKey, Encryption et MAC annoncé soit `PostQuantum` ou
   `Strong` pour `IsAnssiCompliant` et la note `A+`, encodage HTML de tous les
   champs et neutralisation des formules CSV (rapports de parc inclus).
+  Un algorithme absent des tables de Heimdall est classé `Acceptable` (un MAC
+  inconnu `Weak`) avec la note "absent des tables d'algorithmes de Heimdall" et
+  un constat d'information `UNKNOWN_ALGORITHMS` : il bloque toujours `A+` et la
+  conformité ANSSI, mais l'outil dit pourquoi. Les méthodes hybrides ML-KEM de la
+  RFC 10042 (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`,
+  `mlkem1024nistp384-sha384`) sont classées post-quantiques, et le marqueur
+  `kexguess2@matt.ucc.asn.au` de Dropbear n'est pas évalué comme un échange de
+  clés. Un serveur dont la bannière annonce uniquement SSH-1 (`SSH-1.x-` autre que
+  `SSH-1.99-`) n'envoie pas de `SSH_MSG_KEXINIT` : la sonde s'arrête après la
+  bannière et le rapport le note F avec le constat critique `SSH_PROTO_V1` au lieu
+  d'afficher une erreur de sonde. Le fichier `00-heimdall-hardening.conf` proposé
+  retire `chacha20-poly1305@openssh.com` de `Ciphers`, avec un commentaire qui
+  demande de mettre à jour OpenSSH (9.6 ou plus, ou une version de distribution
+  avec le correctif strict KEX rétroporté), quand le serveur n'annonce pas le
+  strict KEX (`kex-strict-s-v00@openssh.com`) : sinon le serveur durci resterait
+  signalé exposé à Terrapin (CVE-2023-48795). Les chiffrements CBC ne sont jamais
+  gardés. Dans un audit de parc, les serveurs derrière une même passerelle
+  partagent une seule connexion à cette passerelle ; l'ajout et le retrait de la
+  redirection locale de chaque sonde sur cette connexion sont sérialisés par le
+  verrou de la passerelle (SSH.NET garde les redirections dans une liste non
+  synchronisée), les sondes elles-mêmes restent parallèles, et une connexion
+  partagée tombée est remplacée et n'est libérée qu'à la fin de l'audit de parc.
 - **Enregistrement `.cast` v2, garde ReDoS et OSC 133** : `AsciinemaCastRecorder`
   tamponne les séquences UTF-8 multi-octets à cheval sur n'importe quel découpage
   de tampon, applique un plafond de caractères et effectue un masquage des secrets

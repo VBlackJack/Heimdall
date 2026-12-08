@@ -1572,7 +1572,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             // get independent state tracking (tunnel lifecycle, error recovery)
             string sessionId = SessionIdCodec.Create(server.Id);
 
-            Core.Logging.FileLogger.Info($"ConnectAsync: {server.DisplayName} type={serverDto.ConnectionType} gateway={serverDto.SshGatewayId} sessionId={sessionId}");
+            // The short profile and gateway ids, never the display name, the host or the session id
+            // (a quick-connect session id carries the typed host).
+            Core.Logging.FileLogger.Info(
+                $"ConnectAsync: {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)} type={serverDto.ConnectionType} {Core.Logging.LogIdentity.Gateway(serverDto.SshGatewayId)}");
 
             var originalId = serverDto.Id;
 

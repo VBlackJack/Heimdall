@@ -244,7 +244,7 @@ internal static class RdpKeyboardEscapeHook
         }
         catch (Exception ex)
         {
-            FileLogger.Error("RDP keyboard escape hook callback failed.", ex);
+            FileLogger.Error($"RDP keyboard escape hook callback failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         return CallNextHookEx(_hookHandle, code, wParam, lParam);

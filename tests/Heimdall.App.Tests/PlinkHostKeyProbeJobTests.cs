@@ -39,7 +39,8 @@ public sealed class PlinkHostKeyProbeJobTests
         string cmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
         uint before = TotalProcessesInJob();
 
-        await PlinkHostKeyProbe.ProbeAsync(cmd, ProbeHost, DefaultPorts.Ssh, null, ProbeTimeoutMs, CancellationToken.None);
+        await PlinkHostKeyProbe.ProbeAsync(
+            cmd, ProbeHost, DefaultPorts.Ssh, null, ProbeTimeoutMs, CancellationToken.None, new InMemoryPuttySessionRegistry());
 
         Assert.True(TotalProcessesInJob() >= before + 1);
     }

@@ -62,6 +62,55 @@ public sealed class SshKexInitProbeTests
             SshKexInitProbe.ParseKexInitPayload("h", 22, "SSH-2.0-Test", [20, 1, 2, 3]));
     }
 
+    [Theory]
+    [InlineData("SSH-1.5-OldServer", true)]
+    [InlineData("SSH-1.3-OldServer", true)]
+    [InlineData("SSH-1.99-OpenSSH_3.9", false)]
+    [InlineData("SSH-2.0-OpenSSH_9.9", false)]
+    public void IsSsh1OnlyBanner_OnlyFlagsProtocolOneWithoutTheSsh2CompatibleMarker(string banner, bool expected)
+    {
+        Assert.Equal(expected, SshKexInitProbe.IsSsh1OnlyBanner(banner));
+    }
+
+    [Fact]
+    public async Task ProbeAsync_Ssh1OnlyServer_ReturnsTheBannerAndGradesFInsteadOfFailing()
+    {
+        using var listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+
+        Task server = Task.Run(async () =>
+        {
+            using TcpClient client = await listener.AcceptTcpClientAsync();
+            using NetworkStream stream = client.GetStream();
+            byte[] banner = Encoding.ASCII.GetBytes("SSH-1.5-OldServer\r\n");
+            await stream.WriteAsync(banner);
+            await stream.FlushAsync();
+            // An SSH-1 server then waits for the client banner or sends an SSH-1 packet; closing
+            // here makes any attempt to read an SSH-2 KEXINIT fail.
+        });
+
+        var snap = await SshKexInitProbe.ProbeAsync(
+            "127.0.0.1",
+            port,
+            displayHost: "legacy.corp",
+            displayPort: 22,
+            timeout: TimeSpan.FromSeconds(5));
+        await server.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("legacy.corp", snap.Host);
+        Assert.Equal(22, snap.Port);
+        Assert.Equal("SSH-1.5-OldServer", snap.ServerBanner);
+        Assert.Empty(snap.KeyExchange);
+        Assert.Empty(snap.EncryptionC2S);
+
+        var report = Heimdall.Core.Security.SshServerAuditEngine.Evaluate(snap);
+        Assert.Equal(Heimdall.Core.Security.SshAuditGrade.F, report.Grade);
+        Assert.Contains(report.Findings, f => f.Code == "SSH_PROTO_V1"
+            && f.Severity == Heimdall.Core.Security.SshAuditFindingSeverity.Critical);
+        Assert.False(report.IsAnssiCompliant);
+    }
+
     private static void WriteNameList(Stream stream, string csv)
     {
         byte[] bytes = Encoding.ASCII.GetBytes(csv);

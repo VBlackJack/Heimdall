@@ -1266,8 +1266,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         var connType = dto.ConnectionType;
         var settings = await _configManager.LoadSettingsAsync();
 
-        // Credential-safe logging: host + protocol only, never username/password.
-        Core.Logging.FileLogger.Info($"Connect as {connType} to host={dto.RemoteServer}");
+        // Credential-safe logging: protocol only, never the typed host or the credentials.
+        Core.Logging.FileLogger.Info($"Connect as {connType} ({Core.Logging.LogIdentity.QuickConnect})");
 
         var connectionService = ServerList.ConnectionService;
         ConnectionResult result = connType switch

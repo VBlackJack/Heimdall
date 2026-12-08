@@ -998,6 +998,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 KeyPassphrase = hop.KeyPassphrase,
                 UseLegacyPasswordAsKeyPassphrase = hop.UseLegacyPasswordAsKeyPassphrase,
                 LegacyCredentialName = hop.LegacyCredentialName,
+                ProfileId = hop.ProfileId,
                 SshAgentPreference = hop.SshAgentPreference,
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(_localizer, reportStatus: null),

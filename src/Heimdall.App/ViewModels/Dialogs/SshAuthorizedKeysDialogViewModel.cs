@@ -639,6 +639,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 AgentKeyFingerprint = _target.SshAgentKeyFingerprint,
                 UseLegacyPasswordAsKeyPassphrase = _target.UsesLegacySshCredentialMapping,
                 LegacyCredentialName = _target.DisplayName,
+                ProfileId = _target.InventoryProfileId,
                 CryptoPolicy = SshCryptoPolicyResolver.Resolve(_target.SshCryptoPolicy, _settings.SshCryptoPolicy),
                 ProxyType = logicalHost is not null ? SshProxyType.None : _target.SshProxyType,
                 ProxyHost = logicalHost is not null || string.IsNullOrWhiteSpace(_target.SshProxyHost) ? null : _target.SshProxyHost.Trim(),

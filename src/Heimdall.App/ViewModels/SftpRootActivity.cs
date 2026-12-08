@@ -210,7 +210,7 @@ internal sealed class SftpRootActivityLog
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"SftpRootActivityLog: a subscriber failed on a recorded act: {ex.Message}");
+                $"SftpRootActivityLog: a subscriber failed on a recorded act: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

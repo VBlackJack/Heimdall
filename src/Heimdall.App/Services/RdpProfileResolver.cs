@@ -293,7 +293,7 @@ internal static class RdpProfileResolver
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"RDP selected monitor validation fallback: {ex.Message}");
+            FileLogger.Warn($"RDP selected monitor validation fallback: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return 0;
         }
     }

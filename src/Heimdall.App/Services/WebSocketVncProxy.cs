@@ -202,7 +202,7 @@ public sealed class WebSocketVncProxy : IDisposable
                     return;
                 }
 
-                Core.Logging.FileLogger.Warn($"VNC proxy could not accept a request: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"VNC proxy could not accept a request: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 await DelayBeforeNextAcceptAsync(ct).ConfigureAwait(false);
                 continue;
             }
@@ -218,7 +218,7 @@ public sealed class WebSocketVncProxy : IDisposable
             catch (Exception ex) when (ex is WebSocketException or HttpListenerException
                 or IOException or ObjectDisposedException or InvalidOperationException)
             {
-                Core.Logging.FileLogger.Warn($"VNC proxy request failed, serving the next one: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"VNC proxy request failed, serving the next one: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 AbortResponse(context);
             }
         }
@@ -353,8 +353,9 @@ public sealed class WebSocketVncProxy : IDisposable
             }
             catch (VncTargetConnectException ex)
             {
+                Exception? inner = ex.InnerException;
                 Core.Logging.FileLogger.Warn(
-                    $"VNC proxy could not reach {_vncHost}:{_vncPort} ({ex.Failure}): {ex.InnerException?.Message}");
+                    $"VNC proxy could not reach {_vncHost}:{_vncPort} ({ex.Failure}): {inner?.GetType().Name}");
                 RaiseTargetConnectFailed(ex.Failure);
                 return;
             }
@@ -375,7 +376,7 @@ public sealed class WebSocketVncProxy : IDisposable
         catch (Exception ex) when (ex is OperationCanceledException or SocketException or WebSocketException)
         {
             // Connection ended or was cancelled.
-            Core.Logging.FileLogger.Warn($"VNC proxy connection ended: {ex}");
+            Core.Logging.FileLogger.Warn($"VNC proxy connection ended: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -392,7 +393,7 @@ public sealed class WebSocketVncProxy : IDisposable
                 catch (Exception ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"VNC proxy WebSocket close: {ex.Message} | base: {ex.GetBaseException()}");
+                        $"VNC proxy WebSocket close: {ex.GetType().Name} 0x{ex.HResult:X8} | base: {ex.GetBaseException().GetType().Name}");
                 }
             }
 
@@ -454,7 +455,7 @@ public sealed class WebSocketVncProxy : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"VNC proxy failure handler threw: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"VNC proxy failure handler threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -479,7 +480,7 @@ public sealed class WebSocketVncProxy : IDisposable
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Error($"VNC proxy relay {direction} faulted: {ex}");
+                Core.Logging.FileLogger.Error($"VNC proxy relay {direction} faulted: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             return;

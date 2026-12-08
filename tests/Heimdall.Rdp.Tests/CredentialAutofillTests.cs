@@ -254,7 +254,10 @@ public sealed class CredentialAutofillTests : IDisposable
         using var document = JsonDocument.Parse(ExtractPayload(debugLine, "CredentialAutofillBrokerMatch "));
         var root = document.RootElement;
 
-        Assert.Equal(targetHost, root.GetProperty("targetHost").GetString());
+        // RDP-2: the diagnostic says a hint was given, never the host.
+        Assert.True(root.GetProperty("hasHostHint").GetBoolean());
+        Assert.False(root.TryGetProperty("targetHost", out _));
+        Assert.DoesNotContain(lines, line => line.Contains(targetHost, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(12, root.GetProperty("visibleWindowCount").GetInt32());
         Assert.Equal(2, root.GetProperty("candidateCount").GetInt32());
         Assert.Equal("no-match", root.GetProperty("outcome").GetString());
@@ -382,6 +385,9 @@ public sealed class CredentialAutofillTests : IDisposable
             "CredentialAutofillBrokerEnumerationFailed "));
 
         Assert.Equal("InvalidOperationException", document.RootElement.GetProperty("exceptionType").GetString());
+        Assert.False(document.RootElement.TryGetProperty("message", out _));
+        Assert.True(document.RootElement.TryGetProperty("hResult", out _));
+        Assert.DoesNotContain("broker enumeration failed", warningLine, StringComparison.Ordinal);
     }
 
     private string[] ReadLogLines()

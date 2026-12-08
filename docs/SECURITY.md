@@ -96,19 +96,50 @@ window-class spoofing.
 
 RDP, SSH, SFTP, and credential-handling code paths never log usernames,
 domains, password presence, password length, passwords, passphrases, or
-credential edit-field contents. Connect log lines may identify the target host
-and protocol only. On the SSH side, a dedicated static logging guard test
+credential edit-field contents. On the SSH side, a dedicated static logging guard test
 enforces that SSH connection paths never interpolate or log usernames.
+
+**One rule names a connection in the log, for every protocol covered (SSH, SFTP, RDP).** A log
+line names a connection by the short id of its profile (`profile=3f9a1b2c`, the first 8 hex digits
+of the profile's GUID) and of its SSH gateway (`gateway=...`), and the protocol. It never writes the
+profile's display name, which is free text that can name a customer, nor the host or the gateway
+host. A connection without a saved profile is written `quick connect`, because a quick-connect id is
+built from the typed host. An id that is not a GUID (an imported profile keeps the id its file
+carried) is written as `#` and the first 8 hex digits of its SHA-256. One helper writes all of this,
+`LogIdentity` in `src/Heimdall.Core/Logging`, and a static guard (`ConnectionIdentityLogGuardTests`)
+refuses a log call of the SSH, SFTP and RDP libraries, of the application's SSH, SFTP, RDP, tunnel,
+Plink, gateway and host-key files, and of the shared connect path that interpolates a display name,
+a remote server, an RD Gateway, a host or a `.Host` member. Accepted exceptions: the loopback bind
+address and local port of a tunnel name nothing (P3-9), and file and remote paths go through the
+path masker below (P3-10). Not covered yet: the WinRM, web, Citrix and network discovery lines, and
+some server list lines.
 
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
 agent preflight and SFTP connect paths never write the host, the remote port, the user name, a
 key fingerprint or the text of an exception: a failure is logged as fixed text with the exception
-type and HResult. Known exceptions: the two SFTP browser host-key refusal lines and the host-key
-dialog's rejection line when no window is available write host:port, and the legacy credential mapping line writes the server's display name, or host:port when it has
-none. Other SSH and SFTP log lines of the application (terminal view, SFTP browser, server list,
-known_hosts import) may still write exception text. A static guard over these files checks the
+type and HResult. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
+browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
+so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`, and
+name a connection only by the rule above. The files where an exception text could carry a
+credential, a token, a path or a host no longer write it either: vault dialogs and Windows Hello,
+WinRM credential bootstrap and its janitor, the command credential provider, the server list's
+credential lookup, the ephemeral file server, the VNC view and proxy, the Citrix view, the default
+credential tool, and the SSH host key prompt and persistence, checked by
+`TargetedLogExceptionTextGuardTests`. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
+
+Log lines of the RDP library (`src/Heimdall.Rdp`) and of the application's RDP files (handler,
+embedded view, certificate trust, profile resolver, keyboard hook) never write the text of an
+exception either: a failure is logged with the exception type and HResult only, including the
+credential broker diagnostic, which records the type and HResult instead of the message. A static
+guard (`RdpLogExceptionTextGuardTests`) checks every log call of these files for `.Message`, a whole
+exception, its `ToString` or inner exception, and the logger overloads that append one. RDP connect,
+launch, autofill and certificate lines follow the same rule as SSH: the short profile id, never the
+display name, the host, the RD Gateway or the `TERMSRV/<host>` credential target. The embedded view's status line and its failure tooltip no longer show the
+exception text either: they show a fixed sentence chosen by the kind of failure
+(`RdpFailureDetail`: a control error with its HResult, a timeout, an access refusal, the failed
+gateway attestation step, or the type and HResult of anything else).
 
 Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and exception messages and stack traces are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
 
@@ -449,7 +480,7 @@ stored fingerprint immediately, otherwise asks an injectable
 before launching plink with `-hostkey`. If neither path can resolve a
 Heimdall-trusted fingerprint, the operation returns
 `SshFailureCode.HostKeyUnavailable` and refuses to fall back to PuTTY/Plink's
-own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check, but plink has no option to turn GSSAPI off: a GSSAPI key exchange sends no host key, so that manual key is not checked, and on a domain-joined machine talking to a server that enables it plink can still authenticate with Kerberos during the probe. This residual is not closed: closing it would need a dedicated probe session.
+own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values plus `AuthGSSAPI=0` and `AuthGSSAPIKEX=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
 
 Reusable tunnel identity includes the remote target, forwarding mode, and a
 versioned SHA-256 gateway chain key over length-prefixed IDs, endpoints,
@@ -523,13 +554,19 @@ trip.
 `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs` and nowhere else. A launch that
 resolves to the external client - a profile whose RDP mode is `External`, or a
 Force-External launch - starts `mstsc.exe` with no Heimdall-side certificate
-check at all, while `RdpFileGenerator` puts the same `authentication level:i:0`
-into the generated `.rdp` file that the embedded path applies to the control
-when NLA is off. On that path the Windows check is relaxed and nothing replaces
-it.
+check at all. For that reason the generated `.rdp` file does not copy the
+embedded level when NLA is off: the embedded control gets
+`authentication level:i:0` and relies on `RdpCertificateGate`, while
+`RdpFileGenerator` writes `authentication level:i:2` with
+`enablecredsspsupport:i:0` (`RdpAuthenticationResolver.ResolveForExternalFile`).
+mstsc then checks the server certificate and warns when it cannot authenticate
+the server. This is a documented exception to embedded/external parity. The
+warning can still be clicked through, and the import reads NLA from
+`enablecredsspsupport` only, so the profile still re-imports with NLA off.
 
-What changed is the password, not the check. At level 0
-(`RdpAuthenticationSettings.AuthenticatesServer` is false) the handler neither
+The password follows the NLA state, not the file's level. With NLA off
+(`RdpAuthenticationResolver.Resolve` gives level 0 and
+`RdpAuthenticationSettings.AuthenticatesServer` is false) the handler neither
 decrypts the stored password, nor writes the `TERMSRV` credential, nor fills in
 the credential prompt: mstsc asks the user, and the launch carries a notice
 saying why. Supplying the password there meant signing in to whatever answered
@@ -1468,6 +1505,26 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   advertised KEX, HostKey, Encryption, and MAC algorithm to be `PostQuantum` or
   `Strong` for `IsAnssiCompliant` and `A+` grading, HTML-encoding all report
   fields, and neutralizing CSV formula prefixes (including batch fleet reports).
+  An algorithm missing from Heimdall's tables is rated `Acceptable` (an unknown
+  MAC `Weak`) with the note "not in Heimdall's algorithm tables" and an
+  `UNKNOWN_ALGORITHMS` information finding, so it still blocks `A+` and the ANSSI
+  pass but says why. The RFC 10042 hybrid ML-KEM methods
+  (`mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `mlkem1024nistp384-sha384`)
+  are rated post-quantum, and Dropbear's `kexguess2@matt.ucc.asn.au` marker is
+  not rated as a key exchange. A server whose banner announces SSH-1 only
+  (`SSH-1.x-` other than `SSH-1.99-`) sends no `SSH_MSG_KEXINIT`: the probe stops
+  after the banner and the report grades it F with the critical `SSH_PROTO_V1`
+  finding instead of showing a probe error. The proposed
+  `00-heimdall-hardening.conf` drop-in leaves `chacha20-poly1305@openssh.com` out
+  of `Ciphers`, with a comment that says to update OpenSSH (9.6 or later, or a
+  distribution build with the strict KEX backport), when the server does not
+  offer strict KEX (`kex-strict-s-v00@openssh.com`): otherwise the hardened
+  server would still be reported as exposed to Terrapin (CVE-2023-48795). CBC
+  ciphers are never kept. In a fleet audit, servers behind the same gateway share
+  one gateway connection; adding and removing each probe's local forward on that
+  connection is serialized by the gateway's lock (SSH.NET keeps the forwards in an
+  unsynchronized list), the probes themselves still run in parallel, and a dropped
+  shared connection is replaced and only disposed when the whole fleet audit ends.
 - **Session `.cast` v2 recording, ReDoS guard, & OSC 133**: `AsciinemaCastRecorder`
   buffers multi-byte UTF-8 across arbitrary chunk boundaries, enforces a character
   cap, and performs span-aware fail-closed `TextRedactor` secret masking across

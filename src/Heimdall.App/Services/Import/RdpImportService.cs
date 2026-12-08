@@ -778,7 +778,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
     private static void LogImport(RdpImportPreviewEntry previewEntry, string action)
     {
         Core.Logging.FileLogger.Info(
-            $"[RdpImport] {Path.GetFileName(previewEntry.SourceFilePath)} {action} as '{previewEntry.Candidate.DisplayName}': " +
+            $"[RdpImport] {Path.GetFileName(previewEntry.SourceFilePath)} {action}: " +
             $"{previewEntry.UnknownKeyCount} unknown key(s), {previewEntry.SkippedMappings.Count} skipped mapping(s), " +
             $"passwordBlob={previewEntry.HasPasswordBlob}.");
     }

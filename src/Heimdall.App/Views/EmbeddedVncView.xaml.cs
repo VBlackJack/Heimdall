@@ -221,7 +221,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error($"VNC proxy could not start: {ex}");
+            Core.Logging.FileLogger.Error($"VNC proxy could not start: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _proxy = null;
             EndAttempt(_localizer?.Format("ErrorVncProxyStartFailed", ex.Message) ?? "ErrorVncProxyStartFailed", offerEntry: false);
             return;
@@ -668,7 +668,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     private static void ObservePasswordTask(Task task)
     {
         _ = task.ContinueWith(
-            t => Core.Logging.FileLogger.Warn($"VNC password could not be kept or dropped: {t.Exception?.GetBaseException().Message}"),
+            t => Core.Logging.FileLogger.Warn($"VNC password could not be kept or dropped: {t.Exception?.GetBaseException().GetType().Name}"),
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
@@ -871,7 +871,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedVNC session-event connect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedVNC session-event connect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -895,7 +895,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedVNC session-event disconnect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedVNC session-event disconnect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -948,7 +948,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"VNC password prompt failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"VNC password prompt failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -1068,7 +1068,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     /// <summary>A clipboard held by another process is logged and nothing more: no dialog.</summary>
     private static void LogClipboardFailure(Exception ex)
     {
-        Core.Logging.FileLogger.Warn($"EmbeddedVNC clipboard access failed: {ex.Message}");
+        Core.Logging.FileLogger.Warn($"EmbeddedVNC clipboard access failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
     }
 
     /// <summary>Sends the scaling mode the user picked to the page.</summary>

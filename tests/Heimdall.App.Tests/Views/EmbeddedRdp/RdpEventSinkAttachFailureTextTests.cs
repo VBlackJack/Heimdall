@@ -35,7 +35,7 @@ public sealed class RdpEventSinkAttachFailureTextTests
         LocalizationManager localizer = new();
         await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), language);
 
-        string detail = EmbeddedRdpView.EventSinkAttachFailureMessage(null, key => localizer[key]);
+        string detail = EmbeddedRdpView.EventSinkAttachFailureMessage(key => localizer[key]);
 
         Assert.Equal(localizer[EmbeddedRdpView.LocaleKeys.ErrorEventSinkAttachFailed], detail);
         Assert.NotEqual(EmbeddedRdpView.LocaleKeys.ErrorEventSinkAttachFailed, detail);
@@ -51,15 +51,16 @@ public sealed class RdpEventSinkAttachFailureTextTests
         await french.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
 
         Assert.NotEqual(
-            EmbeddedRdpView.EventSinkAttachFailureMessage(null, key => english[key]),
-            EmbeddedRdpView.EventSinkAttachFailureMessage(null, key => french[key]));
+            EmbeddedRdpView.EventSinkAttachFailureMessage(key => english[key]),
+            EmbeddedRdpView.EventSinkAttachFailureMessage(key => french[key]));
     }
 
     [Fact]
-    public void TheControlsOwnError_IsShownWhenItGaveOne()
+    public void TheControlsOwnError_IsNeverShown_OnlyTheFixedSentence()
     {
+        // The control's own error is exception text; the header shows the fixed sentence.
         Assert.Equal(
-            "0x80004005",
-            EmbeddedRdpView.EventSinkAttachFailureMessage("0x80004005", key => key));
+            EmbeddedRdpView.LocaleKeys.ErrorEventSinkAttachFailed,
+            EmbeddedRdpView.EventSinkAttachFailureMessage(key => key));
     }
 }

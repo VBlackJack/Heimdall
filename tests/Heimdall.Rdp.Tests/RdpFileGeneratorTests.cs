@@ -418,7 +418,7 @@ public class RdpFileGeneratorTests
     }
 
     [Fact]
-    public void Generate_NlaDisabled_AuthLevel0()
+    public void Generate_NlaDisabled_AsksTheExternalClientToAuthenticateTheServer()
     {
         RdpFileOptions options = new RdpFileOptions
         {
@@ -428,8 +428,34 @@ public class RdpFileGeneratorTests
 
         string content = RdpFileGenerator.Generate(options);
 
-        Assert.Contains("authentication level:i:0", content);
+        // mstsc has no certificate gate from Heimdall: level 0 would connect to whoever answers.
+        Assert.Contains("authentication level:i:2", content);
+        Assert.DoesNotContain("authentication level:i:0", content);
         Assert.Contains("enablecredsspsupport:i:0", content);
+    }
+
+    [Theory]
+    [InlineData(false, false, 2, false)]
+    [InlineData(false, true, 2, false)]
+    [InlineData(true, false, 2, true)]
+    [InlineData(true, true, 1, true)]
+    public void ResolveForExternalFile_NeverWritesLevelZero(
+        bool nla, bool strict, int expectedLevel, bool expectedCredSsp)
+    {
+        RdpAuthenticationSettings auth = RdpAuthenticationResolver.ResolveForExternalFile(nla, strict);
+
+        Assert.Equal(expectedLevel, auth.AuthenticationLevel);
+        Assert.Equal(expectedCredSsp, auth.EnableCredSspSupport);
+    }
+
+    [Fact]
+    public void Resolve_NlaDisabled_StaysAtLevelZeroForTheEmbeddedHost()
+    {
+        // The embedded host keeps level 0: its own certificate gate checks the server.
+        RdpAuthenticationSettings auth = RdpAuthenticationResolver.Resolve(false, true);
+
+        Assert.Equal(RdpAuthenticationResolver.NoServerAuthenticationLevel, auth.AuthenticationLevel);
+        Assert.False(auth.AuthenticatesServer);
     }
 
     // ── Admin mode ────────────────────────────────────────────────────
