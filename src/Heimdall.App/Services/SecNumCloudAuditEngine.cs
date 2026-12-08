@@ -102,8 +102,13 @@ public sealed class SecNumCloudAuditEngine
     internal Func<string, int, bool, CancellationToken, Task<Dictionary<string, string>>> HttpHeadersProbe { get; set; } =
         FetchHttpHeadersAsync;
 
-    internal Func<string, int, int, CancellationToken, Task<string?>> SshHashProbe { get; set; } =
-        SshFingerprinter.ComputeHashAsync;
+    /// <summary>Reads an SSH server's advertised algorithms (its <c>SSH_MSG_KEXINIT</c>); null when unread.</summary>
+    internal Func<string, int, CancellationToken, Task<SshKexInitSnapshot?>> SshAlgorithmsProbe { get; set; } =
+        ReadSshAlgorithmsAsync;
+
+    /// <summary>Reads the size in bits of an SSH server's RSA host key; null when unread.</summary>
+    internal Func<string, int, CancellationToken, Task<int?>> SshRsaKeyBitsProbe { get; set; } =
+        ReadRsaHostKeyBitsAsync;
 
     internal Func<string, int, CancellationToken, Task<SmbNegotiateInfo?>> SmbProbe { get; set; } =
         async (host, timeoutMs, ct) =>
@@ -123,6 +128,12 @@ public sealed class SecNumCloudAuditEngine
 
     private const int DefaultTimeoutMs = 5_000;
     private const int SshTimeoutMs = 8_000;
+
+    /// <summary>The smallest RSA host key ANSSI accepts for SSH (recommendations for OpenSSH).</summary>
+    internal const int MinRsaHostKeyBits = 2048;
+
+    /// <summary>The start of an SSH identification banner (RFC 4253, section 4.2).</summary>
+    private const string SshBannerPrefix = "SSH-";
     private const int DnsTimeoutMs = 10_000;
     private const int MaxConcurrency = 20;
 
@@ -1168,8 +1179,10 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Uses the SSH fingerprinter to check SSH key algorithms on discovered SSH ports.
-    /// Flags hosts offering weak algorithms (DSA, RSA < 2048 implied by short hashes).
+    /// Reads the host key algorithms each SSH server advertises in its key exchange offer and
+    /// flags DSA and SHA-1 RSA signatures, then reads the size of its RSA host key, when it has
+    /// one, and flags a key under <see cref="MinRsaHostKeyBits"/> bits. No credential is sent.
+    /// Every port identified as SSH is checked, not only port 22.
     /// </summary>
     internal async Task CheckSshKeyStrengthAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
@@ -1180,59 +1193,78 @@ public sealed class SecNumCloudAuditEngine
 
         foreach (var host in hosts)
         {
-            var sshServices = host.Services
-                .Where(s => s.IsOpen && s.Port == 22)
-                .ToList();
+            var sshServices = host.Services.Where(IsSshService).ToList();
 
             foreach (var svc in sshServices)
             {
                 ct.ThrowIfCancellationRequested();
 
-                // Extract algorithm info from banner
-                var banner = svc.Banner ?? "";
-                var hasWeakAlgo = false;
-
-                // Check for DSA in banner (known weak)
-                if (banner.Contains("dsa", StringComparison.OrdinalIgnoreCase) ||
-                    banner.Contains("ssh-dss", StringComparison.OrdinalIgnoreCase))
-                {
-                    hasWeakAlgo = true;
-                }
-
-                // Also compute HASSH fingerprint for verification
-                var hassh = await SshHashProbe(
-                    host.IpAddress, svc.Port, SshTimeoutMs, ct).ConfigureAwait(false);
-
-                // A weak algorithm read from the banner is a finding even when the key exchange is unreadable.
-                if (hassh is null && !hasWeakAlgo)
+                var snapshot = await SshAlgorithmsProbe(host.IpAddress, svc.Port, ct).ConfigureAwait(false);
+                if (snapshot is null)
                 {
                     unreadCount++;
                     check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
                     continue;
                 }
 
-                checkedCount++;
+                var weakAlgorithms = SshServerAuditEngine.Evaluate(snapshot).Algorithms
+                    .Where(a => a.Category == SshAlgorithmCategory.HostKey
+                        && a.Rating is SshAlgorithmRating.Weak or SshAlgorithmRating.Insecure)
+                    .Select(a => a.Name)
+                    .ToList();
 
-                if (hasWeakAlgo)
+                int? rsaBits = null;
+                if (snapshot.HostKeys.Any(IsRsaHostKeyAlgorithm))
                 {
+                    rsaBits = await SshRsaKeyBitsProbe(host.IpAddress, svc.Port, ct).ConfigureAwait(false);
+                }
+
+                var shortRsa = rsaBits is { } bits && bits < MinRsaHostKeyBits;
+                if (weakAlgorithms.Count > 0)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceWeakSshHostKeyAlgorithms"), svc.Port, string.Join(", ", weakAlgorithms)),
+                        RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
+                    });
+                }
+
+                if (shortRsa)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceShortRsaHostKey"), svc.Port, rsaBits, MinRsaHostKeyBits),
+                    });
+                }
+
+                if (weakAlgorithms.Count > 0 || shortRsa)
+                {
+                    checkedCount++;
                     weakCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceWeakSshKey"), svc.Port),
-                        RawData = string.Format(_l("AuditRawBanner"), banner) +
-                                  (hassh is not null ? "\n" + string.Format(_l("AuditRawHashh"), hassh) : ""),
-                    });
+                    continue;
                 }
-                else if (hassh is not null)
+
+                // An RSA key whose size could not be read leaves this server only partly checked.
+                if (snapshot.HostKeys.Any(IsRsaHostKeyAlgorithm) && rsaBits is null)
                 {
+                    unreadCount++;
                     check.Evidence.Add(new AuditEvidence
                     {
                         Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceSshFingerprint"), svc.Port, hassh),
-                        RawData = string.Format(_l("AuditRawBanner"), banner),
+                        Detail = string.Format(_l("AuditEvidenceRsaHostKeySizeNotRead"), svc.Port),
                     });
+                    continue;
                 }
+
+                checkedCount++;
+                check.Evidence.Add(new AuditEvidence
+                {
+                    Host = host.IpAddress,
+                    Detail = string.Format(_l("AuditEvidenceSshHostKeyAlgorithms"), svc.Port, string.Join(", ", snapshot.HostKeys)),
+                    RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
+                });
             }
         }
 
@@ -1257,6 +1289,17 @@ public sealed class SecNumCloudAuditEngine
             check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckCry04SummaryPassOne", "AuditCheckCry04SummaryPass", checkedCount);
         }
     }
+
+    /// <summary>An open port identified as SSH: port 22, a service named ssh, or an SSH banner.</summary>
+    private static bool IsSshService(ServiceResult svc) =>
+        svc.IsOpen
+        && (svc.Port == DefaultPorts.Ssh
+            || string.Equals(svc.ServiceName, "ssh", StringComparison.OrdinalIgnoreCase)
+            || (svc.Banner?.StartsWith(SshBannerPrefix, StringComparison.Ordinal) ?? false));
+
+    private static bool IsRsaHostKeyAlgorithm(string name) =>
+        name.StartsWith("ssh-rsa", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("rsa-sha2-", StringComparison.OrdinalIgnoreCase);
 
     // ═══════════════════════════════════════════════════════════════════
     //  Phase 4: Access Control (Chapter ACC - 3 checks)
@@ -2053,6 +2096,66 @@ public sealed class SecNumCloudAuditEngine
         }
 
         return string.Join(", ", accepted);
+    }
+
+    /// <summary>Reads the server's key exchange offer; null when it cannot be read.</summary>
+    private static async Task<SshKexInitSnapshot?> ReadSshAlgorithmsAsync(string host, int port, CancellationToken ct)
+    {
+        try
+        {
+            return await SshKexInitProbe.ProbeAsync(
+                host, port, timeout: TimeSpan.FromMilliseconds(SshTimeoutMs), cancellationToken: ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Opens an SSH key exchange that offers only RSA host key algorithms and reads the size of the
+    /// key the server presents. The key is refused as soon as it arrives, so no credential is sent.
+    /// Null when no RSA key was received.
+    /// </summary>
+    private static async Task<int?> ReadRsaHostKeyBitsAsync(string host, int port, CancellationToken ct)
+    {
+        int? bits = null;
+        var connInfo = new Renci.SshNet.ConnectionInfo(
+            host, port, "audit", new Renci.SshNet.NoneAuthenticationMethod("audit"))
+        {
+            Timeout = TimeSpan.FromMilliseconds(SshTimeoutMs),
+        };
+
+        foreach (var name in connInfo.HostKeyAlgorithms.Keys.Where(n => !IsRsaHostKeyAlgorithm(n)).ToList())
+        {
+            connInfo.HostKeyAlgorithms.Remove(name);
+        }
+
+        using var client = new Renci.SshNet.SshClient(connInfo);
+        client.HostKeyReceived += (_, e) =>
+        {
+            bits = e.KeyLength;
+            e.CanTrust = false;
+        };
+
+        try
+        {
+            await Task.Run(() => client.Connect(), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // The refused key ends the connection: the size was read before that, or not at all.
+        }
+
+        return bits is > 0 ? bits : null;
     }
 
     /// <summary>

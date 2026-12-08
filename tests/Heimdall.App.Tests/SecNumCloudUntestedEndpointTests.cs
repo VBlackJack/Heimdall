@@ -54,7 +54,6 @@ public sealed class SecNumCloudUntestedEndpointTests
     private const string ReachedIp = "10.0.0.1";
     private const string OtherReachedIp = "10.0.0.3";
     private const string UnreachedIp = "10.0.0.2";
-    private const string FakeHash = "0123456789abcdef";
 
     // ── D1: unreached targets ─────────────────────────────────────────
 
@@ -352,9 +351,9 @@ public sealed class SecNumCloudUntestedEndpointTests
     // ── D3: CRY-04 and ACC-02 ─────────────────────────────────────────
 
     [Fact]
-    public async Task Cry04_WithoutAHassh_IsSkippedAsNotRead()
+    public async Task Cry04_WithoutTheServerOffer_IsSkippedAsNotRead()
     {
-        var engine = new SecNumCloudAuditEngine { SshHashProbe = (_, _, _, _) => Task.FromResult<string?>(null) };
+        var engine = new SecNumCloudAuditEngine { SshAlgorithmsProbe = (_, _, _) => Task.FromResult<SshKexInitSnapshot?>(null) };
         AuditCheck check = NewCheck("CRY-04");
 
         await engine.CheckSshKeyStrengthAsync(check, [Host(ReachedIp, [Open(SshPort, "ssh")])], CancellationToken.None);
@@ -369,7 +368,7 @@ public sealed class SecNumCloudUntestedEndpointTests
     {
         var engine = new SecNumCloudAuditEngine
         {
-            SshHashProbe = (host, _, _, _) => Task.FromResult<string?>(host == ReachedIp ? FakeHash : null),
+            SshAlgorithmsProbe = (host, port, _) => Task.FromResult(host == ReachedIp ? Ed25519Only(host, port) : null),
         };
         AuditCheck check = NewCheck("CRY-04");
         List<HostScanResult> hosts =
@@ -419,7 +418,7 @@ public sealed class SecNumCloudUntestedEndpointTests
     {
         var engine = new SecNumCloudAuditEngine
         {
-            SshHashProbe = (host, _, _, _) => Task.FromResult<string?>(host == ReachedIp ? FakeHash : null),
+            SshAlgorithmsProbe = (host, port, _) => Task.FromResult(host == ReachedIp ? Ed25519Only(host, port) : null),
         };
         AuditCheck check = NewCheck("CRY-04");
         List<HostScanResult> hosts =
@@ -468,6 +467,9 @@ public sealed class SecNumCloudUntestedEndpointTests
         ["X-Frame-Options"] = "DENY",
         ["X-Content-Type-Options"] = "nosniff",
     };
+
+    private static SshKexInitSnapshot? Ed25519Only(string host, int port) =>
+        new(host, port, "SSH-2.0-OpenSSH_9.6", [], ["ssh-ed25519"], [], [], [], [], [], []);
 
     private static AuditCheck NewCheck(string id) => new() { Id = id, Name = id, SecNumCloudClause = "0" };
 
