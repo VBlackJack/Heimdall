@@ -831,9 +831,21 @@ public sealed class CartographyEngine
         catch (Exception ex)
         {
             Logging.FileLogger.Log("DEBUG",
-                $"TLS inspection failed for {host}:{port}: {ex.GetType().Name}: {ex.Message}");
+                $"TLS inspection failed on port {port}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// Performs a TLS handshake with an endpoint and returns the certificate it presents, without
+    /// sending any HTTP request. Returns null when the endpoint is unreachable or does not speak TLS.
+    /// Cancellation requested by the caller propagates.
+    /// </summary>
+    public static async Task<CertificateInfo?> InspectCertificateAsync(
+        string host, int port, CancellationToken ct)
+    {
+        var (cert, _) = await InspectTlsWithHttpAsync(host, port, probeHttp: false, ct).ConfigureAwait(false);
+        return cert;
     }
 
     private static CertificateInfo? ExtractCertInfo(SslStream ssl)
@@ -843,21 +855,15 @@ public sealed class CartographyEngine
 
         using var x509 = new X509Certificate2(remoteCert);
 
-        var sans = new List<string>();
-        foreach (var ext in x509.Extensions)
+        List<string> sans;
+        try
         {
-            if (ext.Oid?.Value == "2.5.29.17")
-            {
-                var sanStr = ext.Format(false);
-                foreach (var part in sanStr.Split(','))
-                {
-                    var trimmed = part.Trim();
-                    if (trimmed.StartsWith("DNS Name=", StringComparison.OrdinalIgnoreCase))
-                        sans.Add(trimmed["DNS Name=".Length..]);
-                    else if (trimmed.StartsWith("IP Address=", StringComparison.OrdinalIgnoreCase))
-                        sans.Add(trimmed["IP Address=".Length..]);
-                }
-            }
+            sans = CertInspectorEngine.ExtractSans(x509);
+        }
+        catch (Exception ex) when (ex is CryptographicException or InvalidCastException)
+        {
+            // A malformed SAN extension must not lose the rest of the certificate.
+            sans = [];
         }
 
         var keyAlg = x509.PublicKey.Oid.FriendlyName ?? "Unknown";
