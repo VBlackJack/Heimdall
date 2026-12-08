@@ -795,7 +795,9 @@ public partial class NetworkCartographyView : UserControl, IToolView
         var confirmed = await dialogService.ShowConfirmAsync(
             L("ToolNetMapTitle"),
             L("ToolNetMapKbClearConfirm"),
-            "info");
+            "warning",
+            L("ToolNetMapBtnClearKb"),
+            L("BtnCancel"));
         if (!confirmed)
         {
             return;

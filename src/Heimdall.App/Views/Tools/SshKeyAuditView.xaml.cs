@@ -450,7 +450,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
             var confirmed = await dialogService.ShowConfirmAsync(
                 L("ToolSshAuditAgentClearConfirmTitle"),
                 L("ToolSshAuditAgentClearConfirmMessage"),
-                "warning").ConfigureAwait(true);
+                "warning",
+                L("BtnRemove"),
+                L("BtnCancel")).ConfigureAwait(true);
 
             if (!confirmed)
             {

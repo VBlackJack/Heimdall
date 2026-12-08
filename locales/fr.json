@@ -5308,7 +5308,7 @@
   "ToolNotesDiscardBody": "\"{0}\" n'a pas pu \u00eatre enregistr\u00e9e. Abandonner vos modifications non enregistr\u00e9es et continuer, ou garder la note ouverte ?",
   "ToolNotesDiscardConfirm": "Abandonner les modifications",
   "ToolNotesDiscardKeep": "Garder la note ouverte",
-  "ToolNotesDeleteConfirm": "Supprimer la note \"{0}\" ?",
+  "ToolNotesDeleteConfirm": "Supprimer la note \"{0}\" ? Le fichier est supprim\u00e9 d\u00e9finitivement et cette action est irr\u00e9versible.",
   "ToolNotesBtnRename": "Renommer",
   "ToolNotesBtnDuplicate": "Dupliquer",
   "ToolNotesDuplicateSuffix": "Copie",

@@ -5308,7 +5308,7 @@
   "ToolNotesDiscardBody": "\"{0}\" no se pudo guardar. \u00bfDescartar los cambios sin guardar y continuar, o mantener la nota abierta?",
   "ToolNotesDiscardConfirm": "Descartar cambios",
   "ToolNotesDiscardKeep": "Mantener la nota abierta",
-  "ToolNotesDeleteConfirm": "\u00bfEliminar la nota \"{0}\"?",
+  "ToolNotesDeleteConfirm": "\u00bfEliminar la nota \"{0}\"? El archivo se elimina de forma permanente y no se puede deshacer.",
   "ToolNotesBtnRename": "Renombrar",
   "ToolNotesBtnDuplicate": "Duplicar",
   "ToolNotesDuplicateSuffix": "Copia",

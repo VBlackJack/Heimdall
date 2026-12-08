@@ -5308,7 +5308,7 @@
   "ToolNotesDiscardBody": "\"{0}\" could not be saved. Discard your unsaved changes and carry on, or keep the note open?",
   "ToolNotesDiscardConfirm": "Discard changes",
   "ToolNotesDiscardKeep": "Keep the note open",
-  "ToolNotesDeleteConfirm": "Delete note \"{0}\"?",
+  "ToolNotesDeleteConfirm": "Delete note \"{0}\"? The file is deleted permanently and this cannot be undone.",
   "ToolNotesBtnRename": "Rename",
   "ToolNotesBtnDuplicate": "Duplicate",
   "ToolNotesDuplicateSuffix": "Copy",
