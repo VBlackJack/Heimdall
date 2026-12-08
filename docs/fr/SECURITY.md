@@ -135,8 +135,10 @@ type et le HResult au lieu du message. Une garde statique (`RdpLogExceptionTextG
 chaque appel de journal de ces fichiers : `.Message`, une exception entière, son `ToString` ou son
 exception interne, et les surcharges du journaliseur qui en ajoutent une. Contrairement au côté SSH,
 les lignes de connexion et de lancement RDP écrivent encore le nom affiché du profil, l'hôte et le
-port et l'identifiant de passerelle ; l'infobulle d'échec de la vue intégrée affiche encore le texte
-de l'exception à l'écran.
+port et l'identifiant de passerelle. La ligne d'état de la vue intégrée et son infobulle d'échec
+n'affichent plus non plus le texte de l'exception : elles affichent une phrase fixe choisie selon le
+type d'échec (`RdpFailureDetail` : une erreur du contrôle avec son HResult, un délai dépassé, un accès
+refusé, l'étape d'attestation de passerelle en échec, ou le type et le HResult de tout autre échec).
 
 Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 

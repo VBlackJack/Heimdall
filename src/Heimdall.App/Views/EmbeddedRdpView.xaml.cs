@@ -2264,8 +2264,7 @@ public partial class EmbeddedRdpView
             {
                 if (!_rdpHost.AttachEventSink())
                 {
-                    throw new InvalidOperationException(
-                        EventSinkAttachFailureMessage(_rdpHost.LastError, L));
+                    throw new RdpLocalizedFailureException(EventSinkAttachFailureMessage(L));
                 }
             }
 
@@ -4317,8 +4316,10 @@ public partial class EmbeddedRdpView
         TransitionPhase(RdpConnectionPhase.None);
         HideRedirectionIndicators();
         UpdateSessionStatus(RdpSessionStatus.Error);
-        var detail = _localizer?.Format("RdpStatusErrorDetail", message, ex.Message)
-            ?? $"{message} {ex.Message}";
+        // A fixed sentence per kind of failure, never the exception text (see RdpFailureDetail).
+        string reason = RdpFailureDetail.For(ex, (key, args) => _localizer?.Format(key, args) ?? key);
+        var detail = _localizer?.Format("RdpStatusErrorDetail", message, reason)
+            ?? $"{message} {reason}";
         SetStatusTextWithDetail(message, detail);
     }
 
@@ -4634,10 +4635,12 @@ public partial class EmbeddedRdpView
     /// The detail shown on the status line when the control's events could not be attached:
     /// the control's own error when it gave one, the localized sentence otherwise.
     /// </summary>
-    internal static string EventSinkAttachFailureMessage(string? lastError, Func<string, string> localize)
+    internal static string EventSinkAttachFailureMessage(Func<string, string> localize)
     {
         ArgumentNullException.ThrowIfNull(localize);
-        return lastError ?? localize(LocaleKeys.ErrorEventSinkAttachFailed);
+
+        // The control's own error is exception text: it goes to the log, not to the header.
+        return localize(LocaleKeys.ErrorEventSinkAttachFailed);
     }
 
     /// <summary>
