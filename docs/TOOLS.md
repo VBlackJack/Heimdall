@@ -812,6 +812,40 @@ Localization is injected into `SecNumCloudAuditEngine` through a
 `Func<string, string>` delegate. Keep audit output strings localizable and do
 not hardcode user-facing text in the engine.
 
+### What the checks measure
+
+- CRY-01 asks each TLS port for SSL 3.0, TLS 1.0 and TLS 1.1 with a ClientHello
+  built byte by byte (`TlsHelloProbe`, `Heimdall.Core.Security`) and reads the
+  server's first answer; TLS 1.2 and 1.3 go through `SslStream`. The offer does
+  not depend on this computer's TLS stack, which Windows may set to refuse the
+  old versions: such a client used to make every server look compliant.
+- CRY-02 offers each TLS port only weak suites (RC4, 3DES, DES, NULL, EXPORT,
+  anonymous) the same way, again without each suite accepted, and lists every
+  suite the server took, at any version. A close without a byte counts as a
+  refusal only when CRY-01 saw the port speak TLS.
+- CRY-04 reads the host key algorithms each SSH port advertises in its
+  `SSH_MSG_KEXINIT` (`SshKexInitProbe`, rated by `SshServerAuditEngine`): DSA
+  and SHA-1 RSA signatures fail. When an RSA key is offered, a key exchange
+  limited to RSA reads its size and refuses the key on arrival, so no credential
+  is sent: under 2048 bits fails, unread leaves the port not fully checked.
+  Every open port identified as SSH is checked (port 22, service name or banner).
+- ACC-01 tests HTTP Basic through the Default Credential Scanner: a success counts
+  only when the same port refuses a request without a credential. A page that
+  needs no authentication is named in the evidence, not checked and not counted
+  as not tested.
+- OPS-01 to OPS-04 are informational: shown with their status, left out of the
+  score. OPS-01 reads SPF and DMARC on the organizational domain (last two
+  labels) of the certificate names; DKIM is not checked, its selector cannot be
+  discovered. OPS-02 follows each certificate name up to its organizational
+  domain for a CAA record (RFC 8659). Both use `DnsRecordLookup`
+  (`Heimdall.Core.Discovery`), which asks this computer's resolvers and reads the
+  answer code, so a failed lookup is not read instead of a missing record. A
+  two-label public suffix (co.uk) is read one label short. OPS-03 reports a CVE
+  match on a banner version as a warning to verify.
+- The compliance score (`AuditScore`) is passed checks over the checks that were
+  tested and are not informational. With none, the view and the HTML report show
+  no score instead of 0 %.
+
 ### SSH host keys during default-credential tests
 
 The `DEFAULTCREDS` scanner and the SSH default-credential check of the SecNumCloud

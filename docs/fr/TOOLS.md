@@ -878,6 +878,43 @@ La localisation est injectée dans `SecNumCloudAuditEngine` via un délégué
 `Func<string, string>`. Gardez les chaînes de sortie de l'audit localisables et
 ne codez pas en dur de texte destiné aux utilisateurs dans le moteur.
 
+### Ce que mesurent les contrôles
+
+- CRY-01 demande à chaque port TLS SSL 3.0, TLS 1.0 et TLS 1.1 avec un
+  ClientHello construit octet par octet (`TlsHelloProbe`, `Heimdall.Core.Security`)
+  et lit la première réponse du serveur ; TLS 1.2 et 1.3 passent par `SslStream`.
+  L'offre ne dépend pas de la pile TLS de cet ordinateur, que Windows peut régler
+  pour refuser les anciennes versions : un tel client faisait passer tous les
+  serveurs pour conformes.
+- CRY-02 propose de la même façon à chaque port TLS uniquement des suites faibles
+  (RC4, 3DES, DES, NULL, EXPORT, anonymes), à nouveau sans chaque suite acceptée,
+  et liste chaque suite retenue par le serveur, quelle que soit la version. Une
+  fermeture sans octet ne compte comme un refus que si CRY-01 a vu le port parler TLS.
+- CRY-04 lit les algorithmes de clé d'hôte que chaque port SSH annonce dans son
+  `SSH_MSG_KEXINIT` (`SshKexInitProbe`, notés par `SshServerAuditEngine`) : DSA et
+  les signatures RSA SHA-1 échouent. Quand une clé RSA est proposée, un échange de
+  clés limité à RSA lit sa taille et refuse la clé dès son arrivée, donc aucun
+  identifiant n'est envoyé : moins de 2048 bits échoue, une taille non lue laisse
+  le port partiellement vérifié. Chaque port ouvert identifié comme SSH est
+  vérifié (port 22, nom de service ou bannière).
+- ACC-01 teste HTTP Basic via le scanner d'identifiants par défaut : un succès ne
+  compte que si le même port refuse une requête sans identifiant. Une page qui ne
+  demande pas d'authentification est nommée dans les preuves, ni vérifiée ni
+  comptée comme non testée.
+- OPS-01 à OPS-04 sont informatifs : affichés avec leur statut, hors du score.
+  OPS-01 lit SPF et DMARC sur le domaine organisationnel (deux derniers labels)
+  des noms des certificats ; DKIM n'est pas vérifié, son sélecteur ne se découvre
+  pas. OPS-02 remonte chaque nom de certificat jusqu'à son domaine
+  organisationnel pour trouver un enregistrement CAA (RFC 8659). Les deux
+  utilisent `DnsRecordLookup` (`Heimdall.Core.Discovery`), qui interroge les
+  résolveurs de cet ordinateur et lit le code de réponse : une requête en échec
+  est non lue, pas un enregistrement absent. Un suffixe public à deux labels
+  (co.uk) est lu un label trop court. OPS-03 signale une correspondance CVE sur
+  une version de bannière comme un avertissement à vérifier.
+- Le score de conformité (`AuditScore`) vaut contrôles réussis sur contrôles
+  testés et non informatifs. S'il n'y en a aucun, la vue et le rapport HTML
+  n'affichent pas de score au lieu de 0 %.
+
 ### Clés d'hôte SSH pendant les tests d'identifiants par défaut
 
 Le scanner `DEFAULTCREDS` et le contrôle SSH d'identifiants par défaut de l'audit
