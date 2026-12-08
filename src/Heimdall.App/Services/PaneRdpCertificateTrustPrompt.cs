@@ -147,11 +147,20 @@ internal sealed class PaneRdpCertificateTrustPrompt(
             // question can have answered, and this connection is then handed that answer.
             FileLogger.Warn(
                 "[RdpCertPrompt] no session surface is registered for scope "
-                + $"'{context.PromptScopeId}' (profile '{context.ProfileName}'); the question "
+                + $"'{context.PromptScopeId}' ({LogTag(context)}); the question "
                 + "was not asked here, and no answer was recorded for it.");
             return Task.FromResult(RdpTrustAnswer.NotAsked);
         }
 
         return surface.AskAsync(context, ct);
     }
+
+    /// <summary>
+    /// The profile's short id for a log line, or "quick connect" for a typed destination, whose
+    /// trust identity is its host. Never the profile's display name (see <see cref="LogIdentity"/>).
+    /// </summary>
+    internal static string LogTag(RdpCertificatePromptContext context) =>
+        context.TrustKey is { Scope: RdpTrustScope.Profile } key
+            ? LogIdentity.Profile(key.Identity)
+            : LogIdentity.QuickConnect;
 }

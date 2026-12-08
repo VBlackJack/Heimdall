@@ -127,6 +127,7 @@ public sealed partial class SshKeyRotationDialogViewModel
                 AgentKeyFingerprint = Target.SshAgentKeyFingerprint,
                 UseLegacyPasswordAsKeyPassphrase = Target.UsesLegacySshCredentialMapping,
                 LegacyCredentialName = Target.DisplayName,
+                ProfileId = Target.InventoryProfileId,
                 CryptoPolicy = SshCryptoPolicyResolver.Resolve(Target.SshCryptoPolicy, settings.SshCryptoPolicy),
                 ProxyType = logicalHost is not null ? SshProxyType.None : Target.SshProxyType,
                 ProxyHost = logicalHost is not null || string.IsNullOrWhiteSpace(Target.SshProxyHost) ? null : Target.SshProxyHost.Trim(),

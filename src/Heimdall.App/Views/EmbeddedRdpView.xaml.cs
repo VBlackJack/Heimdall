@@ -2231,7 +2231,7 @@ public partial class EmbeddedRdpView
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
 
             Core.Logging.FileLogger.Info(
-                $"EmbeddedRDP BeginConnect: host={connectHost}:{connectPort} size={width}x{height} dpi={displayUpdateSettings.DpiScaleX:0.##}x{displayUpdateSettings.DpiScaleY:0.##} scale={displayUpdateSettings.DesktopScaleFactor}/{displayUpdateSettings.DeviceScaleFactor} handle=0x{_rdpHost.HostHandle.ToInt64():X} clsid={_rdpHost.ActiveXClsid}");
+                $"EmbeddedRDP BeginConnect: {Core.Logging.LogIdentity.Profile(_server.InventoryProfileId)} size={width}x{height} dpi={displayUpdateSettings.DpiScaleX:0.##}x{displayUpdateSettings.DpiScaleY:0.##} scale={displayUpdateSettings.DesktopScaleFactor}/{displayUpdateSettings.DeviceScaleFactor} handle=0x{_rdpHost.HostHandle.ToInt64():X} clsid={_rdpHost.ActiveXClsid}");
 
             _rdpHost.SetServer(connectHost, connectPort);
             if (!string.IsNullOrWhiteSpace(username))
@@ -3065,7 +3065,7 @@ public partial class EmbeddedRdpView
             else
             {
                 Core.Logging.FileLogger.Warn(
-                    $"EmbeddedRDP CredUI autofill timed out for hostHint={hostHint}");
+                    $"EmbeddedRDP CredUI autofill timed out for {Core.Logging.LogIdentity.Profile(_server?.InventoryProfileId)}");
                 Dispatcher.Invoke(() => UpdateAutofillState(RdpAutofillState.TimedOut));
             }
         }
@@ -3923,7 +3923,7 @@ public partial class EmbeddedRdpView
         {
             Core.Logging.FileLogger.Warn(
                 "EmbeddedRDP certificate verification is not possible on this profile: the "
-                + $"session is routed through RD Gateway '{server.RdpGateway}', which the probe "
+                + "session is routed through an RD Gateway, which the probe "
                 + "cannot reach. Connecting without a verified certificate.");
             ShowTransientToast(L(LocaleKeys.CertificateNotVerifiableToast));
             return new RdpCertificateCheckResult(RdpConnectionDecision.Proceed, null);
@@ -3955,8 +3955,7 @@ public partial class EmbeddedRdpView
             {
                 RdpVerificationOutcome outcome = await verifier.VerifyAsync(request, ct);
                 Core.Logging.FileLogger.Info(
-                    $"EmbeddedRDP certificate verification: host={request.Host}:"
-                    + $"{request.Port} outcome={outcome}");
+                    $"EmbeddedRDP certificate verification: {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} outcome={outcome}");
                 return outcome;
             },
             ex => Core.Logging.FileLogger.Warn(

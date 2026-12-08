@@ -1268,6 +1268,7 @@ public sealed class TunnelService : ITunnelService
             KeyPassphrase = hop.KeyPassphrase,
             UseLegacyPasswordAsKeyPassphrase = hop.UseLegacyPasswordAsKeyPassphrase,
             LegacyCredentialName = hop.LegacyCredentialName,
+            ProfileId = hop.ProfileId,
             SshAgentPreference = hop.SshAgentPreference,
             AgentKeyFingerprint = hop.AgentKeyFingerprint,
             OnBeforeAgentSign = beforeAgentSign,

@@ -198,8 +198,11 @@ internal sealed class RdpHandler : IProtocolHandler
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(settings);
 
+        // Log lines name the connection by its profile's short id, never by its display name,
+        // host or gateway host (see LogIdentity).
+        string profileTag = Core.Logging.LogIdentity.Profile(server.InventoryProfileId);
         Core.Logging.FileLogger.Info(
-            $"ConnectRdpAsync: {server.DisplayName} ({server.RemoteServer}:{server.RemotePort}) Gateway={server.SshGatewayId ?? "none"}");
+            $"ConnectRdpAsync: {profileTag} {Core.Logging.LogIdentity.Gateway(server.SshGatewayId)}");
         _connectionSm.TryTransition(server.Id, ConnectionState.ValidatingConfig);
 
         var rdpMode = ResolveEffectiveMode(server, rdpModeOverride);
@@ -300,7 +303,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 // certificate gate of its own. Neither staging the entry nor filling the
                 // prompt: the user types the password into the client, knowingly.
                 Core.Logging.FileLogger.Warn(
-                    $"RDP external launch to {rdpHost}: server authentication is off, sign-in left to the client");
+                    $"RDP external launch for {profileTag}: server authentication is off, sign-in left to the client");
                 warning = _localizer["RdpExternalNoServerAuthenticationNotice"];
             }
             else if (!string.IsNullOrEmpty(server.RdpUsername) &&
@@ -337,7 +340,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     // still waiting to be read. Launching now would open this session as that
                     // account, so the user retries once the earlier launch has consumed it.
                     Core.Logging.FileLogger.Warn(
-                        $"RDP launch to {rdpHost} refused: an earlier launch for another account is still in flight");
+                        $"RDP launch for {profileTag} refused: an earlier launch for another account is still in flight");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorLaunchInFlightForAnotherAccount"],
@@ -455,10 +458,9 @@ internal sealed class RdpHandler : IProtocolHandler
 
             var mstscPid = mstscProcess.Id;
             Core.Logging.FileLogger.Info(
-                $"Launched mstsc.exe PID={mstscPid} for {server.DisplayName} ({rdpHost}:{rdpPort})");
+                $"Launched mstsc.exe PID={mstscPid} for {profileTag}");
 
             var serverIdForExitClosure = server.Id;
-            var displayNameForExitClosure = server.DisplayName;
             var stateMachineForExitClosure = _connectionSm;
 
             // Owned by the autofill task below, which disposes it when the fill returns.
@@ -489,7 +491,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
 
                     Core.Logging.FileLogger.Info(
-                        $"External mstsc.exe exited PID={mstscPid} ExitCode={exitCode} server={displayNameForExitClosure}");
+                        $"External mstsc.exe exited PID={mstscPid} ExitCode={exitCode} {profileTag}");
 
                     try
                     {
@@ -574,7 +576,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         if (!filled)
                         {
                             Core.Logging.FileLogger.Warn(
-                                $"External RDP CredUI autofill timed out for {server.DisplayName}");
+                                $"External RDP CredUI autofill timed out for {profileTag}");
                         }
                     }
                     catch (OperationCanceledException)
@@ -844,13 +846,13 @@ internal sealed class RdpHandler : IProtocolHandler
             if (!operationSucceeded)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"RDP CredMan cleanup failed for {credentialTarget}: {credentialError ?? "unknown error"}");
+                    $"RDP CredMan cleanup failed for the launch entry: {credentialError ?? "unknown error"}");
             }
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RDP CredMan cleanup threw for {credentialTarget}: {ex.GetType().FullName}");
+                $"RDP CredMan cleanup threw for the launch entry: {ex.GetType().FullName}");
         }
     }
 }

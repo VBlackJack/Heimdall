@@ -104,24 +104,36 @@ qui limite l'usurpation de classe de fenêtre.
 Les chemins de code RDP, SSH, SFTP et de gestion d'identifiants ne journalisent
 jamais les noms d'utilisateur, les domaines, la présence d'un mot de passe, la
 longueur d'un mot de passe, les mots de passe, les phrases secrètes ni le
-contenu des champs de saisie d'identifiants. Les lignes de journal de connexion
-peuvent nommer le protocole ; le droit d'y nommer aussi l'hôte cible dépend du
-composant, et le paragraphe suivant liste les lignes SSH et SFTP qui ne le font
-jamais. Côté SSH, un test
+contenu des champs de saisie d'identifiants. Côté SSH, un test
 de garde statique dédié vérifie que les chemins de connexion SSH n'interpolent
 ni ne journalisent jamais de nom d'utilisateur.
+
+**Une seule règle nomme une connexion dans le journal, pour tous les protocoles couverts (SSH, SFTP,
+RDP).** Une ligne de journal nomme une connexion par l'id court de son profil (`profile=3f9a1b2c`,
+les 8 premiers chiffres hexadécimaux du GUID du profil) et de sa passerelle SSH (`gateway=...`), et
+par le protocole. Elle n'écrit jamais le nom affiché du profil, texte libre qui peut nommer un
+client, ni l'hôte, ni l'hôte de la passerelle. Une connexion sans profil enregistré s'écrit
+`quick connect`, car l'id d'une connexion rapide est construit à partir de l'hôte saisi. Un id qui
+n'est pas un GUID (un profil importé garde l'id que son fichier portait) s'écrit `#` suivi des 8
+premiers chiffres hexadécimaux de son SHA-256. Un seul utilitaire écrit tout cela, `LogIdentity`
+dans `src/Heimdall.Core/Logging`, et une garde statique (`ConnectionIdentityLogGuardTests`) refuse
+un appel de journal des bibliothèques SSH, SFTP et RDP, des fichiers SSH, SFTP, RDP, tunnel, Plink,
+passerelle et clé d'hôte de l'application, et du chemin de connexion commun, qui interpole un nom
+affiché, un serveur distant, une passerelle RD, un hôte ou un membre `.Host`. Exceptions acceptées :
+l'adresse de liaison en boucle locale et le port local d'un tunnel ne nomment rien (P3-9), et les
+chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10). Pas encore
+couverts : les lignes WinRM, web, Citrix et de découverte réseau, et certaines lignes de la liste des
+serveurs.
 
 Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
 SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais
 l'hôte, le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception :
-un échec est journalisé en texte fixe avec le type de l'exception et son HResult. Exceptions
-connues : les deux lignes de refus de clé d'hôte du navigateur SFTP et la ligne de rejet de la
-boîte de dialogue de clé d'hôte quand aucune fenêtre n'est disponible écrivent hôte:port, et la ligne
-de mappage d'identifiant hérité écrit le nom affiché du serveur, ou hôte:port s'il n'en a pas. Les
+un échec est journalisé en texte fixe avec le type de l'exception et son HResult. La ligne de
+mappage d'identifiant hérité nomme le profil par son id court. Les
 fichiers SSH, SFTP, tunnel, Plink et known_hosts de l'application elle-même (vue terminal, navigateur
 SFTP, outils de clés et d'audit, import known_hosts : chaque fichier de `src/Heimdall.App` dont le nom
 le dit) n'écrivent plus non plus le texte d'une exception, vérifié par
-`SshAppLogExceptionTextGuardTests` ; ils peuvent encore nommer un hôte ou un profil. Les lignes de
+`SshAppLogExceptionTextGuardTests`, et ne nomment une connexion que selon la règle ci-dessus. Les lignes de
 journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
@@ -133,9 +145,10 @@ clavier) n'écrivent pas non plus le texte d'une exception : un échec est journ
 l'exception et son HResult seulement, y compris le diagnostic du courtier d'identifiants, qui garde le
 type et le HResult au lieu du message. Une garde statique (`RdpLogExceptionTextGuardTests`) vérifie
 chaque appel de journal de ces fichiers : `.Message`, une exception entière, son `ToString` ou son
-exception interne, et les surcharges du journaliseur qui en ajoutent une. Contrairement au côté SSH,
-les lignes de connexion et de lancement RDP écrivent encore le nom affiché du profil, l'hôte et le
-port et l'identifiant de passerelle. La ligne d'état de la vue intégrée et son infobulle d'échec
+exception interne, et les surcharges du journaliseur qui en ajoutent une. Les lignes RDP de
+connexion, de lancement, de remplissage automatique et de certificat suivent la même règle que SSH :
+l'id court du profil, jamais le nom affiché, l'hôte, la passerelle RD ni la cible d'identifiant
+`TERMSRV/<hôte>`. La ligne d'état de la vue intégrée et son infobulle d'échec
 n'affichent plus non plus le texte de l'exception : elles affichent une phrase fixe choisie selon le
 type d'échec (`RdpFailureDetail` : une erreur du contrôle avec son HResult, un délai dépassé, un accès
 refusé, l'étape d'attestation de passerelle en échec, ou le type et le HResult de tout autre échec).

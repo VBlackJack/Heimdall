@@ -346,7 +346,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         _session.Host = host;
         _session.Port = port;
         Core.Logging.FileLogger.Info(
-            $"RdpActiveXHost.SetServer: host={host} port={port} handleCreated={IsHandleCreated} clsid={_activeXClsid}");
+            $"RdpActiveXHost.SetServer: port={port} handleCreated={IsHandleCreated} clsid={_activeXClsid}");
 
         var ocx = GetActiveXInstance();
         if (ocx is not null)
@@ -2309,7 +2309,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         RdpGatewayAttestation.Apply(gateway, settings);
         Core.Logging.FileLogger.Info(
             hasGateway
-                ? $"RdpActiveXHost.ApplyGatewaySettings: RD Gateway attested host={gateway}"
+                ? "RdpActiveXHost.ApplyGatewaySettings: RD Gateway attested"
                 : "RdpActiveXHost.ApplyGatewaySettings: direct route attested, the profile names no RD Gateway");
     }
 

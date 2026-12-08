@@ -402,7 +402,8 @@ public sealed class SshConnectionFactoryTests
             KeyPassphrase = null,
             KeyPath = keyPath,
             UseLegacyPasswordAsKeyPassphrase = true,
-            LegacyCredentialName = "legacy-profile"
+            LegacyCredentialName = "legacy-profile",
+            ProfileId = "3f9a1b2c-0000-4000-8000-000000000001"
         };
 
         try
@@ -417,7 +418,9 @@ public sealed class SshConnectionFactoryTests
 
             var logFile = Directory.GetFiles(logDir, "heimdall_*.log").Single();
             var log = File.ReadAllText(logFile);
-            Assert.Contains("Legacy credential mapping for server legacy-profile", log);
+            // P2-2: the short profile id, never the display name or the host.
+            Assert.Contains("Legacy credential mapping for profile=3f9a1b2c", log);
+            Assert.DoesNotContain("legacy-profile", log);
         }
         finally
         {

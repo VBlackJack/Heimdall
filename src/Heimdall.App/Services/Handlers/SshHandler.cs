@@ -325,6 +325,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                     ct),
             UseLegacyPasswordAsKeyPassphrase = server.UsesLegacySshCredentialMapping,
             LegacyCredentialName = server.DisplayName,
+            ProfileId = server.InventoryProfileId,
             AgentForwarding = server.SshAgentForwarding,
             Compression = server.SshCompression,
             CryptoPolicy = SshCryptoPolicyResolver.Resolve(server.SshCryptoPolicy, settings.SshCryptoPolicy),

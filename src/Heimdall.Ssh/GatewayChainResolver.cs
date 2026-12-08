@@ -195,7 +195,8 @@ public static class GatewayChainResolver
             ProxyPassword = proxyPassword,
             AgentKeyFingerprint = gateway.SshAgentKeyFingerprint,
             UseLegacyPasswordAsKeyPassphrase = gateway.UsesLegacySshCredentialMapping,
-            LegacyCredentialName = gateway.Name
+            LegacyCredentialName = gateway.Name,
+            ProfileId = gateway.Id
         };
     }
 }

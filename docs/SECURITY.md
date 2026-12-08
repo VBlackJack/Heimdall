@@ -96,20 +96,31 @@ window-class spoofing.
 
 RDP, SSH, SFTP, and credential-handling code paths never log usernames,
 domains, password presence, password length, passwords, passphrases, or
-credential edit-field contents. Connect log lines may name the protocol; whether
-they may also name the target host depends on the component, and the next
-paragraph lists the SSH and SFTP lines that never do. On the SSH side, a dedicated static logging guard test
+credential edit-field contents. On the SSH side, a dedicated static logging guard test
 enforces that SSH connection paths never interpolate or log usernames.
+
+**One rule names a connection in the log, for every protocol covered (SSH, SFTP, RDP).** A log
+line names a connection by the short id of its profile (`profile=3f9a1b2c`, the first 8 hex digits
+of the profile's GUID) and of its SSH gateway (`gateway=...`), and the protocol. It never writes the
+profile's display name, which is free text that can name a customer, nor the host or the gateway
+host. A connection without a saved profile is written `quick connect`, because a quick-connect id is
+built from the typed host. An id that is not a GUID (an imported profile keeps the id its file
+carried) is written as `#` and the first 8 hex digits of its SHA-256. One helper writes all of this,
+`LogIdentity` in `src/Heimdall.Core/Logging`, and a static guard (`ConnectionIdentityLogGuardTests`)
+refuses a log call of the SSH, SFTP and RDP libraries, of the application's SSH, SFTP, RDP, tunnel,
+Plink, gateway and host-key files, and of the shared connect path that interpolates a display name,
+a remote server, an RD Gateway, a host or a `.Host` member. Accepted exceptions: the loopback bind
+address and local port of a tunnel name nothing (P3-9), and file and remote paths go through the
+path masker below (P3-10). Not covered yet: the WinRM, web, Citrix and network discovery lines, and
+some server list lines.
 
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
 agent preflight and SFTP connect paths never write the host, the remote port, the user name, a
 key fingerprint or the text of an exception: a failure is logged as fixed text with the exception
-type and HResult. Known exceptions: the two SFTP browser host-key refusal lines and the host-key
-dialog's rejection line when no window is available write host:port, and the legacy credential mapping line writes the server's display name, or host:port when it has
-none. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
+type and HResult. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
 browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
-so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`; they may
-still name a host or a profile. Log lines of the server list may still write exception text. A static guard over these files checks the
+so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`, and
+name a connection only by the rule above. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
 
@@ -118,9 +129,9 @@ embedded view, certificate trust, profile resolver, keyboard hook) never write t
 exception either: a failure is logged with the exception type and HResult only, including the
 credential broker diagnostic, which records the type and HResult instead of the message. A static
 guard (`RdpLogExceptionTextGuardTests`) checks every log call of these files for `.Message`, a whole
-exception, its `ToString` or inner exception, and the logger overloads that append one. Unlike the
-SSH side, RDP connect and launch lines still write the profile's display name, the host and port and
-the gateway id. The embedded view's status line and its failure tooltip no longer show the
+exception, its `ToString` or inner exception, and the logger overloads that append one. RDP connect,
+launch, autofill and certificate lines follow the same rule as SSH: the short profile id, never the
+display name, the host, the RD Gateway or the `TERMSRV/<host>` credential target. The embedded view's status line and its failure tooltip no longer show the
 exception text either: they show a fixed sentence chosen by the kind of failure
 (`RdpFailureDetail`: a control error with its HResult, a timeout, an access refusal, the failed
 gateway attestation step, or the type and HResult of anything else).

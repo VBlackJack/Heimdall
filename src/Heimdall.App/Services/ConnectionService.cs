@@ -367,7 +367,7 @@ public sealed class ConnectionService : IConnectionService
     private ConnectionResult PostConnectConsentStop(ServerProfileDto server, string protocol)
     {
         Core.Logging.FileLogger.Info(
-            $"Post-connect commands of '{server.RemoteServer}' need confirmation: background connection stopped (protocol={protocol}).");
+            $"Post-connect commands of {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} need confirmation: background connection stopped (protocol={protocol}).");
         return new ConnectionResult(
             false,
             _localizer.Format(BackgroundPrompts.PostConnectNeedKey, BackgroundPrompts.NameFor(server)),
@@ -396,7 +396,7 @@ public sealed class ConnectionService : IConnectionService
             if (!approved)
             {
                 Core.Logging.FileLogger.Info(
-                    $"Connection to '{server.DisplayName}' blocked: unconfirmed local-execution payload (protocol={protocol}).");
+                    $"Connection to {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} blocked: unconfirmed local-execution payload (protocol={protocol}).");
                 return new ConnectionResult(
                     false,
                     _localizer["StatusExecutionBlockedUnconfirmed"],
@@ -418,7 +418,7 @@ public sealed class ConnectionService : IConnectionService
         {
             backgroundRecorder.RemoteForwardNeeded = true;
             Core.Logging.FileLogger.Info(
-                $"Remote forward of '{server.DisplayName}' needs confirmation: background connection stopped (protocol={protocol}).");
+                $"Remote forward of {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} needs confirmation: background connection stopped (protocol={protocol}).");
             return new ConnectionResult(
                 false,
                 _localizer.Format(BackgroundPrompts.RemoteForwardNeedKey, BackgroundPrompts.NameFor(server)),
@@ -501,7 +501,7 @@ public sealed class ConnectionService : IConnectionService
             {
                 _setStatusText?.Invoke(result.Warning);
                 Core.Logging.FileLogger.Warn(
-                    $"Connection warning for {server.DisplayName}: {result.Warning}");
+                    $"Connection warning for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}: {result.Warning}");
                 if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrEmpty(server.Id))
                 {
@@ -546,7 +546,7 @@ public sealed class ConnectionService : IConnectionService
         server.RemoteBindPort = 0;
         server.RemoteLocalPort = 0;
         Core.Logging.FileLogger.Info(
-            $"Remote forward of '{server.DisplayName}' not opened: not approved (protocol={protocol}).");
+            $"Remote forward of {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} not opened: not approved (protocol={protocol}).");
 
         // Said for every protocol but the SFTP companion of an SSH session, which would overwrite
         // the status of the session it belongs to.

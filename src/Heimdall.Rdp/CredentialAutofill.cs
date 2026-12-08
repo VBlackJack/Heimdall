@@ -227,8 +227,9 @@ public static partial class CredentialAutofill
         // that was a handle per window every half second for up to ninety seconds.
         var processNames = new Dictionary<int, string>();
 
+        string hintState = string.IsNullOrWhiteSpace(targetHost) ? "none" : "set";
         FileLogger.Info(
-            $"CredentialAutofill started: pid={mstscProcessId} hostHint={targetHost} timeout={timeout.TotalSeconds:0}s interval={DefaultScanInterval.TotalMilliseconds:0}ms surface=0x{sessionSurfaceHandle.ToInt64():X}");
+            $"CredentialAutofill started: pid={mstscProcessId} hostHint={hintState} timeout={timeout.TotalSeconds:0}s interval={DefaultScanInterval.TotalMilliseconds:0}ms surface=0x{sessionSurfaceHandle.ToInt64():X}");
 
         try
         {
@@ -333,14 +334,14 @@ public static partial class CredentialAutofill
                 + JsonSerializer.Serialize(
                     new CredentialBrokerEnumerationFailureLog(
                         scan,
-                        targetHost ?? string.Empty,
+                        !string.IsNullOrWhiteSpace(targetHost),
                         evaluation.BrokerEnumerationException.GetType().Name,
                         evaluation.BrokerEnumerationException.HResult),
                     DiagnosticJsonOptions));
         }
 
         FileLogger.Info(
-            $"CredentialAutofill broker match outcome: scan={scan} targetHost={targetHost ?? string.Empty} outcome={evaluation.Diagnostics.Outcome} matchedHandle={evaluation.Diagnostics.MatchedHandle}");
+            $"CredentialAutofill broker match outcome: scan={scan} outcome={evaluation.Diagnostics.Outcome} matchedHandle={evaluation.Diagnostics.MatchedHandle}");
 
         return evaluation.Selected;
     }
@@ -482,7 +483,7 @@ public static partial class CredentialAutofill
             brokerEnumerationException,
             new CredentialBrokerMatchLog(
                 scan,
-                targetHost ?? string.Empty,
+                !string.IsNullOrWhiteSpace(targetHost),
                 mstscProcessId,
                 visibleWindowCount.GetValueOrDefault(candidates.Count),
                 candidates.Count,
@@ -937,9 +938,10 @@ public static partial class CredentialAutofill
         Exception? BrokerEnumerationException,
         CredentialBrokerMatchLog Diagnostics);
 
+    // Whether a host hint was given, never the host itself: log lines name no host.
     private sealed record CredentialBrokerMatchLog(
         int Scan,
-        string TargetHost,
+        bool HasHostHint,
         int MstscProcessId,
         int VisibleWindowCount,
         int CandidateCount,
@@ -958,7 +960,7 @@ public static partial class CredentialAutofill
 
     private sealed record CredentialBrokerEnumerationFailureLog(
         int Scan,
-        string TargetHost,
+        bool HasHostHint,
         string ExceptionType,
         int HResult);
 
