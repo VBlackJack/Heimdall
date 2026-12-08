@@ -47,6 +47,25 @@ public class VlanDetectorTests
     }
 
     [Fact]
+    public void InferFromHosts_Slash32_IsNotWidenedToSlash24()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.5"), "10.0.0.5/32");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.5/32", vlans[0].Subnet);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash31_IsNotWidenedToSlash24()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.4", "10.0.0.5"), "10.0.0.5/31");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.4/31", vlans[0].Subnet);
+        Assert.Equal(2, vlans[0].MemberIps.Count);
+    }
+
+    [Fact]
     public void InferFromHosts_EmptyList_ReturnsEmpty()
     {
         var vlans = VlanDetector.InferFromHosts([]);

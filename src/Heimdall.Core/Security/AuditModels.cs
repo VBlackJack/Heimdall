@@ -119,12 +119,35 @@ public static class AuditScore
     public static int? Compute(IEnumerable<AuditCheck> checks)
     {
         ArgumentNullException.ThrowIfNull(checks);
-        var scored = checks.Where(c => !c.IsInformational && c.Status != AuditStatus.Skipped).ToList();
+        var scored = checks.Where(IsScored).ToList();
         return scored.Count == 0
             ? null
             : (int)Math.Round(100.0 * scored.Count(c => c.Status == AuditStatus.Pass) / scored.Count);
     }
+
+    /// <summary>
+    /// The counts behind <see cref="Compute"/>: how many scored checks passed, warned, failed or
+    /// errored. Informational and skipped checks are left out, so Pass over the sum of the four
+    /// counts is the percentage.
+    /// </summary>
+    public static AuditTally Tally(IEnumerable<AuditCheck> checks)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        var scored = checks.Where(IsScored).ToList();
+        return new AuditTally(
+            scored.Count(c => c.Status == AuditStatus.Pass),
+            scored.Count(c => c.Status == AuditStatus.Warning),
+            scored.Count(c => c.Status == AuditStatus.Fail),
+            scored.Count(c => c.Status == AuditStatus.Error));
+    }
+
+    /// <summary>The one rule that says whether a check counts: not informational, and actually tested.</summary>
+    private static bool IsScored(AuditCheck check) =>
+        !check.IsInformational && check.Status != AuditStatus.Skipped;
 }
+
+/// <summary>The scored checks of an audit, by outcome.</summary>
+public sealed record AuditTally(int Pass, int Warning, int Fail, int Error);
 
 /// <summary>
 /// A single piece of evidence collected during a check, tied to a specific host.

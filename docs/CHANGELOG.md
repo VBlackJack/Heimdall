@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+- SecNumCloud audit and network map: a scope of `/31` or `/32` (a point-to-point link or a single host) is now accepted. It used to find no host, silently. The network map error message now says it supports `/16` to `/32`.
+- SecNumCloud audit: a subnet the audit cannot read (malformed, wider than `/16`, or not IPv4) and a scope that mixes a subnet with host lines, or holds more than one subnet, are now refused with a message before the audit starts, instead of running an audit that finds nothing or dropping lines silently.
+- Network map: an IPv6 address is no longer read as an IPv4 one.
+- SecNumCloud audit: the Pass, Warning and Fail counters of the results headline and the status rows of the HTML report summary now count the scored checks only, and an Error counter is shown, so they agree with the compliance percentage. The report summary adds a row for the informational checks, and the chapter headers still describe every check of their chapter.
+
 ## 2026-12-08: A SecNumCloud audit that says what it tested, RDP resize before sign-in, safer SSH and RDP logs (v2026.120801)
 
 - SecNumCloud audit: a scope made of a host list now reads the TLS certificate of each open TLS port, so CRY-03 (certificate validity) and OPS-01 / OPS-02 (domains found in certificates) are no longer always skipped in that mode. An IP address in a SAN, such as an IPv4-mapped one, is no longer taken for a domain.
