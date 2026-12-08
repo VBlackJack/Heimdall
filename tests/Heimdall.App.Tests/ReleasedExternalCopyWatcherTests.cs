@@ -296,6 +296,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 
         Assert.Equal(64, _rig.Watcher.WatchCount);
 
+        // Every baseline settled first, the evicted copy's included: one settling late would pass
+        // for the check of the save below.
+        await _rig.SettleBaselineAsync(paths.Count);
+
         _rig.Save(paths[0], "saved in the evicted copy");
         await _rig.SaveAndSettleAsync(paths[^1], "saved in the newest copy");
 
@@ -339,6 +343,29 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         Assert.Equal(Origin.ProfileId, entry.ProfileId);
         Assert.Equal(Origin.Host, entry.Host);
         Assert.Equal(Origin.PaneTitle, entry.PaneTitle);
+    }
+
+    /// <remarks>
+    /// The rig settles a save on the saved copy's own counts. With one count for all copies, a late
+    /// event of an earlier save of another copy passed for this save's change, the clock moved before
+    /// this copy's own event came, and its save was never checked.
+    /// </remarks>
+    [Fact]
+    public async Task AnEventOfOneCopy_DoesNotCountForAnother()
+    {
+        string first = _rig.NewCopy("first");
+        string second = _rig.NewCopy("second");
+        _rig.Watcher.Watch(_rig.Copy(first, "/srv/app/first.conf"), Origin);
+        _rig.Watcher.Watch(_rig.Copy(second, "/srv/app/second.conf"), Origin);
+        await _rig.SettleBaselineAsync(2);
+        (long Armed, long Completed) secondBefore = _rig.Watcher.CountsOf(second)!.Value;
+        long firstArmed = _rig.Watcher.CountsOf(first)!.Value.Armed;
+
+        _rig.Save(first, "first, saved");
+        await WatchRig.WaitForAsync(() => _rig.Watcher.CountsOf(first)!.Value.Armed > firstArmed, "the first copy's change to be seen");
+        await _rig.AdvanceAndSettleAsync();
+
+        Assert.Equal(secondBefore, _rig.Watcher.CountsOf(second)!.Value);
     }
 
     [Fact]
@@ -462,13 +489,26 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
             await WaitForAsync(() => Watcher.CompletedChecks >= expected, "the baseline of the copies to settle");
         }
 
+        /// <summary>
+        /// Saves one copy and waits for that copy's own check, on that copy's own counts: with several
+        /// copies watched, a late event of an earlier save of another copy must not pass for this one.
+        /// </summary>
         public async Task SaveAndSettleAsync(string path, string content)
         {
-            long armed = Watcher.ArmedCount;
+            long armed = ArmedOf(path);
             Save(path, content);
-            await WaitForAsync(() => Watcher.ArmedCount > armed, "the change to be seen");
-            await AdvanceAndSettleAsync();
+            await WaitForAsync(() => ArmedOf(path) > armed, "the change to be seen");
+            await AdvanceUntilACheckEndsAsync(() => ArmedOf(path), () => CompletedOf(path));
         }
+
+        public Task AdvanceAndSettleAsync()
+            => AdvanceUntilACheckEndsAsync(() => Watcher.ArmedCount, () => Watcher.CompletedChecks);
+
+        private long ArmedOf(string path)
+            => (Watcher.CountsOf(path) ?? throw new InvalidOperationException("the copy is not watched")).Armed;
+
+        private long CompletedOf(string path)
+            => (Watcher.CountsOf(path) ?? throw new InvalidOperationException("the copy is not watched")).Completed;
 
         /// <summary>
         /// Advances the debounce until a check has ended. One save raises several file events, and
@@ -479,20 +519,20 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         /// its retry and counts its check before <c>Advance</c> returns. A check moved off that
         /// thread would let the retry's arm send the clock forward again.
         /// </summary>
-        public async Task AdvanceAndSettleAsync()
+        private async Task AdvanceUntilACheckEndsAsync(Func<long> armedCount, Func<long> completedChecks)
         {
-            long done = Watcher.CompletedChecks;
+            long done = completedChecks();
             DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
             while (DateTime.UtcNow < deadline)
             {
-                long armed = Watcher.ArmedCount;
+                long armed = armedCount();
                 Time.Advance(Debounce);
-                while (Watcher.CompletedChecks <= done && Watcher.ArmedCount == armed && DateTime.UtcNow < deadline)
+                while (completedChecks() <= done && armedCount() == armed && DateTime.UtcNow < deadline)
                 {
                     await Task.Delay(5);
                 }
 
-                if (Watcher.CompletedChecks > done)
+                if (completedChecks() > done)
                 {
                     return;
                 }
