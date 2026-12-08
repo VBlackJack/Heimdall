@@ -31,6 +31,17 @@ internal interface IPlinkHostKeyProbe
 
 internal sealed class DefaultPlinkHostKeyProbe : IPlinkHostKeyProbe
 {
+    private readonly IPuttySessionRegistry? _sessionRegistry;
+
+    /// <summary>Creates the probe.</summary>
+    /// <param name="sessionRegistry">
+    /// Where the Plink fallback writes its clean probe session; the Windows registry when null.
+    /// </param>
+    public DefaultPlinkHostKeyProbe(IPuttySessionRegistry? sessionRegistry = null)
+    {
+        _sessionRegistry = sessionRegistry;
+    }
+
     public async Task<PlinkHostKeyPresentation?> ProbeAsync(
         string plinkPath,
         string host,
@@ -79,7 +90,8 @@ internal sealed class DefaultPlinkHostKeyProbe : IPlinkHostKeyProbe
                 port,
                 username,
                 timeoutMs,
-                ct)
+                ct,
+                _sessionRegistry)
             .ConfigureAwait(false);
     }
 }

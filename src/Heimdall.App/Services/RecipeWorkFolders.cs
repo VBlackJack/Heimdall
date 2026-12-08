@@ -54,6 +54,10 @@ public sealed class RecipeWorkFolders : IRecipeWorkFolders
 
     private readonly string _root;
 
+    // One deletion at a time: when the run's own cleanup and the closing of the tab delete the same folder,
+    // the second must not return (having failed on a half-deleted tree) while the first is still removing it.
+    private readonly object _deleteGate = new();
+
     /// <summary>Creates the service over a run folder root.</summary>
     /// <param name="root">The folder under which each run gets its own folder; <see cref="DefaultRoot(string)"/> in production.</param>
     public RecipeWorkFolders(string root)
@@ -102,9 +106,15 @@ public sealed class RecipeWorkFolders : IRecipeWorkFolders
             string parent = Path.GetDirectoryName(full) ?? string.Empty;
 
             // Only a direct child of the run root is ever deleted, whatever the caller passes.
-            if (string.Equals(parent, _root, StringComparison.OrdinalIgnoreCase) && Directory.Exists(full))
+            if (string.Equals(parent, _root, StringComparison.OrdinalIgnoreCase))
             {
-                Directory.Delete(full, recursive: true);
+                lock (_deleteGate)
+                {
+                    if (Directory.Exists(full))
+                    {
+                        Directory.Delete(full, recursive: true);
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)

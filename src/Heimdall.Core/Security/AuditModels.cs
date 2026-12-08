@@ -33,9 +33,13 @@ public enum AuditStatus { Pass, Warning, Fail, Error, Skipped }
 // ── Scope & Options ──────────────────────────────────────────────────
 
 /// <summary>
-/// Defines what the audit targets: an explicit host list, a CIDR subnet,
-/// and/or a gateway to tunnel through.
+/// Defines what the audit targets: an explicit host list and/or a CIDR subnet.
 /// </summary>
+/// <remarks>
+/// <see cref="GatewayId"/> records the gateway selected when the scope was built, which only
+/// suggested the subnets. No check is tunneled through it: every connection is opened from the
+/// computer that runs the audit.
+/// </remarks>
 public sealed record AuditScope(
     IReadOnlyList<string> Targets,
     string? Subnet,
@@ -96,6 +100,30 @@ public sealed class AuditCheck
     public AuditStatus Status { get; set; } = AuditStatus.Skipped;
     public string Summary { get; set; } = "";
     public List<AuditEvidence> Evidence { get; init; } = [];
+
+    /// <summary>
+    /// True for a check that informs without measuring a SecNumCloud requirement: it is shown with
+    /// its status but left out of the compliance score.
+    /// </summary>
+    public bool IsInformational { get; init; }
+}
+
+/// <summary>The compliance score of an audit: passed checks over the checks that were scored.</summary>
+public static class AuditScore
+{
+    /// <summary>
+    /// The percentage of passed checks among the checks that count: skipped checks (nothing was
+    /// tested) and informational checks are left out. Null when no check counts, so a run where
+    /// nothing answered shows no score instead of 0 %.
+    /// </summary>
+    public static int? Compute(IEnumerable<AuditCheck> checks)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        var scored = checks.Where(c => !c.IsInformational && c.Status != AuditStatus.Skipped).ToList();
+        return scored.Count == 0
+            ? null
+            : (int)Math.Round(100.0 * scored.Count(c => c.Status == AuditStatus.Pass) / scored.Count);
+    }
 }
 
 /// <summary>

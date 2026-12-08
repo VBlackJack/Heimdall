@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services;
+using Heimdall.App.Services.Handlers;
+using Heimdall.Ssh.Plink;
+using Microsoft.Win32;
 
 namespace Heimdall.App.Tests;
 
@@ -25,6 +29,8 @@ namespace Heimdall.App.Tests;
 public sealed class PlinkHostKeyRejectionProbeTests
 {
     private const string RejectionLine = "Host key not in manually configured list";
+    private const string ProbeSessionName = "HEIMDALL-probe-test";
+    private const int ProbeTimeoutMs = 5000;
     private const string FingerprintHeader = "Host key fingerprint is:";
     private const string KeyLine = "ssh-ed25519 255 SHA256:FGu8GWjk83MKlI+31IUBrGUMiJ46UKMUyY7XcrS9YeI";
     private const string ExpectedAlgorithm = "ssh-ed25519";
@@ -53,7 +59,7 @@ public sealed class PlinkHostKeyRejectionProbeTests
     [Fact]
     public void ProbeArguments_StopBeforeAuthentication_AndStayMinimal()
     {
-        string[] args = PlinkHostKeyProbe.BuildProbeArguments(2299, "probe@host.example.test");
+        string[] args = PlinkHostKeyProbe.BuildProbeArguments(2299, "probe@host.example.test", ProbeSessionName);
 
         Assert.Contains("-noagent", args);
         Assert.Contains("-noshare", args);
@@ -64,12 +70,77 @@ public sealed class PlinkHostKeyRejectionProbeTests
         Assert.Matches("^SHA256:A{43}$", args[hostKey + 1]);
         Assert.Equal("probe@host.example.test", args[^1]);
         Assert.True(hostKey < args.Length - 1);
-        Assert.Equal(["-v", "-batch"], args[..2]);
+        Assert.Equal(["-load", ProbeSessionName], args[..2]);
+        Assert.Equal(["-v", "-batch"], args[2..4]);
+        Assert.Single(args, arg => arg == "-load");
         Assert.Equal("2299", args[Array.IndexOf(args, "-P") + 1]);
-        foreach (string forbidden in new[] { "-A", "-L", "-R", "-D", "-load" })
+        foreach (string forbidden in new[] { "-A", "-L", "-R", "-D" })
         {
             Assert.DoesNotContain(forbidden, args);
         }
+    }
+
+    [Fact]
+    public void ProbeSession_TurnsGssapiAuthenticationAndKeyExchangeOff_OnTopOfTheSafeSet()
+    {
+        IReadOnlyList<PuttyRegistryValue> values = PlinkCleanSession.ProbeValues;
+
+        foreach (PuttyRegistryValue safe in PlinkCleanSession.SafeValues)
+        {
+            Assert.Contains(values, v => v.Name == safe.Name && v.Kind == safe.Kind && v.Value.Equals(safe.Value));
+        }
+
+        foreach (string gssapi in new[] { "AuthGSSAPI", "AuthGSSAPIKEX" })
+        {
+            Assert.Contains(values, v => v.Name == gssapi && v.Kind == RegistryValueKind.DWord && v.Value.Equals(0));
+        }
+
+        Assert.Equal(PlinkCleanSession.SafeValues.Count + 2, values.Count);
+        Assert.DoesNotContain(values, v => v.Name == "HostName");
+    }
+
+    [Fact]
+    public async Task ProbeAsync_WritesTheProbeSessionAndRemovesItAfterTheRun()
+    {
+        InMemoryPuttySessionRegistry registry = new();
+        string missingPlink = Path.Combine(Path.GetTempPath(), $"heimdall-{Guid.NewGuid():N}", "plink.exe");
+
+        PlinkHostKeyPresentation? presentation = await PlinkHostKeyProbe.ProbeAsync(
+            missingPlink, "host.example.test", 22, null, ProbeTimeoutMs, CancellationToken.None, registry);
+
+        Assert.Null(presentation);
+        string written = Assert.Single(registry.Written);
+        Assert.True(PlinkSizeSessionNaming.IsHeimdallSession(written));
+        Assert.Equal(written, Assert.Single(registry.Deleted));
+        Assert.Empty(registry.GetSessionNames());
+    }
+
+    [Fact]
+    public async Task ProbeAsync_NoCleanSession_DoesNotProbeOnTheUserDefaults()
+    {
+        InMemoryPuttySessionRegistry registry = new() { WriteFailure = new UnauthorizedAccessException("denied") };
+        string missingPlink = Path.Combine(Path.GetTempPath(), $"heimdall-{Guid.NewGuid():N}", "plink.exe");
+
+        PlinkHostKeyPresentation? presentation = await PlinkHostKeyProbe.ProbeAsync(
+            missingPlink, "host.example.test", 22, null, ProbeTimeoutMs, CancellationToken.None, registry);
+
+        Assert.Null(presentation);
+        Assert.Empty(registry.Written);
+        Assert.Single(registry.Deleted);
+        Assert.Empty(registry.GetSessionNames());
+    }
+
+    [Fact]
+    public async Task ProbeAsync_InvalidHost_NeverTouchesTheRegistry()
+    {
+        InMemoryPuttySessionRegistry registry = new();
+
+        PlinkHostKeyPresentation? presentation = await PlinkHostKeyProbe.ProbeAsync(
+            "plink.exe", "bad host\"name", 22, null, ProbeTimeoutMs, CancellationToken.None, registry);
+
+        Assert.Null(presentation);
+        Assert.Empty(registry.Written);
+        Assert.Empty(registry.Deleted);
     }
 
     [Fact]

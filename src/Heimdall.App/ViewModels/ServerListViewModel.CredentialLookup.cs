@@ -110,7 +110,7 @@ public partial class ServerListViewModel
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("Confirming the credential lookup failed", ex);
+            Core.Logging.FileLogger.Error($"Confirming the credential lookup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             StatusMessageRequested?.Invoke(_localizer["StatusCredentialLookupConfirmFailed"]);
             return 0;
         }

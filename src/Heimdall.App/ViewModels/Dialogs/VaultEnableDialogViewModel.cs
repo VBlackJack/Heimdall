@@ -152,19 +152,19 @@ public partial class VaultEnableDialogViewModel : ObservableObject, IPasswordRef
             catch (VaultStoreException ex)
             {
                 // Recoverable, and the store is named so a damaged file can be found.
-                FileLogger.Error("Vault enable failed", ex);
+                FileLogger.Error($"Vault enable failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.Format("VaultStoreFailureError", _localizer.GetString(ex.StoreNameKey));
             }
             catch (VaultDisableJournalPendingException ex)
             {
                 // An interrupted turn-off is still waiting to be undone: nothing was changed.
-                FileLogger.Error("Vault enable refused", ex);
+                FileLogger.Error($"Vault enable refused: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultEnableJournalPendingError");
             }
             catch (Exception ex)
             {
                 // Recoverable: the lifecycle persisted a resumable marker before migrating.
-                FileLogger.Error("Vault enable failed", ex);
+                FileLogger.Error($"Vault enable failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultEnableError");
             }
             finally

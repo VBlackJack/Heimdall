@@ -38,7 +38,8 @@ namespace Heimdall.App.Views.Tools;
 /// SecNumCloud v3.2 compliance audit tool. Scans infrastructure targets against
 /// ANSSI SecNumCloud requirements across four chapters: Network, Cryptography,
 /// Access Control, and Operations. Supports CIDR and host-list scopes with
-/// optional gateway tunneling and multi-format report export.
+/// subnet suggestions from an SSH gateway (the checks themselves always run from this
+/// computer) and multi-format report export.
 /// </summary>
 public partial class SecNumCloudAuditView : UserControl, IToolView
 {
@@ -112,7 +113,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         LblScope.Text = L("ToolAuditScope");
         TxtScope.Tag = L("ToolAuditScopeWatermark");
         LblDepth.Text = L("ToolAuditDepth");
-        LblRouteVia.Text = L("ToolTunnelRouteVia");
+        LblRouteVia.Text = L(SubnetsFromKey);
         LblCompliance.Text = L("ToolAuditCompliance");
 
         ChkNetwork.Content = L("ToolAuditChkNetwork");
@@ -140,7 +141,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         System.Windows.Automation.AutomationProperties.SetName(ChkCrypto, L("ToolAuditChkCrypto"));
         System.Windows.Automation.AutomationProperties.SetName(ChkAccess, L("ToolAuditChkAccess"));
         System.Windows.Automation.AutomationProperties.SetName(ChkOperations, L("ToolAuditChkOperations"));
-        System.Windows.Automation.AutomationProperties.SetName(CmbRouteVia, L("ToolTunnelRouteVia"));
+        System.Windows.Automation.AutomationProperties.SetName(CmbRouteVia, L(SubnetsFromKey));
         System.Windows.Automation.AutomationProperties.SetName(BtnStartStop, L("ToolAuditBtnStart"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportHtml, L("ToolAuditBtnExportHtml"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportCsv, L("ToolAuditBtnExportCsv"));
@@ -157,6 +158,12 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     private void OnGatewaySelected(Heimdall.Core.Configuration.SshGatewayDto? gateway)
     {
         _selectedGateway = gateway;
+
+        // The engine opens every connection from this computer; the gateway only feeds subnet
+        // detection. Said on screen so a remote subnet is not read as audited through it.
+        TxtGatewayChecksLocal.Text = gateway is null ? string.Empty : L(GatewayChecksLocalKey);
+        TxtGatewayChecksLocal.Visibility = gateway is null ? Visibility.Collapsed : Visibility.Visible;
+
         if (gateway is null)
         {
             // Revert to local subnet when switching back to Direct
@@ -361,8 +368,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 DisplayResults(report);
 
                 var totalChecks = report.Chapters.Sum(c => c.Checks.Count);
-                var passChecks = report.Chapters.Sum(c => c.PassCount);
-                var compliance = totalChecks > 0 ? (int)Math.Round(100.0 * passChecks / totalChecks) : 0;
+                var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
 
                 var duration = report.EndTime - report.StartTime;
                 var hostCount = (scope.Targets.Count > 0 ? scope.Targets.Count : 0) +
@@ -375,7 +381,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 };
                 TxtFooterStats.Text = string.Join(" | ", stats);
 
-                var completeMsg = string.Format(L("ToolAuditComplete"), compliance);
+                var completeMsg = compliance is { } score
+                    ? string.Format(L("ToolAuditComplete"), score)
+                    : L("ToolAuditCompleteNoScore");
                 TxtPhase.Text = completeMsg;
                 TxtCurrentCheck.Text = "";
             });
@@ -477,14 +485,16 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         HideInlineError();
 
         // Overall compliance
-        var totalChecks = report.Chapters.Sum(c => c.Checks.Count);
         var passChecks = report.Chapters.Sum(c => c.PassCount);
         var warnChecks = report.Chapters.Sum(c => c.WarnCount);
         var failChecks = report.Chapters.Sum(c => c.FailCount);
-        var compliance = totalChecks > 0 ? (int)Math.Round(100.0 * passChecks / totalChecks) : 0;
+        var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
 
-        TxtCompliancePercent.Text = $"{compliance}%";
-        TxtCompliancePercent.Foreground = GetComplianceBrush(compliance);
+        // No scored check (nothing answered, or only informational checks): no score, not 0 %.
+        TxtCompliancePercent.Text = compliance is { } score ? $"{score}%" : NoScoreText;
+        TxtCompliancePercent.Foreground = compliance is { } percent
+            ? GetComplianceBrush(percent)
+            : (Brush)FindResource("TextDisabledBrush");
 
         TxtPassCount.Text = $"{L("ToolAuditPass")}: {passChecks}";
         TxtPassCount.Foreground = (Brush)FindResource("SuccessTextBrush");
@@ -628,7 +638,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
         var clauseText = new TextBlock
         {
-            Text = check.SecNumCloudClause,
+            Text = check.IsInformational
+                ? $"{check.SecNumCloudClause} - {L("AuditCheckInformational")}"
+                : check.SecNumCloudClause,
             FontSize = (double)FindResource("FontSizeCaption"),
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             Margin = new Thickness(0, 2, 0, 2),
@@ -845,6 +857,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         _ => (Brush)FindResource("TextDisabledBrush"),
     };
 
+    /// <summary>Shown in place of the percentage when no check could be scored.</summary>
+    private const string NoScoreText = "-";
+
     private Brush GetComplianceBrush(int percent) => percent switch
     {
         >= 80 => (Brush)FindResource("SuccessTextBrush"),
@@ -903,6 +918,15 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         TxtError.Text = message;
         TxtError.Visibility = Visibility.Visible;
     }
+
+    /// <summary>The line under the scope while a gateway is selected.</summary>
+    internal const string GatewayChecksLocalKey = "ToolAuditGatewayChecksLocal";
+
+    /// <summary>
+    /// The label of the gateway picker. Not the shared "Route via" label of the network tools:
+    /// this tool routes nothing through the gateway, it only asks it for subnets.
+    /// </summary>
+    internal const string SubnetsFromKey = "ToolAuditSubnetsFrom";
 
     // A chapter's three counts differ by mark as well as by colour, so a reader who cannot
     // tell the success green from the failure red still tells the counts apart.

@@ -517,8 +517,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _configManager.SettingsChanged += OnSettingsChanged;
 
         // A settings save: nothing is pending any more, so the panel reloads with everything else.
-        _onConfigurationChanged = async () =>
-            await ReloadConfigurationAsync(await _configManager.LoadSettingsAsync());
+        _onConfigurationChanged = async () => await ReloadConfigurationFromStoreAsync();
         Settings.ConfigurationChanged += _onConfigurationChanged;
 
         // Saved sessions rewritten or imported from the settings panel: the list follows, the panel
@@ -815,7 +814,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
         try
         {
-            var settings = await _configManager.LoadSettingsAsync();
+            var settings = await LoadNewestSettingsAsync();
             var servers = await _configManager.LoadServersAsync();
 
             // Started now and awaited just before the session restore below, which may reconnect a
@@ -834,8 +833,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
             _hostKeyStore.LoadFromConfig(hostKeyEntries);
 
+            // A save can be published while the servers load: an echo then already holds a newer
+            // snapshot, which the document read above must not overwrite.
+            settings = NewestSettingsOr(settings);
             _currentSettings = settings;
             await Tunnels.ResolveAndApplyPanelStateAsync();
+            settings = NewestSettingsOr(settings);
             ServerList.LoadServers(servers, settings);
             ApplyTabGroupingPreference(settings);
             Settings.LoadFromSettings(settings);
@@ -862,8 +865,12 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     public IReadOnlyList<SessionSnapshotEntry> GetSessionSnapshotEntries()
         => SessionSnapshotProjection.FromSessions(Connection.ActiveSessions);
 
-    private void OnSettingsChanged(AppSettings settings)
+    private void OnSettingsChanged(AppSettings echo)
     {
+        // The event describes the moment of its own write, and the echo of an earlier save can
+        // still be on its way after a newer one was published: the published snapshot is the
+        // truth, and the argument stands in only for a manager that keeps none.
+        AppSettings settings = _configManager.CurrentSettings ?? echo;
         _currentSettings = settings;
         _ = _uiDispatcher.InvokeAsync(() => ApplyTabGroupingPreference(settings));
         SleepPrevention.Enabled = settings.PreventSleepDuringSession;
@@ -880,9 +887,15 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _ = _uiDispatcher.InvokeAsync(() => Settings.AbsorbExternallyCreatedGateways(settings));
     }
 
-    /// <summary>Takes the tab grouping choice a settings object carries without writing it back.</summary>
-    private void ApplyTabGroupingPreference(AppSettings settings)
+    /// <summary>Takes the tab grouping choice without writing it back.</summary>
+    /// <remarks>
+    /// Reads the published snapshot when it runs rather than the one it was handed: a post queued
+    /// by an earlier echo would otherwise regroup the tabs with an old choice until the next echo
+    /// lands. The argument stands in only for a manager that keeps no snapshot.
+    /// </remarks>
+    private void ApplyTabGroupingPreference(AppSettings fallback)
     {
+        AppSettings settings = _configManager.CurrentSettings ?? fallback;
         _applyingTabGroupingPreference = true;
         try
         {
@@ -1253,8 +1266,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         var connType = dto.ConnectionType;
         var settings = await _configManager.LoadSettingsAsync();
 
-        // Credential-safe logging: host + protocol only, never username/password.
-        Core.Logging.FileLogger.Info($"Connect as {connType} to host={dto.RemoteServer}");
+        // Credential-safe logging: protocol only, never the typed host or the credentials.
+        Core.Logging.FileLogger.Info($"Connect as {connType} ({Core.Logging.LogIdentity.QuickConnect})");
 
         var connectionService = ServerList.ConnectionService;
         ConnectionResult result = connType switch
@@ -1549,6 +1562,48 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         }
     }
 
+    /// <summary>Reloads the whole configuration from the store after a settings save.</summary>
+    /// <remarks>
+    /// The servers are read first, so that no await separates the choice of the settings snapshot
+    /// from its application: a save published during the servers read is then the one applied.
+    /// </remarks>
+    internal async Task ReloadConfigurationFromStoreAsync()
+    {
+        List<ServerProfileDto> servers = await _configManager.LoadServersAsync();
+        await ReloadConfigurationAsync(await LoadNewestSettingsAsync(), servers);
+    }
+
+    /// <summary>
+    /// Loads the settings and returns the newest snapshot the manager has published since.
+    /// </summary>
+    /// <remarks>
+    /// A load can return a document older than an echo already raised, when a save completes while
+    /// it reads. The snapshot read after the load is never older than the load itself.
+    /// </remarks>
+    private async Task<AppSettings> LoadNewestSettingsAsync()
+    {
+        AppSettings loaded = await _configManager.LoadSettingsAsync();
+        return NewestSettingsOr(loaded);
+    }
+
+    /// <summary>
+    /// The manager's published snapshot, or <paramref name="fallback"/> for a manager that keeps none.
+    /// </summary>
+    /// <remarks>
+    /// Read again after every await that sits between a settings read and its application: an
+    /// echo can publish a newer snapshot meanwhile, and the older one must not overwrite it.
+    /// </remarks>
+    private AppSettings NewestSettingsOr(AppSettings fallback)
+        => _configManager.CurrentSettings ?? fallback;
+
+    /// <summary>Reloads the whole configuration from the settings and servers given.</summary>
+    /// <remarks>
+    /// <c>_currentSettings</c>, the session list, the settings panel and the scheduled tasks take
+    /// <paramref name="settings"/> as given. The tab grouping choice does not: it follows the
+    /// manager's published snapshot when one exists (see <see cref="ApplyTabGroupingPreference"/>),
+    /// and takes the argument only from a manager that keeps none. The reload after a settings
+    /// save goes through <see cref="ReloadConfigurationFromStoreAsync"/>.
+    /// </remarks>
     internal async Task ReloadConfigurationAsync(AppSettings settings, List<ServerProfileDto>? servers = null)
     {
         _currentSettings = settings;

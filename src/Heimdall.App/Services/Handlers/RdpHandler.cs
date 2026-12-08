@@ -198,8 +198,11 @@ internal sealed class RdpHandler : IProtocolHandler
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(settings);
 
+        // Log lines name the connection by its profile's short id, never by its display name,
+        // host or gateway host (see LogIdentity).
+        string profileTag = Core.Logging.LogIdentity.Profile(server.InventoryProfileId);
         Core.Logging.FileLogger.Info(
-            $"ConnectRdpAsync: {server.DisplayName} ({server.RemoteServer}:{server.RemotePort}) Gateway={server.SshGatewayId ?? "none"}");
+            $"ConnectRdpAsync: {profileTag} {Core.Logging.LogIdentity.Gateway(server.SshGatewayId)}");
         _connectionSm.TryTransition(server.Id, ConnectionState.ValidatingConfig);
 
         var rdpMode = ResolveEffectiveMode(server, rdpModeOverride);
@@ -295,12 +298,12 @@ internal sealed class RdpHandler : IProtocolHandler
                 !string.IsNullOrEmpty(server.RdpPasswordEncrypted);
             if (hasStoredSecret && !clientAuthenticatesServer)
             {
-                // With NLA off the .rdp file says "authentication level:i:0": mstsc connects
-                // to whoever answers without checking the server, and this path has no
+                // With NLA off the .rdp file asks mstsc to check the server and warn on failure
+                // (level 2), but the user can click through that warning and this path has no
                 // certificate gate of its own. Neither staging the entry nor filling the
                 // prompt: the user types the password into the client, knowingly.
                 Core.Logging.FileLogger.Warn(
-                    $"RDP external launch to {rdpHost}: server authentication is off, sign-in left to the client");
+                    $"RDP external launch for {profileTag}: server authentication is off, sign-in left to the client");
                 warning = _localizer["RdpExternalNoServerAuthenticationNotice"];
             }
             else if (!string.IsNullOrEmpty(server.RdpUsername) &&
@@ -337,7 +340,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     // still waiting to be read. Launching now would open this session as that
                     // account, so the user retries once the earlier launch has consumed it.
                     Core.Logging.FileLogger.Warn(
-                        $"RDP launch to {rdpHost} refused: an earlier launch for another account is still in flight");
+                        $"RDP launch for {profileTag} refused: an earlier launch for another account is still in flight");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorLaunchInFlightForAnotherAccount"],
@@ -402,7 +405,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 catch (Exception swEx)
                 {
                     Core.Logging.FileLogger.Error(
-                        $"Atomic ACL write failed for .rdp file; launch stopped: {swEx.Message}");
+                        $"Atomic ACL write failed for .rdp file; launch stopped: {swEx.GetType().Name} 0x{swEx.HResult:X8}");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
@@ -418,7 +421,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
                 catch (Exception writeEx)
                 {
-                    Core.Logging.FileLogger.Error("Failed to write .rdp file", writeEx);
+                    Core.Logging.FileLogger.Error($"Failed to write .rdp file: {writeEx.GetType().Name} 0x{writeEx.HResult:X8}");
                     return new ConnectionResult(
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
@@ -434,7 +437,7 @@ internal sealed class RdpHandler : IProtocolHandler
             }
             catch (Exception launchEx)
             {
-                Core.Logging.FileLogger.Error("RDP launch failed", launchEx);
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     _localizer["RdpErrorMstscLaunch"],
@@ -445,7 +448,7 @@ internal sealed class RdpHandler : IProtocolHandler
             if (mstscProcess is null)
             {
                 var launchEx = new InvalidOperationException(_localizer["RdpErrorMstscLaunch"]);
-                Core.Logging.FileLogger.Error("RDP launch failed", launchEx);
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     launchEx.Message,
@@ -455,10 +458,9 @@ internal sealed class RdpHandler : IProtocolHandler
 
             var mstscPid = mstscProcess.Id;
             Core.Logging.FileLogger.Info(
-                $"Launched mstsc.exe PID={mstscPid} for {server.DisplayName} ({rdpHost}:{rdpPort})");
+                $"Launched mstsc.exe PID={mstscPid} for {profileTag}");
 
             var serverIdForExitClosure = server.Id;
-            var displayNameForExitClosure = server.DisplayName;
             var stateMachineForExitClosure = _connectionSm;
 
             // Owned by the autofill task below, which disposes it when the fill returns.
@@ -489,7 +491,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
 
                     Core.Logging.FileLogger.Info(
-                        $"External mstsc.exe exited PID={mstscPid} ExitCode={exitCode} server={displayNameForExitClosure}");
+                        $"External mstsc.exe exited PID={mstscPid} ExitCode={exitCode} {profileTag}");
 
                     try
                     {
@@ -504,7 +506,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"Autofill watcher cancellation on mstsc.exe exit failed: {ex.Message}");
+                            $"Autofill watcher cancellation on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
 
                     try
@@ -518,7 +520,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"State transition on mstsc.exe exit failed: {ex.Message}");
+                            $"State transition on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
 
                     try
@@ -528,7 +530,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"Tunnel release on mstsc.exe exit failed: {ex.Message}");
+                            $"Tunnel release on mstsc.exe exit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                 }
                 finally
@@ -541,7 +543,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
                     catch (Exception ex)
                     {
-                        Core.Logging.FileLogger.Warn($"mstsc.exe Process.Dispose failed: {ex.Message}");
+                        Core.Logging.FileLogger.Warn($"mstsc.exe Process.Dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                 }
             };
@@ -574,7 +576,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         if (!filled)
                         {
                             Core.Logging.FileLogger.Warn(
-                                $"External RDP CredUI autofill timed out for {server.DisplayName}");
+                                $"External RDP CredUI autofill timed out for {profileTag}");
                         }
                     }
                     catch (OperationCanceledException)
@@ -585,7 +587,7 @@ internal sealed class RdpHandler : IProtocolHandler
                     }
                     catch (Exception ex)
                     {
-                        Core.Logging.FileLogger.Warn($"External RDP CredUI autofill failed: {ex.Message}");
+                        Core.Logging.FileLogger.Warn($"External RDP CredUI autofill failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                     finally
                     {
@@ -611,7 +613,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Warn($"RDP cleanup failed: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"RDP cleanup failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }, CancellationToken.None);
             deferredCleanupScheduled = true;
@@ -620,7 +622,7 @@ internal sealed class RdpHandler : IProtocolHandler
         }
         catch (Heimdall.Rdp.RdpGatewayAttestationException gex)
         {
-            Core.Logging.FileLogger.Error("RDP gateway attestation failed", gex);
+            Core.Logging.FileLogger.Error($"RDP gateway attestation failed: {gex.GetType().Name} 0x{gex.HResult:X8}");
             return new ConnectionResult(
                 false,
                 _localizer["RdpGatewayAttestationFailed"],
@@ -629,7 +631,7 @@ internal sealed class RdpHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("RDP launch failed", ex);
+            Core.Logging.FileLogger.Error($"RDP launch failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new ConnectionResult(
                 false,
                 _localizer["RdpErrorLaunchFailed"],
@@ -790,13 +792,13 @@ internal sealed class RdpHandler : IProtocolHandler
                 catch (Exception ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"Stale RDP artifact sweep: failed to delete '{path}': {ex.Message}");
+                        $"Stale RDP artifact sweep: failed to delete '{path}': {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Stale RDP artifact sweep failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Stale RDP artifact sweep failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         if (deleted > 0)
@@ -822,7 +824,7 @@ internal sealed class RdpHandler : IProtocolHandler
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RDP artifact cleanup: failed to delete temp .rdp file '{rdpFile}': {ex.Message}");
+                $"RDP artifact cleanup: failed to delete temp .rdp file '{rdpFile}': {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -844,13 +846,13 @@ internal sealed class RdpHandler : IProtocolHandler
             if (!operationSucceeded)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"RDP CredMan cleanup failed for {credentialTarget}: {credentialError ?? "unknown error"}");
+                    $"RDP CredMan cleanup failed for the launch entry: {credentialError ?? "unknown error"}");
             }
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RDP CredMan cleanup threw for {credentialTarget}: {ex.GetType().FullName}");
+                $"RDP CredMan cleanup threw for the launch entry: {ex.GetType().FullName}");
         }
     }
 }

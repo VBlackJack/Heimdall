@@ -2080,7 +2080,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex)
         {
             FileLogger.Warn(
-                $"Auto-reconnect could not check the post-connect approval of {inventory?.RemoteServer} ({ex.GetType().Name}).");
+                $"Auto-reconnect could not check the post-connect approval of {LogIdentity.Profile(reconnectChain.ServerId)} ({ex.GetType().Name}).");
         }
     }
 
@@ -2720,6 +2720,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         CancellationToken sessionToken,
         bool automaticReconnect = false)
     {
+        // Log lines name the session by its profile's short id, never by its display name or host.
+        string logTag = LogIdentity.Profile(serverId);
         try
         {
             var server = await _main.ServerList.ProfileLookup.FindAsync(serverId).ConfigureAwait(false);
@@ -2752,7 +2754,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
             if (sshSession.StartupTrustDeclined)
             {
-                FileLogger.Info($"Post-connect skipped for {displayName}: declined at connect.");
+                FileLogger.Info($"Post-connect skipped for {logTag}: declined at connect.");
                 return;
             }
 
@@ -2765,7 +2767,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                         askInstead)
                     .ConfigureAwait(false))
             {
-                FileLogger.Info($"Post-connect skipped for {server.RemoteServer}: commands not approved.");
+                FileLogger.Info($"Post-connect skipped for {logTag}: commands not approved.");
                 InvokeOnUi(() => _main.StatusText = _localizer.Format(
                     "StatusPostConnectDeclined",
                     ExecutionTrustDescriber.Visible(displayName)));
@@ -2778,7 +2780,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 _localizer["PostConnectProgressStarting"],
                 userCancelCts.Cancel);
 
-            FileLogger.Info($"Post-connect: starting {runnableSteps} command(s) for {displayName}.");
+            FileLogger.Info($"Post-connect: starting {runnableSteps} command(s) for {logTag}.");
             var result = await _postConnectSequenceRunner.RunAsync(
                 server.PostConnectSteps,
                 input => sshSession.Session.Write(input + "\n"),
@@ -2786,7 +2788,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 linkedCts.Token,
                 new RemoteOsBoundStepResolver(_postConnectStepResolver, server.RemoteOs)).ConfigureAwait(false);
             FileLogger.Info(
-                $"Post-connect: {displayName} executed={result.StepsExecuted}, " +
+                $"Post-connect: {logTag} executed={result.StepsExecuted}, " +
                 $"skipped={result.StepsSkippedDisabled}, failed={result.StepsFailed}, broken={result.StepsBroken}, " +
                 $"cancelled={result.WasCancelled}, stopped={result.WasStoppedByFailurePolicy}.");
         }
@@ -2796,7 +2798,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Post-connect run failed for {displayName}: {ex.Message}", ex);
+            FileLogger.Error($"Post-connect run failed for {logTag}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {

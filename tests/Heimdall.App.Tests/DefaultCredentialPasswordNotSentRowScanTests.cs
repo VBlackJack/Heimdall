@@ -30,7 +30,10 @@ public class DefaultCredentialPasswordNotSentRowScanTests
     private const byte VncAuthenticationType = 2;
 
     private static DefaultCredentialScanner NewScanner()
-        => new(gateway: null, hostKeyTrust: null, localize: key => key + "|{0}");
+        => new(gateway: null, hostKeyTrust: null, localize: key => key + "|{0}")
+        {
+            VncExchangeTimeoutMs = CredentialScanTestScanner.VncExchangeTimeoutMs,
+        };
 
     [Fact]
     public async Task APostgresSaslRequest_IsANotTestedRow_WithItsDetail_AndDoesNotStopThePort()

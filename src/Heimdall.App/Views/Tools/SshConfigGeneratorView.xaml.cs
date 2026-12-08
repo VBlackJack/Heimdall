@@ -196,7 +196,7 @@ public partial class SshConfigGeneratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"SSH config inventory export failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"SSH config inventory export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             TxtOutput.Text = L("ToolSshConfigGenerateAllHint");
             EmptyStatePanel.Visibility = Visibility.Collapsed;
             OutputPanel.Visibility = Visibility.Visible;

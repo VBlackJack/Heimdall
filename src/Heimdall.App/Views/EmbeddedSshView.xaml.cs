@@ -879,7 +879,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"EmbeddedSSH Disconnect during dispose failed: {ex.Message}");
+                    $"EmbeddedSSH Disconnect during dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             try
@@ -906,8 +906,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _terminalSession.ProcessExited -= _terminalExitHandler;
             }
 
-            try { _terminalSession.Kill(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] terminal kill: {ex.Message}"); }
-            try { _terminalSession.Dispose(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] terminal dispose: {ex.Message}"); }
+            try { _terminalSession.Kill(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] terminal kill: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
+            try { _terminalSession.Dispose(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] terminal dispose: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
             _terminalSession = null;
         }
 
@@ -918,7 +918,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (TerminalWebView is IDisposable disposableWebView)
         {
-            try { disposableWebView.Dispose(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] WebView dispose: {ex.Message}"); }
+            try { disposableWebView.Dispose(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EmbeddedSshView] WebView dispose: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         }
 
         _outputCoalescer.Close();
@@ -989,7 +989,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSSH manual disconnect failed: {ex.Message}");
+                $"EmbeddedSSH manual disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             UpdateStatus(SessionStatusTokens.Error);
         }
     }
@@ -1133,7 +1133,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             ShowWebViewUnavailable(
                 _localizer?["ErrorWebView2InitUnavailable"]
                 ?? "ErrorWebView2InitUnavailable");
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH WebView2 initialization failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSSH WebView2 initialization failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1194,7 +1194,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid WebView2 message: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid WebView2 message: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -1260,7 +1260,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 }
                 catch (Exception ex)
                 {
-                    Core.Logging.FileLogger.Warn($"EmbeddedSSH open-url failed: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"EmbeddedSSH open-url failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
             return;
@@ -1359,13 +1359,13 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                     }
                     catch (Exception ex)
                     {
-                        Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.Message}");
+                        Core.Logging.FileLogger.Warn($"EmbeddedSSH BroadcastInput subscriber failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
                 }
             }
             catch (FormatException ex)
             {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid input payload: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid input payload: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             return;
         }
@@ -1414,7 +1414,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-write failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             return;
         }
@@ -1435,7 +1435,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH osc52-write failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"EmbeddedSSH osc52-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             return;
         }
@@ -1480,7 +1480,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-read failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-read failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
             return;
         }
@@ -1537,7 +1537,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 }
                 catch (FormatException ex)
                 {
-                    Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid last-cmd-output payload: {ex.Message}");
+                    Core.Logging.FileLogger.Warn($"EmbeddedSSH invalid last-cmd-output payload: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
 
@@ -1584,7 +1584,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH SaveToLibraryRequested subscriber failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSSH SaveToLibraryRequested subscriber failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2308,13 +2308,13 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                     break;
                 case ResizeFailureLogAction.LogCurrent:
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSSH resize failed for {clampedColumns}x{clampedRows}: {ex.Message}");
+                        $"EmbeddedSSH resize failed for {clampedColumns}x{clampedRows}: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     break;
                 case ResizeFailureLogAction.LogRepeatSummaryThenCurrent:
                     Core.Logging.FileLogger.Warn(
                         $"EmbeddedSSH previous resize failure repeated {decision.PreviousRepeatCount} times before changing.");
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSSH resize failed for {clampedColumns}x{clampedRows}: {ex.Message}");
+                        $"EmbeddedSSH resize failed for {clampedColumns}x{clampedRows}: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     break;
             }
         }
@@ -2626,7 +2626,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SSH keepalive failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SSH keepalive failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

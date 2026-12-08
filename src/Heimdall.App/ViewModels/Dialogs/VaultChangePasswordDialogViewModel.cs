@@ -127,7 +127,7 @@ public partial class VaultChangePasswordDialogViewModel : ObservableObject, IPas
             }
             catch (Exception ex)
             {
-                FileLogger.Error("Vault change-password failed", ex);
+                FileLogger.Error($"Vault change-password failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultChangeError");
             }
             finally

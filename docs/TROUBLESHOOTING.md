@@ -130,6 +130,8 @@ WinForms.Application.DoEvents();
 - A value of 0 turns the delay off.
 - The delay applies only when dynamic resolution updates are on for the server. The per-server field is shown for the "Fit window" and "Fixed" resolution modes.
 
+**Resize before sign-in**: while the remote logon screen is shown, the session refuses a seamless resize. Heimdall used to fall back to a full reconnect at that point, and that reconnect failed with 4360 when the delay ended before the user had signed in. Since this fix, a resize refused before the sign-in is kept pending: it is applied 5 seconds after the remote sign-in, without a reconnect. When you choose a resolution or toggle full screen before signing in, a notice says so. A server that never reports the sign-in gets the reconnect fallback back 3 minutes after the connect.
+
 **Files**: `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
 ---

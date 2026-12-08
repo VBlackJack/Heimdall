@@ -362,7 +362,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Failed to persist {changeCount} trusted host key change(s): {ex.Message}");
+            FileLogger.Warn($"Failed to persist {changeCount} trusted host key change(s): {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

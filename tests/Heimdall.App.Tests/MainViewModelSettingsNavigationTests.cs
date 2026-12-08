@@ -375,6 +375,153 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
         Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
     }
 
+    /// <summary>
+    /// The echo of an earlier save lands after a newer one has been published: what is applied is
+    /// the published snapshot, not the stale argument, so the tabs never regroup in between.
+    /// </summary>
+    [Fact]
+    public async Task GroupTabsByFolder_StaleEchoWhileTheCurrentSnapshotIsNewer_KeepsTheCurrentValue()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        harness.Config.Current = new AppSettings { GroupSessionTabsByFolder = false };
+
+        harness.Config.RaiseEcho(new AppSettings { GroupSessionTabsByFolder = true });
+
+        Assert.False(harness.Main.Connection.GroupTabsByFolder);
+        Assert.False(harness.Main.CurrentSettings?.GroupSessionTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// The echo's post is queued and runs later: by then a newer snapshot is published, and the
+    /// post reads it when it runs, not when it was queued.
+    /// </summary>
+    [Fact]
+    public async Task GroupTabsByFolder_QueuedEchoRunsAfterANewerSnapshot_AppliesTheSnapshotAtRunTime()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        List<Action> queuedActions = [];
+        harness.Dispatcher.InvokeAsyncActionHandler = queuedActions.Add;
+        harness.Config.Current = null;
+
+        harness.Config.RaiseEcho(new AppSettings { GroupSessionTabsByFolder = true });
+        harness.Config.Current = new AppSettings { GroupSessionTabsByFolder = false };
+        Assert.NotEmpty(queuedActions);
+        foreach (Action queuedAction in queuedActions.ToList())
+        {
+            queuedAction();
+        }
+
+        Assert.False(harness.Main.Connection.GroupTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// The startup load takes the newest published snapshot over the document it read.
+    /// </summary>
+    [Fact]
+    public async Task Load_CurrentSnapshotDiffersFromTheStoredSettings_FollowsTheCurrentSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.False((await harness.Config.LoadSettingsAsync()).GroupSessionTabsByFolder);
+        AppSettings current = new() { GroupSessionTabsByFolder = true, SessionTabGroupsOnOwnRow = true };
+        harness.Config.Current = current;
+
+        await harness.Main.LoadCommand.ExecuteAsync(null).WaitAsync(TestTimeout);
+
+        Assert.Same(current, harness.Main.CurrentSettings);
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.True(harness.Main.Connection.TabGroupsOnOwnRow);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// A save published while the startup load reads the servers is not overwritten by the
+    /// document the load read before it.
+    /// </summary>
+    [Fact]
+    public async Task Load_SavePublishedWhileTheServersLoad_KeepsTheNewerSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.True((await harness.Config.LoadSettingsAsync()).PreventSleepDuringSession);
+        harness.Config.ServersGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task load = harness.Main.LoadCommand.ExecuteAsync(null);
+        await harness.Config.ServersReadStarted.Task.WaitAsync(TestTimeout);
+        AppSettings newer = new() { PreventSleepDuringSession = false };
+        harness.Config.Current = newer;
+        harness.Config.RaiseEcho(newer);
+        harness.Config.ServersGate.SetResult(true);
+        await load.WaitAsync(TestTimeout);
+
+        Assert.Same(newer, harness.Main.CurrentSettings);
+        Assert.False(harness.Main.Settings.PreventSleepDuringSession);
+    }
+
+    /// <summary>
+    /// A save published while the reload after a settings save reads the servers is the one the
+    /// settings panel is reseeded from.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_SavePublishedWhileTheServersLoad_ReseedsThePanelFromTheNewerSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.True((await harness.Config.LoadSettingsAsync()).PreventSleepDuringSession);
+        harness.Config.ServersGate = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task reload = harness.Main.ReloadConfigurationFromStoreAsync();
+        await harness.Config.ServersReadStarted.Task.WaitAsync(TestTimeout);
+        AppSettings newer = new() { PreventSleepDuringSession = false };
+        harness.Config.Current = newer;
+        harness.Config.RaiseEcho(newer);
+        harness.Config.ServersGate.SetResult(true);
+        await reload.WaitAsync(TestTimeout);
+
+        Assert.Same(newer, harness.Main.CurrentSettings);
+        Assert.False(harness.Main.Settings.PreventSleepDuringSession);
+    }
+
+    /// <summary>
+    /// A reload after a settings save reads the store, and that read can predate an echo already
+    /// published: the published snapshot wins over the older load.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_LoadOlderThanTheCurrentSnapshot_AppliesTheCurrentSnapshot()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        Assert.False((await harness.Config.LoadSettingsAsync()).GroupSessionTabsByFolder);
+        harness.Config.Current = new AppSettings
+        {
+            GroupSessionTabsByFolder = true,
+            SessionTabGroupsOnOwnRow = true
+        };
+
+        await harness.Main.ReloadConfigurationFromStoreAsync();
+
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.True(harness.Main.Connection.TabGroupsOnOwnRow);
+        Assert.True(harness.Main.CurrentSettings?.GroupSessionTabsByFolder);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
+    /// <summary>
+    /// A manager that tracks no snapshot keeps the former behavior: the load is what is applied.
+    /// </summary>
+    [Fact]
+    public async Task ReloadFromStore_NoCurrentSnapshot_AppliesTheLoad()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        AppSettings stored = await harness.Config.LoadSettingsAsync();
+        stored.GroupSessionTabsByFolder = true;
+
+        await harness.Main.ReloadConfigurationFromStoreAsync();
+
+        Assert.True(harness.Main.Connection.GroupTabsByFolder);
+        Assert.Same(stored, harness.Main.CurrentSettings);
+    }
+
     private enum MergeBehavior
     {
         ImmediateSuccess,
@@ -996,7 +1143,18 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
 
         public Task InitializeAsync() => Task.CompletedTask;
 
+        /// <summary>
+        /// The snapshot <see cref="IConfigManager.CurrentSettings"/> reports; <c>null</c> keeps
+        /// the interface default, a manager that tracks none.
+        /// </summary>
+        public AppSettings? Current { get; set; }
+
+        AppSettings? IConfigManager.CurrentSettings => Current;
+
         public Task<AppSettings> LoadSettingsAsync() => Task.FromResult(_settings);
+
+        /// <summary>Raises the echo of a save that completed earlier, carrying its snapshot.</summary>
+        public void RaiseEcho(AppSettings snapshot) => SettingsChanged?.Invoke(snapshot);
 
         public Task SaveSettingsAsync(AppSettings settings)
         {
@@ -1028,8 +1186,25 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
             SettingsChanged?.Invoke(_settings);
         }
 
-        public Task<List<ServerProfileDto>> LoadServersAsync() =>
-            Task.FromResult(_servers.ToList());
+        /// <summary>
+        /// When set, every servers read signals <see cref="ServersReadStarted"/> and waits for it,
+        /// so a test can publish a save while a load is between its settings and servers reads.
+        /// </summary>
+        public TaskCompletionSource<bool>? ServersGate { get; set; }
+
+        public TaskCompletionSource<bool> ServersReadStarted { get; } = new(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<List<ServerProfileDto>> LoadServersAsync()
+        {
+            if (ServersGate is { } gate)
+            {
+                ServersReadStarted.TrySetResult(true);
+                await gate.Task.ConfigureAwait(false);
+            }
+
+            return _servers.ToList();
+        }
 
         public Task<TResult> MutateServersAsync<TResult>(
             Func<List<ServerProfileDto>, TResult> mutate)

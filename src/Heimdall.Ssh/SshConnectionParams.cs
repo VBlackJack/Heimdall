@@ -72,8 +72,17 @@ public sealed class SshConnectionParams
     /// </summary>
     public bool UseLegacyPasswordAsKeyPassphrase { get; init; }
 
-    /// <summary>Display name used in the legacy credential mapping log entry.</summary>
+    /// <summary>
+    /// Display name of the profile or gateway, for on-screen messages only. Log lines never write
+    /// it: they name the connection by <see cref="ProfileId"/>.
+    /// </summary>
     public string? LegacyCredentialName { get; init; }
+
+    /// <summary>
+    /// Id of the profile or gateway these parameters connect, or null for a quick connect. Log
+    /// lines write it only through <see cref="Core.Logging.LogIdentity"/>.
+    /// </summary>
+    public string? ProfileId { get; init; }
 
     /// <summary>Preferred local SSH agent order for authentication.</summary>
     public SshAgentPreference SshAgentPreference { get; init; } = SshAgentPreference.AutoOpenSshFirst;

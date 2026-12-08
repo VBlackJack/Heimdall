@@ -190,9 +190,9 @@ public sealed class ToolAvailability : IToolAvailability
 
     private void OnSettingsChanged(AppSettings settings)
     {
-        // The event can arrive after a newer write was already applied, because the settings source
-        // raises it once its own lock is released: the current snapshot, not the argument, is the
-        // truth. The argument stands in only while no snapshot exists yet.
+        // The settings source raises the event in write order, but the event still describes the
+        // moment of its write: the current snapshot, not the argument, is the truth. The argument
+        // stands in only while no snapshot exists yet.
         FrozenSet<ToolPack> previous;
         FrozenSet<ToolPack> next;
         lock (_gate)

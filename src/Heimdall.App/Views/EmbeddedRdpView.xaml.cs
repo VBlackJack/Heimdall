@@ -232,6 +232,12 @@ public partial class EmbeddedRdpView
     private int _manualResolutionWidth;
     private int _manualResolutionHeight;
     private DateTime _connectedAtUtc;
+
+    // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
+    private DateTime? _signedInAtUtc;
+
+    // A resize was refused before the sign-in settled and is waiting to be applied.
+    private bool _resizeHeldUntilSignIn;
     private DateTime _stabilizationDeadlineUtc;
     private DateTime? _reconnectStartUtc;
 
@@ -397,7 +403,8 @@ public partial class EmbeddedRdpView
             effective.Width,
             effective.Height,
             $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}",
-            force: true);
+            force: true,
+            userDriven: true);
     }
 
     /// <summary>
@@ -421,6 +428,7 @@ public partial class EmbeddedRdpView
         internal const string ResolutionHeaderFormat = "RdpResolutionHeaderFormat";
         internal const string ResolutionHeaderWithSizeFormat = "RdpResolutionHeaderWithSizeFormat";
         internal const string LetterboxHintFormat = "RdpLetterboxHintFormat";
+        internal const string ResolutionHeldUntilSignInToast = "RdpResolutionHeldUntilSignInToast";
     }
 
     private void ShowTransientToast(string message)
@@ -772,7 +780,7 @@ public partial class EmbeddedRdpView
         DisposeSequence.Run(
             RdpViewDisposeSteps.Releases(this, reason),
             () => CompleteDispose(reason),
-            ex => Core.Logging.FileLogger.WarnDetailed($"EmbeddedRDP Dispose release failed reason={reason}", ex));
+            ex => Core.Logging.FileLogger.Warn($"EmbeddedRDP Dispose release failed reason={reason} {ex.GetType().Name} 0x{ex.HResult:X8}"));
     }
 
     /// <summary>The teardown that must run: the COM host, then the last handles.</summary>
@@ -1179,7 +1187,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnWindowDpiChanged: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnWindowDpiChanged: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1239,7 +1247,7 @@ public partial class EmbeddedRdpView
                             ?? "RdpConfirmDisconnectMessage",
                             "warning"),
                         ex => Core.Logging.FileLogger.Warn(
-                            $"[EmbeddedRdpView] Disconnect confirmation failed: {ex.Message}"));
+                            $"[EmbeddedRdpView] Disconnect confirmation failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
                 }
                 finally
                 {
@@ -1540,7 +1548,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             ShowTransientToast(L("RdpSendKeysSentFailedToast"));
-            Core.Logging.FileLogger.Error("Send keys to the remote session failed.", ex);
+            Core.Logging.FileLogger.Error($"Send keys to the remote session failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1657,7 +1665,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResizeTimerTick: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResizeTimerTick: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1850,13 +1858,21 @@ public partial class EmbeddedRdpView
         _letterboxHintTimer = null;
     }
 
-    private async Task ApplyCurrentResolutionAsync(string reason, bool force = false)
+    private async Task ApplyCurrentResolutionAsync(string reason, bool force = false, bool userDriven = false)
     {
         var (width, height) = GetDisplayDimensions();
-        await ApplyResolvedResolutionAsync(width, height, reason, force);
+        await ApplyResolvedResolutionAsync(width, height, reason, force, userDriven);
     }
 
-    private async Task ApplyResolvedResolutionAsync(int width, int height, string reason, bool force = false)
+    /// <param name="userDriven">
+    /// The user asked for this size, so a hold until sign-in is announced rather than silent.
+    /// </param>
+    private async Task ApplyResolvedResolutionAsync(
+        int width,
+        int height,
+        string reason,
+        bool force = false,
+        bool userDriven = false)
     {
         if (_disposed || _rdpHost is null || _server is null)
         {
@@ -1899,7 +1915,13 @@ public partial class EmbeddedRdpView
             Core.Logging.FileLogger.Info(
                 $"EmbeddedRDP UpdateResolution requested: reason={reason} target={width}x{height} physical={updateSettings.PhysicalWidthMm}x{updateSettings.PhysicalHeightMm}mm scale={updateSettings.DesktopScaleFactor}/{updateSettings.DeviceScaleFactor} connectedFor={(DateTime.UtcNow - _connectedAtUtc).TotalSeconds:0.0}s");
 
-            var allowFallback = _settings?.RdpConfirmReconnectOnResize != true;
+            DateTime now = DateTime.UtcNow;
+            RdpResizeFallbackDecision fallback = RdpResizeFallbackPolicy.Decide(
+                _settings?.RdpConfirmReconnectOnResize == true,
+                _signedInAtUtc is { } signedInAt ? now - signedInAt : null,
+                now - _connectedAtUtc);
+            bool allowFallback = fallback == RdpResizeFallbackDecision.AllowFallback;
+
             var result = _rdpHost.UpdateResolution(
                 width,
                 height,
@@ -1908,6 +1930,14 @@ public partial class EmbeddedRdpView
                 updateSettings.DesktopScaleFactor,
                 updateSettings.DeviceScaleFactor,
                 allowFallback);
+
+            bool holdUntilSignIn = result == RdpDisplayUpdateResult.ReconnectRequired
+                && fallback == RdpResizeFallbackDecision.HoldUntilSignIn;
+            if (holdUntilSignIn)
+            {
+                HoldResizeUntilSignIn(width, height, reason, userDriven);
+                return;
+            }
 
             if (result == RdpDisplayUpdateResult.ReconnectRequired
                 && await ConfirmResolutionReconnectAsync(width, height))
@@ -1933,6 +1963,7 @@ public partial class EmbeddedRdpView
             {
                 _lastAppliedWidth = width;
                 _lastAppliedHeight = height;
+                _resizeHeldUntilSignIn = false;
             }
 
             if (result == RdpDisplayUpdateResult.ReconnectFallback)
@@ -1943,8 +1974,110 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RDP display update ({reason}): {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RDP display update ({reason}): {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowTransientToast(L("RdpResolutionUpdateFailedToast"));
+        }
+    }
+
+    /// <summary>Keeps a refused resize pending until the remote sign-in has settled.</summary>
+    /// <remarks>
+    /// A reconnect at this point drops the session while the user is still at the logon screen
+    /// (reason 4360). When the sign-in was already reported, its settle delay may still be running,
+    /// so a release is scheduled for this hold too: the one scheduled at sign-in may have fired
+    /// before this hold existed.
+    /// </remarks>
+    private void HoldResizeUntilSignIn(int width, int height, string reason, bool userDriven)
+    {
+        bool alreadyHeld = _resizeHeldUntilSignIn;
+        _resizeHeldUntilSignIn = true;
+        Core.Logging.FileLogger.Info(
+            $"EmbeddedRDP {reason} held until sign-in settles: target={width}x{height} signedIn={_signedInAtUtc.HasValue}");
+
+        if (userDriven && !alreadyHeld)
+        {
+            ShowTransientToast(L(LocaleKeys.ResolutionHeldUntilSignInToast));
+        }
+
+        if (_signedInAtUtc is { } signedInAt)
+        {
+            _ = ReleaseHeldResizeAfterSignInAsync(signedInAt);
+        }
+        else if (!alreadyHeld)
+        {
+            _ = ReleaseHeldResizeAtHoldCapAsync(_connectedAtUtc);
+        }
+    }
+
+    /// <summary>
+    /// Applies a held resize when the hold cap passes on a session that never reported a sign-in.
+    /// </summary>
+    /// <remarks>
+    /// Past the cap the policy restores the reconnect fallback, but nothing else would retry the
+    /// held size: it would wait for the next resize event. Does nothing when the session that
+    /// connected at <paramref name="connectedAtUtc"/> has ended, has reported a sign-in (its own
+    /// release applies), or no longer holds anything.
+    /// </remarks>
+    private async Task ReleaseHeldResizeAtHoldCapAsync(DateTime connectedAtUtc)
+    {
+        try
+        {
+            TimeSpan remaining = RdpResizeFallbackPolicy.HoldCap - (DateTime.UtcNow - connectedAtUtc);
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining);
+            }
+
+            if (_disposed
+                || _connectedAtUtc != connectedAtUtc
+                || _signedInAtUtc is not null
+                || !_resizeHeldUntilSignIn
+                || _rdpHost?.IsConnected != true
+                || !_allowResolutionUpdates)
+            {
+                return;
+            }
+
+            _resizeHeldUntilSignIn = false;
+            Core.Logging.FileLogger.Info("EmbeddedRDP no sign-in reported before the hold cap; applying the held resize.");
+            await ApplyCurrentResolutionAsync("hold-cap", force: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize cap release: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+    }
+
+    /// <summary>Applies a held resize once the sign-in reported at <paramref name="signedInAtUtc"/> has settled.</summary>
+    /// <remarks>
+    /// Does nothing when that sign-in belongs to an earlier session, when nothing is held any more,
+    /// or while the post-connect stabilization is still running: its end applies the queued size.
+    /// </remarks>
+    private async Task ReleaseHeldResizeAfterSignInAsync(DateTime signedInAtUtc)
+    {
+        try
+        {
+            TimeSpan remaining = RdpResizeFallbackPolicy.SignInSettleDelay - (DateTime.UtcNow - signedInAtUtc);
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining);
+            }
+
+            if (_disposed
+                || _signedInAtUtc != signedInAtUtc
+                || !_resizeHeldUntilSignIn
+                || _rdpHost?.IsConnected != true
+                || !_allowResolutionUpdates)
+            {
+                return;
+            }
+
+            _resizeHeldUntilSignIn = false;
+            Core.Logging.FileLogger.Info("EmbeddedRDP applying the resize held until sign-in.");
+            await ApplyCurrentResolutionAsync("post-sign-in", force: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] held resize release: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1974,7 +2107,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[EmbeddedRdpView] Resolution reconnect confirmation failed: {ex.Message}");
+                $"[EmbeddedRdpView] Resolution reconnect confirmation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
         finally
@@ -2098,7 +2231,7 @@ public partial class EmbeddedRdpView
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
 
             Core.Logging.FileLogger.Info(
-                $"EmbeddedRDP BeginConnect: host={connectHost}:{connectPort} size={width}x{height} dpi={displayUpdateSettings.DpiScaleX:0.##}x{displayUpdateSettings.DpiScaleY:0.##} scale={displayUpdateSettings.DesktopScaleFactor}/{displayUpdateSettings.DeviceScaleFactor} handle=0x{_rdpHost.HostHandle.ToInt64():X} clsid={_rdpHost.ActiveXClsid}");
+                $"EmbeddedRDP BeginConnect: {Core.Logging.LogIdentity.Profile(_server.InventoryProfileId)} size={width}x{height} dpi={displayUpdateSettings.DpiScaleX:0.##}x{displayUpdateSettings.DpiScaleY:0.##} scale={displayUpdateSettings.DesktopScaleFactor}/{displayUpdateSettings.DeviceScaleFactor} handle=0x{_rdpHost.HostHandle.ToInt64():X} clsid={_rdpHost.ActiveXClsid}");
 
             _rdpHost.SetServer(connectHost, connectPort);
             if (!string.IsNullOrWhiteSpace(username))
@@ -2131,8 +2264,7 @@ public partial class EmbeddedRdpView
             {
                 if (!_rdpHost.AttachEventSink())
                 {
-                    throw new InvalidOperationException(
-                        EventSinkAttachFailureMessage(_rdpHost.LastError, L));
+                    throw new RdpLocalizedFailureException(EventSinkAttachFailureMessage(L));
                 }
             }
 
@@ -2204,7 +2336,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] retry delay: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] retry delay: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return;
         }
 
@@ -2279,7 +2411,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event connect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event connect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2315,7 +2447,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event disconnect emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event disconnect emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2359,7 +2491,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event teardown emit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP session-event teardown emit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2485,7 +2617,9 @@ public partial class EmbeddedRdpView
 
             _dpiChangeDroppedDuringLockout = false;
 
-            if (resumeAction != RdpStabilizationResumeAction.None)
+            // A resize held until sign-in is owed as well, even when the queued size matches the
+            // last one applied: the held update never reached the session.
+            if (resumeAction != RdpStabilizationResumeAction.None || _resizeHeldUntilSignIn)
             {
                 Core.Logging.FileLogger.Info(
                     $"EmbeddedRDP applying resolution after stabilization ({resumeAction}): {queuedWidth}x{queuedHeight}");
@@ -2494,7 +2628,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] resolution delay: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] resolution delay: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -2533,6 +2667,7 @@ public partial class EmbeddedRdpView
             Core.Logging.FileLogger.Info(
                 $"EmbeddedRDP OnDisconnected from watchdog abort: reason={reason}; preserving connect-timeout error state");
             _userInitiatedDisconnect = false;
+            Dispatcher.Invoke(ForgetSignIn);
             return;
         }
 
@@ -2559,6 +2694,7 @@ public partial class EmbeddedRdpView
             TransitionPhase(RdpConnectionPhase.None);
             HideRedirectionIndicators();
             _allowResolutionUpdates = false;
+            ForgetSignIn();
 
             if (suppressOverlay)
             {
@@ -2608,6 +2744,7 @@ public partial class EmbeddedRdpView
             TransitionPhase(RdpConnectionPhase.None);
             HideRedirectionIndicators();
             _allowResolutionUpdates = false;
+            ForgetSignIn();
             SetPaneDiagnostic(RdpHostDiagnosticFactory.FromFatalError(errorCode));
             UpdateSessionStatus(RdpSessionStatus.Error);
             ShowReconnectOverlay();
@@ -2642,6 +2779,14 @@ public partial class EmbeddedRdpView
             + $"error={result.FailureTypeName ?? "n/a"} hr={hResult}");
     }
 
+    /// <summary>Drops the sign-in of an ended session, and any resize it was holding.</summary>
+    /// <remarks>Not called on an auto-reconnect: the remote sign-in survives the bounce.</remarks>
+    private void ForgetSignIn()
+    {
+        _signedInAtUtc = null;
+        _resizeHeldUntilSignIn = false;
+    }
+
     private void OnRdpLoginComplete()
     {
         Core.Logging.FileLogger.Info("EmbeddedRDP OnLoginComplete fired");
@@ -2653,6 +2798,11 @@ public partial class EmbeddedRdpView
             {
                 TransitionPhase(RdpConnectionPhase.Loading);
             }
+
+            // Reset on disconnect, not on connect, so a sign-in reported before OnConnected is kept.
+            DateTime signedInAt = DateTime.UtcNow;
+            _signedInAtUtc = signedInAt;
+            _ = ReleaseHeldResizeAfterSignInAsync(signedInAt);
         });
     }
 
@@ -2915,7 +3065,7 @@ public partial class EmbeddedRdpView
             else
             {
                 Core.Logging.FileLogger.Warn(
-                    $"EmbeddedRDP CredUI autofill timed out for hostHint={hostHint}");
+                    $"EmbeddedRDP CredUI autofill timed out for {Core.Logging.LogIdentity.Profile(_server?.InventoryProfileId)}");
                 Dispatcher.Invoke(() => UpdateAutofillState(RdpAutofillState.TimedOut));
             }
         }
@@ -2930,7 +3080,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Embedded RDP credential autofill failed: {ex.Message}");
+                $"Embedded RDP credential autofill failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_disposed)
             {
                 Dispatcher.Invoke(() => UpdateAutofillState(RdpAutofillState.Failed));
@@ -2956,7 +3106,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] autofill cancel: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] autofill cancel: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -3773,7 +3923,7 @@ public partial class EmbeddedRdpView
         {
             Core.Logging.FileLogger.Warn(
                 "EmbeddedRDP certificate verification is not possible on this profile: the "
-                + $"session is routed through RD Gateway '{server.RdpGateway}', which the probe "
+                + "session is routed through an RD Gateway, which the probe "
                 + "cannot reach. Connecting without a verified certificate.");
             ShowTransientToast(L(LocaleKeys.CertificateNotVerifiableToast));
             return new RdpCertificateCheckResult(RdpConnectionDecision.Proceed, null);
@@ -3805,12 +3955,11 @@ public partial class EmbeddedRdpView
             {
                 RdpVerificationOutcome outcome = await verifier.VerifyAsync(request, ct);
                 Core.Logging.FileLogger.Info(
-                    $"EmbeddedRDP certificate verification: host={request.Host}:"
-                    + $"{request.Port} outcome={outcome}");
+                    $"EmbeddedRDP certificate verification: {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} outcome={outcome}");
                 return outcome;
             },
             ex => Core.Logging.FileLogger.Warn(
-                $"EmbeddedRDP certificate verification could not run: {ex.Message}"),
+                $"EmbeddedRDP certificate verification could not run: {ex.GetType().Name} 0x{ex.HResult:X8}"),
             _certificateVerificationCts.Token);
     }
 
@@ -4007,7 +4156,7 @@ public partial class EmbeddedRdpView
             // answer that can no longer arrive.
             Core.Logging.FileLogger.Warn(
                 "EmbeddedRDP could not post the certificate question's withdrawal to the UI "
-                + $"thread ({ex.Message}); applying it here instead.");
+                + $"thread ({ex.GetType().Name} 0x{ex.HResult:X8}); applying it here instead.");
             withdrawal();
         }
     }
@@ -4160,14 +4309,16 @@ public partial class EmbeddedRdpView
 
     private void HandleFailure(string message, Exception ex)
     {
-        Core.Logging.FileLogger.Error(message, ex);
+        Core.Logging.FileLogger.Error($"{message}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         _allowResolutionUpdates = false;
         StopReconnectElapsedTracking();
         TransitionPhase(RdpConnectionPhase.None);
         HideRedirectionIndicators();
         UpdateSessionStatus(RdpSessionStatus.Error);
-        var detail = _localizer?.Format("RdpStatusErrorDetail", message, ex.Message)
-            ?? $"{message} {ex.Message}";
+        // A fixed sentence per kind of failure, never the exception text (see RdpFailureDetail).
+        string reason = RdpFailureDetail.For(ex, (key, args) => _localizer?.Format(key, args) ?? key);
+        var detail = _localizer?.Format("RdpStatusErrorDetail", message, reason)
+            ?? $"{message} {reason}";
         SetStatusTextWithDetail(message, detail);
     }
 
@@ -4379,7 +4530,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResolutionMenuClick: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[EmbeddedRdpView] OnResolutionMenuClick: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -4436,7 +4587,7 @@ public partial class EmbeddedRdpView
 
         if (_rdpHost?.IsConnected == true)
         {
-            await ApplyCurrentResolutionAsync("manual-resolution", force: true);
+            await ApplyCurrentResolutionAsync("manual-resolution", force: true, userDriven: true);
         }
     }
 
@@ -4483,10 +4634,12 @@ public partial class EmbeddedRdpView
     /// The detail shown on the status line when the control's events could not be attached:
     /// the control's own error when it gave one, the localized sentence otherwise.
     /// </summary>
-    internal static string EventSinkAttachFailureMessage(string? lastError, Func<string, string> localize)
+    internal static string EventSinkAttachFailureMessage(Func<string, string> localize)
     {
         ArgumentNullException.ThrowIfNull(localize);
-        return lastError ?? localize(LocaleKeys.ErrorEventSinkAttachFailed);
+
+        // The control's own error is exception text: it goes to the log, not to the header.
+        return localize(LocaleKeys.ErrorEventSinkAttachFailed);
     }
 
     /// <summary>
@@ -4717,7 +4870,7 @@ public partial class EmbeddedRdpView
                 catch (FormatException ex)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"[EmbeddedRdpView] Format failed for key '{diagnostic.MessageKey}': {ex.Message}");
+                        $"[EmbeddedRdpView] Format failed for key '{diagnostic.MessageKey}': {ex.GetType().Name} 0x{ex.HResult:X8}");
                     primary = template;
                 }
             }
@@ -5026,7 +5179,7 @@ public partial class EmbeddedRdpView
             report => Clipboard.SetDataObject(report, copy: true),
             BuildReconnectErrorReport(messageLines),
             ex => Core.Logging.FileLogger.Warn(
-                $"[EmbeddedRdpView] Copy reconnect overlay error failed: {ex.Message}"));
+                $"[EmbeddedRdpView] Copy reconnect overlay error failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
 
         ShowTransientToast(L(copied
             ? LocaleKeys.CopyErrorToast
@@ -5473,7 +5626,7 @@ public partial class EmbeddedRdpView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedRDP abandoned-connect disconnect failed: {ex.Message}");
+                $"EmbeddedRDP abandoned-connect disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -5578,7 +5731,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedRDP watchdog abort disconnect failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP watchdog abort disconnect failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -5635,7 +5788,7 @@ public partial class EmbeddedRdpView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RDP anti-idle tick failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RDP anti-idle tick failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

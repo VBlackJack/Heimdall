@@ -36,8 +36,6 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 
     private static readonly TimeSpan SlowMachineCeiling = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan AdvanceWindow = TimeSpan.FromMilliseconds(250);
-
     private static readonly ExternalKeeperContext Origin =
         new("profile-watch", "host-watch.example.test", "pane watch");
 
@@ -260,10 +258,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         long armed = _rig.Watcher.ArmedCount;
         _rig.Save(path, "saved while the store cannot be written");
         await WaitWithinCeilingAsync(() => _rig.Watcher.ArmedCount > armed, "the change to be seen");
-        await AdvanceUntilACheckEndsAsync();
+        await _rig.AdvanceAndSettleAsync();
         Assert.Empty(_rig.Notices());
         _rig.UnblockTheStore();
-        await AdvanceUntilACheckEndsAsync();
+        await _rig.AdvanceAndSettleAsync();
 
         RecoveredEditEntry entry = Assert.Single(_rig.Store.List(DateTimeOffset.UtcNow));
         Assert.Equal("saved while the store cannot be written", _rig.Store.TryReadText(entry.Id));
@@ -284,32 +282,6 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         Assert.True(condition(), "timed out waiting for " + what);
     }
 
-    /// <summary>
-    /// Advances the debounce until a check has ended. A file event that arrives after the first
-    /// advance moves the timer out by one more debounce, so a single advance may fire nothing.
-    /// </summary>
-    private async Task AdvanceUntilACheckEndsAsync()
-    {
-        long done = _rig.Watcher.CompletedChecks;
-        DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
-        while (DateTime.UtcNow < deadline)
-        {
-            _rig.Time.Advance(Debounce);
-            DateTime window = DateTime.UtcNow + AdvanceWindow;
-            while (_rig.Watcher.CompletedChecks <= done && DateTime.UtcNow < window)
-            {
-                await Task.Delay(5);
-            }
-
-            if (_rig.Watcher.CompletedChecks > done)
-            {
-                return;
-            }
-        }
-
-        Assert.Fail("timed out waiting for the check to end");
-    }
-
     [Fact]
     public async Task PastTheCap_TheLongestIdleWatchIsEvicted()
     {
@@ -323,6 +295,10 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         }
 
         Assert.Equal(64, _rig.Watcher.WatchCount);
+
+        // Every baseline settled first, the evicted copy's included: one settling late would pass
+        // for the check of the save below.
+        await _rig.SettleBaselineAsync(paths.Count);
 
         _rig.Save(paths[0], "saved in the evicted copy");
         await _rig.SaveAndSettleAsync(paths[^1], "saved in the newest copy");
@@ -367,6 +343,29 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
         Assert.Equal(Origin.ProfileId, entry.ProfileId);
         Assert.Equal(Origin.Host, entry.Host);
         Assert.Equal(Origin.PaneTitle, entry.PaneTitle);
+    }
+
+    /// <remarks>
+    /// The rig settles a save on the saved copy's own counts. With one count for all copies, a late
+    /// event of an earlier save of another copy passed for this save's change, the clock moved before
+    /// this copy's own event came, and its save was never checked.
+    /// </remarks>
+    [Fact]
+    public async Task AnEventOfOneCopy_DoesNotCountForAnother()
+    {
+        string first = _rig.NewCopy("first");
+        string second = _rig.NewCopy("second");
+        _rig.Watcher.Watch(_rig.Copy(first, "/srv/app/first.conf"), Origin);
+        _rig.Watcher.Watch(_rig.Copy(second, "/srv/app/second.conf"), Origin);
+        await _rig.SettleBaselineAsync(2);
+        (long Armed, long Completed) secondBefore = _rig.Watcher.CountsOf(second)!.Value;
+        long firstArmed = _rig.Watcher.CountsOf(first)!.Value.Armed;
+
+        _rig.Save(first, "first, saved");
+        await WatchRig.WaitForAsync(() => _rig.Watcher.CountsOf(first)!.Value.Armed > firstArmed, "the first copy's change to be seen");
+        await _rig.AdvanceAndSettleAsync();
+
+        Assert.Equal(secondBefore, _rig.Watcher.CountsOf(second)!.Value);
     }
 
     [Fact]
@@ -423,7 +422,7 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
 
         public static async Task WaitForAsync(Func<bool> condition, string what)
         {
-            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
             while (!condition() && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(5);
@@ -490,19 +489,56 @@ public sealed class ReleasedExternalCopyWatcherTests : IDisposable
             await WaitForAsync(() => Watcher.CompletedChecks >= expected, "the baseline of the copies to settle");
         }
 
+        /// <summary>
+        /// Saves one copy and waits for that copy's own check, on that copy's own counts: with several
+        /// copies watched, a late event of an earlier save of another copy must not pass for this one.
+        /// </summary>
         public async Task SaveAndSettleAsync(string path, string content)
         {
-            long armed = Watcher.ArmedCount;
+            long armed = ArmedOf(path);
             Save(path, content);
-            await WaitForAsync(() => Watcher.ArmedCount > armed, "the change to be seen");
-            await AdvanceAndSettleAsync();
+            await WaitForAsync(() => ArmedOf(path) > armed, "the change to be seen");
+            await AdvanceUntilACheckEndsAsync(() => ArmedOf(path), () => CompletedOf(path));
         }
 
-        public async Task AdvanceAndSettleAsync()
+        public Task AdvanceAndSettleAsync()
+            => AdvanceUntilACheckEndsAsync(() => Watcher.ArmedCount, () => Watcher.CompletedChecks);
+
+        private long ArmedOf(string path)
+            => (Watcher.CountsOf(path) ?? throw new InvalidOperationException("the copy is not watched")).Armed;
+
+        private long CompletedOf(string path)
+            => (Watcher.CountsOf(path) ?? throw new InvalidOperationException("the copy is not watched")).Completed;
+
+        /// <summary>
+        /// Advances the debounce until a check has ended. One save raises several file events, and
+        /// one that lands while the clock is being advanced moves the timer out by one more debounce,
+        /// so a single advance may fire nothing. The clock moves again only when such an event was
+        /// seen, never just because the check is slow, so no check is ever fired twice. That holds
+        /// because the fake clock runs the check on the thread that advances it: a failed keep arms
+        /// its retry and counts its check before <c>Advance</c> returns. A check moved off that
+        /// thread would let the retry's arm send the clock forward again.
+        /// </summary>
+        private async Task AdvanceUntilACheckEndsAsync(Func<long> armedCount, Func<long> completedChecks)
         {
-            long done = Watcher.CompletedChecks;
-            Time.Advance(Debounce);
-            await WaitForAsync(() => Watcher.CompletedChecks > done, "the check to end");
+            long done = completedChecks();
+            DateTime deadline = DateTime.UtcNow + SlowMachineCeiling;
+            while (DateTime.UtcNow < deadline)
+            {
+                long armed = armedCount();
+                Time.Advance(Debounce);
+                while (completedChecks() <= done && armedCount() == armed && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(5);
+                }
+
+                if (completedChecks() > done)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail("timed out waiting for the check to end");
         }
 
         public void BlockTheStore()

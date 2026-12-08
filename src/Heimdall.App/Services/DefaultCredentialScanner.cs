@@ -176,6 +176,18 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         }
     }
 
+    /// <summary>
+    /// The limit on one whole VNC exchange, connect included. Tests lengthen it: their fake server
+    /// answers from a pool thread, which a busy test host can hold back past the default.
+    /// </summary>
+    internal int VncExchangeTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
+
+    /// <summary>
+    /// The limit on one whole Telnet exchange, its three 500 ms pauses included. Tests lengthen it:
+    /// their fake server answers from a pool thread, which a busy test host can hold back past the default.
+    /// </summary>
+    internal int TelnetExchangeTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
+
     public async Task<bool> ProbePortAsync(string host, int port, CancellationToken ct)
     {
         // The SNMP port is UDP: it is probed with a datagram, never with a TCP connection.
@@ -696,7 +708,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// proves a credential only when the same port refuses a request that carries none: a port that
     /// answers a success to both needs no credential, so nothing was tested.
     /// </summary>
-    private async Task<CredCheckResult> TestHttpBasicAsync(
+    internal async Task<CredCheckResult> TestHttpBasicAsync(
         string host,
         int port,
         string user,
@@ -989,7 +1001,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         try
         {
             using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultCredentialEngine.ConnectTimeoutMs);
+            using var timeout = new CancellationTokenSource(TelnetExchangeTimeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
             var stream = tcp.GetStream();
@@ -1377,7 +1389,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         {
             // The gateway route never reaches here: TestCredentialAsync reports it as not supported.
             using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultCredentialEngine.ConnectTimeoutMs);
+            using var timeout = new CancellationTokenSource(VncExchangeTimeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
             await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
             var stream = tcp.GetStream();

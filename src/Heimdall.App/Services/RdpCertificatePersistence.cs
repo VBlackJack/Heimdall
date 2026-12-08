@@ -121,7 +121,7 @@ public sealed class RdpCertificatePersistence : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Failed to persist RDP certificate trust: {ex.Message}");
+            FileLogger.Warn($"Failed to persist RDP certificate trust: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

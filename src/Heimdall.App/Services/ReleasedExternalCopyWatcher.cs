@@ -111,6 +111,21 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
     /// </summary>
     internal long CompletedChecks => Interlocked.Read(ref _completedChecks);
 
+    /// <summary>
+    /// The armed and completed counts of one watched copy, or null when it is not watched. Read by
+    /// tests that watch several copies: an event of one copy's save must not pass for another's.
+    /// </summary>
+    internal (long Armed, long Completed)? CountsOf(string localPath)
+    {
+        string path = Path.GetFullPath(localPath);
+        lock (_gate)
+        {
+            return _watches.TryGetValue(path, out WatchState? state)
+                ? (Interlocked.Read(ref state.ArmedCount), Interlocked.Read(ref state.CompletedCount))
+                : null;
+        }
+    }
+
     private bool IsClosed => Volatile.Read(ref _disposed) || _isShuttingDown();
 
     /// <summary>
@@ -401,6 +416,7 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
         finally
         {
             _ = Interlocked.Increment(ref _completedChecks);
+            _ = Interlocked.Increment(ref state.CompletedCount);
         }
     }
 
@@ -474,6 +490,7 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
         }
 
         _ = Interlocked.Increment(ref _armedCount);
+        _ = Interlocked.Increment(ref state.ArmedCount);
     }
 
     private void Retire(WatchState state)
@@ -550,6 +567,7 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
             }
 
             _ = Interlocked.Increment(ref _completedChecks);
+            _ = Interlocked.Increment(ref state.CompletedCount);
         }
     }
 
@@ -731,6 +749,11 @@ internal sealed class ReleasedExternalCopyWatcher : IDisposable
         public bool Retired { get; set; }
 
         public long LastActivity { get; set; }
+
+        // Fields, not properties: they are counted with Interlocked. Read by tests only.
+        public long ArmedCount;
+
+        public long CompletedCount;
 
         public ITimer? Timer { get; set; }
 

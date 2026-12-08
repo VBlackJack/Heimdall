@@ -41,6 +41,12 @@ public interface IConfigManager
     /// snapshot so subscribers can react to configuration changes at runtime
     /// without requiring an application restart.
     /// </summary>
+    /// <remarks>
+    /// Handlers are raised in write order, one writer's event at a time, and the writer's own
+    /// await returns only after its event was delivered. A handler must therefore not block on a
+    /// settings save (it would wait for its own turn) nor on the UI thread; starting a save
+    /// without waiting for it is fine, its event is delivered after the current one.
+    /// </remarks>
     event Action<AppSettings>? SettingsChanged;
 
     /// <summary>
@@ -108,6 +114,14 @@ public interface IConfigManager
     /// such copies.
     /// </summary>
     Task RefreshLastGoodCopiesAsync() => Task.CompletedTask;
+
+    /// <summary>
+    /// The newest settings snapshot this manager has loaded or written, or <c>null</c> when it
+    /// keeps none. A <see cref="SettingsChanged"/> argument or a <see cref="LoadSettingsAsync"/>
+    /// result describes the moment it was produced and can be older by the time it is used; this
+    /// snapshot cannot. The default keeps none, for implementations that do not track it.
+    /// </summary>
+    AppSettings? CurrentSettings => null;
 }
 /// <summary>
 /// Commits a settings change and a server-inventory change as one logical unit.

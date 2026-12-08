@@ -197,7 +197,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
             {
                 // Unexpected failure (e.g. migration resume I/O). Stay on the gate,
                 // fail-closed. Never log password material.
-                FileLogger.Error("Vault unlock encountered an unexpected error", ex);
+                FileLogger.Error($"Vault unlock encountered an unexpected error: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultUnlockError");
             }
             finally
@@ -255,7 +255,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         }
         catch (Exception ex)
         {
-            FileLogger.Error("Windows Hello vault unlock encountered an unexpected error", ex);
+            FileLogger.Error($"Windows Hello vault unlock encountered an unexpected error: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ErrorMessage = _localizer.GetString("VaultHelloUnlockGenericFailure");
         }
         finally
@@ -286,7 +286,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Windows Hello vault re-enrollment failed: {ex.Message}");
+            FileLogger.Warn($"Windows Hello vault re-enrollment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ErrorMessage = _localizer.GetString("VaultHelloReenrollError");
         }
     }

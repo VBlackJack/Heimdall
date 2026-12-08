@@ -31,6 +31,9 @@ public static class HtmlReportGenerator
     /// <summary>The document language written when the caller does not name one.</summary>
     internal const string DefaultLanguageCode = "en";
 
+    /// <summary>The report line saying where the checks were run from.</summary>
+    internal const string ChecksRunLocallyKey = "AuditReportChecksRunLocally";
+
     /// <summary>
     /// Generates the full HTML report from an <see cref="AuditReport"/>.
     /// All user-supplied data is HTML-encoded to prevent XSS.
@@ -378,32 +381,38 @@ code {
           .Append(" | ").Append(Encode(l("AuditReportDate"))).Append(": ").Append(Encode(date))
           .Append(" | ").Append(Encode(l("AuditReportDuration"))).Append(": ").Append(Encode(duration))
           .AppendLine("</p>");
+
+        // The engine opens every connection from the computer that ran the audit, whatever
+        // gateway was selected, so the report says where its findings were observed from.
+        sb.Append("<p>").Append(Encode(l(ChecksRunLocallyKey))).AppendLine("</p>");
         sb.AppendLine("</div>");
     }
 
     private static void AppendSummary(StringBuilder sb, AuditReport report, Func<string, string> l)
     {
         var allChecks = report.Chapters.SelectMany(c => c.Checks).ToList();
-        var totalChecks = allChecks.Count;
         var passCount = allChecks.Count(c => c.Status == AuditStatus.Pass);
         var warnCount = allChecks.Count(c => c.Status == AuditStatus.Warning);
         var failCount = allChecks.Count(c => c.Status == AuditStatus.Fail);
         var errorCount = allChecks.Count(c => c.Status == AuditStatus.Error);
         var skippedCount = allChecks.Count(c => c.Status == AuditStatus.Skipped);
 
-        var compliancePercent = totalChecks > 0
-            ? (int)Math.Round(100.0 * passCount / totalChecks)
-            : 0;
-        var complianceColor = compliancePercent >= 80 ? "var(--pass)"
-            : compliancePercent >= 50 ? "var(--warn)"
-            : "var(--fail)";
+        // Skipped and informational checks do not count; with no scored check there is no score.
+        var compliancePercent = AuditScore.Compute(allChecks);
+        var complianceColor = compliancePercent switch
+        {
+            null => "var(--skipped)",
+            >= 80 => "var(--pass)",
+            >= 50 => "var(--warn)",
+            _ => "var(--fail)",
+        };
 
         sb.AppendLine("<div class=\"summary\">");
 
         // Score card
         sb.AppendLine("<div class=\"score-card\">");
         sb.Append("<div class=\"score-value\" style=\"color: ").Append(complianceColor).Append(";\">")
-          .Append(compliancePercent.ToString(CultureInfo.InvariantCulture)).AppendLine("%</div>");
+          .Append(compliancePercent is { } score ? score.ToString(CultureInfo.InvariantCulture) + "%" : "-").AppendLine("</div>");
         sb.Append("<div class=\"score-label\">").Append(Encode(l("AuditReportCompliance"))).AppendLine("</div>");
         sb.AppendLine("</div>");
 
@@ -514,6 +523,10 @@ code {
           .Append(Encode(statusLabel)).Append("</span> ");
         sb.Append(Encode(check.Id)).Append(": ").Append(Encode(check.Name))
           .Append(" (").Append(Encode(check.SecNumCloudClause)).Append(')');
+        if (check.IsInformational)
+        {
+            sb.Append(" <span class=\"badge badge-skipped\">").Append(Encode(l("AuditCheckInformational"))).Append("</span>");
+        }
         sb.AppendLine("</h3>");
 
         if (!string.IsNullOrWhiteSpace(check.Summary))

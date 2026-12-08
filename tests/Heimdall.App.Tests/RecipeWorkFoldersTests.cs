@@ -43,6 +43,36 @@ public sealed class RecipeWorkFoldersTests : IDisposable
     }
 
     [Fact]
+    public async Task TwoDeletesOfOneFolderBothReturnOnlyOnceItIsGone()
+    {
+        RecipeWorkFolders folders = new(RunsRoot);
+
+        for (int round = 0; round < 25; round++)
+        {
+            string folder = folders.Create();
+            for (int dir = 0; dir < 20; dir++)
+            {
+                string sub = Path.Combine(folder, "d" + dir);
+                Directory.CreateDirectory(sub);
+                for (int file = 0; file < 20; file++)
+                {
+                    File.WriteAllText(Path.Combine(sub, "f" + file), "x");
+                }
+            }
+
+            using Barrier start = new(2);
+            Task Delete() => Task.Run(() =>
+            {
+                start.SignalAndWait();
+                folders.Delete(folder);
+                Assert.False(Directory.Exists(folder), "Delete returned while the folder was still there.");
+            });
+
+            await Task.WhenAll(Delete(), Delete());
+        }
+    }
+
+    [Fact]
     public void EachFolderIsNewEmptyAbsoluteAndUnderTheRunsRoot()
     {
         RecipeWorkFolders folders = new(RunsRoot);

@@ -63,11 +63,6 @@ public sealed class SystemExecutableLaunchSiteTests
             () => DnsSecurityService.CreateNslookupStartInfo(SampleDomain, SampleRecordType)
         },
         {
-            nameof(SecNumCloudAuditEngine),
-            "nslookup.exe",
-            () => SecNumCloudAuditEngine.CreateNslookupStartInfo(SampleRecordType, SampleDomain)
-        },
-        {
             nameof(LocalFileBrowserView),
             "rundll32.exe",
             () => LocalFileBrowserView.CreateOpenWithStartInfo(SampleFilePath)

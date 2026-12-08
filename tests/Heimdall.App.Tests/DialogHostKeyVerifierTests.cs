@@ -65,7 +65,8 @@ public sealed class DialogHostKeyVerifierTests : IDisposable
 
         Assert.Equal(HostKeyDecision.Reject, decision);
         Assert.Contains("DialogHostKeyVerifier invoked without Application.Current", logContent);
-        Assert.Contains("headless.example.com:22", logContent);
+        // The log names no host (LogIdentity rule).
+        Assert.DoesNotContain("headless.example.com", logContent);
     }
 
     [Fact]

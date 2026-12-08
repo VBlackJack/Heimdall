@@ -338,6 +338,7 @@ internal static class SshPublicKeyDeployUiHelper
                     cancellationToken),
                 UseLegacyPasswordAsKeyPassphrase = target.UsesLegacySshCredentialMapping,
                 LegacyCredentialName = target.DisplayName,
+                ProfileId = target.InventoryProfileId,
                 AuthenticationTimeout = TimeSpan.FromMinutes(2),
                 KeyboardInteractiveResponder = request => dialogService.ShowPasswordInputAsync(
                     localizer[SshLocalizationKeys.InteractivePromptTitle],
@@ -368,7 +369,8 @@ internal static class SshPublicKeyDeployUiHelper
             }
 
             var errorText = FormatDeployError(result, localizer, target.RemoteServer);
-            FileLogger.Warn($"SSH public key deployment failed ({result.ErrorCode}): {errorText}");
+            // The sentence names the host for the user; the log keeps the code and the short profile id.
+            FileLogger.Warn($"SSH public key deployment failed ({result.ErrorCode}) for {LogIdentity.Profile(target.InventoryProfileId)}");
             reportStatus(
                 string.Format(
                     CultureInfo.CurrentCulture,
@@ -430,7 +432,7 @@ internal static class SshPublicKeyDeployUiHelper
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"External credential lookup for SSH helper failed on {target.DisplayName}: {ex.Message}");
+            FileLogger.Warn($"External credential lookup for SSH helper failed on {LogIdentity.Profile(target.InventoryProfileId)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }

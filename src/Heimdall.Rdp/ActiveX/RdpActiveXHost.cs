@@ -335,7 +335,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.FocusRdpSurface failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.FocusRdpSurface failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -346,7 +346,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         _session.Host = host;
         _session.Port = port;
         Core.Logging.FileLogger.Info(
-            $"RdpActiveXHost.SetServer: host={host} port={port} handleCreated={IsHandleCreated} clsid={_activeXClsid}");
+            $"RdpActiveXHost.SetServer: port={port} handleCreated={IsHandleCreated} clsid={_activeXClsid}");
 
         var ocx = GetActiveXInstance();
         if (ocx is not null)
@@ -613,7 +613,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RdpActiveXHost.UpdateSessionDisplaySettings failed: {ex.Message}");
+                $"RdpActiveXHost.UpdateSessionDisplaySettings failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
 
             if (!allowReconnectFallback)
             {
@@ -640,7 +640,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             {
                 LastError = exFallback.Message;
                 Core.Logging.FileLogger.Warn(
-                    $"RdpActiveXHost.UpdateResolution failed: {exFallback.Message}");
+                    $"RdpActiveXHost.UpdateResolution failed: {exFallback.GetType().Name} 0x{exFallback.HResult:X8}");
                 return RdpDisplayUpdateResult.Failed;
             }
         }
@@ -666,7 +666,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RdpActiveXHost.RecomputeDisplayForFullscreen failed: {ex.Message}");
+                $"RdpActiveXHost.RecomputeDisplayForFullscreen failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -699,7 +699,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             LastError = ex.Message;
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.AttachEventSink failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.AttachEventSink failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -753,7 +753,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         {
             LastError = ex.Message;
             Core.Logging.FileLogger.Warn(
-                $"RdpActiveXHost.SetClearTextPassword: success=False error={ex.Message} hr=0x{ex.HResult.ToString("X8", CultureInfo.InvariantCulture)}");
+                $"RdpActiveXHost.SetClearTextPassword: success=False error={ex.GetType().Name} hr=0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -781,7 +781,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseConnected: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseConnected: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             StripScrollbarStylesRecursiveOnUiThread("OnConnected");
@@ -789,7 +789,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseConnected: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseConnected: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -808,12 +808,12 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseDisconnected: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseDisconnected: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseDisconnected: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseDisconnected: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -830,12 +830,12 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseFatalError: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseFatalError: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseFatalError: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseFatalError: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -849,14 +849,14 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseLoginComplete: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseLoginComplete: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             StripScrollbarStylesRecursiveOnUiThread("OnLoginComplete");
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseLoginComplete: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseLoginComplete: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -870,7 +870,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseRemoteDesktopSizeChanged: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseRemoteDesktopSizeChanged: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -888,12 +888,12 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnecting: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnecting: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnecting: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnecting: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -909,7 +909,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnected: event subscriber threw: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnected: event subscriber threw: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             StripScrollbarStylesRecursiveOnUiThread("OnAutoReconnected");
@@ -917,7 +917,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnected: COM event handling failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost.RaiseAutoReconnected: COM event handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -978,7 +978,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[RdpActiveXHost] StripScrollbarStyles({hwnd}): {ex.Message}");
+                $"[RdpActiveXHost] StripScrollbarStyles({hwnd}): {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1004,7 +1004,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[RdpActiveXHost] EnumChildWindows ({reason}): {ex.Message}");
+                $"[RdpActiveXHost] EnumChildWindows ({reason}): {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1031,7 +1031,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[RdpActiveXHost] StripScrollbarStylesRecursive ({reason}): {ex.Message}");
+                $"[RdpActiveXHost] StripScrollbarStylesRecursive ({reason}): {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1057,7 +1057,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[RdpActiveXHost] PostConnectStripTimer start failed: {ex.Message}");
+                $"[RdpActiveXHost] PostConnectStripTimer start failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1076,7 +1076,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"[RdpActiveXHost] PostConnectStripTimer stop failed: {ex.Message}");
+                $"[RdpActiveXHost] PostConnectStripTimer stop failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1433,7 +1433,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[RdpActiveXHost] {propertyName}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[RdpActiveXHost] {propertyName}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -1781,7 +1781,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
 
     private static string FormatExceptionForLog(Exception ex)
     {
-        return $"{ex.GetType().FullName}: {ex.Message} HRESULT=0x{unchecked((uint)ex.HResult):X8}";
+        return $"{ex.GetType().FullName} HRESULT=0x{unchecked((uint)ex.HResult):X8}";
     }
 
     private static string DescribeComObject(object? obj)
@@ -1854,8 +1854,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Error(
-                $"RDP display resolver failed: {SerializeDisplayResolverInputs(hostContext)}",
-                ex);
+                $"RDP display resolver failed: {SerializeDisplayResolverInputs(hostContext)} {ex.GetType().Name} 0x{ex.HResult:X8}");
             throw;
         }
     }
@@ -1919,7 +1918,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost monitor enumeration fallback: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost monitor enumeration fallback: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return [];
         }
     }
@@ -1995,7 +1994,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"RdpActiveXHost DPI fallback: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"RdpActiveXHost DPI fallback: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return 1.0;
         }
     }
@@ -2160,7 +2159,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[RdpActiveXHost] SmartSizing: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[RdpActiveXHost] SmartSizing: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -2294,7 +2293,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
                 // Nothing asked for a gateway and the property one would have been written
                 // through is out of reach, so there is nothing on the control to undo.
                 Core.Logging.FileLogger.Info(
-                    $"RdpActiveXHost.ApplyGatewaySettings: TransportSettings unavailable on a direct profile: {ex.Message}");
+                    $"RdpActiveXHost.ApplyGatewaySettings: TransportSettings unavailable on a direct profile: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 return;
             }
 
@@ -2310,7 +2309,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         RdpGatewayAttestation.Apply(gateway, settings);
         Core.Logging.FileLogger.Info(
             hasGateway
-                ? $"RdpActiveXHost.ApplyGatewaySettings: RD Gateway attested host={gateway}"
+                ? "RdpActiveXHost.ApplyGatewaySettings: RD Gateway attested"
                 : "RdpActiveXHost.ApplyGatewaySettings: direct route attested, the profile names no RD Gateway");
     }
 
@@ -2363,7 +2362,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         {
             IsReusable = false;
             Core.Logging.FileLogger.Warn(
-                $"RdpActiveXHost.ResetForReuse failed, control will not be reused: {ex.Message}");
+                $"RdpActiveXHost.ResetForReuse failed, control will not be reused: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -2502,7 +2501,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"RdpActiveXHost.ClearRemoteCredential failed: {ex.Message}");
+                $"RdpActiveXHost.ClearRemoteCredential failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -2517,10 +2516,10 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
             if (disposing)
             {
                 try { _postConnectStripTimer.Dispose(); }
-                catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[RdpActiveXHost] Dispose PostConnectStripTimer: {ex.Message}"); }
+                catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[RdpActiveXHost] Dispose PostConnectStripTimer: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
                 try { DetachEventSink(); }
-                catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[RdpActiveXHost] Dispose DetachEventSink: {ex.Message}"); }
+                catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[RdpActiveXHost] Dispose DetachEventSink: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
             }
 
             // Clear our cached reference; let AxHost.Dispose handle COM cleanup.

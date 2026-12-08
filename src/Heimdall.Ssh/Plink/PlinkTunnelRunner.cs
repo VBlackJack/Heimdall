@@ -260,6 +260,13 @@ public sealed class PlinkTunnelRunner : IDisposable
         _timeProvider = timeProvider;
     }
 
+    /// <summary>
+    /// Creates the password pipe for a start that uses one, in place of
+    /// <see cref="PlinkPasswordPipe.Create"/> when set. Production leaves it null; a test sets a
+    /// factory that fails, to drive the refusal a start must give when the pipe cannot be created.
+    /// </summary>
+    internal Func<string, PlinkPasswordPipe>? PasswordPipeFactory { get; init; }
+
     /// <summary>Whether the underlying plink process is running.</summary>
     public bool IsRunning => _process is { HasExited: false };
 
@@ -355,7 +362,9 @@ public sealed class PlinkTunnelRunner : IDisposable
             {
                 try
                 {
-                    _passwordPipe = PlinkPasswordPipe.Create(password);
+                    _passwordPipe = PasswordPipeFactory is { } createPipe
+                        ? createPipe(password)
+                        : PlinkPasswordPipe.Create(password);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {

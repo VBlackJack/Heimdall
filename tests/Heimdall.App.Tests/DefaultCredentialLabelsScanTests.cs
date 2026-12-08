@@ -41,7 +41,10 @@ public class DefaultCredentialLabelsScanTests
         => new(gateway, hostKeyTrust: null, localize: key =>
             key is DefaultCredentialScanner.PasswordNotSentDetailKey
                 ? key + "|{0}"
-                : key + "|{0}|{1}");
+                : key + "|{0}|{1}")
+        {
+            VncExchangeTimeoutMs = CredentialScanTestScanner.VncExchangeTimeoutMs,
+        };
 
     private static Task<CredTestResultDto> Test(DefaultCredentialScanner scanner, int port, string service)
         => scanner.TestCredentialAsync(CredentialScanTestScanner.Loopback, port, service, "root", "root", CancellationToken.None);

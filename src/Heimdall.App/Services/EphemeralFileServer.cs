@@ -191,13 +191,13 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         if (!IsHttpRunning) return;
 
         _httpCts?.Cancel();
-        try { _httpListener?.Stop(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP stop: {ex.Message}"); }
-        try { _httpListener?.Close(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP close: {ex.Message}"); }
+        try { _httpListener?.Stop(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP stop: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
+        try { _httpListener?.Close(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP close: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
         if (_httpTask is not null)
         {
             try { await _httpTask.WaitAsync(TimeSpan.FromMilliseconds(ShutdownTimeoutMs)); }
-            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP task wait: {ex.Message}"); }
+            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP task wait: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         }
 
         _httpListener = null;
@@ -238,12 +238,12 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         if (!IsTftpRunning) return;
 
         _tftpCts?.Cancel();
-        try { _tftpListener?.Close(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] TFTP close: {ex.Message}"); }
+        try { _tftpListener?.Close(); } catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] TFTP close: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
         if (_tftpTask is not null)
         {
             try { await _tftpTask.WaitAsync(TimeSpan.FromMilliseconds(ShutdownTimeoutMs)); }
-            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] TFTP task wait: {ex.Message}"); }
+            catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] TFTP task wait: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         }
 
         _tftpListener = null;
@@ -269,11 +269,11 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         _httpCts?.Cancel();
         _tftpCts?.Cancel();
         try { _httpListener?.Stop(); }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn("[EphemeralFileServer] HTTP stop: " + ex.Message); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP stop: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         try { _httpListener?.Close(); }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn("[EphemeralFileServer] HTTP close: " + ex.Message); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP close: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         try { _tftpListener?.Close(); }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn("[EphemeralFileServer] TFTP close: " + ex.Message); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] TFTP close: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
         _httpListener = null;
         _tftpListener = null;
         _httpCts?.Dispose();
@@ -299,7 +299,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
             if (socket.LocalEndPoint is IPEndPoint endPoint)
                 return endPoint.Address.ToString();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] local IP detection: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] local IP detection: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
         return "127.0.0.1";
     }
@@ -355,14 +355,14 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error($"HTTP request error: {ex.Message}");
+            Core.Logging.FileLogger.Error($"HTTP request error: {ex.GetType().Name} 0x{ex.HResult:X8}");
             try
             {
                 AddProtectiveHeaders(context.Response, activeContent: false);
                 context.Response.StatusCode = 500;
                 context.Response.Close();
             }
-            catch (Exception closeEx) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP error response close: {closeEx.Message}"); }
+            catch (Exception closeEx) { Core.Logging.FileLogger.Warn($"[EphemeralFileServer] HTTP error response close: {closeEx.GetType().Name} 0x{closeEx.HResult:X8}"); }
         }
         finally
         {
@@ -699,7 +699,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Error($"TFTP transfer error for {safeName}: {ex.Message}");
+                Core.Logging.FileLogger.Error($"TFTP transfer error for {safeName}: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 try
                 {
                     await SendTftpError(transferClient, clientEndpoint, 0, "Internal server error");
@@ -707,14 +707,14 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
                 catch (Exception sendEx)
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"[EphemeralFileServer] TFTP error send: {sendEx.Message}");
+                        $"[EphemeralFileServer] TFTP error send: {sendEx.GetType().Name} 0x{sendEx.HResult:X8}");
                 }
             }
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                "[EphemeralFileServer] TFTP read request handling failed: " + ex.Message);
+                $"[EphemeralFileServer] TFTP read request handling failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -772,7 +772,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Core.Logging.FileLogger.Warn($"[EphemeralFileServer] link check failed for {current}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[EphemeralFileServer] link check failed for {current}: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 return true;
             }
         }

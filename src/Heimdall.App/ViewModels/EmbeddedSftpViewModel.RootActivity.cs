@@ -102,7 +102,7 @@ public sealed partial class EmbeddedSftpViewModel
                     EmbeddedSftpViewModel owner = (EmbeddedSftpViewModel)state!;
                     Interlocked.Exchange(ref owner._rootPublishQueued, 0);
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSftpViewModel: the root indicator could not be refreshed: {ended.Exception?.GetBaseException().Message}");
+                        $"EmbeddedSftpViewModel: the root indicator could not be refreshed: {ended.Exception?.GetBaseException().GetType().Name} 0x{ended.Exception?.GetBaseException().HResult:X8}");
                 },
                 this,
                 CancellationToken.None,
@@ -113,7 +113,7 @@ public sealed partial class EmbeddedSftpViewModel
         {
             Interlocked.Exchange(ref _rootPublishQueued, 0);
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSftpViewModel: the root indicator could not be refreshed: {ex.Message}");
+                $"EmbeddedSftpViewModel: the root indicator could not be refreshed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

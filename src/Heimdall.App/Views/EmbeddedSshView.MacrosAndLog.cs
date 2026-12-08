@@ -220,7 +220,7 @@ public partial class EmbeddedSshView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSSH OSC 133 masked copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"EmbeddedSSH OSC 133 masked copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

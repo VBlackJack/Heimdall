@@ -38,9 +38,6 @@ namespace Heimdall.App.Services;
 /// </summary>
 public sealed class SecNumCloudAuditEngine
 {
-    /// <summary>Executable that resolves DNS records locally.</summary>
-    internal const string NslookupExecutableName = "nslookup.exe";
-
     // ── Events ───────────────────────────────────────────────────────
 
     /// <summary>Fires per-host within each audit phase (phaseName, completed, total).</summary>
@@ -82,18 +79,86 @@ public sealed class SecNumCloudAuditEngine
         _l = localize ?? (key => key);
         _countLocalizer = countLocalizer ?? DelegateCountLocalizer.English(_l);
         _hostKeyPins = new ScanHostKeyPins(hostKeyTrust);
+        CipherProbe = ProbeWeakCiphersAsync;
+        var httpScanner = new DefaultCredentialScanner(hostKeyTrust: hostKeyTrust, localize: localize);
+        HttpBasicProbe = httpScanner.TestHttpBasicAsync;
     }
 
     /// <summary>The counted host fragment the inventory summaries are composed from.</summary>
     private string CountHosts(int count) =>
         _countLocalizer.FormatCount(count, "AuditCountHostsOne", "AuditCountHosts", count);
 
+    /// <summary>Probes the engine runs against the network; a test replaces them to drive the checks offline.</summary>
+    internal Func<string, int, SslProtocols, CancellationToken, Task<bool>> TlsProtocolProbe { get; set; } =
+        TestTlsProtocolAsync;
+
+    /// <summary>
+    /// Returns the weak cipher suites an endpoint accepted, joined with commas: empty when it refused
+    /// them all, null when its answer could not be read.
+    /// </summary>
+    internal Func<string, int, CancellationToken, Task<string?>> CipherProbe { get; set; }
+
+    internal Func<string, int, bool, CancellationToken, Task<Dictionary<string, string>>> HttpHeadersProbe { get; set; } =
+        FetchHttpHeadersAsync;
+
+    /// <summary>
+    /// Tests one HTTP Basic credential the way the Default Credential Scanner does: a success
+    /// counts only when the same port refuses a request that carries no credential.
+    /// </summary>
+    internal Func<string, int, string, string, CancellationToken, Task<CredCheckResult>> HttpBasicProbe { get; set; }
+
+    /// <summary>Looks up TXT or CAA records of a name on this computer's resolvers.</summary>
+    internal Func<string, ushort, CancellationToken, Task<DnsLookupResult>> DnsProbe { get; set; } =
+        (name, type, ct) => DnsRecordLookup.QueryAsync(
+            name, type, DnsRecordLookup.SystemResolvers(), TimeSpan.FromMilliseconds(DnsTimeoutMs), ct);
+
+    /// <summary>Reads the TLS certificate an endpoint presents; null when it presents none or cannot be reached.</summary>
+    internal Func<string, int, CancellationToken, Task<CertificateInfo?>> CertificateProbe { get; set; } =
+        CartographyEngine.InspectCertificateAsync;
+
+    /// <summary>Reads an SSH server's advertised algorithms (its <c>SSH_MSG_KEXINIT</c>); null when unread.</summary>
+    internal Func<string, int, CancellationToken, Task<SshKexInitSnapshot?>> SshAlgorithmsProbe { get; set; } =
+        ReadSshAlgorithmsAsync;
+
+    /// <summary>Reads the size in bits of an SSH server's RSA host key; null when unread.</summary>
+    internal Func<string, int, CancellationToken, Task<int?>> SshRsaKeyBitsProbe { get; set; } =
+        ReadRsaHostKeyBitsAsync;
+
+    internal Func<string, int, CancellationToken, Task<SmbNegotiateInfo?>> SmbProbe { get; set; } =
+        async (host, timeoutMs, ct) =>
+        {
+            var (_, smb) = await NtlmProbe.ProbeWithSmbInfoAsync(host, timeoutMs, ct).ConfigureAwait(false);
+            return smb;
+        };
+
+    /// <summary>
+    /// The TLS endpoints the protocol check handshook on, with whether they speak TLS 1.3 but not TLS 1.2.
+    /// The cipher check offers TLS 1.2, so it reads this to tell a TLS 1.3-only server from an unreadable
+    /// one, and an endpoint that closes on a weak-only offer from one that does not speak TLS.
+    /// </summary>
+    private readonly Dictionary<(string Ip, int Port), bool> _tlsHandshakes = [];
+
     // ── Constants ────────────────────────────────────────────────────
 
     private const int DefaultTimeoutMs = 5_000;
     private const int SshTimeoutMs = 8_000;
+
+    /// <summary>The HTTP Basic credential ACC-01 tries on each web port.</summary>
+    private const string DefaultHttpUser = "admin";
+
+    /// <summary>The password of <see cref="DefaultHttpUser"/>.</summary>
+    private const string DefaultHttpPassword = "admin";
+
+    /// <summary>The smallest RSA host key ANSSI accepts for SSH (recommendations for OpenSSH).</summary>
+    internal const int MinRsaHostKeyBits = 2048;
+
+    /// <summary>The start of an SSH identification banner (RFC 4253, section 4.2).</summary>
+    private const string SshBannerPrefix = "SSH-";
     private const int DnsTimeoutMs = 10_000;
     private const int MaxConcurrency = 20;
+
+    /// <summary>The start of every HTTP status line.</summary>
+    private const string HttpStatusLinePrefix = "HTTP/";
 
     /// <summary>Ports considered standard/expected in a secure enterprise environment.</summary>
     private static readonly HashSet<int> StandardPorts =
@@ -254,6 +319,9 @@ public sealed class SecNumCloudAuditEngine
             .ConfigureAwait(false);
         report.NetworkSnapshot = snapshot;
 
+        // A target that did not answer has no services: the chapters that read services get the reached hosts only.
+        var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
+
         // Phase 2: Network Security
         if (options.CheckNetwork)
         {
@@ -268,7 +336,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseCrypto"));
             var chapter = BuildCryptoChapter();
-            await RunCryptoChecksAsync(chapter, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunCryptoChecksAsync(chapter, reachedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -277,7 +345,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseAccess"));
             var chapter = BuildAccessChapter();
-            await RunAccessChecksAsync(chapter, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunAccessChecksAsync(chapter, reachedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -286,7 +354,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseOperations"));
             var chapter = BuildOperationsChapter();
-            await RunOperationsChecksAsync(chapter, hosts, scope, snapshot, ct).ConfigureAwait(false);
+            await RunOperationsChecksAsync(chapter, reachedHosts, scope, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -343,6 +411,7 @@ public sealed class SecNumCloudAuditEngine
             async (target, token) =>
             {
                 var services = await ProbeHostPortsAsync(target, token).ConfigureAwait(false);
+                await AttachCertificatesAsync(target, services, token).ConfigureAwait(false);
                 var host = new HostScanResult(
                     IpAddress: target,
                     Hostname: null,
@@ -362,6 +431,38 @@ public sealed class SecNumCloudAuditEngine
             }).ConfigureAwait(false);
 
         return (hosts, null);
+    }
+
+    /// <summary>
+    /// Reads the certificate of each open TLS port that has none yet, so the certificate and domain
+    /// checks have data when the scope is a host list. A port that presents no certificate, or whose
+    /// probe fails, is left unchanged; cancellation requested by the caller propagates.
+    /// </summary>
+    internal async Task AttachCertificatesAsync(
+        string host, List<ServiceResult> services, CancellationToken ct)
+    {
+        for (var i = 0; i < services.Count; i++)
+        {
+            var service = services[i];
+            if (!service.IsOpen || service.Certificate is not null || !TlsPorts.Contains(service.Port))
+                continue;
+
+            try
+            {
+                var cert = await CertificateProbe(host, service.Port, ct).ConfigureAwait(false);
+                if (cert is not null)
+                    services[i] = service with { Certificate = cert };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // An unreadable certificate leaves the service as probed; nothing is logged because
+                // the exception text and the host name must not reach the log.
+            }
+        }
     }
 
     /// <summary>
@@ -479,12 +580,26 @@ public sealed class SecNumCloudAuditEngine
         var completed = 0;
         var total = chapter.Checks.Count;
 
+        // A target that did not answer has no services: it is reported as not tested, never counted as clean.
+        var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
+        var unreachedHosts = hosts.Where(h => !h.IsAlive).ToList();
+        var noHostSummary = NoReachedHostSummary(snapshot);
+
         // NET-01: Open ports inventory
         var net01 = chapter.Checks[0];
         try
         {
             var totalOpen = 0;
-            foreach (var host in hosts)
+            foreach (var host in unreachedHosts)
+            {
+                net01.Evidence.Add(new AuditEvidence
+                {
+                    Host = host.IpAddress,
+                    Detail = _l("AuditEvidenceHostNotReached"),
+                });
+            }
+
+            foreach (var host in reachedHosts)
             {
                 var openPorts = host.Services.Where(s => s.IsOpen).ToList();
                 totalOpen += openPorts.Count;
@@ -502,11 +617,28 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
-            net01.Status = AuditStatus.Pass;
-            net01.Summary = string.Format(
-                _l("AuditCheckNet01Summary"),
-                _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen),
-                CountHosts(hosts.Count));
+            var openPortsText = _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen);
+            if (reachedHosts.Count == 0)
+            {
+                net01.Status = AuditStatus.Skipped;
+                net01.Summary = noHostSummary;
+            }
+            else if (unreachedHosts.Count > 0)
+            {
+                net01.Status = AuditStatus.Warning;
+                net01.Summary = _countLocalizer.FormatCount(
+                    unreachedHosts.Count,
+                    "AuditCheckNet01SummaryPartlyOne",
+                    "AuditCheckNet01SummaryPartly",
+                    openPortsText,
+                    CountHosts(reachedHosts.Count),
+                    unreachedHosts.Count);
+            }
+            else
+            {
+                net01.Status = AuditStatus.Pass;
+                net01.Summary = string.Format(_l("AuditCheckNet01Summary"), openPortsText, CountHosts(reachedHosts.Count));
+            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -522,7 +654,7 @@ public sealed class SecNumCloudAuditEngine
         try
         {
             var flaggedCount = 0;
-            foreach (var host in hosts)
+            foreach (var host in reachedHosts)
             {
                 var nonStandard = host.Services
                     .Where(s => s.IsOpen && !StandardPorts.Contains(s.Port))
@@ -544,7 +676,12 @@ public sealed class SecNumCloudAuditEngine
                 }
             }
 
-            if (flaggedCount == 0)
+            if (reachedHosts.Count == 0)
+            {
+                net02.Status = AuditStatus.Skipped;
+                net02.Summary = noHostSummary;
+            }
+            else if (flaggedCount == 0)
             {
                 net02.Status = AuditStatus.Pass;
                 net02.Summary = _l("AuditCheckNet02SummaryPass");
@@ -568,7 +705,7 @@ public sealed class SecNumCloudAuditEngine
         var net03 = chapter.Checks[2];
         try
         {
-            await CheckHttpSecurityHeadersAsync(net03, hosts, ct).ConfigureAwait(false);
+            await CheckHttpSecurityHeadersAsync(net03, reachedHosts, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -584,7 +721,7 @@ public sealed class SecNumCloudAuditEngine
         try
         {
             var subnets = new HashSet<string>();
-            foreach (var host in hosts)
+            foreach (var host in reachedHosts)
             {
                 var parts = host.IpAddress.Split('.');
                 if (parts.Length == 4)
@@ -609,8 +746,12 @@ public sealed class SecNumCloudAuditEngine
                 }
             }
 
-            net04.Status = subnets.Count > 1 ? AuditStatus.Pass : AuditStatus.Warning;
-            net04.Summary = snapshot?.DetectedVlans is { Count: > 0 }
+            net04.Status = reachedHosts.Count == 0
+                ? AuditStatus.Skipped
+                : subnets.Count > 1 ? AuditStatus.Pass : AuditStatus.Warning;
+            net04.Summary = reachedHosts.Count == 0
+                ? noHostSummary
+                : snapshot?.DetectedVlans is { Count: > 0 }
                 ? string.Format(
                     _l("AuditCheckNet04SummaryVlan"),
                     _countLocalizer.FormatCount(subnets.Count, "AuditCountSubnetsOne", "AuditCountSubnets", subnets.Count),
@@ -632,14 +773,55 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
+    /// The text of a check that found no reached host to read. A subnet scan carries a snapshot and a
+    /// target list does not, so the snapshot tells which of the two wordings is true.
+    /// </summary>
+    private string NoReachedHostSummary(NetworkScanSnapshot? snapshot) =>
+        _l(snapshot is null ? "AuditSummaryNoTargetReached" : "AuditSummaryNoHostFound");
+
+    /// <summary>
+    /// Sets the verdict of a check that has endpoints it could not read: none read at all is skipped,
+    /// some read with no finding is a warning. Returns false when the check keeps its ordinary verdict.
+    /// </summary>
+    private bool TryApplyUnreadVerdict(AuditCheck check, int checkedCount, int unreadCount, int findingCount)
+    {
+        if (unreadCount == 0)
+            return false;
+
+        if (checkedCount == 0)
+        {
+            check.Status = AuditStatus.Skipped;
+            check.Summary = _countLocalizer.FormatCount(
+                unreadCount, "AuditSummaryNoneReadOne", "AuditSummaryNoneRead", unreadCount);
+            return true;
+        }
+
+        if (findingCount > 0)
+            return false;
+
+        check.Status = AuditStatus.Warning;
+        check.Summary = _countLocalizer.FormatCount(
+            unreadCount, "AuditSummaryPartlyReadOne", "AuditSummaryPartlyRead", checkedCount, unreadCount);
+        return true;
+    }
+
+    /// <summary>The evidence line of an endpoint that was found but could not be read from this computer.</summary>
+    private AuditEvidence EndpointNotRead(string ip, int port) => new()
+    {
+        Host = ip,
+        Detail = string.Format(_l("AuditEvidenceEndpointNotRead"), port),
+    };
+
+    /// <summary>
     /// For each HTTP/HTTPS port across all hosts, fetch headers via raw TCP
     /// and verify the presence of required security headers.
     /// </summary>
-    private async Task CheckHttpSecurityHeadersAsync(
+    internal async Task CheckHttpSecurityHeadersAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var missingCount = 0;
         var checkedCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -650,13 +832,13 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in webServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
                 var useTls = TlsPorts.Contains(svc.Port);
 
                 try
                 {
-                    var headers = await FetchHttpHeadersAsync(
+                    var headers = await HttpHeadersProbe(
                         host.IpAddress, svc.Port, useTls, ct).ConfigureAwait(false);
+                    checkedCount++;
 
                     var missing = RequiredSecurityHeaders
                         .Where(h => !headers.ContainsKey(h))
@@ -680,8 +862,17 @@ public sealed class SecNumCloudAuditEngine
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { /* host/port unreachable during header fetch */ }
+                catch
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -725,6 +916,7 @@ public sealed class SecNumCloudAuditEngine
         NetworkScanSnapshot? snapshot,
         CancellationToken ct)
     {
+        _tlsHandshakes.Clear();
         var completed = 0;
         var total = chapter.Checks.Count;
 
@@ -792,11 +984,12 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Tests each TLS port for support of deprecated protocol versions (SSL3, TLS1.0, TLS1.1).
     /// </summary>
-    private async Task CheckTlsProtocolVersionsAsync(
+    internal async Task CheckTlsProtocolVersionsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var weakFound = 0;
         var checkedEndpoints = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -807,17 +1000,37 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in tlsServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedEndpoints++;
                 var weakProtocols = new List<string>();
+                var anyHandshake = false;
+                var tls13Handshake = false;
+                var tls12Handshake = false;
 
                 foreach (var (name, protocol, isWeak) in TlsProtocols)
                 {
-                    var supported = await TestTlsProtocolAsync(
+                    var supported = await TlsProtocolProbe(
                         host.IpAddress, svc.Port, protocol, ct).ConfigureAwait(false);
 
-                    if (supported && isWeak)
+                    if (!supported)
+                        continue;
+
+                    anyHandshake = true;
+                    if (protocol == SslProtocols.Tls13)
+                        tls13Handshake = true;
+                    if (protocol == SslProtocols.Tls12)
+                        tls12Handshake = true;
+                    if (isWeak)
                         weakProtocols.Add(name);
                 }
+
+                if (!anyHandshake)
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                    continue;
+                }
+
+                checkedEndpoints++;
+                _tlsHandshakes[(host.IpAddress, svc.Port)] = tls13Handshake && !tls12Handshake;
 
                 if (weakProtocols.Count > 0)
                 {
@@ -834,6 +1047,11 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedEndpoints, unreadCount, weakFound))
+        {
+            return;
         }
 
         if (checkedEndpoints == 0)
@@ -854,14 +1072,16 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Tests each TLS 1.2 port for negotiation of known weak cipher suites by inspecting
-    /// the negotiated cipher name after a successful handshake.
+    /// Offers each TLS port only known weak cipher suites (RC4, 3DES, DES, NULL, EXPORT, anonymous)
+    /// in a hand-built ClientHello and lists those the server accepts. The offer does not go
+    /// through this computer's TLS stack, which refuses to offer these suites.
     /// </summary>
-    private async Task CheckWeakCiphersAsync(
+    internal async Task CheckWeakCiphersAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var weakFound = 0;
         var checkedEndpoints = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -872,13 +1092,23 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in tlsServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedEndpoints++;
 
                 try
                 {
-                    var cipherName = await GetNegotiatedCipherAsync(
+                    var cipherName = await CipherProbe(
                         host.IpAddress, svc.Port, ct).ConfigureAwait(false);
 
+                    // No answer is a read failure, unless the protocol check saw this endpoint speak
+                    // TLS 1.3 and refuse TLS 1.2 (nothing to flag there).
+                    if (cipherName is null &&
+                        !(_tlsHandshakes.TryGetValue((host.IpAddress, svc.Port), out var tls13Only) && tls13Only))
+                    {
+                        unreadCount++;
+                        check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                        continue;
+                    }
+
+                    checkedEndpoints++;
                     if (cipherName is not null &&
                         WeakCipherPatterns.Any(p =>
                             cipherName.Contains(p, StringComparison.OrdinalIgnoreCase)))
@@ -892,8 +1122,17 @@ public sealed class SecNumCloudAuditEngine
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch { /* cipher check failed for this endpoint */ }
+                catch
+                {
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedEndpoints, unreadCount, weakFound))
+        {
+            return;
         }
 
         if (checkedEndpoints == 0)
@@ -993,62 +1232,98 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Uses the SSH fingerprinter to check SSH key algorithms on discovered SSH ports.
-    /// Flags hosts offering weak algorithms (DSA, RSA < 2048 implied by short hashes).
+    /// Reads the host key algorithms each SSH server advertises in its key exchange offer and
+    /// flags DSA and SHA-1 RSA signatures, then reads the size of its RSA host key, when it has
+    /// one, and flags a key under <see cref="MinRsaHostKeyBits"/> bits. No credential is sent.
+    /// Every port identified as SSH is checked, not only port 22.
     /// </summary>
-    private async Task CheckSshKeyStrengthAsync(
+    internal async Task CheckSshKeyStrengthAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var checkedCount = 0;
         var weakCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
-            var sshServices = host.Services
-                .Where(s => s.IsOpen && s.Port == 22)
-                .ToList();
+            var sshServices = host.Services.Where(IsSshService).ToList();
 
             foreach (var svc in sshServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
 
-                // Extract algorithm info from banner
-                var banner = svc.Banner ?? "";
-                var hasWeakAlgo = false;
-
-                // Check for DSA in banner (known weak)
-                if (banner.Contains("dsa", StringComparison.OrdinalIgnoreCase) ||
-                    banner.Contains("ssh-dss", StringComparison.OrdinalIgnoreCase))
+                var snapshot = await SshAlgorithmsProbe(host.IpAddress, svc.Port, ct).ConfigureAwait(false);
+                if (snapshot is null)
                 {
-                    hasWeakAlgo = true;
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
+                    continue;
                 }
 
-                // Also compute HASSH fingerprint for verification
-                var hassh = await SshFingerprinter.ComputeHashAsync(
-                    host.IpAddress, svc.Port, SshTimeoutMs, ct).ConfigureAwait(false);
+                var weakAlgorithms = SshServerAuditEngine.Evaluate(snapshot).Algorithms
+                    .Where(a => a.Category == SshAlgorithmCategory.HostKey
+                        && a.Rating is SshAlgorithmRating.Weak or SshAlgorithmRating.Insecure)
+                    .Select(a => a.Name)
+                    .ToList();
 
-                if (hasWeakAlgo)
+                int? rsaBits = null;
+                if (snapshot.HostKeys.Any(IsRsaHostKeyAlgorithm))
                 {
+                    rsaBits = await SshRsaKeyBitsProbe(host.IpAddress, svc.Port, ct).ConfigureAwait(false);
+                }
+
+                var shortRsa = rsaBits is { } bits && bits < MinRsaHostKeyBits;
+                if (weakAlgorithms.Count > 0)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceWeakSshHostKeyAlgorithms"), svc.Port, string.Join(", ", weakAlgorithms)),
+                        RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
+                    });
+                }
+
+                if (shortRsa)
+                {
+                    check.Evidence.Add(new AuditEvidence
+                    {
+                        Host = host.IpAddress,
+                        Detail = string.Format(_l("AuditEvidenceShortRsaHostKey"), svc.Port, rsaBits, MinRsaHostKeyBits),
+                    });
+                }
+
+                if (weakAlgorithms.Count > 0 || shortRsa)
+                {
+                    checkedCount++;
                     weakCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceWeakSshKey"), svc.Port),
-                        RawData = string.Format(_l("AuditRawBanner"), banner) +
-                                  (hassh is not null ? "\n" + string.Format(_l("AuditRawHashh"), hassh) : ""),
-                    });
+                    continue;
                 }
-                else if (hassh is not null)
+
+                // An RSA key whose size could not be read leaves this server only partly checked.
+                if (snapshot.HostKeys.Any(IsRsaHostKeyAlgorithm) && rsaBits is null)
                 {
+                    unreadCount++;
                     check.Evidence.Add(new AuditEvidence
                     {
                         Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceSshFingerprint"), svc.Port, hassh),
-                        RawData = string.Format(_l("AuditRawBanner"), banner),
+                        Detail = string.Format(_l("AuditEvidenceRsaHostKeySizeNotRead"), svc.Port),
                     });
+                    continue;
                 }
+
+                checkedCount++;
+                check.Evidence.Add(new AuditEvidence
+                {
+                    Host = host.IpAddress,
+                    Detail = string.Format(_l("AuditEvidenceSshHostKeyAlgorithms"), svc.Port, string.Join(", ", snapshot.HostKeys)),
+                    RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
+                });
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, weakCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -1067,6 +1342,17 @@ public sealed class SecNumCloudAuditEngine
             check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckCry04SummaryPassOne", "AuditCheckCry04SummaryPass", checkedCount);
         }
     }
+
+    /// <summary>An open port identified as SSH: port 22, a service named ssh, or an SSH banner.</summary>
+    private static bool IsSshService(ServiceResult svc) =>
+        svc.IsOpen
+        && (svc.Port == DefaultPorts.Ssh
+            || string.Equals(svc.ServiceName, "ssh", StringComparison.OrdinalIgnoreCase)
+            || (svc.Banner?.StartsWith(SshBannerPrefix, StringComparison.Ordinal) ?? false));
+
+    private static bool IsRsaHostKeyAlgorithm(string name) =>
+        name.StartsWith("ssh-rsa", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("rsa-sha2-", StringComparison.OrdinalIgnoreCase);
 
     // ═══════════════════════════════════════════════════════════════════
     //  Phase 4: Access Control (Chapter ACC - 3 checks)
@@ -1150,6 +1436,7 @@ public sealed class SecNumCloudAuditEngine
         var vulnerableCount = 0;
         var checkedCount = 0;
         var notTestedCount = 0;
+        var noAuthenticationCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1238,12 +1525,19 @@ public sealed class SecNumCloudAuditEngine
                 ct.ThrowIfCancellationRequested();
                 checkedCount++;
 
-                var useTls = TlsPorts.Contains(svc.Port);
-                var httpResult = await TestHttpBasicAuthAsync(
-                    host.IpAddress, svc.Port, useTls, "admin", "admin", ct)
+                var httpResult = await HttpBasicProbe(
+                    host.IpAddress, svc.Port, DefaultHttpUser, DefaultHttpPassword, ct)
                     .ConfigureAwait(false);
 
-                if (httpResult.Outcome == CredCheckOutcome.Accepted)
+                if (httpResult is { Outcome: CredCheckOutcome.NotTested, Reason: CredCheckNotTestedReason.NoAuthenticationRequired })
+                {
+                    // A page that asks for no credential has no default credential: the service is
+                    // named, but it is neither checked nor counted as not tested.
+                    checkedCount--;
+                    noAuthenticationCount++;
+                    check.Evidence.Add(NotTestedEvidence(host.IpAddress, svc.Port, httpResult));
+                }
+                else if (httpResult.Outcome == CredCheckOutcome.Accepted)
                 {
                     vulnerableCount++;
                     check.Evidence.Add(new AuditEvidence
@@ -1293,7 +1587,13 @@ public sealed class SecNumCloudAuditEngine
         else if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckAcc01SummarySkip");
+            check.Summary = noAuthenticationCount > 0
+                ? _countLocalizer.FormatCount(
+                    noAuthenticationCount,
+                    "AuditCheckAcc01SummaryNoAuthenticationOne",
+                    "AuditCheckAcc01SummaryNoAuthentication",
+                    noAuthenticationCount)
+                : _l("AuditCheckAcc01SummarySkip");
         }
         else
         {
@@ -1305,11 +1605,12 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Probes SMB on port 445 via NtlmProbe to check whether signing is required.
     /// </summary>
-    private async Task CheckSmbSigningAsync(
+    internal async Task CheckSmbSigningAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
         var notRequiredCount = 0;
         var checkedCount = 0;
+        var unreadCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1317,7 +1618,6 @@ public sealed class SecNumCloudAuditEngine
             foreach (var svc in smbServices)
             {
                 ct.ThrowIfCancellationRequested();
-                checkedCount++;
 
                 // Prefer SmbInfo from snapshot if available
                 var smbInfo = host.SmbInfo;
@@ -1325,20 +1625,17 @@ public sealed class SecNumCloudAuditEngine
                 if (smbInfo is null)
                 {
                     // Probe directly if not in snapshot
-                    var (_, smb) = await NtlmProbe.ProbeWithSmbInfoAsync(
-                        host.IpAddress, DefaultTimeoutMs, ct).ConfigureAwait(false);
-                    smbInfo = smb;
+                    smbInfo = await SmbProbe(host.IpAddress, DefaultTimeoutMs, ct).ConfigureAwait(false);
                 }
 
                 if (smbInfo is null)
                 {
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = _l("AuditEvidenceSmbNoInfo"),
-                    });
+                    unreadCount++;
+                    check.Evidence.Add(EndpointNotRead(host.IpAddress, svc.Port));
                     continue;
                 }
+
+                checkedCount++;
 
                 if (!smbInfo.SigningRequired)
                 {
@@ -1351,6 +1648,11 @@ public sealed class SecNumCloudAuditEngine
                     });
                 }
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, notRequiredCount))
+        {
+            return;
         }
 
         if (checkedCount == 0)
@@ -1451,10 +1753,10 @@ public sealed class SecNumCloudAuditEngine
         SecNumCloudRef = "SecNumCloud 3.2 - 12.1 Operational Procedures",
         Checks =
         [
-            new() { Id = "OPS-01", Name = _l("AuditCheckOps01Name"), SecNumCloudClause = "12.1.1" },
-            new() { Id = "OPS-02", Name = _l("AuditCheckOps02Name"), SecNumCloudClause = "12.1.2" },
-            new() { Id = "OPS-03", Name = _l("AuditCheckOps03Name"), SecNumCloudClause = "12.6.1" },
-            new() { Id = "OPS-04", Name = _l("AuditCheckOps04Name"), SecNumCloudClause = "12.1.3" },
+            new() { Id = "OPS-01", Name = _l("AuditCheckOps01Name"), SecNumCloudClause = "12.1.1" , IsInformational = true },
+            new() { Id = "OPS-02", Name = _l("AuditCheckOps02Name"), SecNumCloudClause = "12.1.2" , IsInformational = true },
+            new() { Id = "OPS-03", Name = _l("AuditCheckOps03Name"), SecNumCloudClause = "12.6.1" , IsInformational = true },
+            new() { Id = "OPS-04", Name = _l("AuditCheckOps04Name"), SecNumCloudClause = "12.1.3" , IsInformational = true },
         ],
     };
 
@@ -1530,13 +1832,16 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Extracts domains from certificate SANs and checks SPF, DKIM, and DMARC
-    /// DNS TXT records via nslookup.
+    /// Reads SPF and DMARC records of the organizational domains (the last two labels) of the names
+    /// in the TLS certificates found. A lookup that fails is not read, never a missing record.
+    /// DKIM is not checked: its selector cannot be discovered from outside. Informational.
     /// </summary>
-    private async Task CheckEmailAuthRecordsAsync(
+    internal async Task CheckEmailAuthRecordsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
-        var domains = ExtractDomainsFromCertificates(hosts);
+        var domains = ExtractDomainsFromCertificates(hosts)
+            .Select(OrganizationalDomain)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (domains.Count == 0)
         {
@@ -1546,26 +1851,33 @@ public sealed class SecNumCloudAuditEngine
         }
 
         var missingCount = 0;
+        var checkedCount = 0;
+        var unreadCount = 0;
 
-        foreach (var domain in domains)
+        foreach (var domain in domains.Order(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
+
+            var spf = await DnsProbe(domain, DnsRecordLookup.TypeTxt, ct).ConfigureAwait(false);
+            var dmarc = await DnsProbe($"_dmarc.{domain}", DnsRecordLookup.TypeTxt, ct).ConfigureAwait(false);
+
+            if (!spf.IsAnswered || !dmarc.IsAnswered)
+            {
+                unreadCount++;
+                check.Evidence.Add(new AuditEvidence
+                {
+                    Host = domain,
+                    Detail = _l("AuditEvidenceDnsLookupFailed"),
+                });
+                continue;
+            }
+
+            checkedCount++;
             var missing = new List<string>();
-
-            // SPF check
-            var spf = await QueryDnsTxtAsync(domain, ct).ConfigureAwait(false);
-            if (!spf.Contains("v=spf1", StringComparison.OrdinalIgnoreCase))
+            if (!HasRecordStartingWith(spf, "v=spf1"))
                 missing.Add("SPF");
-
-            // DMARC check
-            var dmarc = await QueryDnsTxtAsync($"_dmarc.{domain}", ct).ConfigureAwait(false);
-            if (!dmarc.Contains("v=DMARC1", StringComparison.OrdinalIgnoreCase))
+            if (!HasRecordStartingWith(dmarc, "v=DMARC1"))
                 missing.Add("DMARC");
-
-            // DKIM check (try default selector)
-            var dkim = await QueryDnsTxtAsync($"default._domainkey.{domain}", ct).ConfigureAwait(false);
-            if (!dkim.Contains("v=DKIM1", StringComparison.OrdinalIgnoreCase))
-                missing.Add("DKIM (default selector)");
 
             if (missing.Count > 0)
             {
@@ -1582,27 +1894,34 @@ public sealed class SecNumCloudAuditEngine
             }
         }
 
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
+        }
+
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(domains.Count, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", domains.Count);
+            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", checkedCount);
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, domains.Count);
+            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, checkedCount);
         }
     }
 
     /// <summary>
-    /// Checks for CAA (Certificate Authority Authorization) DNS records on discovered domains.
+    /// Checks that a CAA record covers each name of the TLS certificates found. As certificate
+    /// authorities do (RFC 8659), a name without CAA takes the record of its closest parent, up to
+    /// its organizational domain. A lookup that fails is not read, never a missing record. Informational.
     /// </summary>
-    private async Task CheckCaaRecordsAsync(
+    internal async Task CheckCaaRecordsAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
-        var domains = ExtractDomainsFromCertificates(hosts);
+        var names = ExtractDomainsFromCertificates(hosts);
 
-        if (domains.Count == 0)
+        if (names.Count == 0)
         {
             check.Status = AuditStatus.Skipped;
             check.Summary = _l("AuditCheckOps02SummarySkip");
@@ -1610,32 +1929,82 @@ public sealed class SecNumCloudAuditEngine
         }
 
         var missingCount = 0;
+        var checkedCount = 0;
+        var unreadCount = 0;
 
-        foreach (var domain in domains)
+        foreach (var name in names.Order(StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
 
-            var caa = await QueryDnsCaaAsync(domain, ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(caa) || !caa.Contains("issue", StringComparison.OrdinalIgnoreCase))
+            bool? covered = false;
+            foreach (var candidate in SelfAndParents(name))
+            {
+                var caa = await DnsProbe(candidate, DnsRecordLookup.TypeCaa, ct).ConfigureAwait(false);
+                if (!caa.IsAnswered)
+                {
+                    covered = null;
+                    break;
+                }
+
+                if (caa.Outcome == DnsLookupOutcome.Found)
+                {
+                    covered = caa.Records.Any(r => r.Contains(" issue", StringComparison.OrdinalIgnoreCase));
+                    break;
+                }
+            }
+
+            if (covered is null)
+            {
+                unreadCount++;
+                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceDnsLookupFailed") });
+                continue;
+            }
+
+            checkedCount++;
+            if (covered == false)
             {
                 missingCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = domain,
-                    Detail = _l("AuditEvidenceNoCaa"),
-                });
+                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceNoCaa") });
             }
+        }
+
+        if (TryApplyUnreadVerdict(check, checkedCount, unreadCount, missingCount))
+        {
+            return;
         }
 
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(domains.Count, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", domains.Count);
+            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", checkedCount);
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, domains.Count);
+            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, checkedCount);
+        }
+    }
+
+    private static bool HasRecordStartingWith(DnsLookupResult result, string prefix) =>
+        result.Records.Any(r => r.TrimStart().StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The last two labels of a name. A two-label public suffix (co.uk) is not known, so such a
+    /// domain is read one label too short; the check is informational.
+    /// </summary>
+    internal static string OrganizationalDomain(string name)
+    {
+        var labels = name.TrimEnd('.').Split('.');
+        return labels.Length <= 2 ? name.TrimEnd('.') : string.Join('.', labels[^2..]);
+    }
+
+    /// <summary>The name, then each parent down to its organizational domain.</summary>
+    internal static IEnumerable<string> SelfAndParents(string name)
+    {
+        var labels = name.TrimEnd('.').Split('.');
+        for (int start = 0; start <= Math.Max(0, labels.Length - 2); start++)
+        {
+            yield return string.Join('.', labels[start..]);
         }
     }
 
@@ -1690,7 +2059,9 @@ public sealed class SecNumCloudAuditEngine
         }
         else
         {
-            check.Status = AuditStatus.Fail;
+            // A version read from a banner misses the fixes a distribution backports: a match is a
+            // lead to verify, not a proven vulnerability.
+            check.Status = AuditStatus.Warning;
             check.Summary = _countLocalizer.FormatCount(cveCount, "AuditCheckOps03SummaryFailOne", "AuditCheckOps03SummaryFail", cveCount);
         }
     }
@@ -1702,6 +2073,13 @@ public sealed class SecNumCloudAuditEngine
     internal void BuildServiceInventory(
         AuditCheck check, List<HostScanResult> hosts, NetworkScanSnapshot? snapshot)
     {
+        if (hosts.Count == 0)
+        {
+            check.Status = AuditStatus.Skipped;
+            check.Summary = NoReachedHostSummary(snapshot);
+            return;
+        }
+
         var serviceMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var osMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -1771,10 +2149,29 @@ public sealed class SecNumCloudAuditEngine
 
     /// <summary>
     /// Tests whether a specific TLS/SSL protocol version is accepted by the remote host.
+    /// SSL 3.0, TLS 1.0 and TLS 1.1 are asked for with a hand-built ClientHello: this computer's
+    /// TLS stack may refuse to offer them, which would make every server look compliant.
     /// </summary>
     private static async Task<bool> TestTlsProtocolAsync(
         string host, int port, SslProtocols protocol, CancellationToken ct)
     {
+#pragma warning disable CS0618, SYSLIB0039
+        ushort? wireVersion = protocol switch
+        {
+            SslProtocols.Ssl3 => TlsHelloProbe.Ssl30,
+            SslProtocols.Tls => TlsHelloProbe.Tls10,
+            SslProtocols.Tls11 => TlsHelloProbe.Tls11,
+            _ => null,
+        };
+#pragma warning restore CS0618, SYSLIB0039
+        if (wireVersion is { } version)
+        {
+            var result = await TlsHelloProbe.ProbeAsync(
+                host, port, version, TlsHelloProbe.VersionProbeSuites,
+                TimeSpan.FromMilliseconds(DefaultTimeoutMs), ct).ConfigureAwait(false);
+            return result.Verdict == TlsHelloVerdict.Accepted;
+        }
+
         try
         {
             using var tcp = new TcpClient();
@@ -1798,37 +2195,109 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Connects with TLS 1.2 and returns the name of the negotiated cipher suite,
-    /// or null if the handshake fails.
+    /// Offers the endpoint only weak cipher suites, again without each one it accepted, and returns
+    /// the names of those it accepted joined with commas. Empty when it refused the first offer;
+    /// null when its answer could not be read. A close without a byte counts as a refusal only
+    /// when the protocol check saw this endpoint speak TLS.
     /// </summary>
-    private static async Task<string?> GetNegotiatedCipherAsync(
-        string host, int port, CancellationToken ct)
+    private async Task<string?> ProbeWeakCiphersAsync(string host, int port, CancellationToken ct)
+    {
+        var remaining = TlsHelloProbe.WeakSuites.Keys.ToList();
+        var accepted = new List<string>();
+        var timeout = TimeSpan.FromMilliseconds(DefaultTimeoutMs);
+
+        while (remaining.Count > 0)
+        {
+            var result = await TlsHelloProbe.ProbeAsync(host, port, TlsHelloProbe.Tls12, remaining, timeout, ct)
+                .ConfigureAwait(false);
+
+            // A weak suite chosen at any version is a finding: a TLS 1.0-only server answers a
+            // TLS 1.2 offer with its own version and still names the suite it picked.
+            if (result.CipherSuite is { } suite
+                && TlsHelloProbe.WeakSuites.TryGetValue(suite, out var name)
+                && remaining.Remove(suite))
+            {
+                accepted.Add(name);
+                continue;
+            }
+
+            bool unread = result.Verdict == TlsHelloVerdict.Unread
+                || (result.Verdict == TlsHelloVerdict.Closed && !_tlsHandshakes.ContainsKey((host, port)));
+            if (unread && accepted.Count == 0)
+            {
+                return null;
+            }
+
+            break;
+        }
+
+        return string.Join(", ", accepted);
+    }
+
+    /// <summary>Reads the server's key exchange offer; null when it cannot be read.</summary>
+    private static async Task<SshKexInitSnapshot?> ReadSshAlgorithmsAsync(string host, int port, CancellationToken ct)
     {
         try
         {
-            using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
-
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-            {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12,
-            }, linked.Token).ConfigureAwait(false);
-
-            return ssl.NegotiatedCipherSuite.ToString();
+            return await SshKexInitProbe.ProbeAsync(
+                host, port, timeout: TimeSpan.FromMilliseconds(SshTimeoutMs), cancellationToken: ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-        catch (OperationCanceledException) { throw; }
-        catch { return null; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Opens an SSH key exchange that offers only RSA host key algorithms and reads the size of the
+    /// key the server presents. The key is refused as soon as it arrives, so no credential is sent.
+    /// Null when no RSA key was received.
+    /// </summary>
+    private static async Task<int?> ReadRsaHostKeyBitsAsync(string host, int port, CancellationToken ct)
+    {
+        int? bits = null;
+        var connInfo = new Renci.SshNet.ConnectionInfo(
+            host, port, "audit", new Renci.SshNet.NoneAuthenticationMethod("audit"))
+        {
+            Timeout = TimeSpan.FromMilliseconds(SshTimeoutMs),
+        };
+
+        foreach (var name in connInfo.HostKeyAlgorithms.Keys.Where(n => !IsRsaHostKeyAlgorithm(n)).ToList())
+        {
+            connInfo.HostKeyAlgorithms.Remove(name);
+        }
+
+        using var client = new Renci.SshNet.SshClient(connInfo);
+        client.HostKeyReceived += (_, e) =>
+        {
+            bits = e.KeyLength;
+            e.CanTrust = false;
+        };
+
+        try
+        {
+            await Task.Run(() => client.Connect(), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // The refused key ends the connection: the size was read before that, or not at all.
+        }
+
+        return bits is > 0 ? bits : null;
     }
 
     /// <summary>
     /// Sends a HEAD request via raw TCP (with optional TLS) and parses response headers.
     /// </summary>
-    private static async Task<Dictionary<string, string>> FetchHttpHeadersAsync(
+    internal static async Task<Dictionary<string, string>> FetchHttpHeadersAsync(
         string host, int port, bool useTls, CancellationToken ct)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1881,6 +2350,10 @@ public sealed class SecNumCloudAuditEngine
             var headerEnd = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
             if (headerEnd < 0) headerEnd = raw.Length;
             var headerBlock = raw[..headerEnd];
+
+            // A reply with no status line is not an HTTP answer: it must not read as "every header missing".
+            if (!headerBlock.StartsWith(HttpStatusLinePrefix, StringComparison.Ordinal))
+                throw new InvalidDataException("The reply is not an HTTP response.");
 
             foreach (var line in headerBlock.Split("\r\n"))
             {
@@ -1965,163 +2438,6 @@ public sealed class SecNumCloudAuditEngine
         _ => "AuditAcc01NotTestedReasonUnexpected",
     };
 
-    /// <summary>
-    /// Tests HTTP Basic Auth by sending an Authorization header and checking for 200/302.
-    /// A connection, TLS or timeout failure, or an empty reply, is not tested, never a refusal.
-    /// </summary>
-    private static async Task<CredCheckResult> TestHttpBasicAuthAsync(
-        string host, int port, bool useTls, string user, string pass, CancellationToken ct)
-    {
-        // Prevent CRLF injection in HTTP Host header
-        host = host.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
-
-        // True until the request is written: a failure before that would repeat for any credential.
-        var beforeCredential = true;
-        try
-        {
-            using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
-
-            Stream stream = tcp.GetStream();
-            SslStream? sslStream = null;
-
-            if (useTls)
-            {
-                sslStream = new SslStream(stream, leaveInnerStreamOpen: true, userCertificateValidationCallback: (_, _, _, _) => true);
-                await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-                {
-                    TargetHost = host,
-                }, linked.Token).ConfigureAwait(false);
-                stream = sslStream;
-            }
-
-            try
-            {
-                var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
-                var request = $"GET / HTTP/1.1\r\nHost: {host}\r\n" +
-                              $"Authorization: Basic {credentials}\r\n" +
-                              "Connection: close\r\n\r\n";
-
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token)
-                    .ConfigureAwait(false);
-                beforeCredential = false;
-
-                var buf = new byte[1024];
-                var read = await stream.ReadAsync(buf, linked.Token).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    // The server closed without a reply: nothing was decided about the credential.
-                    return CredentialCheckFailureClassifier.Classify(new EndOfStreamException(), beforeCredential);
-                }
-
-                var response = Encoding.ASCII.GetString(buf, 0, Math.Min(read, 64));
-                if (!response.StartsWith("HTTP/", StringComparison.Ordinal))
-                {
-                    // Not an HTTP reply: it says nothing about the credential.
-                    return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
-                }
-
-                // 200 OK or 302 redirect (logged in) vs 401/403 (denied)
-                return response.Contains(" 200 ") || response.Contains(" 302 ")
-                    ? CredCheckResult.Accepted
-                    : CredCheckResult.Rejected;
-            }
-            finally
-            {
-                if (sslStream is not null)
-                    await sslStream.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
-        }
-        catch (Exception) when (ct.IsCancellationRequested)
-        {
-            // A failure that raced the cancellation is the cancellation, not a result.
-            throw new OperationCanceledException(ct);
-        }
-    }
-
-    /// <summary>
-    /// Queries DNS TXT records via nslookup process.
-    /// </summary>
-    private static async Task<string> QueryDnsTxtAsync(string domain, CancellationToken ct)
-    {
-        return await RunDnsQueryAsync("TXT", domain, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Queries DNS CAA records via nslookup process.
-    /// </summary>
-    private static async Task<string> QueryDnsCaaAsync(string domain, CancellationToken ct)
-    {
-        return await RunDnsQueryAsync("CAA", domain, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Builds the start info for the DNS record query.
-    /// </summary>
-    internal static ProcessStartInfo CreateNslookupStartInfo(string recordType, string domain)
-    {
-        return new ProcessStartInfo
-        {
-            FileName = SystemExecutablePath.InSystemDirectory(NslookupExecutableName),
-            Arguments = $"-type={recordType} {domain}",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = SystemExecutablePath.SystemDirectory,
-        };
-    }
-
-    /// <summary>
-    /// Executes nslookup with the specified record type and returns the raw output.
-    /// </summary>
-    private static async Task<string> RunDnsQueryAsync(
-        string recordType, string domain, CancellationToken ct)
-    {
-        if (!InputValidator.ValidateDomain(domain))
-            return string.Empty;
-
-        try
-        {
-            using var process = new Process { StartInfo = CreateNslookupStartInfo(recordType, domain) };
-            process.Start();
-
-            using var cts = new CancellationTokenSource(DnsTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, cts.Token);
-
-            try
-            {
-                var output = await process.StandardOutput.ReadToEndAsync(linked.Token)
-                    .ConfigureAwait(false);
-
-                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
-                return output;
-            }
-            finally
-            {
-                if (!process.HasExited)
-                {
-                    try { process.Kill(); } catch { }
-                }
-            }
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return string.Empty;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
     // ═══════════════════════════════════════════════════════════════════
     //  Domain extraction from certificates
     // ═══════════════════════════════════════════════════════════════════
@@ -2170,6 +2486,7 @@ public sealed class SecNumCloudAuditEngine
         // Skip IP addresses and localhost
         if (string.IsNullOrWhiteSpace(domain)) return;
         if (domain.All(c => char.IsDigit(c) || c == '.')) return;
+        if (System.Net.IPAddress.TryParse(domain, out _)) return;
         if (domain.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return;
 
         // Must contain at least one dot (proper domain)

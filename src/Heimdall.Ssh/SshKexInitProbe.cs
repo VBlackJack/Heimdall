@@ -36,6 +36,8 @@ public static class SshKexInitProbe
     private const int MaxBannerLineLength = 255;
     internal const int MaxKexInitPacketLength = 65536;
     private const string ClientIdentification = "SSH-2.0-Heimdall_Audit\r\n";
+    private const string Ssh1BannerPrefix = "SSH-1.";
+    private const string Ssh1CompatibleBannerPrefix = "SSH-1.99-";
 
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
@@ -69,18 +71,38 @@ public static class SshKexInitProbe
         using var stream = tcp.GetStream();
 
         string banner = await ReadServerBannerAsync(stream, ct).ConfigureAwait(false);
+        string reportHost = string.IsNullOrWhiteSpace(displayHost) ? connectHost : displayHost;
+        int reportPort = displayPort is >= 1 and <= 65535 ? displayPort.Value : connectPort;
+
+        if (IsSsh1OnlyBanner(banner))
+        {
+            // An SSH-1 only server never sends SSH_MSG_KEXINIT: reading one would fail as a probe
+            // error and hide the critical SSH-1 finding.
+            return CreateSsh1OnlySnapshot(reportHost, reportPort, banner);
+        }
 
         byte[] clientBannerBytes = Encoding.ASCII.GetBytes(ClientIdentification);
         await stream.WriteAsync(clientBannerBytes, ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
 
         byte[] kexPayload = await ReadKexInitPayloadAsync(stream, ct).ConfigureAwait(false);
-        return ParseKexInitPayload(
-            string.IsNullOrWhiteSpace(displayHost) ? connectHost : displayHost,
-            displayPort is >= 1 and <= 65535 ? displayPort.Value : connectPort,
-            banner,
-            kexPayload);
+        return ParseKexInitPayload(reportHost, reportPort, banner, kexPayload);
     }
+
+    /// <summary>
+    /// Whether <paramref name="banner"/> announces SSH protocol 1 only (<c>SSH-1.x-</c>), as opposed
+    /// to <c>SSH-1.99-</c>, which RFC 4253 section 5.1 reserves for servers that also speak SSH-2.
+    /// </summary>
+    internal static bool IsSsh1OnlyBanner(string banner) =>
+        banner.StartsWith(Ssh1BannerPrefix, StringComparison.Ordinal)
+        && !banner.StartsWith(Ssh1CompatibleBannerPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Builds the snapshot of an SSH-1 only server: its banner and no algorithm, which the audit
+    /// engine grades F with the SSH-1 finding.
+    /// </summary>
+    internal static SshKexInitSnapshot CreateSsh1OnlySnapshot(string host, int port, string banner) =>
+        new(host, port, banner, [], [], [], [], [], [], [], []);
 
     /// <summary>
     /// Parses a raw <c>SSH_MSG_KEXINIT</c> payload (starting at message type byte 20) into
