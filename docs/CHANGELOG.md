@@ -14,6 +14,21 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Notes: renaming a note so that only the letter case changes (`todo` to `Todo`) now renames the file and its heading. It used to do nothing.
+- Diagram editor: the `.drawio` file and its draft are now written through a temporary file that replaces the old one in one step, so a failed save leaves the previous file as it was.
+- Port scanner: a host name that does not resolve now shows an error instead of listing every port as closed. The name is resolved once before the scan.
+- SNMP walker: "Test common communities" now works with a host name, and a name that does not resolve shows an error instead of "no community found".
+- SNMP walker: when the agent stops answering, the entries collected so far are kept and an error says there was no answer, with the number of OIDs retrieved. A walk also stops when the agent returns an OID that does not move forward, keeping what was collected.
+- Security, embedded RDP: when a profile turns NLA off, the saved password is now sent only when you trusted the server's certificate. In every other case (no TLS, unreachable probe, failed handshake, RD Gateway route) the session opens with the user name filled in, the password is not sent, and a notice says so. It used to be handed to a server whose identity nobody had checked.
+- Security, SSH: the clean Plink session now turns GSSAPI key exchange off (`AuthGSSAPIKEX=0`), so the pinned host key is always checked. GSSAPI sign-in is unchanged.
+- Security, import: webcam and COM port redirection are now turned off on every imported profile, like drives and USB, whatever the import source (.rdp file, JSON, OpenSSH config, PuTTY), and the import summary lists them.
+- Security, logs: more SSH and RDP log lines carry the type and code of a failure instead of its text, and a profile's short id instead of its display name (host pool, Credential Guard check, size sessions janitor, SSH key actions). The external RDP launch shows a fixed sentence by kind of failure instead of the text of an exception.
+- Confirmations: deleting a note, a Command Library action, a runbook or the command history, removing the keys of the SSH agents, clearing the network map knowledge base and terminating a Citrix session no longer confirm on Enter: the default button declines, and the confirm button names the action. The note deletion message says the file is deleted permanently.
+- SSH server audit: when `chacha20-poly1305` is the only recommended cipher a server offers and strict key exchange is missing, the suggested configuration now says the server stays open to Terrapin until it offers another cipher or strict key exchange.
+- Tools: the run button of the ARP monitor, banner grabber, certificate inspector, default credential, HTTP header, SMB and TCP traceroute tools keeps its colour after a run. Several status colours now follow a theme change without reopening the tool.
+- Hosts file editor: a hosts file that cannot be read now shows an error with its cause instead of an empty list.
+- Settings: the terminal highlight colour names are translated.
+- SecNumCloud audit: an address with a zone id (`fe80::1%12`) is refused as a target.
 - SecNumCloud audit: a URL, a path or a host with a port (including a bracketed address such as `[::1]:443`) in the scope is now refused with its own message (host name or IP address, one per line) instead of being called an invalid subnet, and the hint under the scope box no longer announces a subnet for such a line.
 - Network map: no gateway is named on a /31 or /32 scan any more, since the segment holds one host or a point-to-point pair.
 - SecNumCloud audit and network map: a scope of `/31` or `/32` (a point-to-point link or a single host) is now accepted. It used to find no host, silently. The network map error message now says it supports `/16` to `/32`.
