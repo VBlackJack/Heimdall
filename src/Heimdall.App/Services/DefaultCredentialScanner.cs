@@ -702,7 +702,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// proves a credential only when the same port refuses a request that carries none: a port that
     /// answers a success to both needs no credential, so nothing was tested.
     /// </summary>
-    private async Task<CredCheckResult> TestHttpBasicAsync(
+    internal async Task<CredCheckResult> TestHttpBasicAsync(
         string host,
         int port,
         string user,

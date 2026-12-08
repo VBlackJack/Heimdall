@@ -83,6 +83,8 @@ public sealed class SecNumCloudAuditEngine
         _countLocalizer = countLocalizer ?? DelegateCountLocalizer.English(_l);
         _hostKeyPins = new ScanHostKeyPins(hostKeyTrust);
         CipherProbe = ProbeWeakCiphersAsync;
+        var httpScanner = new DefaultCredentialScanner(hostKeyTrust: hostKeyTrust, localize: localize);
+        HttpBasicProbe = httpScanner.TestHttpBasicAsync;
     }
 
     /// <summary>The counted host fragment the inventory summaries are composed from.</summary>
@@ -101,6 +103,12 @@ public sealed class SecNumCloudAuditEngine
 
     internal Func<string, int, bool, CancellationToken, Task<Dictionary<string, string>>> HttpHeadersProbe { get; set; } =
         FetchHttpHeadersAsync;
+
+    /// <summary>
+    /// Tests one HTTP Basic credential the way the Default Credential Scanner does: a success
+    /// counts only when the same port refuses a request that carries no credential.
+    /// </summary>
+    internal Func<string, int, string, string, CancellationToken, Task<CredCheckResult>> HttpBasicProbe { get; set; }
 
     /// <summary>Reads an SSH server's advertised algorithms (its <c>SSH_MSG_KEXINIT</c>); null when unread.</summary>
     internal Func<string, int, CancellationToken, Task<SshKexInitSnapshot?>> SshAlgorithmsProbe { get; set; } =
@@ -128,6 +136,12 @@ public sealed class SecNumCloudAuditEngine
 
     private const int DefaultTimeoutMs = 5_000;
     private const int SshTimeoutMs = 8_000;
+
+    /// <summary>The HTTP Basic credential ACC-01 tries on each web port.</summary>
+    private const string DefaultHttpUser = "admin";
+
+    /// <summary>The password of <see cref="DefaultHttpUser"/>.</summary>
+    private const string DefaultHttpPassword = "admin";
 
     /// <summary>The smallest RSA host key ANSSI accepts for SSH (recommendations for OpenSSH).</summary>
     internal const int MinRsaHostKeyBits = 2048;
@@ -1383,6 +1397,7 @@ public sealed class SecNumCloudAuditEngine
         var vulnerableCount = 0;
         var checkedCount = 0;
         var notTestedCount = 0;
+        var noAuthenticationCount = 0;
 
         foreach (var host in hosts)
         {
@@ -1471,12 +1486,19 @@ public sealed class SecNumCloudAuditEngine
                 ct.ThrowIfCancellationRequested();
                 checkedCount++;
 
-                var useTls = TlsPorts.Contains(svc.Port);
-                var httpResult = await TestHttpBasicAuthAsync(
-                    host.IpAddress, svc.Port, useTls, "admin", "admin", ct)
+                var httpResult = await HttpBasicProbe(
+                    host.IpAddress, svc.Port, DefaultHttpUser, DefaultHttpPassword, ct)
                     .ConfigureAwait(false);
 
-                if (httpResult.Outcome == CredCheckOutcome.Accepted)
+                if (httpResult is { Outcome: CredCheckOutcome.NotTested, Reason: CredCheckNotTestedReason.NoAuthenticationRequired })
+                {
+                    // A page that asks for no credential has no default credential: the service is
+                    // named, but it is neither checked nor counted as not tested.
+                    checkedCount--;
+                    noAuthenticationCount++;
+                    check.Evidence.Add(NotTestedEvidence(host.IpAddress, svc.Port, httpResult));
+                }
+                else if (httpResult.Outcome == CredCheckOutcome.Accepted)
                 {
                     vulnerableCount++;
                     check.Evidence.Add(new AuditEvidence
@@ -1526,7 +1548,13 @@ public sealed class SecNumCloudAuditEngine
         else if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckAcc01SummarySkip");
+            check.Summary = noAuthenticationCount > 0
+                ? _countLocalizer.FormatCount(
+                    noAuthenticationCount,
+                    "AuditCheckAcc01SummaryNoAuthenticationOne",
+                    "AuditCheckAcc01SummaryNoAuthentication",
+                    noAuthenticationCount)
+                : _l("AuditCheckAcc01SummarySkip");
         }
         else
         {
@@ -2301,86 +2329,6 @@ public sealed class SecNumCloudAuditEngine
         CredCheckNotTestedReason.AuthMethodNotOffered => "AuditAcc01NotTestedReasonAuthMethodNotOffered",
         _ => "AuditAcc01NotTestedReasonUnexpected",
     };
-
-    /// <summary>
-    /// Tests HTTP Basic Auth by sending an Authorization header and checking for 200/302.
-    /// A connection, TLS or timeout failure, or an empty reply, is not tested, never a refusal.
-    /// </summary>
-    private static async Task<CredCheckResult> TestHttpBasicAuthAsync(
-        string host, int port, bool useTls, string user, string pass, CancellationToken ct)
-    {
-        // Prevent CRLF injection in HTTP Host header
-        host = host.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
-
-        // True until the request is written: a failure before that would repeat for any credential.
-        var beforeCredential = true;
-        try
-        {
-            using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
-
-            Stream stream = tcp.GetStream();
-            SslStream? sslStream = null;
-
-            if (useTls)
-            {
-                sslStream = new SslStream(stream, leaveInnerStreamOpen: true, userCertificateValidationCallback: (_, _, _, _) => true);
-                await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-                {
-                    TargetHost = host,
-                }, linked.Token).ConfigureAwait(false);
-                stream = sslStream;
-            }
-
-            try
-            {
-                var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}"));
-                var request = $"GET / HTTP/1.1\r\nHost: {host}\r\n" +
-                              $"Authorization: Basic {credentials}\r\n" +
-                              "Connection: close\r\n\r\n";
-
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(request), linked.Token)
-                    .ConfigureAwait(false);
-                beforeCredential = false;
-
-                var buf = new byte[1024];
-                var read = await stream.ReadAsync(buf, linked.Token).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    // The server closed without a reply: nothing was decided about the credential.
-                    return CredentialCheckFailureClassifier.Classify(new EndOfStreamException(), beforeCredential);
-                }
-
-                var response = Encoding.ASCII.GetString(buf, 0, Math.Min(read, 64));
-                if (!response.StartsWith("HTTP/", StringComparison.Ordinal))
-                {
-                    // Not an HTTP reply: it says nothing about the credential.
-                    return CredCheckResult.NotTested(CredCheckNotTestedReason.UnexpectedReply, null, stopsPort: false);
-                }
-
-                // 200 OK or 302 redirect (logged in) vs 401/403 (denied)
-                return response.Contains(" 200 ") || response.Contains(" 302 ")
-                    ? CredCheckResult.Accepted
-                    : CredCheckResult.Rejected;
-            }
-            finally
-            {
-                if (sslStream is not null)
-                    await sslStream.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            return CredentialCheckFailureClassifier.Classify(ex, beforeCredential);
-        }
-        catch (Exception) when (ct.IsCancellationRequested)
-        {
-            // A failure that raced the cancellation is the cancellation, not a result.
-            throw new OperationCanceledException(ct);
-        }
-    }
 
     /// <summary>
     /// Queries DNS TXT records via nslookup process.

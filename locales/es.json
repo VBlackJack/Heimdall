@@ -6262,6 +6262,8 @@
   "AuditCheckCry04SummaryFailOne": "{0} servidor SSH de {1} ofrece algoritmos de clave d\u00e9biles.",
   "AuditCheckCry04Error": "Fall\u00f3 la comprobaci\u00f3n de la clave SSH: {0}",
   "AuditCheckAcc01SummarySkip": "No se encontraron servicios SSH o HTTP que probar.",
+  "AuditCheckAcc01SummaryNoAuthentication": "Ning\u00fan servicio pide credenciales: {0} puertos web responden sin autenticaci\u00f3n.",
+  "AuditCheckAcc01SummaryNoAuthenticationOne": "Ning\u00fan servicio pide credenciales: {0} puerto web responde sin autenticaci\u00f3n.",
   "AuditCheckAcc01SummaryPass": "No se aceptaron credenciales predeterminadas en {0} servicios.",
   "AuditCheckAcc01SummaryPassOne": "No se aceptaron credenciales predeterminadas en {0} servicio.",
   "AuditCheckAcc01SummaryFail": "{0} servicios aceptan credenciales predeterminadas.",

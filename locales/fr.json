@@ -6262,6 +6262,8 @@
   "AuditCheckCry04SummaryFailOne": "{0} serveur SSH sur {1} propose des algorithmes de cl\u00e9 faibles.",
   "AuditCheckCry04Error": "\u00c9chec de la v\u00e9rification des cl\u00e9s SSH : {0}",
   "AuditCheckAcc01SummarySkip": "Aucun service SSH ou HTTP trouv\u00e9 \u00e0 tester.",
+  "AuditCheckAcc01SummaryNoAuthentication": "Aucun service ne demande d'identifiants : {0} ports web r\u00e9pondent sans authentification.",
+  "AuditCheckAcc01SummaryNoAuthenticationOne": "Aucun service ne demande d'identifiants : {0} port web r\u00e9pond sans authentification.",
   "AuditCheckAcc01SummaryPass": "Aucun identifiant par d\u00e9faut accept\u00e9 sur {0} services.",
   "AuditCheckAcc01SummaryPassOne": "Aucun identifiant par d\u00e9faut accept\u00e9 sur {0} service.",
   "AuditCheckAcc01SummaryFail": "{0} services acceptent des identifiants par d\u00e9faut.",

@@ -6262,6 +6262,8 @@
   "AuditCheckCry04SummaryFailOne": "{0} SSH server out of {1} offers weak key algorithms.",
   "AuditCheckCry04Error": "SSH key check failed: {0}",
   "AuditCheckAcc01SummarySkip": "No SSH or HTTP services found to test.",
+  "AuditCheckAcc01SummaryNoAuthentication": "No service asks for a credential: {0} web ports answer without authentication.",
+  "AuditCheckAcc01SummaryNoAuthenticationOne": "No service asks for a credential: {0} web port answers without authentication.",
   "AuditCheckAcc01SummaryPass": "No default credentials accepted across {0} services.",
   "AuditCheckAcc01SummaryPassOne": "No default credentials accepted across {0} service.",
   "AuditCheckAcc01SummaryFail": "{0} services accept default credentials.",
