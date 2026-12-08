@@ -16,6 +16,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
@@ -43,6 +44,18 @@ public sealed class CartographyEngine
 
     /// <summary>Dump the whole table, which is what the parsers expect.</summary>
     private const string ArpArguments = "-a";
+
+    /// <summary>Widest range a scan may cover (/16).</summary>
+    private const int MinScanPrefixLength = 16;
+
+    /// <summary>Longest valid IPv4 prefix (/32, a single host).</summary>
+    private const int MaxPrefixLength = 32;
+
+    /// <summary>RFC 3021 point-to-point prefix (/31): both addresses are hosts.</summary>
+    private const int PointToPointPrefixLength = 31;
+
+    /// <summary>Single-host prefix (/32).</summary>
+    private const int SingleHostPrefixLength = 32;
 
     // Cached compiled regexes for banner parsing
     private static readonly Regex ServerHeaderRegex = new(
@@ -999,31 +1012,43 @@ public sealed class CartographyEngine
     }
 
     /// <summary>
-    /// Generates the list of host IPs from a CIDR notation string.
-    /// Safety limit: refuses to scan larger than /16.
+    /// Generates the list of host IPs from an IPv4 CIDR notation string.
+    /// Accepted prefix range is /16 to /32: /16 to /30 yield the usable hosts
+    /// (network and broadcast excluded), /31 yields both addresses (RFC 3021
+    /// point-to-point) and /32 yields the single address. Anything wider than
+    /// /16, a prefix above /32, or a non-IPv4 address yields an empty list.
     /// </summary>
     public static List<string> ParseCidr(string cidr)
     {
         var parts = cidr.Trim().Split('/');
         if (parts.Length != 2 ||
             !IPAddress.TryParse(parts[0], out var ip) ||
-            !int.TryParse(parts[1], out var prefix))
+            ip.AddressFamily != AddressFamily.InterNetwork ||
+            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var prefix))
             return [];
-        if (prefix < 16 || prefix > 30) return [];
+        if (prefix < MinScanPrefixLength || prefix > MaxPrefixLength) return [];
 
         var ipBytes = ip.GetAddressBytes();
         var ipUint = (uint)(ipBytes[0] << 24 | ipBytes[1] << 16 | ipBytes[2] << 8 | ipBytes[3]);
-        var mask = prefix == 0 ? 0u : uint.MaxValue << (32 - prefix);
+        var mask = prefix == 0 ? 0u : uint.MaxValue << (MaxPrefixLength - prefix);
         var network = ipUint & mask;
         var broadcast = network | ~mask;
+
+        if (prefix == SingleHostPrefixLength)
+            return [FormatIpv4(ipUint)];
+        if (prefix == PointToPointPrefixLength)
+            return [FormatIpv4(network), FormatIpv4(broadcast)];
 
         var result = new List<string>();
         for (var addr = network + 1; addr < broadcast; addr++)
         {
-            result.Add($"{(addr >> 24) & 0xFF}.{(addr >> 16) & 0xFF}.{(addr >> 8) & 0xFF}.{addr & 0xFF}");
+            result.Add(FormatIpv4(addr));
         }
         return result;
     }
+
+    private static string FormatIpv4(uint addr) =>
+        $"{(addr >> 24) & 0xFF}.{(addr >> 16) & 0xFF}.{(addr >> 8) & 0xFF}.{addr & 0xFF}";
 
     /// <summary>Fisher-Yates in-place shuffle for probe order randomization.</summary>
     private static void ShuffleInPlace<T>(List<T> list)

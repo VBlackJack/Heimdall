@@ -25,6 +25,12 @@ namespace Heimdall.Core.Discovery;
 /// </summary>
 public static class VlanDetector
 {
+    /// <summary>Widest scanned prefix honoured (/16).</summary>
+    private const int MinPrefixLength = 16;
+
+    /// <summary>Longest scanned prefix honoured (/32, a single host; /31 is point-to-point).</summary>
+    private const int MaxPrefixLength = 32;
+
     /// <summary>
     /// Infer VLAN/subnet segments from discovered hosts by grouping IPs
     /// using the scanned CIDR prefix length. Falls back to /24 if no
@@ -37,7 +43,7 @@ public static class VlanDetector
         if (scannedCidr is not null)
         {
             var slashIdx = scannedCidr.IndexOf('/');
-            if (slashIdx >= 0 && int.TryParse(scannedCidr[(slashIdx + 1)..], out var p) && p >= 16 && p <= 30)
+            if (slashIdx >= 0 && int.TryParse(scannedCidr[(slashIdx + 1)..], out var p) && p >= MinPrefixLength && p <= MaxPrefixLength)
                 prefixLen = p;
         }
 

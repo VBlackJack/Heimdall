@@ -272,6 +272,48 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
     }
 
+    /// <summary>The audit scope read from the text box: host targets, or one subnet, or the key of the error.</summary>
+    internal sealed record ScopeParseResult(IReadOnlyList<string> Targets, string? Subnet, string? ErrorKey);
+
+    /// <summary>
+    /// Reads the scope text: one entry per line, an entry with a slash is a subnet. A scope is either
+    /// host lines or exactly one readable subnet; anything else is refused instead of dropping lines.
+    /// </summary>
+    internal static ScopeParseResult ParseScope(string scopeText)
+    {
+        ArgumentNullException.ThrowIfNull(scopeText);
+
+        var subnets = new List<string>();
+        var targets = new List<string>();
+
+        foreach (var line in scopeText.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var entry = line.Trim();
+            if (entry.Length == 0) continue;
+
+            if (entry.Contains('/'))
+            {
+                subnets.Add(entry);
+            }
+            else
+            {
+                targets.Add(entry);
+            }
+        }
+
+        if (subnets.Any(s => CartographyEngine.ParseCidr(s).Count == 0))
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorSubnet");
+        }
+
+        if (subnets.Count > 1 || (subnets.Count == 1 && targets.Count > 0))
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorMixedScope");
+        }
+
+        return new ScopeParseResult(targets, subnets.Count == 1 ? subnets[0] : null, null);
+    }
+
     private async Task StartAuditAsync()
     {
         var scopeText = TxtScope.Text.Trim();
@@ -287,27 +329,19 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             return;
         }
 
-        // Parse scope: CIDR or host list
-        string? subnet = null;
-        var targets = new List<string>();
-
-        var lines = scopeText.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        foreach (var line in lines)
+        // Parse scope: CIDR or host list, refused when it cannot be read as one or the other
+        var parsed = ParseScope(scopeText);
+        if (parsed.ErrorKey is { } errorKey)
         {
-            var entry = line.Trim();
-            if (string.IsNullOrWhiteSpace(entry)) continue;
-
-            if (entry.Contains('/'))
-            {
-                subnet = entry;
-            }
-            else
-            {
-                targets.Add(entry);
-            }
+            ProgressPanel.Visibility = Visibility.Collapsed;
+            TxtPhase.Text = string.Empty;
+            TxtCurrentCheck.Text = string.Empty;
+            ShowInlineError(L(errorKey));
+            RestoreContentState();
+            return;
         }
 
-        var scope = new AuditScope(targets, subnet, _selectedGateway?.Id);
+        var scope = new AuditScope(parsed.Targets, parsed.Subnet, _selectedGateway?.Id);
 
         var depth = CmbDepth.SelectedItem is ComboBoxItem item && item.Tag is AuditDepth d
             ? d : AuditDepth.Standard;
@@ -485,10 +519,10 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         HideInlineError();
 
         // Overall compliance
-        var passChecks = report.Chapters.Sum(c => c.PassCount);
-        var warnChecks = report.Chapters.Sum(c => c.WarnCount);
-        var failChecks = report.Chapters.Sum(c => c.FailCount);
-        var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
+        // The headline counts the scored checks only, so it agrees with the percentage beside it.
+        var allChecks = report.Chapters.SelectMany(c => c.Checks).ToList();
+        var tally = AuditScore.Tally(allChecks);
+        var compliance = AuditScore.Compute(allChecks);
 
         // No scored check (nothing answered, or only informational checks): no score, not 0 %.
         TxtCompliancePercent.Text = compliance is { } score ? $"{score}%" : NoScoreText;
@@ -496,18 +530,20 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             ? GetComplianceBrush(percent)
             : (Brush)FindResource("TextDisabledBrush");
 
-        TxtPassCount.Text = $"{L("ToolAuditPass")}: {passChecks}";
+        TxtPassCount.Text = $"{L("ToolAuditPass")}: {tally.Pass}";
         TxtPassCount.Foreground = (Brush)FindResource("SuccessTextBrush");
-        TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {warnChecks}";
+        TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {tally.Warning}";
         TxtWarnCount.Foreground = (Brush)FindResource("WarningTextBrush");
-        TxtFailCount.Text = $"{L("ToolAuditFail")}: {failChecks}";
+        TxtFailCount.Text = $"{L("ToolAuditFail")}: {tally.Fail}";
         TxtFailCount.Foreground = (Brush)FindResource("ErrorTextBrush");
+        TxtErrorCount.Text = $"{L("ToolAuditError")}: {tally.Error}";
+        TxtErrorCount.Foreground = (Brush)FindResource("ErrorTextBrush");
 
         // The percentage is the live region, and it speaks for the whole badge: four regions
         // updated together would queue four announcements for one audit.
         AutomationProperties.SetName(
             TxtCompliancePercent,
-            $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text})");
+            $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text}, {TxtErrorCount.Text})");
         Behaviors.LiveRegionBehavior.Announce(TxtCompliancePercent);
 
         // Chapters as Expanders

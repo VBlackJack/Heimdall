@@ -106,6 +106,42 @@ public class CartographyEngineTests
         Assert.Empty(CartographyEngine.ParseCidr("10.0.0.0/15"));
     }
 
+    [Fact]
+    public void ParseCidr_Slash32_ReturnsSingleAddress()
+    {
+        Assert.Equal(["192.168.1.7"], CartographyEngine.ParseCidr("192.168.1.7/32"));
+    }
+
+    [Fact]
+    public void ParseCidr_Slash32_NonNetworkAddress_ReturnsThatAddress()
+    {
+        Assert.Equal(["10.0.0.5"], CartographyEngine.ParseCidr("10.0.0.5/32"));
+    }
+
+    [Fact]
+    public void ParseCidr_Slash31_ReturnsBothAddressesInOrder()
+    {
+        Assert.Equal(["10.0.0.4", "10.0.0.5"], CartographyEngine.ParseCidr("10.0.0.4/31"));
+    }
+
+    [Fact]
+    public void ParseCidr_Slash30_ReturnsTwoHosts()
+    {
+        Assert.Equal(["10.0.0.1", "10.0.0.2"], CartographyEngine.ParseCidr("10.0.0.0/30"));
+    }
+
+    [Theory]
+    [InlineData("10.0.0.0/33")]
+    [InlineData("10.0.0.0/-1")]
+    [InlineData("fe80::/24")]
+    [InlineData("fe80::1/32")]
+    [InlineData("10.0.0.0/ 24")]
+    [InlineData("10.0.0.0/+24")]
+    public void ParseCidr_OutOfRangeOrNotIpv4_ReturnsEmpty(string cidr)
+    {
+        Assert.Empty(CartographyEngine.ParseCidr(cidr));
+    }
+
     // ── Scan history diff with typed HostChange ──────────────────────
 
     [Fact]
