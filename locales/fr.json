@@ -6319,7 +6319,7 @@
   "AuditEvidenceMissingHeadersOne": "Port {0} : en-t\u00eate manquant : {1}",
   "AuditEvidenceDeprecatedProto": "Port {0} : protocoles obsol\u00e8tes accept\u00e9s : {1}",
   "AuditEvidenceDeprecatedProtoOne": "Port {0} : protocole obsol\u00e8te accept\u00e9 : {1}",
-  "AuditEvidenceWeakCipher": "Port {0} : chiffrement faible n\u00e9goci\u00e9 : {1}",
+  "AuditEvidenceWeakCipher": "Port {0} : suites de chiffrement faibles accept\u00e9es : {1}",
   "AuditEvidenceCertExpired": "Port {0} : certificat EXPIR\u00c9 le {1} (Sujet : {2})",
   "AuditEvidenceCertExpiringSoon": "Port {0} : certificat expirant prochainement le {1} (Sujet : {2})",
   "AuditEvidenceWeakSigAlgo": "Port {0} : algorithme de signature faible : {1}",

@@ -82,6 +82,7 @@ public sealed class SecNumCloudAuditEngine
         _l = localize ?? (key => key);
         _countLocalizer = countLocalizer ?? DelegateCountLocalizer.English(_l);
         _hostKeyPins = new ScanHostKeyPins(hostKeyTrust);
+        CipherProbe = ProbeWeakCiphersAsync;
     }
 
     /// <summary>The counted host fragment the inventory summaries are composed from.</summary>
@@ -92,8 +93,11 @@ public sealed class SecNumCloudAuditEngine
     internal Func<string, int, SslProtocols, CancellationToken, Task<bool>> TlsProtocolProbe { get; set; } =
         TestTlsProtocolAsync;
 
-    internal Func<string, int, CancellationToken, Task<string?>> CipherProbe { get; set; } =
-        GetNegotiatedCipherAsync;
+    /// <summary>
+    /// Returns the weak cipher suites an endpoint accepted, joined with commas: empty when it refused
+    /// them all, null when its answer could not be read.
+    /// </summary>
+    internal Func<string, int, CancellationToken, Task<string?>> CipherProbe { get; set; }
 
     internal Func<string, int, bool, CancellationToken, Task<Dictionary<string, string>>> HttpHeadersProbe { get; set; } =
         FetchHttpHeadersAsync;
@@ -110,7 +114,8 @@ public sealed class SecNumCloudAuditEngine
 
     /// <summary>
     /// The TLS endpoints the protocol check handshook on, with whether they speak TLS 1.3 but not TLS 1.2.
-    /// The cipher check pins TLS 1.2, so it reads this to tell a TLS 1.3-only server from an unreadable one.
+    /// The cipher check offers TLS 1.2, so it reads this to tell a TLS 1.3-only server from an unreadable
+    /// one, and an endpoint that closes on a weak-only offer from one that does not speak TLS.
     /// </summary>
     private readonly Dictionary<(string Ip, int Port), bool> _tlsHandshakes = [];
 
@@ -1003,8 +1008,9 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Tests each TLS 1.2 port for negotiation of known weak cipher suites by inspecting
-    /// the negotiated cipher name after a successful handshake.
+    /// Offers each TLS port only known weak cipher suites (RC4, 3DES, DES, NULL, EXPORT, anonymous)
+    /// in a hand-built ClientHello and lists those the server accepts. The offer does not go
+    /// through this computer's TLS stack, which refuses to offer these suites.
     /// </summary>
     internal async Task CheckWeakCiphersAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
@@ -1028,8 +1034,8 @@ public sealed class SecNumCloudAuditEngine
                     var cipherName = await CipherProbe(
                         host.IpAddress, svc.Port, ct).ConfigureAwait(false);
 
-                    // The cipher probe pins TLS 1.2: no cipher is a read failure, unless the protocol
-                    // check saw this endpoint speak TLS 1.3 and refuse TLS 1.2 (nothing to flag there).
+                    // No answer is a read failure, unless the protocol check saw this endpoint speak
+                    // TLS 1.3 and refuse TLS 1.2 (nothing to flag there).
                     if (cipherName is null &&
                         !(_tlsHandshakes.TryGetValue((host.IpAddress, svc.Port), out var tls13Only) && tls13Only))
                     {
@@ -1964,10 +1970,29 @@ public sealed class SecNumCloudAuditEngine
 
     /// <summary>
     /// Tests whether a specific TLS/SSL protocol version is accepted by the remote host.
+    /// SSL 3.0, TLS 1.0 and TLS 1.1 are asked for with a hand-built ClientHello: this computer's
+    /// TLS stack may refuse to offer them, which would make every server look compliant.
     /// </summary>
     private static async Task<bool> TestTlsProtocolAsync(
         string host, int port, SslProtocols protocol, CancellationToken ct)
     {
+#pragma warning disable CS0618, SYSLIB0039
+        ushort? wireVersion = protocol switch
+        {
+            SslProtocols.Ssl3 => TlsHelloProbe.Ssl30,
+            SslProtocols.Tls => TlsHelloProbe.Tls10,
+            SslProtocols.Tls11 => TlsHelloProbe.Tls11,
+            _ => null,
+        };
+#pragma warning restore CS0618, SYSLIB0039
+        if (wireVersion is { } version)
+        {
+            var result = await TlsHelloProbe.ProbeAsync(
+                host, port, version, TlsHelloProbe.VersionProbeSuites,
+                TimeSpan.FromMilliseconds(DefaultTimeoutMs), ct).ConfigureAwait(false);
+            return result.Verdict == TlsHelloVerdict.Accepted;
+        }
+
         try
         {
             using var tcp = new TcpClient();
@@ -1991,31 +2016,43 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Connects with TLS 1.2 and returns the name of the negotiated cipher suite,
-    /// or null if the handshake fails.
+    /// Offers the endpoint only weak cipher suites, again without each one it accepted, and returns
+    /// the names of those it accepted joined with commas. Empty when it refused the first offer;
+    /// null when its answer could not be read. A close without a byte counts as a refusal only
+    /// when the protocol check saw this endpoint speak TLS.
     /// </summary>
-    private static async Task<string?> GetNegotiatedCipherAsync(
-        string host, int port, CancellationToken ct)
+    private async Task<string?> ProbeWeakCiphersAsync(string host, int port, CancellationToken ct)
     {
-        try
+        var remaining = TlsHelloProbe.WeakSuites.Keys.ToList();
+        var accepted = new List<string>();
+        var timeout = TimeSpan.FromMilliseconds(DefaultTimeoutMs);
+
+        while (remaining.Count > 0)
         {
-            using var tcp = new TcpClient();
-            using var timeout = new CancellationTokenSource(DefaultTimeoutMs);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-            await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
+            var result = await TlsHelloProbe.ProbeAsync(host, port, TlsHelloProbe.Tls12, remaining, timeout, ct)
+                .ConfigureAwait(false);
 
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-            await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            // A weak suite chosen at any version is a finding: a TLS 1.0-only server answers a
+            // TLS 1.2 offer with its own version and still names the suite it picked.
+            if (result.CipherSuite is { } suite
+                && TlsHelloProbe.WeakSuites.TryGetValue(suite, out var name)
+                && remaining.Remove(suite))
             {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12,
-            }, linked.Token).ConfigureAwait(false);
+                accepted.Add(name);
+                continue;
+            }
 
-            return ssl.NegotiatedCipherSuite.ToString();
+            bool unread = result.Verdict == TlsHelloVerdict.Unread
+                || (result.Verdict == TlsHelloVerdict.Closed && !_tlsHandshakes.ContainsKey((host, port)));
+            if (unread && accepted.Count == 0)
+            {
+                return null;
+            }
+
+            break;
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-        catch (OperationCanceledException) { throw; }
-        catch { return null; }
+
+        return string.Join(", ", accepted);
     }
 
     /// <summary>

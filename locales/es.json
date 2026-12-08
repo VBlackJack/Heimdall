@@ -6319,7 +6319,7 @@
   "AuditEvidenceMissingHeadersOne": "Puerto {0}: falta el encabezado: {1}",
   "AuditEvidenceDeprecatedProto": "Puerto {0}: protocolos obsoletos admitidos: {1}",
   "AuditEvidenceDeprecatedProtoOne": "Puerto {0}: protocolo obsoleto admitido: {1}",
-  "AuditEvidenceWeakCipher": "Puerto {0}: se negoci\u00f3 un cifrado d\u00e9bil: {1}",
+  "AuditEvidenceWeakCipher": "Puerto {0}: suites de cifrado d\u00e9biles aceptadas: {1}",
   "AuditEvidenceCertExpired": "Puerto {0}: el certificado CADUC\u00d3 el {1} (sujeto: {2})",
   "AuditEvidenceCertExpiringSoon": "Puerto {0}: el certificado caduca pronto, el {1} (sujeto: {2})",
   "AuditEvidenceWeakSigAlgo": "Puerto {0}: algoritmo de firma d\u00e9bil: {1}",
