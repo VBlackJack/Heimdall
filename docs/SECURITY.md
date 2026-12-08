@@ -461,7 +461,7 @@ stored fingerprint immediately, otherwise asks an injectable
 before launching plink with `-hostkey`. If neither path can resolve a
 Heimdall-trusted fingerprint, the operation returns
 `SshFailureCode.HostKeyUnavailable` and refuses to fall back to PuTTY/Plink's
-own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check, but plink has no option to turn GSSAPI off: a GSSAPI key exchange sends no host key, so that manual key is not checked, and on a domain-joined machine talking to a server that enables it plink can still authenticate with Kerberos during the probe. This residual is not closed: closing it would need a dedicated probe session.
+own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values plus `AuthGSSAPI=0` and `AuthGSSAPIKEX=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
 
 Reusable tunnel identity includes the remote target, forwarding mode, and a
 versioned SHA-256 gateway chain key over length-prefixed IDs, endpoints,

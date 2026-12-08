@@ -73,7 +73,7 @@ public sealed class TunnelService : ITunnelService
             connectionSm,
             localizer,
             hostKeyVerifier,
-            new DefaultPlinkHostKeyProbe(),
+            new DefaultPlinkHostKeyProbe(puttySessionRegistry),
             TimeProvider.System,
             dialogService: dialogService,
             puttySessionRegistry: puttySessionRegistry)

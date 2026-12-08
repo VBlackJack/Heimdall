@@ -16,6 +16,7 @@
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Security;
 
 namespace Heimdall.App.Services;
@@ -36,16 +37,24 @@ internal static class PlinkHostKeyProbe
     /// <summary>
     /// Probe the target host and extract the presented host key algorithm and
     /// SHA256 fingerprint from plink verbose output.
-    /// Returns null when the key is already cached or the fingerprint cannot be parsed.
+    /// Returns null when the key is already cached, the fingerprint cannot be parsed, or the clean
+    /// probe session cannot be created: the probe never runs on the user's PuTTY defaults.
     /// </summary>
+    /// <param name="sessionRegistry">
+    /// The PuTTY session store the clean probe session is written to and removed from; the Windows
+    /// registry when <see langword="null"/>.
+    /// </param>
     internal static async Task<PlinkHostKeyPresentation?> ProbeAsync(
         string plinkPath,
         string host,
         int port,
         string? username,
         int timeoutMs,
-        CancellationToken ct)
+        CancellationToken ct,
+        IPuttySessionRegistry? sessionRegistry = null)
     {
+        IPuttySessionRegistry? registry = null;
+        string? cleanSessionName = null;
         try
         {
             if (!string.IsNullOrWhiteSpace(username) &&
@@ -66,9 +75,20 @@ internal static class PlinkHostKeyProbe
 
             var userPrefix = string.IsNullOrWhiteSpace(username) ? string.Empty : $"{username}@";
             var probeTarget = $"{userPrefix}{host}";
-            var probeParts = BuildProbeArguments(port, probeTarget);
 
             Core.Logging.FileLogger.Info("Host key probe started.");
+
+            // A clean saved session loaded with -load: nothing of the user's "Default Settings"
+            // reaches the probe, and GSSAPI is off, which no plink switch can do.
+            registry = sessionRegistry ?? new WindowsPuttySessionRegistry();
+            cleanSessionName = PlinkCleanSession.TryCreate(registry, PlinkCleanSession.ProbeValues);
+            if (cleanSessionName is null)
+            {
+                Core.Logging.FileLogger.Warn("Host key probe not started: its clean PuTTY session could not be created.");
+                return null;
+            }
+
+            var probeParts = BuildProbeArguments(port, probeTarget, cleanSessionName);
 
             var psi = new ProcessStartInfo
             {
@@ -143,6 +163,13 @@ internal static class PlinkHostKeyProbe
         {
             Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe failed: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
+        finally
+        {
+            if (registry is not null && cleanSessionName is not null)
+            {
+                PlinkCleanSession.Delete(registry, cleanSessionName);
+            }
+        }
 
         return null;
     }
@@ -196,19 +223,21 @@ internal static class PlinkHostKeyProbe
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// <summary>
-    /// The plink arguments of the probe: verbose, no prompt, no agent, no connection sharing, no
-    /// shell, and an unsatisfiable manual host key so the connection ends at the key check. Only the
-    /// port and the target are added.
+    /// The plink arguments of the probe: the clean session first, then verbose, no prompt, no agent,
+    /// no connection sharing, no shell, and an unsatisfiable manual host key so the connection ends
+    /// at the key check. Only the session name, the port and the target are added.
     /// </summary>
     /// <remarks>
-    /// Residual risk: plink has no option to turn GSSAPI off. A GSSAPI key exchange sends no host
-    /// key, so the manual key is never checked, and on a domain-joined machine talking to a server
-    /// that enables it plink can still authenticate with Kerberos during the probe. The parser
-    /// returns nothing for such a transcript, but closing the gap needs a dedicated probe session,
-    /// which is not done here.
+    /// <c>-load</c> comes first because loading a session replaces the settings read so far. The
+    /// session (<see cref="PlinkCleanSession.ProbeValues"/>) turns GSSAPI authentication and GSSAPI
+    /// key exchange off: a GSSAPI key exchange sends no host key, so the manual key would never be
+    /// checked, and Kerberos could authenticate before the key is trusted. plink has no switch for
+    /// either. The parser still refuses a transcript that shows a GSSAPI key exchange.
     /// </remarks>
-    internal static string[] BuildProbeArguments(int port, string probeTarget) =>
+    internal static string[] BuildProbeArguments(int port, string probeTarget, string cleanSessionName) =>
     [
+        "-load",
+        cleanSessionName,
         "-v",
         "-batch",
         "-noagent",

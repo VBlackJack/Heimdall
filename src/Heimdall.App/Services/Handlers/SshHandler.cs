@@ -149,7 +149,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         _hostKeyVerifier = hostKeyVerifier;
         _x11ServerManager = x11ServerManager;
         _dialogService = dialogService;
-        _plinkHostKeyProbe = plinkHostKeyProbe ?? new DefaultPlinkHostKeyProbe();
+        _plinkHostKeyProbe = plinkHostKeyProbe ?? new DefaultPlinkHostKeyProbe(puttySessionRegistry);
         // Built on first native OpenSSH launch: its dependencies are the handler's own, and a
         // handler that never launches ssh.exe (the embedded and Plink paths) never needs it.
         IOpenSshHostKeyProbe nativeProbe = openSshHostKeyProbe ?? new SshNetOpenSshHostKeyProbe();
