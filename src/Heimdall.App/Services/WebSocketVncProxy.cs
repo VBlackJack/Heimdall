@@ -353,8 +353,9 @@ public sealed class WebSocketVncProxy : IDisposable
             }
             catch (VncTargetConnectException ex)
             {
+                Exception? inner = ex.InnerException;
                 Core.Logging.FileLogger.Warn(
-                    $"VNC proxy could not reach {_vncHost}:{_vncPort} ({ex.Failure}): {ex.InnerException?.GetType().Name}");
+                    $"VNC proxy could not reach {_vncHost}:{_vncPort} ({ex.Failure}): {inner?.GetType().Name}");
                 RaiseTargetConnectFailed(ex.Failure);
                 return;
             }

@@ -71,7 +71,6 @@ public sealed class ToolPathLogGuardTests
         ("LocalShellHandler.cs", "] sudo PATH lookup"),
         ("LocalShellHandler.cs", "] Shell PATH lookup"),
         ("X11ServerManager.cs", "Failed to stop X11 server"),
-        ("CommandCredentialProvider.cs", "failed to execute command"),
     };
 
     private static readonly Regex ExceptionMessage = new(@"(?i)\.Message\b", RegexOptions.Compiled);

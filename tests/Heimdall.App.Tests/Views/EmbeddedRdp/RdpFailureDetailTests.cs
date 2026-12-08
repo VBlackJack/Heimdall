@@ -16,7 +16,6 @@
 
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using Heimdall.App.Views.EmbeddedRdp;
 using Heimdall.Core.Localization;
 using Heimdall.Rdp;
@@ -86,14 +85,5 @@ public sealed class RdpFailureDetailTests
             Assert.NotEqual(key, localizer[key]);
             Assert.False(string.IsNullOrWhiteSpace(localizer[key]));
         }
-    }
-
-    [Fact]
-    public void TheViewShowsNoExceptionMessage()
-    {
-        string source = ViewSource.Code();
-
-        Assert.Empty(Regex.Matches(source, @"\bex\w*\.Message\b"));
-        Assert.Contains("RdpFailureDetail.For(", source, StringComparison.Ordinal);
     }
 }

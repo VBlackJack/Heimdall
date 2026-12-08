@@ -108,8 +108,10 @@ public sealed class SharedSessionPasswordLogTests : IDisposable
             Environment.NewLine,
             Directory.EnumerateFiles(_logDirectory, "heimdall_*.log").Select(File.ReadAllText));
 
-        // The run did reach the log: an empty file would pass every assertion below.
-        Assert.Contains(fixture.Shared.Profile.DisplayName, log, StringComparison.Ordinal);
+        // The run did reach the log: an empty file would pass every assertion below. The connect
+        // lines name the profile by its short id, never by its display name.
+        Assert.Contains("profile=", log, StringComparison.Ordinal);
+        Assert.DoesNotContain(fixture.Shared.Profile.DisplayName, log, StringComparison.Ordinal);
 
         Assert.DoesNotContain(Login, log, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(SessionPassword, log, StringComparison.Ordinal);
