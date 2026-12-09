@@ -14,6 +14,10 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+## 2026-12-10: Passwords held back without NLA, Credential Guard for every RDP session, a toolbox that keeps paths and host names to itself (v2026.121001)
+
+- Embedded VNC: closing a VNC tab during a live session could freeze the application. Closing cancelled the pending read of the page's WebSocket, which aborted the WebSocket on the closing thread while the session was closing it from another one, and each waited on a lock the other held (read from a memory dump of a blocked test host). The session's own shutdown is now the only code that ends the WebSocket: an abort when the tab closes or a relay fails, a close frame when the server ends the session or the page closes, and a close the page does not answer within 5 seconds is aborted. The proxy's log lines no longer name the target host and port.
+- Tests: the Credential Guard timeout tests and the VNC proxy tests no longer depend on real elapsed time or on a port released before use.
 - Notes: renaming a note so that only the letter case changes (`todo` to `Todo`) now renames the file and its heading. It used to do nothing.
 - Diagram editor: the `.drawio` file and its draft are now written through a temporary file that replaces the old one in one step, so a failed save leaves the previous file as it was.
 - Port scanner: a host name that does not resolve now shows an error instead of listing every port as closed. The name is resolved once before the scan, to its IPv4 address when it has one.
