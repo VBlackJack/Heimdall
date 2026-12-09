@@ -210,7 +210,7 @@ public partial class FirewallTesterView : UserControl, IToolView
     private string BuildLocalizedSummary(IReadOnlyList<FwProbeResult> results)
     {
         var summary = FirewallProbeEngine.ComputeSummary(results);
-        return string.Format(L("ToolFwSummary"), summary.Open, summary.Closed, summary.Timeout, summary.Total);
+        return FirewallTesterViewModel.DescribeSummary(_localizer, summary);
     }
 
     private void StopTest()

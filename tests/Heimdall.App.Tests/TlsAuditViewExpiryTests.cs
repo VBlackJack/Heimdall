@@ -38,7 +38,7 @@ public sealed class TlsAuditViewExpiryTests
         string text = TlsAuditView.FormatCertificateExpiry(
             new DateTime(2027, 1, 5, 10, 30, 0, DateTimeKind.Utc),
             42,
-            localizer["ToolCertDaysRemaining"]);
+            localizer);
 
         Assert.Equal(expected, text);
     }

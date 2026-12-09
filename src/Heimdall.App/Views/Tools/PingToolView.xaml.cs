@@ -333,7 +333,7 @@ public partial class PingToolView : UserControl, IToolView
                 break;
 
             case nameof(PingToolViewModel.SentCount):
-                TxtPingCount.Text = string.Format(L("ToolPingCountFormat"), _vm.SentCount);
+                TxtPingCount.Text = DescribeSentCount(_localizer, _vm.SentCount);
                 break;
 
             case nameof(PingToolViewModel.LatestResult):
@@ -350,9 +350,7 @@ public partial class PingToolView : UserControl, IToolView
 
             case nameof(PingToolViewModel.SessionCompleted) when _vm.SessionCompleted:
                 var stats = _vm.Stats;
-                AppendLogLine(
-                    string.Format(L("ToolPingCompleteFormat"), stats.Sent, stats.Received, $"{stats.LossPercent:F1}"),
-                    false);
+                AppendLogLine(DescribeComplete(_localizer, stats.Sent, stats.Received, stats.LossPercent), false);
                 break;
         }
     }
@@ -524,6 +522,23 @@ public partial class PingToolView : UserControl, IToolView
     private Func<string, string> CreateLocalize() => key => _localizer?[key] ?? key;
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The sent counter next to the ping graph, worded by its number.</summary>
+    internal static string DescribeSentCount(LocalizationManager? localizer, int sent)
+        => localizer?.FormatCount(sent, "ToolPingCountFormatOne", "ToolPingCountFormat", sent) ?? "ToolPingCountFormat";
+
+    /// <summary>The end-of-session log line, worded by its sent and received counts.</summary>
+    internal static string DescribeComplete(LocalizationManager? localizer, int sent, int received, double lossPercent)
+    {
+        if (localizer is null)
+        {
+            return "ToolPingCompleteFormat";
+        }
+
+        var sentText = localizer.FormatCount(sent, "ToolPingCountFormatOne", "ToolPingCountFormat", sent);
+        var receivedText = localizer.FormatCount(received, "ToolPingReceivedCountOne", "ToolPingReceivedCount", received);
+        return localizer.Format("ToolPingCompleteFormat", sentText, receivedText, $"{lossPercent:F1}");
+    }
 
     public bool CanClose() => !_vm.IsRunning;
 

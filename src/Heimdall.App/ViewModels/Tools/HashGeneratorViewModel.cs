@@ -345,7 +345,7 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
 
             ApplyHashes(hashes);
             _lastTextByteLength = Encoding.UTF8.GetByteCount(text);
-            ByteLengthText = string.Format(L("ToolHashGenByteLengthFormat"), _lastTextByteLength);
+            ByteLengthText = DescribeByteLength(_localizer, _lastTextByteLength);
             IsResultsVisible = true;
             IsEmptyStateVisible = false;
             UpdateVerifyResult();
@@ -400,7 +400,7 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
         switch (_lastSource)
         {
             case HashInputSource.Text when !string.IsNullOrEmpty(InputText):
-                ByteLengthText = string.Format(L("ToolHashGenByteLengthFormat"), _lastTextByteLength);
+                ByteLengthText = DescribeByteLength(_localizer, _lastTextByteLength);
                 FileStatusText = string.Empty;
                 FileStatusBrushKey = "TextSecondaryBrush";
                 break;
@@ -539,6 +539,11 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
     private void OnLocaleChanged(string _) => RefreshLocalizedMessages();
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The size line of a hashed text, worded by its byte count.</summary>
+    internal static string DescribeByteLength(LocalizationManager? localizer, long byteCount)
+        => localizer?.FormatCount(byteCount, "ToolHashGenByteLengthFormatOne", "ToolHashGenByteLengthFormat", byteCount)
+            ?? "ToolHashGenByteLengthFormat";
 
     private enum FileStatusKind
     {

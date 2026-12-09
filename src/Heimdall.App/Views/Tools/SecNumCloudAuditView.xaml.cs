@@ -456,7 +456,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 var stats = new List<string>
                 {
                     string.Format(L("ToolAuditDuration"), FormatDuration(duration)),
-                    string.Format(L("ToolAuditCheckCount"), totalChecks),
+                    DescribeCheckCount(_localizer, totalChecks),
                 };
                 TxtFooterStats.Text = string.Join(" | ", stats);
 
@@ -972,6 +972,10 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The footer line naming how many checks the audit performed.</summary>
+    internal static string DescribeCheckCount(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolAuditCheckCountOne", "ToolAuditCheckCount", count) ?? "ToolAuditCheckCount";
 
     /// <summary>The standalone HTML report, written in the interface language and declaring it.</summary>
     internal static string BuildHtmlReport(AuditReport report, LocalizationManager? localizer) =>

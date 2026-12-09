@@ -16,6 +16,7 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -387,12 +388,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         var tlsStatus = "";
         if (tlsCert is not null)
         {
-            if (tlsCert.IsExpired)
-                tlsStatus = $"{L("ToolNetMapCertExpired")}!";
-            else if (tlsCert.ExpiresSoon)
-                tlsStatus = $"{tlsCert.TlsVersion} ({L("ToolNetMapCertExpiring")} {tlsCert.NotAfter:yyyy-MM-dd})";
-            else
-                tlsStatus = $"{tlsCert.TlsVersion} ({L("ToolNetMapCertValid")} {tlsCert.NotAfter:yyyy-MM-dd})";
+            tlsStatus = DescribeTlsStatus(_localizer, tlsCert);
         }
 
         var osGuess = host.OsFingerprint?.OsGuess ?? "-";
@@ -485,7 +481,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
             if (host.SmbInfo.ServerStartTime is not null)
             {
                 var uptime = DateTime.UtcNow - host.SmbInfo.ServerStartTime.Value;
-                tooltipParts.Add($"{L("ToolNetMapTipUptime")}: {uptime.Days}d {uptime.Hours}h");
+                tooltipParts.Add($"{L("ToolNetMapTipUptime")}: {DescribeUptime(_localizer, uptime)}");
             }
         }
         if (host.HttpFingerprint is not null)
@@ -820,6 +816,20 @@ public partial class NetworkCartographyView : UserControl, IToolView
     internal static string DescribeDetectedSubnets(LocalizationManager? localizer, int count, string gatewayName) =>
         localizer?.FormatCount(count, "ToolNetMapSubnetDetectedOne", "ToolNetMapSubnetDetected", count, gatewayName)
             ?? "ToolNetMapSubnetDetected";
+
+    /// <summary>The TLS column of a host row: the certificate's state and its expiry date.</summary>
+    internal static string DescribeTlsStatus(LocalizationManager? localizer, CertificateInfo certificate)
+    {
+        var key = certificate.IsExpired
+            ? "ToolNetMapTlsExpired"
+            : certificate.ExpiresSoon ? "ToolNetMapTlsExpiring" : "ToolNetMapTlsValid";
+        return localizer?.Format(key, certificate.TlsVersion, certificate.NotAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            ?? key;
+    }
+
+    /// <summary>The uptime shown in a host tooltip.</summary>
+    internal static string DescribeUptime(LocalizationManager? localizer, TimeSpan uptime) =>
+        localizer?.Format("ToolNetMapUptimeFormat", uptime.Days, uptime.Hours) ?? "ToolNetMapUptimeFormat";
 
     public bool CanClose() => !_vm.IsScanning;
 

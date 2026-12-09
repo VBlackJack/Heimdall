@@ -132,9 +132,8 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
         {
             case FileLoadError.None:
                 _fileBytes = outcome.Bytes;
-                InputText = string.Format(
-                    CultureInfo.CurrentCulture,
-                    L("ToolBase64FileLoaded"),
+                InputText = DescribeFileLoaded(
+                    _localizer,
                     outcome.FileName ?? string.Empty,
                     outcome.Bytes?.LongLength ?? 0);
                 IsInputReadOnly = true;
@@ -405,11 +404,11 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case Base64StatusKind.Encoded:
-                StatusText = string.Format(CultureInfo.CurrentCulture, L("ToolBase64StatusEncoded"), _lastStatusByteCount);
+                StatusText = DescribeEncoded(_localizer, _lastStatusByteCount);
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case Base64StatusKind.Decoded:
-                StatusText = string.Format(CultureInfo.CurrentCulture, L("ToolBase64StatusDecoded"), _lastStatusByteCount);
+                StatusText = DescribeDecoded(_localizer, _lastStatusByteCount);
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case Base64StatusKind.Saved:
@@ -436,6 +435,21 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
     private void OnLocaleChanged(string _) => RefreshLocalizedState();
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The status line after an encode, worded by its byte count.</summary>
+    internal static string DescribeEncoded(LocalizationManager? localizer, long byteCount)
+        => localizer?.FormatCount(byteCount, "ToolBase64StatusEncodedOne", "ToolBase64StatusEncoded", byteCount)
+            ?? "ToolBase64StatusEncoded";
+
+    /// <summary>The status line after a decode, worded by its byte count.</summary>
+    internal static string DescribeDecoded(LocalizationManager? localizer, long byteCount)
+        => localizer?.FormatCount(byteCount, "ToolBase64StatusDecodedOne", "ToolBase64StatusDecoded", byteCount)
+            ?? "ToolBase64StatusDecoded";
+
+    /// <summary>The input line after a file was loaded, worded by its byte count.</summary>
+    internal static string DescribeFileLoaded(LocalizationManager? localizer, string fileName, long byteCount)
+        => localizer?.FormatCount(byteCount, "ToolBase64FileLoadedOne", "ToolBase64FileLoaded", fileName, byteCount)
+            ?? "ToolBase64FileLoaded";
 
     private enum Base64StatusKind
     {

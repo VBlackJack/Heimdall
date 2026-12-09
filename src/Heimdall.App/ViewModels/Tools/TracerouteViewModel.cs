@@ -121,10 +121,7 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
             {
                 SessionCompleted = true;
                 ProgressIndeterminate = false;
-                StatusText = string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    Lk("ToolTraceComplete"),
-                    Hops.Count);
+                StatusText = DescribeComplete(_localizer, Hops.Count);
             }
             else if (!ct.IsCancellationRequested)
             {
@@ -166,6 +163,10 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The completion line of a trace, worded by its hop count.</summary>
+    internal static string DescribeComplete(LocalizationManager? localizer, int hops)
+        => localizer?.FormatCount(hops, "ToolTraceCompleteOne", "ToolTraceComplete", hops) ?? "ToolTraceComplete";
 
     private string FormatMessage(string key, params object[] args)
     {

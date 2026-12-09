@@ -229,7 +229,7 @@ public sealed class TextDiffViewModelTests
 
         vm.FlushPendingDiff();
 
-        Assert.Equal("+1 additions, -1 deletions, 1 unchanged", vm.StatsText);
+        Assert.Equal("+1 addition, -1 deletion, 1 unchanged", vm.StatsText);
     }
 
     [Fact]
@@ -283,7 +283,7 @@ public sealed class TextDiffViewModelTests
         await localizer.SwitchLocaleAsync("fr");
 
         Assert.Equal(1, service.DiffCallCount);
-        Assert.Equal("+1 ajouts, -1 suppressions, 0 inchangées", vm.StatsText);
+        Assert.Equal("+1 ajout, -1 suppression, 0 inchangée", vm.StatsText);
     }
 
     [Fact]
