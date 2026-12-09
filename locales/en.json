@@ -6504,6 +6504,8 @@
   "ToolsToolCountOne": "{0} tool",
   "ToolsNoResults": "No matching tool",
   "ToolsNoResultsHint": "Try another term or an alias such as ping, dns, json, or password.",
+  "ToolsTurnedOffPackHint": "{0} more results in tool packs that are turned off. Turn packs on in Settings.",
+  "ToolsTurnedOffPackHintOne": "{0} more result in a tool pack that is turned off. Turn packs on in Settings.",
   "ToolsNetworkContextWith": "Network tools will use the selected target: {0}",
   "ToolsNetworkContextNone": "Network tools will open without an inherited target.",
   "OnboardingStep1Title": "Connect to Sessions",
