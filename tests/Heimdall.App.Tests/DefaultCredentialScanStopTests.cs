@@ -29,10 +29,19 @@ public class DefaultCredentialScanStopTests
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long the SSH connect lasts once started: a stop does not interrupt it, it ends when the
-    /// connect gives up, so the tests keep it short.
+    /// A server that accepts, says nothing, and closes the connection only when released. A stop does
+    /// not interrupt a connect already blocked in the SSH library: the tests cancel first, then
+    /// release, so the blocked check fails promptly after the cancellation and no timer is involved.
     /// </summary>
-    private const int ConnectEndsMs = 1500;
+    private static ScriptedTcpServer SilentServer(TaskCompletionSource accepted, TaskCompletionSource release)
+        => new(async (_, ct) =>
+        {
+            accepted.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        });
+
+    private static TaskCompletionSource NewSignal()
+        => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [Theory]
     [InlineData("SSH")]
@@ -40,18 +49,16 @@ public class DefaultCredentialScanStopTests
     [InlineData("FTP")]
     public async Task AStopWhileACheckWaitsOnTheServer_EndsInACancellation(string service)
     {
-        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var server = new ScriptedTcpServer((_, ct) =>
-        {
-            accepted.TrySetResult();
-            return Task.Delay(Timeout.Infinite, ct);
-        });
+        TaskCompletionSource accepted = NewSignal();
+        TaskCompletionSource release = NewSignal();
+        using ScriptedTcpServer server = SilentServer(accepted, release);
         using var cts = new CancellationTokenSource();
 
-        Task<CredTestResultDto> check = CredentialScanTestScanner.Create(sshConnectTimeoutMs: ConnectEndsMs).TestCredentialAsync(
+        Task<CredTestResultDto> check = CredentialScanTestScanner.Create().TestCredentialAsync(
             CredentialScanTestScanner.Loopback, server.Port, service, "root", "root", cts.Token);
         await accepted.Task.WaitAsync(HangGuard);
         await cts.CancelAsync();
+        release.TrySetResult();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check.WaitAsync(HangGuard));
     }
@@ -74,16 +81,12 @@ public class DefaultCredentialScanStopTests
     [Fact]
     public async Task AScanStoppedDuringACheck_EndsWithTheStoppedSummary_NotTheFailedOne()
     {
-        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var server = new ScriptedTcpServer((_, ct) =>
-        {
-            accepted.TrySetResult();
-            return Task.Delay(Timeout.Infinite, ct);
-        });
+        TaskCompletionSource accepted = NewSignal();
+        TaskCompletionSource release = NewSignal();
+        using ScriptedTcpServer server = SilentServer(accepted, release);
         var vm = new DefaultCredentialViewModel();
         vm.Initialize(null);
-        vm.SetScanner(new SshOnlyScanner(
-            CredentialScanTestScanner.Create(sshConnectTimeoutMs: ConnectEndsMs), server.Port));
+        vm.SetScanner(new SshOnlyScanner(CredentialScanTestScanner.Create(), server.Port));
         vm.SetDelayProvider(_ => Task.CompletedTask);
         vm.Host = CredentialScanTestScanner.Loopback;
         vm.AutoDetect = true;
@@ -91,6 +94,7 @@ public class DefaultCredentialScanStopTests
         Task scan = vm.ScanCommand.ExecuteAsync(null);
         await accepted.Task.WaitAsync(HangGuard);
         vm.CancelCommand.Execute(null);
+        release.TrySetResult();
         await scan.WaitAsync(HangGuard);
 
         Assert.False(vm.ShowError);
