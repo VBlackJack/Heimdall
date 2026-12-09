@@ -124,7 +124,9 @@ name a connection only by the rule above. The files where an exception text coul
 credential, a token, a path or a host no longer write it either: vault dialogs and Windows Hello,
 WinRM credential bootstrap and its janitor, the command credential provider, the server list's
 credential lookup, the ephemeral file server, the VNC view and proxy, the Citrix view, the default
-credential tool, and the SSH host key prompt and persistence, checked by
+credential tool, the SSH host key prompt and persistence, and the toolbox (Notes, the diagram
+editor, the hosts file editor, the network map, the scanners, the audits and the other tools),
+whose lines no longer name a note, a file, a host or an address either, checked by
 `TargetedLogExceptionTextGuardTests`. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
@@ -599,8 +601,9 @@ older marker format that carries no timestamp, is never touched.
 opens its own TCP connection, performs the X.224 negotiation, and reads the
 certificate offered by the TLS layer. If the endpoint is unreachable, keeps
 standard RDP security and offers no certificate at all, or the probe throws,
-Heimdall has verified **nothing** and the connection is opened exactly as it
-would have been without this feature. Refusing on an unverifiable endpoint
+Heimdall has verified **nothing** and the connection is opened as it would
+have been without this feature, except that with NLA off the saved password is
+not sent (see above). Refusing on an unverifiable endpoint
 would turn a verification step into a new way to fail on a path that worked
 before; accepting one as verified would be strictly worse than never having
 built any of this.
@@ -1837,7 +1840,9 @@ what was turned off, and an import that replaces an existing profile turns off
 only the switches the file would turn on, so a switch the user had already turned
 on stays on. `RemoteCommand` and `SetEnv` are kept, but only the
 `ExecutionConfirmed` approval above lets them run; an automatic reconnect never
-asks for it and stops instead (see the automatic reconnect rule above).
+asks for it and stops instead (see the automatic reconnect rule above). NLA is
+imported as the file says, but the import preview flags a profile whose file
+turns it off.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 
