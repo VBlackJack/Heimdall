@@ -565,10 +565,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
             }).ToList();
 
             AgentKeysList.ItemsSource = rows;
-            AgentInspectorSummary.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                L("ToolSshAuditAgentInspectorSummary"),
-                rows.Count);
+            AgentInspectorSummary.Text = DescribeAgentInspectorSummary(_localizer, rows.Count);
             AgentInspectorEmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
@@ -840,6 +837,29 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private string L(string key) => _localizer?[key] ?? key;
 
+    /// <summary>The count of keys loaded in the SSH agents, worded by its number.</summary>
+    internal static string DescribeAgentInspectorSummary(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolSshAuditAgentInspectorSummaryOne", "ToolSshAuditAgentInspectorSummary", count)
+            ?? "ToolSshAuditAgentInspectorSummary";
+
+    /// <summary>The fleet compliance summary: the score, then each audited count worded by its number.</summary>
+    internal static string DescribeFleetSummary(
+        LocalizationManager? localizer, int scorePercent, int profiles, int gateways, int hostKeys, int findings)
+    {
+        if (localizer is null)
+        {
+            return "ToolSshAuditFleetSummary";
+        }
+
+        return localizer.Format(
+            "ToolSshAuditFleetSummary",
+            scorePercent,
+            localizer.FormatCount(profiles, "ToolSshAuditFleetCountProfilesOne", "ToolSshAuditFleetCountProfiles", profiles),
+            localizer.FormatCount(gateways, "ToolSshAuditFleetCountGatewaysOne", "ToolSshAuditFleetCountGateways", gateways),
+            localizer.FormatCount(hostKeys, "ToolSshAuditFleetCountHostKeysOne", "ToolSshAuditFleetCountHostKeys", hostKeys),
+            localizer.FormatCount(findings, "ToolSshAuditFleetFindingsOne", "ToolSshAuditFleetFindings", findings));
+    }
+
     private async void OnScanFleetClick(object sender, RoutedEventArgs e)
     {
         if (_disposed)
@@ -982,21 +1002,13 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private void RenderFleetReport(SshFleetComplianceReport report)
     {
-        string findingsFragment = _localizer is not null
-            ? _localizer.FormatCount(
-                report.Findings.Count,
-                "ToolSshAuditFleetFindingsOne",
-                "ToolSshAuditFleetFindings",
-                report.Findings.Count)
-            : report.Findings.Count.ToString(CultureInfo.CurrentCulture);
-        FleetComplianceSummary.Text = string.Format(
-            CultureInfo.CurrentCulture,
-            L("ToolSshAuditFleetSummary"),
+        FleetComplianceSummary.Text = DescribeFleetSummary(
+            _localizer,
             report.ScorePercent,
             report.ProfilesAudited,
             report.GatewaysAudited,
             report.HostKeysAudited,
-            findingsFragment);
+            report.Findings.Count);
         BtnExportFleetCsv.Visibility = Visibility.Visible;
 
         if (report.Findings.Count == 0)

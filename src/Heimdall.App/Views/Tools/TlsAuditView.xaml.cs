@@ -336,7 +336,7 @@ public partial class TlsAuditView : UserControl, IToolView
             TxtCertSubject.Text = _vm.CertificateSummary.Subject;
             TxtCertIssuer.Text = _vm.CertificateSummary.Issuer;
             TxtCertExpiry.Text = FormatCertificateExpiry(
-                _vm.CertificateSummary.NotAfter, daysRemaining, L("ToolCertDaysRemaining"));
+                _vm.CertificateSummary.NotAfter, daysRemaining, _localizer);
             TxtCertKeySize.Text = _vm.CertificateSummary.KeySizeBits > 0
                 ? string.Format(L("ToolTlsAuditBits"), _vm.CertificateSummary.KeySizeBits)
                 : "-";
@@ -432,8 +432,19 @@ public partial class TlsAuditView : UserControl, IToolView
     /// The expiry line of the certificate card: the instant, then the days left worded in the
     /// current language, as the certificate inspector words the same figure.
     /// </summary>
-    internal static string FormatCertificateExpiry(DateTime notAfter, int daysRemaining, string daysRemainingLabel)
-        => $"{notAfter:yyyy-MM-dd HH:mm:ss UTC} ({daysRemaining} {daysRemainingLabel})";
+    internal static string FormatCertificateExpiry(DateTime notAfter, int daysRemaining, LocalizationManager? localizer)
+        => $"{notAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(localizer, daysRemaining)})";
+
+    /// <summary>
+    /// The days left of the certificate: counted, and worded as expired for a date in the past
+    /// rather than as a negative number of days left.
+    /// </summary>
+    private static string DescribeDaysRemaining(LocalizationManager? localizer, int days) =>
+        days < 0
+            ? localizer?.FormatCount(-(long)days, "ToolCertDaysExpiredOne", "ToolCertDaysExpired", -(long)days)
+                ?? "ToolCertDaysExpired"
+            : localizer?.FormatCount(days, "ToolCertDaysLeftOne", "ToolCertDaysLeft", days)
+                ?? "ToolCertDaysLeft";
 
     private string L(string key) => _localizer?[key] ?? key;
 
