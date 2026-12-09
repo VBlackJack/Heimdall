@@ -51,6 +51,7 @@ public sealed class SecNumCloudUntestedEndpointTests
     private const int MySqlPort = 3306;
     private const int ListenerBacklog = 1;
     private const int RequestBufferBytes = 1024;
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
     private const string ReachedIp = "10.0.0.1";
     private const string OtherReachedIp = "10.0.0.3";
     private const string UnreachedIp = "10.0.0.2";
@@ -219,8 +220,10 @@ public sealed class SecNumCloudUntestedEndpointTests
         Task server = AnswerOnceAsync(listener, "SSH-2.0-not-http\r\n\r\n");
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SecNumCloudAuditEngine.FetchHttpHeadersAsync(IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None));
-        await server;
+            SecNumCloudAuditEngine.FetchHttpHeadersAsync(
+                IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None, new NeverFiringTimeProvider())
+                .WaitAsync(HangGuard));
+        await server.WaitAsync(HangGuard);
     }
 
     [Fact]
@@ -232,10 +235,11 @@ public sealed class SecNumCloudUntestedEndpointTests
         Task server = AnswerOnceAsync(listener, "HTTP/1.1 200 OK\r\nServer: test\r\n\r\n");
 
         Dictionary<string, string> headers = await SecNumCloudAuditEngine.FetchHttpHeadersAsync(
-            IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None);
+            IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None, new NeverFiringTimeProvider())
+            .WaitAsync(HangGuard);
 
         Assert.Equal("test", headers["Server"]);
-        await server;
+        await server.WaitAsync(HangGuard);
     }
 
     [Fact]
@@ -247,8 +251,10 @@ public sealed class SecNumCloudUntestedEndpointTests
         Task server = AnswerOnceAsync(listener, string.Empty);
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SecNumCloudAuditEngine.FetchHttpHeadersAsync(IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None));
-        await server;
+            SecNumCloudAuditEngine.FetchHttpHeadersAsync(
+                IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None, new NeverFiringTimeProvider())
+                .WaitAsync(HangGuard));
+        await server.WaitAsync(HangGuard);
     }
 
     // ── D3: CRY-01 and CRY-02 ─────────────────────────────────────────

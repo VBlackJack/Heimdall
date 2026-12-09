@@ -707,7 +707,7 @@ public sealed class SecNumCloudAuditEngine
         {
             await CheckHttpSecurityHeadersAsync(net03, reachedHosts, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             net03.Status = AuditStatus.Error;
@@ -861,7 +861,7 @@ public sealed class SecNumCloudAuditEngine
                         });
                     }
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch
                 {
                     unreadCount++;
@@ -2297,8 +2297,29 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>
     /// Sends a HEAD request via raw TCP (with optional TLS) and parses response headers.
     /// </summary>
+    internal static Task<Dictionary<string, string>> FetchHttpHeadersAsync(
+        string host, int port, bool useTls, CancellationToken ct) =>
+        FetchHttpHeadersAsync(host, port, useTls, ct, TimeProvider.System);
+
+    /// <summary>
+    /// The same request with the clock of its own timeout supplied, so a test does not depend on the wall clock.
+    /// </summary>
     internal static async Task<Dictionary<string, string>> FetchHttpHeadersAsync(
-        string host, int port, bool useTls, CancellationToken ct)
+        string host, int port, bool useTls, CancellationToken ct, TimeProvider timeProvider)
+    {
+        try
+        {
+            return await FetchHttpHeadersCoreAsync(host, port, useTls, ct, timeProvider).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            // The probe ran out of its own time: that is an unreadable endpoint, not the caller cancelling.
+            throw new TimeoutException("The HTTP headers were not received in time.", ex);
+        }
+    }
+
+    private static async Task<Dictionary<string, string>> FetchHttpHeadersCoreAsync(
+        string host, int port, bool useTls, CancellationToken ct, TimeProvider timeProvider)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -2306,7 +2327,7 @@ public sealed class SecNumCloudAuditEngine
         host = host.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
 
         using var tcp = new TcpClient();
-        using var timeout = new CancellationTokenSource(DefaultTimeoutMs);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(DefaultTimeoutMs), timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
 

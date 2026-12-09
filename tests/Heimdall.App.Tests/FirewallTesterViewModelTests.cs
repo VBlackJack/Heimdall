@@ -239,25 +239,6 @@ public class FirewallTesterViewModelTests
         }
     }
 
-    private sealed class QueuedSynchronizationContext : SynchronizationContext
-    {
-        private readonly Queue<(SendOrPostCallback Callback, object? State)> _callbacks = new();
-
-        public override void Post(SendOrPostCallback callback, object? state)
-        {
-            _callbacks.Enqueue((callback, state));
-        }
-
-        public void RunPostedCallbacks()
-        {
-            while (_callbacks.TryDequeue(
-                out (SendOrPostCallback Callback, object? State) callback))
-            {
-                callback.Callback(callback.State);
-            }
-        }
-    }
-
     private sealed class FakeFirewallTesterService : IFirewallTesterService
     {
         public IReadOnlyList<FwProbeResult> Result { get; set; } = Array.Empty<FwProbeResult>();
