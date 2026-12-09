@@ -225,7 +225,101 @@ public sealed class NotesToolViewModelTests
 
         Assert.True(vm.IsDirty);
         Assert.True(vm.StatusIsError);
-        Assert.Contains("boom", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        var localizer = await CreateLocalizerAsync("en");
+        Assert.Equal(
+            localizer.Format(
+                "ToolNotesStatusSaveFailed",
+                localizer.Format("FileFailureOther", "InvalidOperationException 0x80131509")),
+            vm.StatusMessage);
+        Assert.DoesNotContain("boom", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SaveCommand_WhenTheFileIsInUse_ShowsTheCauseNotTheNotesRoot()
+    {
+        var storage = CreateStorage(Seed("alpha.md", "# Alpha\nalpha"));
+        var vm = await CreateViewModelAsync(storage);
+        await vm.ReloadAsync(storage.Paths.Single());
+        vm.CurrentMarkdown = "# Alpha\nupdated";
+        vm.IsDirty = true;
+        storage.SaveFailure = LockedFailure(storage);
+
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        await AssertShowsTheInUseSentenceAsync(vm, storage, "ToolNotesStatusSaveFailed");
+    }
+
+    [Fact]
+    public async Task ReloadAsync_WhenTheListIsLocked_ShowsTheCauseNotTheNotesRoot()
+    {
+        var storage = CreateStorage(Seed("alpha.md", "# Alpha\nalpha"));
+        var vm = await CreateViewModelAsync(storage);
+        storage.ListFailure = LockedFailure(storage);
+
+        await vm.ReloadAsync();
+
+        await AssertShowsTheInUseSentenceAsync(vm, storage, "ToolNotesStatusError");
+    }
+
+    [Fact]
+    public async Task ReloadAsync_WhenAccessIsDenied_ShowsTheAccessDeniedSentenceNotThePath()
+    {
+        var storage = CreateStorage(Seed("alpha.md", "# Alpha\nalpha"));
+        var vm = await CreateViewModelAsync(storage);
+        storage.ListFailure = new UnauthorizedAccessException(
+            "Access to the path '" + storage.NotesRootPath + "' is denied.");
+
+        await vm.ReloadAsync();
+
+        var localizer = await CreateLocalizerAsync("en");
+        Assert.True(vm.StatusIsError);
+        Assert.Equal(
+            localizer.Format("ToolNotesStatusError", localizer["FileFailureAccessDenied"]),
+            vm.StatusMessage);
+        Assert.DoesNotContain(storage.NotesRootPath, vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ReportFailure_OnACancellation_LeavesTheStatusUnchanged()
+    {
+        var vm = await CreateViewModelAsync(CreateStorage(Seed("alpha.md", "# Alpha\nalpha")));
+        vm.SetStatus("before");
+
+        vm.ReportFailure(new OperationCanceledException());
+
+        Assert.Equal("before", vm.StatusMessage);
+        Assert.False(vm.StatusIsError);
+    }
+
+    [Fact]
+    public async Task ReportFailure_WithACustomTemplate_UsesThatTemplate()
+    {
+        var vm = await CreateViewModelAsync(CreateStorage(Seed("alpha.md", "# Alpha\nalpha")));
+        var localizer = await CreateLocalizerAsync("en");
+
+        vm.ReportFailure(new UnauthorizedAccessException("x"), "ToolNotesStatusSaveFailed");
+
+        Assert.True(vm.StatusIsError);
+        Assert.Equal(
+            localizer.Format("ToolNotesStatusSaveFailed", localizer["FileFailureAccessDenied"]),
+            vm.StatusMessage);
+    }
+
+    private static IOException LockedFailure(FakeNotesStorage storage)
+        => new(
+            Path.Combine(storage.NotesRootPath, "alpha.md") + " is locked",
+            unchecked((int)0x80070020));
+
+    private static async Task AssertShowsTheInUseSentenceAsync(
+        NotesToolViewModel vm,
+        FakeNotesStorage storage,
+        string templateKey)
+    {
+        var localizer = await CreateLocalizerAsync("en");
+        Assert.True(vm.StatusIsError);
+        Assert.Equal(localizer.Format(templateKey, localizer["FileFailureInUse"]), vm.StatusMessage);
+        Assert.DoesNotContain(storage.NotesRootPath, vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("is locked", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -240,7 +334,7 @@ public sealed class NotesToolViewModelTests
 
         await vm.OpenNoteCommand.ExecuteAsync(paths[1]);
 
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
         Assert.Equal("# Alpha\nalpha", await storage.LoadNoteAsync(paths[0]));
     }
 
@@ -251,7 +345,7 @@ public sealed class NotesToolViewModelTests
 
         await vm.NewNoteFromTemplateCommand.ExecuteAsync("Daily");
 
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
         Assert.Equal(2, storage.Paths.Count);
     }
 
@@ -262,7 +356,7 @@ public sealed class NotesToolViewModelTests
 
         await vm.RenameCurrentNoteCommand.ExecuteAsync("renamed");
 
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
         Assert.Contains(paths[0], storage.Paths);
     }
 
@@ -273,7 +367,7 @@ public sealed class NotesToolViewModelTests
 
         await vm.DuplicateCurrentNoteCommand.ExecuteAsync(null);
 
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
         Assert.Equal(2, storage.Paths.Count);
     }
 
@@ -325,7 +419,9 @@ public sealed class NotesToolViewModelTests
         await vm.ReloadAsync(paths[0]);
         vm.CurrentMarkdown = "# Alpha\nunsaved";
         vm.IsDirty = true;
-        storage.SaveFailure = new InvalidOperationException("disk full");
+        storage.SaveFailure = new IOException(
+            Path.Combine(storage.NotesRootPath, "alpha.md") + " disk full",
+            unchecked((int)0x80070070));
         return (storage, vm, paths);
     }
 
@@ -359,12 +455,12 @@ public sealed class NotesToolViewModelTests
     public async Task OpenNote_WhenTheSaveFails_AndTheUserKeepsTheNote_StaysOpenAndDirty()
     {
         var dialog = new SessionCoordinatorPreMountTests.FakeDialogService { ConfirmResult = false };
-        var (_, vm, paths) = await OpenFirstOfTwoNotesWithUnsavedEditsAsync(dialog);
+        var (storage, vm, paths) = await OpenFirstOfTwoNotesWithUnsavedEditsAsync(dialog);
 
         await vm.OpenNoteCommand.ExecuteAsync(paths[1]);
 
         Assert.Equal(1, dialog.ConfirmCallCount);
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
     }
 
     [Fact]
@@ -399,18 +495,24 @@ public sealed class NotesToolViewModelTests
 
         await vm.OpenLinkedNoteAsync("a brand new note");
 
-        AssertStillOnUnsavedFirstNote(vm, paths[0]);
+        await AssertStillOnUnsavedFirstNoteAsync(vm, paths[0], storage);
         Assert.Equal(before, storage.Paths.Count);
         Assert.False(vm.CanGoBack);
     }
 
-    private static void AssertStillOnUnsavedFirstNote(NotesToolViewModel vm, string firstPath)
+    private static async Task AssertStillOnUnsavedFirstNoteAsync(
+        NotesToolViewModel vm,
+        string firstPath,
+        FakeNotesStorage storage)
     {
+        var localizer = await CreateLocalizerAsync("en");
         Assert.Equal(firstPath, vm.CurrentNotePath);
         Assert.Equal("# Alpha\nunsaved", vm.CurrentMarkdown);
         Assert.True(vm.IsDirty);
         Assert.True(vm.StatusIsError);
-        Assert.Contains("disk full", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(localizer["SftpErrorLocalDiskFull"], vm.StatusMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(storage.NotesRootPath, vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("disk full", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

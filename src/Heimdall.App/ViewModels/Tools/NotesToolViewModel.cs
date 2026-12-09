@@ -44,6 +44,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     /// <summary>How many times one save call writes again because edits landed during the write.</summary>
     private const int MaxSavePasses = 3;
 
+    private const string DefaultFailureTemplateKey = "ToolNotesStatusError";
+
     /// <summary>
     /// Bumped whenever the open document changes (its text or which note it is), so a save can
     /// tell that edits arrived while it was writing.
@@ -215,6 +217,22 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         StatusIsError = isError;
     }
 
+    /// <summary>
+    /// Shows a storage failure as its cause in the user's language, never as the exception text,
+    /// which can name the notes root under the user profile. A cancellation is not a failure.
+    /// </summary>
+    internal void ReportFailure(Exception ex, string templateKey = DefaultFailureTemplateKey)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+
+        if (FileFailureText.IsCancellation(ex))
+        {
+            return;
+        }
+
+        SetStatus(string.Format(L(templateKey), FileFailureText.Describe(ex, _localizer)), isError: true);
+    }
+
     public async Task ReloadAsync(
         string? preferredPath = null,
         bool allowFallbackSelection = true,
@@ -247,7 +265,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
             return;
         }
         finally
@@ -424,7 +442,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
@@ -544,7 +562,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                SetStatus(string.Format(L("ToolNotesStatusSaveFailed"), ex.Message), isError: true);
+                ReportFailure(ex, "ToolNotesStatusSaveFailed");
                 return false;
             }
             finally
@@ -642,7 +660,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
@@ -709,7 +727,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
@@ -743,7 +761,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
@@ -1076,7 +1094,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
@@ -1208,7 +1226,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            ReportFailure(ex);
         }
         finally
         {
