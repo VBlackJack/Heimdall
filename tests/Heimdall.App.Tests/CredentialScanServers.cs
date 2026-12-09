@@ -106,10 +106,19 @@ internal static class CredentialScanTestScanner
     public const int VncExchangeTimeoutMs = 60000;
 
     /// <summary>
-    /// A scanner whose localizer prints the key followed by the arguments its text takes: the
-    /// service, and for most details one more.
+    /// Far past the product's 5 s limit on an SSH connect: a refused connection to a closed port
+    /// takes about 2 s on Windows, and a busy test host let the limit fire first, which read as a
+    /// timeout instead of a refusal.
     /// </summary>
-    public static DefaultCredentialScanner Create(Heimdall.Core.Configuration.SshGatewayDto? gateway = null)
+    public const int SshConnectTimeoutMs = 60000;
+
+    /// <summary>
+    /// A scanner whose localizer prints the key followed by the arguments its text takes: the
+    /// service, and for most details one more. A test of the scanner's own SSH timeout passes a short one.
+    /// </summary>
+    public static DefaultCredentialScanner Create(
+        Heimdall.Core.Configuration.SshGatewayDto? gateway = null,
+        int sshConnectTimeoutMs = SshConnectTimeoutMs)
         => new(gateway, hostKeyTrust: null, localize: key =>
             key is DefaultCredentialScanner.UnexpectedReplyDetailKey
                 or DefaultCredentialScanner.UnexpectedDetailKey
@@ -120,5 +129,6 @@ internal static class CredentialScanTestScanner
         {
             VncExchangeTimeoutMs = VncExchangeTimeoutMs,
             TelnetExchangeTimeoutMs = VncExchangeTimeoutMs,
+            SshConnectTimeoutMs = sshConnectTimeoutMs,
         };
 }
