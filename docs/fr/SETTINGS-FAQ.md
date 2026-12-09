@@ -193,7 +193,10 @@ pas faire, comme la plupart des serveurs `xrdp` Linux, qui n'implémentent pas C
 Sans NLA vous arrivez sur l'écran de connexion distant au lieu d'être connecté directement.
 En mode externe sans NLA, Heimdall ne transmet pas votre mot de passe enregistré à
 `mstsc.exe` : rien ne vérifie l'identité du serveur sur ce chemin, l'invite Bureau à distance
-vous le demande donc, et un avis explique pourquoi.
+vous le demande donc, et un avis explique pourquoi. En mode embarqué sans NLA, le mot de passe
+enregistré n'est transmis que si vous avez approuvé le certificat du serveur ; sinon la session
+s'ouvre avec le nom d'utilisateur renseigné et un avis indique que le mot de passe n'a pas été
+envoyé.
 
 **Authentification stricte du serveur** - refuse de se connecter si l'identité du serveur ne
 peut pas être vérifiée. Désactivée par défaut, parce que beaucoup de serveurs RDP internes
@@ -205,7 +208,7 @@ mstsc), si Windows Credential Guard ne tourne pas sur **votre** machine. Credent
 les secrets que votre poste garde en mémoire ; ce n'est pas Remote Credential Guard et cela ne
 change pas la façon dont les identifiants sont envoyés au serveur distant. Le contrôle porte sur
 votre machine locale, pas sur la cible. Une session est aussi refusée quand l'état de Credential
-Guard ne peut pas être lu.
+Guard ne peut pas être lu, ou n'est pas lu en 10 secondes.
 
 **Exiger Windows Hello avant la connexion** - demande votre facteur Windows Hello avant
 qu'une connexion démarre. **Revérifier après** fixe la durée de validité d'un contrôle réussi,

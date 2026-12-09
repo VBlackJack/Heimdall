@@ -170,6 +170,9 @@ Linux `xrdp` servers, which do not implement CredSSP at all. With NLA off you wi
 remote login screen instead of being logged in directly. In External mode with NLA off,
 Heimdall does not hand your stored password to `mstsc.exe`: nothing checks the server's
 identity on that path, so the Remote Desktop prompt asks you for it, and a notice says why.
+In Embedded mode with NLA off, the saved password is sent only when you trusted the server's
+certificate; otherwise the session opens with the user name filled in and a notice says the
+password was not sent.
 
 **Strict server authentication** - refuses to connect if the server's identity cannot be
 verified. It is off by default because many internal RDP servers use self-signed certificates,
@@ -180,7 +183,7 @@ servers.
 mstsc), unless Windows Credential Guard is running on **your** machine. Credential Guard isolates
 the secrets your own machine keeps in memory; it is not Remote Credential Guard and does not
 change how credentials are sent to the remote server. The check covers your local machine, not
-the target. A session is refused as well when the state of Credential Guard cannot be read.
+the target. A session is refused as well when the state of Credential Guard cannot be read, or is not read within 10 seconds.
 
 **Require Windows Hello before connecting** - asks for your Windows Hello factor before a
 connection starts. **Re-verify after** sets how long a successful check stays valid, so you are

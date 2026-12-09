@@ -71,6 +71,12 @@ public sealed class WebSocketVncProxy : IDisposable
     /// <summary>How long the proxy waits for the VNC server to accept the TCP connection.</summary>
     internal const int TargetConnectTimeoutSeconds = 10;
 
+    /// <summary>
+    /// How long a close handshake waits for the page's answer before the session is aborted. The
+    /// accept loop serves one session at a time: a page that never answers must not hold it.
+    /// </summary>
+    internal const int CloseHandshakeTimeoutSeconds = 5;
+
     /// <summary>Pause before the accept loop asks again after a failure that is not a shutdown.</summary>
     private const int AcceptRetryDelayMilliseconds = 50;
 
@@ -90,6 +96,7 @@ public sealed class WebSocketVncProxy : IDisposable
     private readonly int _vncPort;
     private readonly Func<string, int, CancellationToken, Task<Stream>> _connectTarget;
     private readonly TimeSpan _connectTimeout;
+    private readonly TimeProvider _timeProvider;
     private readonly byte[] _expectedPathBytes;
     private readonly HttpListener _httpListener;
     private readonly CancellationTokenSource _cts = new();
@@ -137,14 +144,17 @@ public sealed class WebSocketVncProxy : IDisposable
 
     /// <param name="connectTarget">Opens the stream to the VNC server; replaced by a test.</param>
     /// <param name="connectTimeout">The longest <paramref name="connectTarget"/> may take.</param>
+    /// <param name="timeProvider">Measures the close handshake bound; replaced by a test.</param>
     internal WebSocketVncProxy(
         string vncHost,
         int vncPort,
         Func<string, int, CancellationToken, Task<Stream>> connectTarget,
-        TimeSpan connectTimeout)
+        TimeSpan connectTimeout,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(connectTarget);
 
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _vncHost = vncHost;
         _vncPort = vncPort;
         _connectTarget = connectTarget;
@@ -175,7 +185,7 @@ public sealed class WebSocketVncProxy : IDisposable
             if (t.IsFaulted && t.Exception is not null)
             {
                 Core.Logging.FileLogger.Error(
-                    $"VNC proxy accept loop failed: {t.Exception.GetBaseException()}");
+                    $"VNC proxy accept loop failed: {t.Exception.GetBaseException().GetType().Name} 0x{t.Exception.GetBaseException().HResult:X8}");
             }
         }, TaskContinuationOptions.OnlyOnFaulted);
     }
@@ -341,9 +351,27 @@ public sealed class WebSocketVncProxy : IDisposable
         return PagePolicy.IsTrustedOrigin(origin);
     }
 
-    private async Task HandleConnectionAsync(WebSocket ws, CancellationToken ct)
+    /// <summary>
+    /// Serves one WebSocket session: connects the target, relays both ways, then ends the
+    /// WebSocket in <see cref="EndSessionAsync"/>, the only code that does.
+    /// </summary>
+    /// <remarks>
+    /// The proxy token is never handed to the WebSocket: cancelling it would run the WebSocket's
+    /// abort inline on the cancelling thread (the caller of <see cref="Dispose"/>, possibly the UI
+    /// thread), which takes the WebSocket's locks in the opposite order from a close running on a
+    /// relay thread. The two relays and the teardown below are the session's only users of it.
+    /// </remarks>
+    internal async Task HandleConnectionAsync(WebSocket ws, CancellationToken ct)
     {
         Stream? targetStream = null;
+        Task? wsToTcp = null;
+        Task? tcpToWs = null;
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The callback only completes a task: it touches neither the WebSocket nor the stream, so
+        // the thread that cancels never waits on anything of the session.
+        using CancellationTokenRegistration cancelRegistration = ct.Register(
+            static state => ((TaskCompletionSource)state!).TrySetResult(), cancelled);
 
         try
         {
@@ -355,23 +383,19 @@ public sealed class WebSocketVncProxy : IDisposable
             {
                 Exception? inner = ex.InnerException;
                 Core.Logging.FileLogger.Warn(
-                    $"VNC proxy could not reach {_vncHost}:{_vncPort} ({ex.Failure}): {inner?.GetType().Name}");
+                    $"VNC proxy could not reach the target ({ex.Failure}): {inner?.GetType().Name}");
                 RaiseTargetConnectFailed(ex.Failure);
                 return;
             }
 
             _targetStream = targetStream;
 
-            var wsToTcp = RelayWebSocketToTcpAsync(ws, targetStream, ct);
-            var tcpToWs = RelayTcpToWebSocketAsync(targetStream, ws, ct);
+            wsToTcp = RelayWebSocketToTcpAsync(ws, targetStream, ct);
+            tcpToWs = RelayTcpToWebSocketAsync(targetStream, ws, ct);
 
-            await Task.WhenAny(wsToTcp, tcpToWs).ConfigureAwait(false);
-
-            // Observe relay outcomes: the task that ended first carries the root
-            // cause; the surviving task will fault later when the finally block
-            // disposes the streams under it, so tag it as secondary.
-            await ObserveRelayOutcomeAsync(wsToTcp, "ws->tcp").ConfigureAwait(false);
-            await ObserveRelayOutcomeAsync(tcpToWs, "tcp->ws").ConfigureAwait(false);
+            // The cancellation is a third way to end: the receive of the first relay no longer
+            // observes the token, so the teardown must start without waiting for it.
+            await Task.WhenAny(wsToTcp, tcpToWs, cancelled.Task).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is OperationCanceledException or SocketException or WebSocketException)
         {
@@ -380,25 +404,155 @@ public sealed class WebSocketVncProxy : IDisposable
         }
         finally
         {
-            _targetStream = null;
+            // Leave the thread that completed the last awaited task (the one that cancelled, when
+            // the proxy is disposed): the teardown takes the WebSocket's locks, so it runs on a
+            // pool thread of its own.
+            await Task.Yield();
+            await EndSessionAsync(ws, targetStream, wsToTcp, tcpToWs, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Ends the WebSocket and both relays; nothing else touches the WebSocket at the end of a session.
+    /// The target stream is disposed first so the relay of the target cannot stay in a read. Then:
+    /// <list type="bullet">
+    /// <item>The target closed by itself (its relay ended on a 0-byte read, the proxy was not
+    /// cancelled, the WebSocket is open, a receive is pending): a close frame is sent with
+    /// <c>CloseOutputAsync</c>, which is legal with a receive pending, and the page's answer ends the
+    /// receive. The last bytes the target sent (a failed sign-in's reason) reach the page, which an
+    /// abort could reset. The wait for the answer is bounded; past the bound the session is aborted.</item>
+    /// <item>No receive is pending (the peer's close was read, the target could not be reached, a write
+    /// to the target failed) and the proxy was not cancelled: <c>CloseAsync</c> completes the close
+    /// handshake, bounded the same way, aborted past the bound.</item>
+    /// <item>Every other case (the proxy was disposed, a send failed, the peer's connection dropped, a
+    /// relay failed with a receive pending): a close would wait on the pending receive, so the session
+    /// is aborted, which ends it.</item>
+    /// </list>
+    /// </summary>
+    private async Task EndSessionAsync(
+        WebSocket ws, Stream? targetStream, Task? wsToTcp, Task? tcpToWs, CancellationToken ct)
+    {
+        _targetStream = null;
+
+        try
+        {
             targetStream?.Dispose();
 
-            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            bool receivePending = wsToTcp is { IsCompleted: false };
+            bool open = ws.State is WebSocketState.Open or WebSocketState.CloseReceived;
+            bool targetClosedByItself = receivePending
+                && !ct.IsCancellationRequested
+                && ws.State == WebSocketState.Open
+                && tcpToWs is { IsCompletedSuccessfully: true };
+            bool canAnswerClose = !receivePending && !ct.IsCancellationRequested && open;
+
+            if (targetClosedByItself)
             {
-                try
-                {
-                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty,
-                        CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    Core.Logging.FileLogger.Warn(
-                        $"VNC proxy WebSocket close: {ex.GetType().Name} 0x{ex.HResult:X8} | base: {ex.GetBaseException().GetType().Name}");
-                }
+                await CloseOutputThenAwaitAnswerAsync(ws, wsToTcp!).ConfigureAwait(false);
+            }
+            else if (canAnswerClose)
+            {
+                // The send relay may be inside a send: a close is a send too, so it ends first.
+                await ObserveRelayOutcomeAsync(tcpToWs, "tcp->ws").ConfigureAwait(false);
+                await CloseBoundedAsync(ws).ConfigureAwait(false);
+            }
+            else if (ws.State is not (WebSocketState.Closed or WebSocketState.Aborted))
+            {
+                ws.Abort();
             }
 
+            await ObserveRelayOutcomeAsync(wsToTcp, "ws->tcp").ConfigureAwait(false);
+            await ObserveRelayOutcomeAsync(tcpToWs, "tcp->ws").ConfigureAwait(false);
+        }
+        finally
+        {
             ws.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Sends the close frame and waits, within <see cref="CloseHandshakeTimeoutSeconds"/>, for the page
+    /// to answer it, which ends the receive of the first relay. Past the bound the WebSocket is aborted.
+    /// </summary>
+    private async Task CloseOutputThenAwaitAnswerAsync(WebSocket ws, Task receiveRelay)
+    {
+        try
+        {
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, string.Empty,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogCloseFailure(ex);
+            AbortUnlessEnded(ws);
+            return;
+        }
+
+        if (!await CompletesWithinBoundAsync(receiveRelay).ConfigureAwait(false))
+        {
+            Core.Logging.FileLogger.Warn("VNC proxy: the page did not answer the close, aborting");
+            AbortUnlessEnded(ws);
+        }
+    }
+
+    /// <summary>
+    /// Completes the close handshake with no receive pending, within
+    /// <see cref="CloseHandshakeTimeoutSeconds"/>. A page that never answers would otherwise hold the
+    /// accept loop, which serves one session at a time; past the bound the WebSocket is aborted, which
+    /// faults the close that is then pending on the peer (not inside its lock-taking part).
+    /// </summary>
+    private async Task CloseBoundedAsync(WebSocket ws)
+    {
+        // A completed handshake is not cut after our frame: a connection closed with the peer's reply
+        // unread is reset, and a page that has not yet read the upgrade response then loses it.
+        Task close = CloseAsync(ws);
+
+        if (!await CompletesWithinBoundAsync(close).ConfigureAwait(false))
+        {
+            Core.Logging.FileLogger.Warn("VNC proxy: the page did not answer the close, aborting");
+            AbortUnlessEnded(ws);
+        }
+
+        // Never throws (the exception is logged by type and HResult); after an abort it ends.
+        await close.ConfigureAwait(false);
+    }
+
+    private static void AbortUnlessEnded(WebSocket ws)
+    {
+        if (ws.State is not (WebSocketState.Closed or WebSocketState.Aborted))
+        {
+            ws.Abort();
+        }
+    }
+
+    /// <summary>Waits for <paramref name="task"/> or the close bound on the injected clock; true when the task ended first.</summary>
+    private async Task<bool> CompletesWithinBoundAsync(Task task)
+    {
+        using var stop = new CancellationTokenSource();
+        Task bound = Task.Delay(
+            TimeSpan.FromSeconds(CloseHandshakeTimeoutSeconds), _timeProvider, stop.Token);
+        Task first = await Task.WhenAny(task, bound).ConfigureAwait(false);
+        stop.Cancel();
+        return first == task;
+    }
+
+    private static async Task CloseAsync(WebSocket ws)
+    {
+        try
+        {
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, string.Empty,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogCloseFailure(ex);
+        }
+    }
+
+    private static void LogCloseFailure(Exception ex)
+    {
+        Core.Logging.FileLogger.Warn(
+            $"VNC proxy WebSocket close: {ex.GetType().Name} 0x{ex.HResult:X8} | base: {ex.GetBaseException().GetType().Name}");
     }
 
     /// <summary>
@@ -432,7 +586,7 @@ public sealed class WebSocketVncProxy : IDisposable
         _ => VncTargetFailure.Unreachable,
     };
 
-    private static async Task<Stream> ConnectTcpAsync(string host, int port, CancellationToken ct)
+    internal static async Task<Stream> ConnectTcpAsync(string host, int port, CancellationToken ct)
     {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
         try
@@ -460,40 +614,31 @@ public sealed class WebSocketVncProxy : IDisposable
     }
 
     /// <summary>
-    /// Observes a relay task so its exception is never lost. A task that already
-    /// completed is awaited and its full exception chain logged as the likely root
-    /// cause; a still-running task gets a fault continuation tagged as a secondary
-    /// fault, because the stream teardown in the caller's finally block will make
-    /// it fault moments later regardless of the original failure.
+    /// Waits for a relay to end and observes its exception so it is never lost. Called once the
+    /// WebSocket was closed or aborted and the target stream disposed: both relays then end. An
+    /// aborted or disposed relay throws what a torn-down socket or stream throws, which is the
+    /// expected end and is not an error; anything else is logged by type and HResult.
     /// </summary>
-    private static async Task ObserveRelayOutcomeAsync(Task relayTask, string direction)
+    private static async Task ObserveRelayOutcomeAsync(Task? relayTask, string direction)
     {
-        if (relayTask.IsCompleted)
+        if (relayTask is null)
         {
-            try
-            {
-                await relayTask.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected during shutdown; the relay exit log already records it.
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Error($"VNC proxy relay {direction} faulted: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            }
-
             return;
         }
 
-        _ = relayTask.ContinueWith(t =>
+        try
         {
-            if (t.Exception is not null)
-            {
-                Core.Logging.FileLogger.Warn(
-                    $"VNC proxy relay {direction} secondary fault after teardown (not the root cause): {t.Exception.GetBaseException()}");
-            }
-        }, TaskContinuationOptions.OnlyOnFaulted);
+            await relayTask.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException
+            or IOException or ObjectDisposedException or SocketException)
+        {
+            // Expected when the session is torn down under the relay; its exit log records the reason.
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Error($"VNC proxy relay {direction} faulted: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
@@ -510,7 +655,9 @@ public sealed class WebSocketVncProxy : IDisposable
         {
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
-                var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct)
+                // Not the proxy token: a cancelled token would abort the WebSocket on the cancelling
+                // thread. The session teardown aborts it, and that ends this receive.
+                var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None)
                     .ConfigureAwait(false);
 
                 if (result.MessageType == WebSocketMessageType.Close)
@@ -567,7 +714,7 @@ public sealed class WebSocketVncProxy : IDisposable
                     new ArraySegment<byte>(buffer, 0, bytesRead),
                     WebSocketMessageType.Binary,
                     endOfMessage: true,
-                    ct).ConfigureAwait(false);
+                    CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception ex)

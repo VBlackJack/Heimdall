@@ -845,6 +845,11 @@ not hardcode user-facing text in the engine.
 - The compliance score (`AuditScore`) is passed checks over the checks that were
   tested and are not informational. With none, the view and the HTML report show
   no score instead of 0 %.
+- The scope holds either one IPv4 subnet from `/16` to `/32` (a `/31` or `/32` is
+  a point-to-point link or one host), or host names and IP addresses, one per
+  line. A URL, a path, a host with a port, an address with a zone id, a mix of
+  subnet and hosts, or more than one subnet is refused before the audit starts.
+  The result counters count scored checks only, like the score.
 
 ### SSH host keys during default-credential tests
 
@@ -982,7 +987,7 @@ talks to what, not only what exists:
 
 - One swimlane per classified role, plus one for hosts with no open port.
 - One segment node per detected VLAN, or one for the scanned subnet when no VLAN
-  was detected. A segment shows its gateway. VLAN membership and gateways come
+  was detected. A segment shows its gateway, except on a /31 or /32 scan. VLAN membership and gateways come
   from `VlanInfo`, which already carries both.
 - An edge from every host to its segment. A host that is itself the gateway is
   joined the other way round, from the segment outwards, so it reads as the
@@ -1061,7 +1066,9 @@ application's data directory, keyed by a hash of the document path. A draft is
 removed as soon as the document reaches its real file, so a draft that is still
 there on open means the previous run did not finish, and the editor offers it
 back. The state itself lives in `DiagramDocumentState`, which answers what a
-save must do next and whether there is unsaved work.
+save must do next and whether there is unsaved work. The file and its draft are
+written to a temporary file that then replaces the old one in one step, so a
+failed save leaves the previous file as it was.
 
 ### Language, theme and WebView2
 

@@ -124,7 +124,9 @@ port of the session you selected. The program it starts still runs with your rig
 What happens next:
 
 - The tools of a pack you turned off disappear from the Tools tab, the sidebar, the command palette
-  and the tool picker. If you try to open one anyway, the status bar says why it is refused.
+  and the tool picker. If you try to open one anyway, the status bar says why it is refused. A
+  search in the Tools tab that matches tools of a pack you turned off says how many matched and
+  points to Settings, without naming them.
 - A tab that is already open stays open until you close it. A recipe tab stops a run in progress
   and cannot run again until the pack is back.
 - Your favorites and saved entries come back when you turn the pack on again.
