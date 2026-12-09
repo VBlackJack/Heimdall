@@ -63,10 +63,16 @@ public static class CronDescriber
             month == "*" &&
             dow == "*")
         {
+            var interval = minute[2..];
+            if (int.TryParse(interval, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) && minutes == 1)
+            {
+                return localize("ToolCronDescEveryMinute");
+            }
+
             return string.Format(
                 CultureInfo.InvariantCulture,
                 localize("ToolCronDescEveryNMin"),
-                minute[2..]);
+                interval);
         }
 
         if (int.TryParse(minute, out var m) &&

@@ -170,7 +170,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
             {
                 var summary = CertInspectorEngine.BuildSummary(probeResult, host, port);
                 SingleResult = summary;
-                SingleDetailsText = CertInspectorEngine.BuildDetailsText(summary, host, CreateLocalize());
+                SingleDetailsText = CertInspectorEngine.BuildDetailsText(summary, host, CreateLocalize(), _localizer);
                 ShowSingleResult = true;
             }
         }
@@ -381,7 +381,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             var service = NetworkToolPresets.GetTlsServiceLabel(item.Port);
             builder.AppendLine($"=== {string.Format(Lk("ToolCertScanPortHeader"), item.Port, service)} ===");
-            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, Host.Trim(), localize));
+            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, Host.Trim(), localize, _localizer));
             builder.AppendLine();
         }
 

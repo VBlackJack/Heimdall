@@ -4174,7 +4174,6 @@
   "ToolCertSha256Label": "SHA-256",
   "ToolCertSans": "SANs",
   "ToolCertBtnCopy": "Copier les d\u00e9tails",
-  "ToolCertDaysRemaining": "jours restants",
   "ToolCertDaysLeft": "{0} jours restants",
   "ToolCertDaysLeftOne": "{0} jour restant",
   "ToolCertDaysExpired": "expir\u00e9 depuis {0} jours",
