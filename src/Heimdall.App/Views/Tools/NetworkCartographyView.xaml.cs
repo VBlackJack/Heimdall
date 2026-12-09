@@ -712,7 +712,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.StatusText = L("ToolNetMapSubnetDetectFailed");
         }
     }

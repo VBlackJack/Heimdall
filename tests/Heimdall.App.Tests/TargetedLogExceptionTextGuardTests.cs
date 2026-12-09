@@ -23,8 +23,8 @@ namespace Heimdall.App.Tests;
 /// Source guard over the files of the targeted exception-text lot (challenge of 2026-12-08): vault
 /// dialogs and Windows Hello, WinRM credential bootstrap and its janitor, the command credential
 /// provider, the server list's credential lookup, the ephemeral file server, the VNC view and proxy,
-/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence, and the toolbox views, view models, services and engines cleaned on 2026-12-09. No log
-/// call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
+/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence, and the toolbox views, view models, services and engines cleaned on
+/// 2026-12-09. No log call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
 /// exception in a hole, an exception's <c>ToString</c> or inner exception, or a logger overload that
 /// appends the exception. A failure is logged with its type and HResult only.
 /// </summary>
@@ -35,7 +35,7 @@ namespace Heimdall.App.Tests;
 /// </remarks>
 public sealed class TargetedLogExceptionTextGuardTests
 {
-    // Floor: measured on 2026-12-09 after the change, 263 log calls across the 59 files.
+    // Floor: measured on 2026-12-09 after the change, 263 log calls across the 60 files.
     private const int LogCallFloor = 260;
 
     private static readonly string[] ScannedFiles =

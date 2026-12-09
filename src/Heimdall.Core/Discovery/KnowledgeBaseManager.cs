@@ -109,11 +109,12 @@ public static class KnowledgeBaseManager
     /// </summary>
     private static NetworkKnowledgeBase SetCorruptFileAside(string path)
     {
-        var aside = $"{path}.corrupt-{DateTime.UtcNow.ToString(CorruptStampFormat, CultureInfo.InvariantCulture)}";
+        var stamp = DateTime.UtcNow.ToString(CorruptStampFormat, CultureInfo.InvariantCulture);
+        var aside = $"{path}.corrupt-{stamp}";
         try
         {
             File.Move(path, aside);
-            Logging.FileLogger.Warn("Knowledge base file is corrupt, kept aside, starting fresh.");
+            Logging.FileLogger.Warn($"Knowledge base file is corrupt, kept aside as corrupt-{stamp}, starting fresh.");
             return CreateEmpty();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

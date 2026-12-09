@@ -211,7 +211,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await Dispatcher.InvokeAsync(() =>
                 TxtDetected.Text = L("ToolSubnetDetectFailed"));
         }
