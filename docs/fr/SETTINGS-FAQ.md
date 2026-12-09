@@ -200,10 +200,12 @@ peut pas être vérifiée. Désactivée par défaut, parce que beaucoup de serve
 utilisent des certificats auto-signés, invérifiables par construction. L'activer est plus sûr
 et cassera les connexions vers ces serveurs.
 
-**Exiger Credential Guard** - refuse d'ouvrir une session RDP *embarquée* si Windows Credential
-Guard ne tourne pas sur **votre** machine. Cela protège les identifiants que votre poste délègue
-au serveur distant. Le contrôle porte sur votre machine locale, pas sur la cible. Les sessions
-RDP externes en sont exemptées.
+**Exiger Credential Guard** - refuse de démarrer une session RDP, embarquée ou externe (via
+mstsc), si Windows Credential Guard ne tourne pas sur **votre** machine. Credential Guard isole
+les secrets que votre poste garde en mémoire ; ce n'est pas Remote Credential Guard et cela ne
+change pas la façon dont les identifiants sont envoyés au serveur distant. Le contrôle porte sur
+votre machine locale, pas sur la cible. Une session est aussi refusée quand l'état de Credential
+Guard ne peut pas être lu.
 
 **Exiger Windows Hello avant la connexion** - demande votre facteur Windows Hello avant
 qu'une connexion démarre. **Revérifier après** fixe la durée de validité d'un contrôle réussi,

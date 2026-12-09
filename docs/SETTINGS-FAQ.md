@@ -176,10 +176,11 @@ verified. It is off by default because many internal RDP servers use self-signed
 which cannot be verified by design. Turning it on is safer and will break connections to those
 servers.
 
-**Require Credential Guard** - refuses to open an *embedded* RDP session unless Windows
-Credential Guard is running on **your** machine. It protects the credentials your machine
-delegates to the remote server. It checks your local machine, not the target. External RDP
-sessions are exempt.
+**Require Credential Guard** - refuses to start an RDP session, embedded or external (through
+mstsc), unless Windows Credential Guard is running on **your** machine. Credential Guard isolates
+the secrets your own machine keeps in memory; it is not Remote Credential Guard and does not
+change how credentials are sent to the remote server. The check covers your local machine, not
+the target. A session is refused as well when the state of Credential Guard cannot be read.
 
 **Require Windows Hello before connecting** - asks for your Windows Hello factor before a
 connection starts. **Re-verify after** sets how long a successful check stays valid, so you are
