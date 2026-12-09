@@ -99,6 +99,7 @@
     <Description>Secure Connection Manager - RDP, SSH, SFTP</Description>
     <Copyright>Copyright 2026 Julien Bombled</Copyright>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <!-- Build.ps1 passes -p:HeimdallEdition=Standard|SelfContained to each published edition.
