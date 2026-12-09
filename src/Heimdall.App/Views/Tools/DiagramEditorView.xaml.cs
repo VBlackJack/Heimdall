@@ -44,6 +44,8 @@ namespace Heimdall.App.Views.Tools;
 /// </remarks>
 public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUnsavedWork
 {
+    private const string WebViewNotFoundKey = "ErrorWebView2NotFound";
+    private const string WebViewUnavailableKey = "ToolDiagramWebViewUnavailable";
     private const string VirtualHost = "heimdall-drawio.local";
     private const string HostPagePath = "heimdall-host.html";
     private const string DarkTheme = "dark";
@@ -152,7 +154,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"[DiagramEditor] WebView2 initialization failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ShowFallback(ex.Message);
+            ShowFallback(_localizer is null ? WebViewUnavailableKey : DescribeInitFailure(ex, _localizer));
         }
     }
 
@@ -968,6 +970,22 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         FallbackPanel.Visibility = Visibility.Visible;
         FallbackTitle.Text = L("ToolDiagramTitle");
         FallbackMessage.Text = message;
+    }
+
+    /// <summary>The fallback panel text when the WebView2 surface of the editor cannot start.</summary>
+    internal static string DescribeInitFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        if (ex is WebView2RuntimeNotFoundException)
+        {
+            return loc[WebViewNotFoundKey];
+        }
+
+        return FileFailureText.Classify(ex) == FileFailureKind.Other
+            ? loc[WebViewUnavailableKey]
+            : FileFailureText.Describe(ex, loc);
     }
 
     private string L(string key) => _localizer?[key] ?? key;
