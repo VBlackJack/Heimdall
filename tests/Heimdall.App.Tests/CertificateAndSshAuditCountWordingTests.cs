@@ -111,25 +111,43 @@ public sealed class CertificateAndSshAuditCountWordingTests
     }
 
     [Theory]
-    [InlineData("en", "Score: 80/100 (1 profile, 2 gateways, 1 host key, 1 finding)")]
-    [InlineData("fr", "Score : 80/100 (1 profil, 2 passerelles, 1 clé d'hôte, 1 constat)")]
-    [InlineData("es", "Puntuación: 80/100 (1 perfil, 2 pasarelas, 1 clave de host, 1 hallazgo)")]
-    public async Task SshKeyAudit_WordsEachFleetCountByItsNumber(string locale, string expected)
+    [InlineData("en", 1, 2, 3, 4, "Score: 80/100 (1 profile, 2 gateways, 3 host keys, 4 findings)")]
+    [InlineData("en", 4, 3, 1, 2, "Score: 80/100 (4 profiles, 3 gateways, 1 host key, 2 findings)")]
+    [InlineData("en", 3, 4, 2, 1, "Score: 80/100 (3 profiles, 4 gateways, 2 host keys, 1 finding)")]
+    [InlineData("en", 2, 1, 4, 3, "Score: 80/100 (2 profiles, 1 gateway, 4 host keys, 3 findings)")]
+    [InlineData("fr", 1, 2, 3, 4, "Score : 80/100 (1 profil, 2 passerelles, 3 clés d'hôte, 4 constats)")]
+    [InlineData("fr", 4, 3, 1, 2, "Score : 80/100 (4 profils, 3 passerelles, 1 clé d'hôte, 2 constats)")]
+    [InlineData("fr", 3, 4, 2, 1, "Score : 80/100 (3 profils, 4 passerelles, 2 clés d'hôte, 1 constat)")]
+    [InlineData("fr", 2, 1, 4, 3, "Score : 80/100 (2 profils, 1 passerelle, 4 clés d'hôte, 3 constats)")]
+    [InlineData("es", 1, 2, 3, 4, "Puntuación: 80/100 (1 perfil, 2 pasarelas, 3 claves de host, 4 hallazgos)")]
+    [InlineData("es", 4, 3, 1, 2, "Puntuación: 80/100 (4 perfiles, 3 pasarelas, 1 clave de host, 2 hallazgos)")]
+    [InlineData("es", 3, 4, 2, 1, "Puntuación: 80/100 (3 perfiles, 4 pasarelas, 2 claves de host, 1 hallazgo)")]
+    [InlineData("es", 2, 1, 4, 3, "Puntuación: 80/100 (2 perfiles, 1 pasarela, 4 claves de host, 3 hallazgos)")]
+    public async Task SshKeyAudit_WordsEachFleetCountByItsNumber(
+        string locale, int profiles, int gateways, int hostKeys, int findings, string expected)
     {
         LocalizationManager localizer = await CreateLocalizerAsync(locale);
 
-        Assert.Equal(expected, SshKeyAuditView.DescribeFleetSummary(localizer, 80, 1, 2, 1, 1));
+        Assert.Equal(
+            expected,
+            SshKeyAuditView.DescribeFleetSummary(localizer, 80, profiles, gateways, hostKeys, findings));
     }
 
     [Theory]
-    [InlineData("en", "Drift vs last scan: +1 improved, -0 regressed, 2 unchanged, 1 new")]
-    [InlineData("fr", "Dérive vs dernier audit : +1 amélioré, -0 régression, 2 stables, 1 nouveau")]
-    [InlineData("es", "Deriva vs último análisis: +1 mejorado, -0 regresiones, 2 sin cambios, 1 nuevo")]
-    public async Task SshServerAudit_WordsEachFleetDriftCountByItsNumber(string locale, string expected)
+    [InlineData("en", 1, 0, 2, 3, "Drift vs last scan: +1 improved, -0 regressed, 2 unchanged, 3 new")]
+    [InlineData("en", 3, 0, 2, 1, "Drift vs last scan: +3 improved, -0 regressed, 2 unchanged, 1 new")]
+    [InlineData("fr", 1, 0, 2, 3, "Dérive vs dernier audit : +1 amélioré, -0 régression, 2 stables, 3 nouveaux")]
+    [InlineData("fr", 3, 0, 2, 1, "Dérive vs dernier audit : +3 améliorés, -0 régression, 2 stables, 1 nouveau")]
+    [InlineData("es", 1, 0, 2, 3, "Deriva vs último análisis: +1 mejorado, -0 regresiones, 2 sin cambios, 3 nuevos")]
+    [InlineData("es", 3, 0, 2, 1, "Deriva vs último análisis: +3 mejorados, -0 regresiones, 2 sin cambios, 1 nuevo")]
+    public async Task SshServerAudit_WordsEachFleetDriftCountByItsNumber(
+        string locale, int improved, int regressed, int unchanged, int newHosts, string expected)
     {
         LocalizationManager localizer = await CreateLocalizerAsync(locale);
 
-        Assert.Equal(expected, SshServerAuditViewModel.DescribeFleetDriftSummary(localizer, 1, 0, 2, 1));
+        Assert.Equal(
+            expected,
+            SshServerAuditViewModel.DescribeFleetDriftSummary(localizer, improved, regressed, unchanged, newHosts));
     }
 
     private static async Task<LocalizationManager> CreateLocalizerAsync(string locale)
