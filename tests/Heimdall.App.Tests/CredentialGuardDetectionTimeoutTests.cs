@@ -14,31 +14,65 @@
  * limitations under the License.
  */
 
+using System.Diagnostics;
 using Heimdall.App.Services;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Heimdall.App.Tests;
 
 public sealed class CredentialGuardDetectionTimeoutTests
 {
+    // The timeout is measured on a fake clock that only moves when a test advances it, so a
+    // slow thread pool can never make a detection that answers lose to the timeout.
     private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan PastShortTimeout = ShortTimeout * 2;
     private static readonly TimeSpan LongTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan TestGuard = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan AdvancePollInterval = TimeSpan.FromMilliseconds(1);
+
+    // Drives a call whose detection must time out. WaitAsync creates its timer only when the
+    // service reaches the await, which can happen after the detection has started, so one
+    // advance may be too early (it fires no timer). The clock is therefore advanced again
+    // until the call completes: once the timer exists the next advance fires it. The loop is
+    // bounded by TestGuard and the final WaitAsync(TestGuard) fails the test instead of hanging.
+    private static async Task<CredentialGuardStatus> CompleteByAdvancingClockAsync(
+        Task<CredentialGuardStatus> call,
+        FakeTimeProvider clock,
+        ManualResetEventSlim detectionStarted)
+    {
+        Assert.True(detectionStarted.Wait(TestGuard));
+        long start = Stopwatch.GetTimestamp();
+        while (!call.IsCompleted && Stopwatch.GetElapsedTime(start) < TestGuard)
+        {
+            clock.Advance(PastShortTimeout);
+            await Task.WhenAny(call, Task.Delay(AdvancePollInterval));
+        }
+
+        return await call.WaitAsync(TestGuard);
+    }
 
     [Fact]
     public async Task GetStatusAsync_HangingDetectionReturnsIndeterminate()
     {
         using var release = new ManualResetEventSlim(false);
+        using var detectionStarted = new ManualResetEventSlim(false);
+        FakeTimeProvider clock = new();
         try
         {
             var service = new CredentialGuardService(
                 () =>
                 {
+                    detectionStarted.Set();
                     release.Wait();
                     return new uint[] { 1 };
                 },
-                ShortTimeout);
+                ShortTimeout,
+                clock);
 
-            CredentialGuardStatus status = await service.GetStatusAsync().WaitAsync(TestGuard);
+            CredentialGuardStatus status = await CompleteByAdvancingClockAsync(
+                service.GetStatusAsync(),
+                clock,
+                detectionStarted);
 
             Assert.Equal(CredentialGuardState.Indeterminate, status.State);
         }
@@ -52,6 +86,8 @@ public sealed class CredentialGuardDetectionTimeoutTests
     public async Task GetStatusAsync_TimedOutDetectionIsNotCachedAndNextCallQueriesAgain()
     {
         using var release = new ManualResetEventSlim(false);
+        using var firstStarted = new ManualResetEventSlim(false);
+        FakeTimeProvider clock = new();
         var callCount = 0;
         try
         {
@@ -60,14 +96,19 @@ public sealed class CredentialGuardDetectionTimeoutTests
                 {
                     if (Interlocked.Increment(ref callCount) == 1)
                     {
+                        firstStarted.Set();
                         release.Wait();
                     }
 
                     return new uint[] { 1 };
                 },
-                ShortTimeout);
+                ShortTimeout,
+                clock);
 
-            CredentialGuardStatus first = await service.GetStatusAsync().WaitAsync(TestGuard);
+            CredentialGuardStatus first = await CompleteByAdvancingClockAsync(
+                service.GetStatusAsync(),
+                clock,
+                firstStarted);
             CredentialGuardStatus second = await service.GetStatusAsync().WaitAsync(TestGuard);
             CredentialGuardStatus third = await service.GetStatusAsync().WaitAsync(TestGuard);
 
@@ -87,6 +128,8 @@ public sealed class CredentialGuardDetectionTimeoutTests
     {
         using var release = new ManualResetEventSlim(false);
         using var abandonedFinished = new ManualResetEventSlim(false);
+        using var firstStarted = new ManualResetEventSlim(false);
+        FakeTimeProvider clock = new();
         var callCount = 0;
         try
         {
@@ -95,6 +138,7 @@ public sealed class CredentialGuardDetectionTimeoutTests
                 {
                     if (Interlocked.Increment(ref callCount) == 1)
                     {
+                        firstStarted.Set();
                         release.Wait();
                         abandonedFinished.Set();
                         return new uint[] { 1 };
@@ -102,9 +146,13 @@ public sealed class CredentialGuardDetectionTimeoutTests
 
                     return new uint[] { 2 };
                 },
-                ShortTimeout);
+                ShortTimeout,
+                clock);
 
-            CredentialGuardStatus first = await service.GetStatusAsync().WaitAsync(TestGuard);
+            CredentialGuardStatus first = await CompleteByAdvancingClockAsync(
+                service.GetStatusAsync(),
+                clock,
+                firstStarted);
             CredentialGuardStatus second = await service.GetStatusAsync().WaitAsync(TestGuard);
             release.Set();
             Assert.True(abandonedFinished.Wait(TestGuard));
@@ -135,7 +183,8 @@ public sealed class CredentialGuardDetectionTimeoutTests
                     release.Wait();
                     return new uint[] { 1 };
                 },
-                LongTimeout);
+                LongTimeout,
+                new FakeTimeProvider());
 
             Task<CredentialGuardStatus> pending = service.GetStatusAsync(cts.Token);
             Assert.True(detectionStarted.Wait(TestGuard));
@@ -160,7 +209,8 @@ public sealed class CredentialGuardDetectionTimeoutTests
                 Interlocked.Increment(ref callCount);
                 return new uint[] { 1 };
             },
-            LongTimeout);
+            LongTimeout,
+            new FakeTimeProvider());
 
         CredentialGuardStatus first = await service.GetStatusAsync().WaitAsync(TestGuard);
         CredentialGuardStatus second = await service.GetStatusAsync().WaitAsync(TestGuard);
