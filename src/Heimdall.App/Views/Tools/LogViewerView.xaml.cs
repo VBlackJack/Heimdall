@@ -316,7 +316,7 @@ public partial class LogViewerView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Log viewer tail tick failed: {ex.Message}");
+            FileLogger.Warn($"Log viewer tail tick failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {

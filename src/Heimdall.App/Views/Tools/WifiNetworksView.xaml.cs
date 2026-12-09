@@ -121,7 +121,7 @@ public partial class WifiNetworksView : UserControl, IToolView
         }
         catch (ExternalException ex)
         {
-            Core.Logging.FileLogger.Warn($"WifiNetworks clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"WifiNetworks clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.ErrorText = string.Format(L("StatusClipboardCopyFailed"), ex.Message);
             _vm.HasError = true;
         }

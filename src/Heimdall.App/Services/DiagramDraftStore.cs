@@ -78,7 +78,7 @@ internal sealed class DiagramDraftStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not write the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not write the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -167,7 +167,7 @@ internal sealed class DiagramDraftStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -185,7 +185,7 @@ internal sealed class DiagramDraftStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not discard the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not discard the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

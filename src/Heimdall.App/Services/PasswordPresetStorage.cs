@@ -141,7 +141,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         catch (Exception ex)
         {
             FileLogger.Warn(
-                $"[PasswordGenerator] Failed to read the saved presets, the file is left untouched: {ex.Message}");
+                $"[PasswordGenerator] Failed to read the saved presets, the file is left untouched: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return new PasswordGeneratorStore { IsUnreadable = true };
         }
     }
@@ -172,7 +172,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.Message}");
+            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -220,7 +220,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.Message}");
+            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
         }
     }
@@ -240,7 +240,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.Message}");
+            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

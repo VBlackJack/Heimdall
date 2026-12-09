@@ -119,14 +119,14 @@ public static class NetworkScanner
                 hostname = entry.HostName;
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] DNS resolve: {ex.Message}"); }
+            catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] DNS resolve: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
 
             return new ScanResult(ip, true, reply.RoundtripTime, hostname, []);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] ping: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] ping: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -153,7 +153,7 @@ public static class NetworkScanner
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] port probe {port}: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn($"[NetworkScanner] port probe {port}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
 

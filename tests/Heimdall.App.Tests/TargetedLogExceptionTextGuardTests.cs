@@ -23,8 +23,8 @@ namespace Heimdall.App.Tests;
 /// Source guard over the files of the targeted exception-text lot (challenge of 2026-12-08): vault
 /// dialogs and Windows Hello, WinRM credential bootstrap and its janitor, the command credential
 /// provider, the server list's credential lookup, the ephemeral file server, the VNC view and proxy,
-/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence. No log
-/// call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
+/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence, and the toolbox views, view models, services and engines cleaned on
+/// 2026-12-09. No log call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
 /// exception in a hole, an exception's <c>ToString</c> or inner exception, or a logger overload that
 /// appends the exception. A failure is logged with its type and HResult only.
 /// </summary>
@@ -35,8 +35,8 @@ namespace Heimdall.App.Tests;
 /// </remarks>
 public sealed class TargetedLogExceptionTextGuardTests
 {
-    // Floor: measured on 2026-12-08 after the change, 122 log calls across the 16 files.
-    private const int LogCallFloor = 100;
+    // Floor: measured on 2026-12-09 after the change, 263 log calls across the 60 files.
+    private const int LogCallFloor = 260;
 
     private static readonly string[] ScannedFiles =
     {
@@ -56,6 +56,58 @@ public sealed class TargetedLogExceptionTextGuardTests
         @"src\Heimdall.App\Views\Tools\DefaultCredentialView.xaml.cs",
         @"src\Heimdall.App\ViewModels\Dialogs\HostKeyPromptDialogViewModel.cs",
         @"src\Heimdall.App\Services\HostKeyPersistenceCoalescer.cs",
+
+        // Toolbox cleanup (2026-12-09), services.
+        @"src\Heimdall.App\Services\ExternalToolProviderService.cs",
+        @"src\Heimdall.App\Services\HostsFile\HostsFileStore.cs",
+        @"src\Heimdall.App\Services\PasswordPresetStorage.cs",
+        @"src\Heimdall.App\Services\DiagramDraftStore.cs",
+        @"src\Heimdall.App\Services\DiagramRecentFiles.cs",
+        @"src\Heimdall.App\Services\DiagramTemplates.cs",
+        @"src\Heimdall.App\Services\NoteFileWriter.cs",
+        @"src\Heimdall.App\Services\NotesStorageService.cs",
+
+        // Toolbox cleanup, view models.
+        @"src\Heimdall.App\ViewModels\Tools\ArpMonitorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\CertInspectorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\CronJobViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\HashGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\HmacGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\NetworkCartographyViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\TlsAuditViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\TotpGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\WifiNetworksViewModel.cs",
+
+        // Toolbox cleanup, views.
+        @"src\Heimdall.App\Views\Tools\ArpMonitorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\BannerGrabberView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\CommandLibraryView.BottomPanel.cs",
+        @"src\Heimdall.App\Views\Tools\CommandLibraryView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\DiagramEditorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\FirewallTesterView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\HttpHeaderAnalyzerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\LogViewerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\MilkdownEditorControl.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\NetworkCartographyView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\NotesToolView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\PingToolView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\PortScannerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SecNumCloudAuditView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SmbEnumeratorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SnmpWalkerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TcpPingView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TcpTracerouteView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TotpGeneratorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\WifiNetworksView.xaml.cs",
+
+        // Toolbox cleanup, core engines.
+        @"src\Heimdall.Core\Discovery\CartographyEngine.cs",
+        @"src\Heimdall.Core\Discovery\KnowledgeBaseManager.cs",
+        @"src\Heimdall.Core\Discovery\NtlmProbe.cs",
+        @"src\Heimdall.Core\Discovery\UdpProbeEngine.cs",
+        @"src\Heimdall.Core\Security\NetworkScanner.cs",
+        @"src\Heimdall.Core\Security\PrivilegeLauncher.cs",
+        @"src\Heimdall.Core\Security\TlsAuditEngine.cs",
     };
 
     // The two places that log a blocked embedded RDP launch (the connect path and the server list's

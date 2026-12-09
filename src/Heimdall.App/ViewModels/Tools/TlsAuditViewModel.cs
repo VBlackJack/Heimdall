@@ -216,7 +216,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"TlsAudit failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"TlsAudit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             var template = _gateway is null ? L("ToolTlsAuditErrorConnection") : L("ToolTunnelFailed");
             SetError(string.Format(template, ex.Message));
         }

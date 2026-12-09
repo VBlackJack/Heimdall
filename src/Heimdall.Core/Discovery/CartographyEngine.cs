@@ -843,7 +843,7 @@ public sealed class CartographyEngine
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            Logging.FileLogger.Log("DEBUG",
+            Logging.FileLogger.Debug(
                 $"TLS inspection failed on port {port}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
             return (null, null);
         }

@@ -211,7 +211,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Subnet detection failed for {gateway.Name}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await Dispatcher.InvokeAsync(() =>
                 TxtDetected.Text = L("ToolSubnetDetectFailed"));
         }
@@ -859,7 +859,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud HTML export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud HTML export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }
@@ -884,7 +884,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud CSV export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }
@@ -911,7 +911,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud Draw.io export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud Draw.io export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }

@@ -297,7 +297,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"NetworkCartography history save failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"NetworkCartography history save failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             try
@@ -308,7 +308,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"NetworkCartography KB merge failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"NetworkCartography KB merge failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             LastSnapshot = snapshot;
@@ -338,7 +338,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"NetworkCartography scan failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             SetError(string.Format(Lk("ToolNetMapErrorScanFailed"), ex.Message));
         }
         finally

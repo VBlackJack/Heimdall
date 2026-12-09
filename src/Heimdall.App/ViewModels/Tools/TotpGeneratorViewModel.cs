@@ -109,7 +109,7 @@ public sealed partial class TotpGeneratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"TotpGenerator refresh failed: {ex.Message}");
+            FileLogger.Warn($"TotpGenerator refresh failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             CurrentCode = PlaceholderCode;
         }
     }

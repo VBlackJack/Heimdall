@@ -200,11 +200,11 @@ public partial class NotesToolView : UserControl, IToolView
             }
 
             Core.Logging.FileLogger.Info(
-                $"NotesToolView init complete: UseMilkdown={_useMilkdown}, CurrentNote={_vm.CurrentNotePath ?? "<none>"}");
+                $"NotesToolView init complete: UseMilkdown={_useMilkdown}, HasCurrentNote={_vm.CurrentNotePath is not null}");
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error("NotesToolView init failed", ex);
+            Core.Logging.FileLogger.Error($"NotesToolView init failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _useMilkdown = false;
             UpdateSelectionState();
             _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
@@ -248,7 +248,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Milkdown init failed, fallback to AvalonEdit: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Milkdown init failed, fallback to AvalonEdit: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _useMilkdown = false;
             MilkdownEditor.Visibility = Visibility.Collapsed;
             Editor.Visibility = Visibility.Visible;
@@ -1047,13 +1047,13 @@ public partial class NotesToolView : UserControl, IToolView
             else
             {
                 SetStatus(string.Format(L("ToolNotesStatusMoved"), Path.GetFileName(newPath)));
-                FileLogger.Info($"[NotesTool][DragDrop] move completed newPath={newPath}");
+                FileLogger.Info("[NotesTool][DragDrop] move completed");
             }
         }
         catch (Exception ex)
         {
             _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
-            FileLogger.Error($"[NotesTool][DragDrop] move failed source={DescribeNode(sourceNode)} target={DescribeFolderPath(targetFolderPath)}", ex);
+            FileLogger.Error($"[NotesTool][DragDrop] move failed source={DescribeNode(sourceNode)} target={DescribeFolderPath(targetFolderPath)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         e.Handled = true;
@@ -1122,10 +1122,10 @@ public partial class NotesToolView : UserControl, IToolView
 
         if (node.IsFolder)
         {
-            return $"folder:{node.FolderPath ?? node.Name}";
+            return "folder";
         }
 
-        return $"note:{node.FilePath}";
+        return "note";
     }
 
     private string DescribeFolderPath(string? folderPath)
@@ -1136,8 +1136,8 @@ public partial class NotesToolView : UserControl, IToolView
         }
 
         return string.Equals(folderPath, _vm.NotesRootPath, StringComparison.OrdinalIgnoreCase)
-            ? $"root:{folderPath}"
-            : $"folder:{folderPath}";
+            ? "root"
+            : "folder";
     }
 
     private void OnEditorTextChanged(object? sender, EventArgs e)

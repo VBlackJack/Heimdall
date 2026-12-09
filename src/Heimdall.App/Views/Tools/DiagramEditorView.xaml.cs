@@ -118,8 +118,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
             if (!Directory.Exists(assetsPath))
             {
                 Core.Logging.FileLogger.Warn(
-                    "[DiagramEditor] Draw.io assets not found at " + assetsPath +
-                    " - expected in Release builds only.");
+                    "[DiagramEditor] Draw.io assets not found - expected in Release builds only.");
                 ShowFallback(L("DiagramEditorDebugOnly"));
                 return;
             }
@@ -152,7 +151,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] WebView2 initialization failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] WebView2 initialization failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowFallback(ex.Message);
         }
     }
@@ -349,7 +348,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorExportFailed"), ex.Message));
         }
     }
@@ -499,7 +498,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Merge failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Merge failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorMergeFailed"), ex.Message));
         }
     }
@@ -584,7 +583,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Open failed for '{path}': {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Open failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorOpenFailed"), ex.Message));
             return false;
         }
@@ -649,7 +648,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Save failed for '{path}': {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Save failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorSaveFailed"), ex.Message));
             return false;
         }
@@ -782,7 +781,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (JsonException ex)
         {
-            Core.Logging.FileLogger.Debug($"[DiagramEditor] Malformed link payload: {ex.Message}");
+            Core.Logging.FileLogger.Debug($"[DiagramEditor] Malformed link payload: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -845,7 +844,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not open external link: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not open external link: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -997,7 +996,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         catch (Exception ex)
         {
             // Disposal may fail if WebView2 was never initialized.
-            Core.Logging.FileLogger.Debug($"[DiagramEditor] Dispose: {ex.Message}");
+            Core.Logging.FileLogger.Debug($"[DiagramEditor] Dispose: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         GC.SuppressFinalize(this);

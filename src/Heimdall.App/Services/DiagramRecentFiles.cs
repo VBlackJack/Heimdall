@@ -85,7 +85,7 @@ internal sealed class DiagramRecentFiles
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not record the recent diagram: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not record the recent diagram: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -102,7 +102,7 @@ internal sealed class DiagramRecentFiles
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the recent diagrams: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the recent diagrams: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return [];
         }
     }

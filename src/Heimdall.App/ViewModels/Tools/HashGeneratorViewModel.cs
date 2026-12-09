@@ -201,7 +201,7 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"HashGenerator file hash failed: {ex.Message}");
+            FileLogger.Warn($"HashGenerator file hash failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _lastFileStatusKind = FileStatusKind.GenericError;
             _lastFileSizeBytes = 0;
             ClearComputedHashes();
@@ -356,7 +356,7 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"HashGenerator text compute failed: {ex.Message}");
+            FileLogger.Warn($"HashGenerator text compute failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _lastTextByteLength = 0;
             ClearComputedHashes();
             ByteLengthText = string.Empty;
