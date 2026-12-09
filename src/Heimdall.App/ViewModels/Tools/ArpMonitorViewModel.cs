@@ -185,7 +185,7 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"ArpMonitor: failed to read ARP table: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"ArpMonitor: failed to read ARP table: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await RunOnUiAsync(() =>
             {
                 HasError = true;

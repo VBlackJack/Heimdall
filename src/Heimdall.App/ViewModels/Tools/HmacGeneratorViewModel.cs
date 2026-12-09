@@ -225,7 +225,7 @@ public sealed partial class HmacGeneratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"HmacGenerator computation failed: {ex.Message}");
+            FileLogger.Warn($"HmacGenerator computation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _cachedHmacBytes = null;
             OutputText = string.Empty;
             ByteLengthText = string.Empty;

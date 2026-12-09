@@ -267,7 +267,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SmbEnumerator clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SmbEnumerator clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

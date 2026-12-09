@@ -214,7 +214,7 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
                 L("ToolCronJobErrorFailed"),
                 ex.Message);
             HasTasksError = true;
-            FileLogger.Warn($"CronJobViewModel tasks load failed: {ex.Message}");
+            FileLogger.Warn($"CronJobViewModel tasks load failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {

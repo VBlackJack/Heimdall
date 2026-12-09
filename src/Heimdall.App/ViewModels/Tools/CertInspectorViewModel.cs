@@ -180,7 +180,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"CertInspector certificate retrieval failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"CertInspector certificate retrieval failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             var errorMessage = _selectedGateway is not null
                 ? string.Format(Lk("ToolTunnelFailed"), ex.Message)
                 : string.Format(Lk("ToolCertErrorConnection"), ex.Message);
@@ -291,7 +291,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
                     catch (Exception ex)
                     {
                         Core.Logging.FileLogger.Warn(
-                            $"CertInspector failed to process certificate on port {port}: {ex.Message}");
+                            $"CertInspector failed to process certificate on port {port}: {ex.GetType().Name} 0x{ex.HResult:X8}");
                     }
 
                     var finished = Interlocked.Increment(ref completed);
@@ -311,7 +311,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"CertInspector scan failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"CertInspector scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             SetError(string.Format(Lk("ToolCertErrorConnection"), ex.Message));
             fatalError = true;
         }

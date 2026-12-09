@@ -152,7 +152,7 @@ public partial class CommandLibraryView
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CommandLibrary] Could not remember the bottom panel height: {ex.Message}");
+            FileLogger.Warn($"[CommandLibrary] Could not remember the bottom panel height: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

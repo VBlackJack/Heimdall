@@ -368,7 +368,7 @@ public partial class PortScannerView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"PortScanner CSV export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"PortScanner CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             TxtError.Text = string.Format(L("StatusExportFailed"), ex.Message);
             TxtError.Visibility = Visibility.Visible;
         }
@@ -389,7 +389,7 @@ public partial class PortScannerView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"PortScanner clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"PortScanner clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             TxtError.Text = string.Format(L("StatusClipboardCopyFailed"), ex.Message);
             TxtError.Visibility = Visibility.Visible;
         }
