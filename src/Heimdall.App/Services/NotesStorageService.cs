@@ -303,13 +303,13 @@ public sealed class NotesStorageService : INotesStorageService
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    FileLogger.Warn($"Could not remove the orphaned staged note '{tempPath}': {ex.Message}");
+                    FileLogger.Warn($"Could not remove an orphaned staged note: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"Orphaned staged note sweep failed: {ex.Message}");
+            FileLogger.Warn($"Orphaned staged note sweep failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -475,7 +475,7 @@ public sealed class NotesStorageService : INotesStorageService
 
         if (!_writeLock.Wait(_syncSaveLockWait))
         {
-            FileLogger.Warn($"SaveNote timed out waiting for write lock: {filePath}");
+            FileLogger.Warn("SaveNote timed out waiting for write lock");
             return false;
         }
 

@@ -83,7 +83,7 @@ public static class KnowledgeBaseManager
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Logging.FileLogger.Warn(
-                $"Knowledge base could not be read, it stays untouched and will not be saved over: {ex.Message} (path={path})");
+                $"Knowledge base could not be read, it stays untouched and will not be saved over: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return CreateEmpty() with { IsReadOnly = true };
         }
 
@@ -113,13 +113,13 @@ public static class KnowledgeBaseManager
         try
         {
             File.Move(path, aside);
-            Logging.FileLogger.Warn($"Knowledge base file is corrupt, kept as {aside}, starting fresh.");
+            Logging.FileLogger.Warn("Knowledge base file is corrupt, kept aside, starting fresh.");
             return CreateEmpty();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Logging.FileLogger.Warn(
-                $"Knowledge base file is corrupt and could not be set aside, it will not be saved over: {ex.Message} (path={path})");
+                $"Knowledge base file is corrupt and could not be set aside, it will not be saved over: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return CreateEmpty() with { IsReadOnly = true };
         }
     }
@@ -137,7 +137,7 @@ public static class KnowledgeBaseManager
         if (kb.IsReadOnly)
         {
             Logging.FileLogger.Warn(
-                $"Knowledge base save refused: the file could not be read when it was loaded (path={path})");
+                "Knowledge base save refused: the file could not be read when it was loaded");
             return;
         }
 
@@ -158,12 +158,12 @@ public static class KnowledgeBaseManager
                 await WriteAtomicAsync(path, json).ConfigureAwait(false);
             }
 
-            Logging.FileLogger.Log("DEBUG",
-                $"Knowledge base saved: {kb.Hosts.Count} hosts, {json.Length} bytes → {path}");
+            Logging.FileLogger.Debug(
+                $"Knowledge base saved: {kb.Hosts.Count} hosts, {json.Length} bytes");
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Warn($"Knowledge base save failed: {ex.Message} (path={path})");
+            Logging.FileLogger.Warn($"Knowledge base save failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             throw;
         }
     }

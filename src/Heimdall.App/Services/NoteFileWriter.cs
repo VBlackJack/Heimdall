@@ -194,7 +194,7 @@ internal sealed class NoteFileWriter
     private static void PublishWithFallback(string tempPath, string targetPath, byte[] bytes, Exception cause)
     {
         FileLogger.Warn(
-            $"Atomic replace of note '{targetPath}' failed ({cause.Message}); moving over it instead.");
+            $"Atomic replace of a note failed ({cause.GetType().Name} 0x{cause.HResult:X8}); moving over it instead.");
         try
         {
             File.Move(tempPath, targetPath, overwrite: true);
@@ -203,7 +203,7 @@ internal sealed class NoteFileWriter
         catch (Exception ex) when (IsTransient(ex))
         {
             FileLogger.Warn(
-                $"Overwriting move of note '{targetPath}' failed ({ex.Message}); writing it in place instead.");
+                $"Overwriting move of a note failed ({ex.GetType().Name} 0x{ex.HResult:X8}); writing it in place instead.");
         }
 
         // FileShare.Read: readers that opened the note for reading stay allowed.
@@ -241,7 +241,7 @@ internal sealed class NoteFileWriter
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Could not remove the staged note file '{tempPath}': {ex.Message}");
+            FileLogger.Warn($"Could not remove a staged note file: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 }

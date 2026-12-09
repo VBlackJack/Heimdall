@@ -33,7 +33,7 @@ internal sealed record DiagramTemplate(string FileName, string NameKey)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read template '{FileName}': {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read a diagram template: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }

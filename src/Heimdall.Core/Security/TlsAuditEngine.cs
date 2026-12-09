@@ -469,7 +469,7 @@ public static class TlsAuditEngine
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TlsAuditEngine] public key size: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[TlsAuditEngine] public key size: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         return 0;

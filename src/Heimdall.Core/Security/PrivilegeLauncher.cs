@@ -448,7 +448,7 @@ public static class PrivilegeLauncher
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload decode: {ex.Message}");
+            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload decode: {ex.GetType().Name} 0x{ex.HResult:X8}");
             refusal = PrivilegeLaunchRefusal.PayloadUndecodable;
             return ExitCodeRefused;
         }
