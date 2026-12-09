@@ -362,7 +362,7 @@ public sealed partial class TextDiffViewModel : ObservableObject, IDisposable
     private void RebuildStatsText()
     {
         StatsText = HasResults
-            ? string.Format(CultureInfo.CurrentCulture, L("ToolDiffStats"), _addedCount, _removedCount, _unchangedCount)
+            ? DescribeStats(_localizer, _addedCount, _removedCount, _unchangedCount)
             : string.Empty;
     }
 
@@ -381,7 +381,7 @@ public sealed partial class TextDiffViewModel : ObservableObject, IDisposable
         }
 
         StatusText = HasResults
-            ? string.Format(CultureInfo.CurrentCulture, L("ToolDiffStatusDone"), DiffLines.Count)
+            ? DescribeDone(_localizer, DiffLines.Count)
             : string.Empty;
     }
 
@@ -417,6 +417,26 @@ public sealed partial class TextDiffViewModel : ObservableObject, IDisposable
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The counts line of a finished diff: added, removed and unchanged lines.</summary>
+    internal static string DescribeStats(LocalizationManager? localizer, int added, int removed, int unchanged)
+    {
+        if (localizer is null)
+        {
+            return "ToolDiffStats";
+        }
+
+        return localizer.Format(
+            "ToolDiffStats",
+            localizer.FormatCount(added, "ToolDiffCountAddedOne", "ToolDiffCountAdded", added),
+            localizer.FormatCount(removed, "ToolDiffCountRemovedOne", "ToolDiffCountRemoved", removed),
+            localizer.FormatCount(unchanged, "ToolDiffCountUnchangedOne", "ToolDiffCountUnchanged", unchanged));
+    }
+
+    /// <summary>The status line of a finished diff, worded by its line count.</summary>
+    internal static string DescribeDone(LocalizationManager? localizer, int lineCount)
+        => localizer?.FormatCount(lineCount, "ToolDiffStatusDoneOne", "ToolDiffStatusDone", lineCount)
+            ?? "ToolDiffStatusDone";
 
     private static IReadOnlyList<WordSegment> CreatePlainSegments(string text)
         => string.IsNullOrEmpty(text) ? [] : [new WordSegment(text, false)];

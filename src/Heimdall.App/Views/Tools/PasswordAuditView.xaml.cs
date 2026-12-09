@@ -284,7 +284,7 @@ public partial class PasswordAuditView : UserControl, IToolView
         criteria.Add(new CriterionResult(
             "ToolPwdAuditLength",
             lengthPass,
-            "ToolPwdAuditLengthDetail",
+            LengthDetailKey(_localizer, password.Length),
             [password.Length, policy.MinLength]));
 
         // Uppercase criterion
@@ -656,6 +656,11 @@ public partial class PasswordAuditView : UserControl, IToolView
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The key of the length detail, worded by the password length.</summary>
+    internal static string LengthDetailKey(LocalizationManager? localizer, int length)
+        => localizer?.SelectCountKey(length, "ToolPwdAuditLengthDetailOne", "ToolPwdAuditLengthDetail")
+            ?? "ToolPwdAuditLengthDetail";
 
     // ── IDisposable ─────────────────────────────────────────────────────
 

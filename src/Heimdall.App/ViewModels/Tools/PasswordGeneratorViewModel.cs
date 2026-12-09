@@ -1697,12 +1697,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                         SyllableLength = l;
                         SyllableDigits = d;
                         SyllableSpecials = s;
-                        return string.Format(
-                            L("ToolPwdGenFloorSetSyllable"),
-                            l.ToString(CultureInfo.InvariantCulture),
-                            d.ToString(CultureInfo.InvariantCulture),
-                            s.ToString(CultureInfo.InvariantCulture),
-                            floor.ToString(CultureInfo.InvariantCulture));
+                        return DescribeFloorSetSyllable(_localizer, l, d, s, floor);
                     });
                 }
             }
@@ -1753,12 +1748,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                         PassphraseWordCount = w;
                         PassphraseDigits = d;
                         PassphraseSpecials = s;
-                        return string.Format(
-                            L("ToolPwdGenFloorSetPassphrase"),
-                            w.ToString(CultureInfo.InvariantCulture),
-                            d.ToString(CultureInfo.InvariantCulture),
-                            s.ToString(CultureInfo.InvariantCulture),
-                            floor.ToString(CultureInfo.InvariantCulture));
+                        return DescribeFloorSetPassphrase(_localizer, w, d, s, floor);
                     });
                 }
             }
@@ -1799,11 +1789,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                 {
                     LeetDigits = d;
                     LeetSpecials = s;
-                    return string.Format(
-                        L("ToolPwdGenFloorSetLeet"),
-                        d.ToString(CultureInfo.InvariantCulture),
-                        s.ToString(CultureInfo.InvariantCulture),
-                        floor.ToString(CultureInfo.InvariantCulture));
+                    return DescribeFloorSetLeet(_localizer, d, s, floor);
                 });
             }
         }
@@ -1819,8 +1805,53 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     /// fewer than were asked for.
     /// </summary>
     private void NoteCountsCut(int digits, int specials)
-        => AppendNotice(string.Format(
-            L("ToolPwdGenCountsCut"), digits.ToString(), specials.ToString()));
+        => AppendNotice(DescribeCountsCut(_localizer, digits, specials));
+
+    /// <summary>The notice that the length was set for a syllable password.</summary>
+    internal static string DescribeFloorSetSyllable(LocalizationManager? localizer, int length, int digits, int specials, int floor)
+        => localizer?.Format(
+            "ToolPwdGenFloorSetSyllable",
+            CountedCharacters(localizer, length),
+            CountedDigits(localizer, digits),
+            CountedSpecials(localizer, specials),
+            floor.ToString(CultureInfo.InvariantCulture))
+            ?? "ToolPwdGenFloorSetSyllable";
+
+    /// <summary>The notice that the counts were set for a passphrase.</summary>
+    internal static string DescribeFloorSetPassphrase(LocalizationManager? localizer, int words, int digits, int specials, int floor)
+        => localizer?.Format(
+            "ToolPwdGenFloorSetPassphrase",
+            localizer.FormatCount(words, "ToolPwdGenCountWordsOne", "ToolPwdGenCountWords", words),
+            CountedDigits(localizer, digits),
+            CountedSpecials(localizer, specials),
+            floor.ToString(CultureInfo.InvariantCulture))
+            ?? "ToolPwdGenFloorSetPassphrase";
+
+    /// <summary>The notice that the counts were set for a leet password.</summary>
+    internal static string DescribeFloorSetLeet(LocalizationManager? localizer, int digits, int specials, int floor)
+        => localizer?.Format(
+            "ToolPwdGenFloorSetLeet",
+            CountedDigits(localizer, digits),
+            CountedSpecials(localizer, specials),
+            floor.ToString(CultureInfo.InvariantCulture))
+            ?? "ToolPwdGenFloorSetLeet";
+
+    /// <summary>The notice of how many digits and specials the chosen length had room for.</summary>
+    internal static string DescribeCountsCut(LocalizationManager? localizer, int digits, int specials)
+        => localizer?.Format(
+            "ToolPwdGenCountsCut",
+            CountedDigits(localizer, digits),
+            CountedSpecials(localizer, specials))
+            ?? "ToolPwdGenCountsCut";
+
+    private static string CountedCharacters(LocalizationManager localizer, int count)
+        => localizer.FormatCount(count, "ToolPwdGenCountCharactersOne", "ToolPwdGenCountCharacters", count);
+
+    private static string CountedDigits(LocalizationManager localizer, int count)
+        => localizer.FormatCount(count, "ToolPwdGenCountDigitsOne", "ToolPwdGenCountDigits", count);
+
+    private static string CountedSpecials(LocalizationManager localizer, int count)
+        => localizer.FormatCount(count, "ToolPwdGenCountSpecialsOne", "ToolPwdGenCountSpecials", count);
 
     /// <summary>
     /// Says that this password is not the promised one, which is the only way that can be true
