@@ -445,7 +445,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
         if (minute.StartsWith("*/", StringComparison.Ordinal) && hour == "*" && dom == "*" && month == "*" && dow == "*")
         {
             var interval = minute[2..];
-            return string.Format(L("ToolCronDescEveryNMin"), interval);
+            return DescribeEveryNMin(_localizer, interval);
         }
 
         // Specific time
@@ -588,6 +588,15 @@ public partial class CrontabBuilderView : UserControl, IToolView
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The description of a "every N minutes" schedule, worded by its interval.</summary>
+    internal static string DescribeEveryNMin(LocalizationManager? localizer, string interval)
+    {
+        var key = int.TryParse(interval, out var minutes) && minutes == 1
+            ? "ToolCronDescEveryMinute"
+            : "ToolCronDescEveryNMin";
+        return localizer is null ? key : localizer.Format(key, interval);
+    }
 
     public void Dispose()
     {

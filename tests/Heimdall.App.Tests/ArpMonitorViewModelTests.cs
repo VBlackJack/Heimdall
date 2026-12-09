@@ -143,7 +143,7 @@ public sealed class ArpMonitorViewModelTests
 
         Assert.True(vm.IsRunning);
         Assert.Single(vm.Entries);
-        Assert.Equal(string.Format(localizer["ToolArpTotal"], 1), vm.TotalText);
+        Assert.Equal(string.Format(localizer["ToolArpTotalOne"], 1), vm.TotalText);
 
         vm.Stop();
     }

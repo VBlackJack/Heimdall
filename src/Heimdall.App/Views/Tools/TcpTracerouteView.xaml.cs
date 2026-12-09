@@ -238,10 +238,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
                 break;
 
             case nameof(TracerouteViewModel.SessionCompleted) when _vm.SessionCompleted:
-                SetStatus(string.Format(
-                    CultureInfo.InvariantCulture,
-                    L("ToolTraceComplete"),
-                    _vm.Hops.Count));
+                SetStatus(TracerouteViewModel.DescribeComplete(_localizer, _vm.Hops.Count));
                 break;
 
             case nameof(TracerouteViewModel.ShowError) when _vm.ShowError:

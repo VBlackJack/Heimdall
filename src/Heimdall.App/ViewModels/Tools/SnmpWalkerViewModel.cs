@@ -121,7 +121,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         {
             var progress = new Progress<SnmpWalkProgress>(update =>
             {
-                StatusText = string.Format(Lk("ToolSnmpProgress"), update.EntryCount);
+                StatusText = DescribeProgress(_localizer, update.EntryCount);
             });
             Action<SnmpWalkProgress> report = ((IProgress<SnmpWalkProgress>)progress).Report;
 
@@ -135,7 +135,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.AddRange(results);
             }
 
-            StatusText = string.Format(Lk("ToolSnmpProgress"), _entries.Count);
+            StatusText = DescribeProgress(_localizer, _entries.Count);
         }
         catch (SnmpWalkTimeoutException timeout)
         {
@@ -146,7 +146,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.AddRange(timeout.Entries);
             }
 
-            var timeoutText = string.Format(Lk("ToolSnmpErrorTimeout"), timeout.Entries.Count);
+            var timeoutText = DescribeTimeout(_localizer, timeout.Entries.Count);
             if (timeout.Entries.Count == 0)
             {
                 SetError(timeoutText);
@@ -160,7 +160,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            StatusText = string.Format(Lk("ToolSnmpProgress"), GetEntries().Count);
+            StatusText = DescribeProgress(_localizer, GetEntries().Count);
         }
         catch (Exception ex)
         {
@@ -170,7 +170,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
             }
             else
             {
-                StatusText = string.Format(Lk("ToolSnmpProgress"), GetEntries().Count);
+                StatusText = DescribeProgress(_localizer, GetEntries().Count);
             }
         }
         finally
@@ -289,6 +289,15 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The walk status line, worded by the number of OIDs retrieved.</summary>
+    internal static string DescribeProgress(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolSnmpProgressOne", "ToolSnmpProgress", count) ?? "ToolSnmpProgress";
+
+    /// <summary>The timeout message, worded by the number of OIDs retrieved before the silence.</summary>
+    internal static string DescribeTimeout(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolSnmpErrorTimeoutOne", "ToolSnmpErrorTimeout", count)
+            ?? "ToolSnmpErrorTimeout";
 
     private Func<string, string> CreateLocalize() => key => _localizer?[key] ?? key;
 }

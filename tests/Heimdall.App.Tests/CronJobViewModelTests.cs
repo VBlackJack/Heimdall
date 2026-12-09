@@ -59,7 +59,7 @@ public sealed class CronJobViewModelTests
         vm.ParseCommand.Execute(null);
 
         Assert.Single(vm.CronEntries);
-        Assert.Equal(localizer["ToolCronJobStatusParsed"].Replace("{0}", "1", StringComparison.Ordinal), vm.StatusText);
+        Assert.Equal(localizer["ToolCronJobStatusParsedOne"].Replace("{0}", "1", StringComparison.Ordinal), vm.StatusText);
         Assert.Equal("*/5 * * * *", vm.CronEntries[0].Schedule);
         Assert.False(vm.IsCronDetailVisible);
     }

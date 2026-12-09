@@ -117,8 +117,12 @@ public sealed partial class ToolsTabViewModel : ObservableObject, IDisposable
     /// </summary>
     public void UpdateVisibleCount(int visibleCount)
     {
-        CountLabel = _localizer["ToolsToolCount"].Replace("{0}", visibleCount.ToString());
+        CountLabel = DescribeToolCount(_localizer, visibleCount);
     }
+
+    /// <summary>The label above the tool list, worded by the number of visible tools.</summary>
+    internal static string DescribeToolCount(LocalizationManager localizer, int count)
+        => localizer.FormatCount(count, "ToolsToolCountOne", "ToolsToolCount", count);
 
     /// <summary>
     /// Raises <see cref="SectionsInvalidated"/>. Callers in the host window
