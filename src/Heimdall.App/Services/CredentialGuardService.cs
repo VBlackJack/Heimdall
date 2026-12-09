@@ -48,6 +48,7 @@ internal sealed class CredentialGuardService : ICredentialGuardService
 
     private readonly Func<object?> _querySecurityServicesRunning;
     private readonly TimeSpan _detectionTimeout;
+    private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _detectionGate = new(1, 1);
     private CredentialGuardStatus? _cachedDefinitiveStatus;
 
@@ -64,10 +65,21 @@ internal sealed class CredentialGuardService : ICredentialGuardService
     internal CredentialGuardService(
         Func<object?> querySecurityServicesRunning,
         TimeSpan detectionTimeout)
+        : this(querySecurityServicesRunning, detectionTimeout, TimeProvider.System)
+    {
+    }
+
+    // The clock that times the wait is injectable so tests drive the timeout explicitly.
+    internal CredentialGuardService(
+        Func<object?> querySecurityServicesRunning,
+        TimeSpan detectionTimeout,
+        TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(querySecurityServicesRunning);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _querySecurityServicesRunning = querySecurityServicesRunning;
         _detectionTimeout = detectionTimeout;
+        _timeProvider = timeProvider;
     }
 
     public async Task<CredentialGuardStatus> GetStatusAsync(
@@ -92,7 +104,7 @@ internal sealed class CredentialGuardService : ICredentialGuardService
             CredentialGuardStatus detected;
             try
             {
-                detected = await detection.WaitAsync(_detectionTimeout, cancellationToken)
+                detected = await detection.WaitAsync(_detectionTimeout, _timeProvider, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (TimeoutException)

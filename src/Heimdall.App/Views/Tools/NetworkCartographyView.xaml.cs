@@ -38,6 +38,7 @@ namespace Heimdall.App.Views.Tools;
 public partial class NetworkCartographyView : UserControl, IToolView
 {
     private const int LargeSubnetThreshold = 512;
+    private const string KbClearFailedKey = "ToolNetMapErrorKbClearFailed";
 
     private LocalizationManager? _localizer;
     private bool _disposed;
@@ -806,11 +807,20 @@ public partial class NetworkCartographyView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"KB clear failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = string.Format(L("ToolNetMapErrorKbClearFailed"), ex.Message);
+            _vm.StatusText = _localizer is null ? L(KbClearFailedKey) : DescribeKbClearFailure(ex, _localizer);
         }
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The status line when clearing the knowledge base fails.</summary>
+    internal static string DescribeKbClearFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(KbClearFailedKey, FileFailureText.Describe(ex, loc));
+    }
 
     /// <summary>The status line once subnets were detected through a gateway.</summary>
     internal static string DescribeDetectedSubnets(LocalizationManager? localizer, int count, string gatewayName) =>

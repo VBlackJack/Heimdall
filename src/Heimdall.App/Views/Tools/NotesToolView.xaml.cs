@@ -207,7 +207,7 @@ public partial class NotesToolView : UserControl, IToolView
             Core.Logging.FileLogger.Error($"NotesToolView init failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _useMilkdown = false;
             UpdateSelectionState();
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -311,7 +311,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -346,7 +346,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -379,7 +379,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -398,7 +398,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -466,7 +466,7 @@ public partial class NotesToolView : UserControl, IToolView
                 }
                 catch (Exception ex)
                 {
-                    _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+                    _vm.ReportFailure(ex);
                 }
                 return;
             }
@@ -635,7 +635,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -923,7 +923,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -1052,7 +1052,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
             FileLogger.Error($"[NotesTool][DragDrop] move failed source={DescribeNode(sourceNode)} target={DescribeFolderPath(targetFolderPath)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
@@ -1170,7 +1170,7 @@ public partial class NotesToolView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            _vm.SetStatus(string.Format(L("ToolNotesStatusError"), ex.Message), isError: true);
+            _vm.ReportFailure(ex);
         }
     }
 
