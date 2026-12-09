@@ -46,6 +46,7 @@ public sealed class FileFailureTextTests
         ["InUse"] = "FileFailureInUse",
         ["NotFound"] = "FileFailureNotFound",
         ["InvalidName"] = "FileFailureInvalidName",
+        ["AlreadyExists"] = "FileFailureAlreadyExists",
         ["NetworkUnavailable"] = "FileFailureNetworkUnavailable",
     };
 
@@ -55,8 +56,12 @@ public sealed class FileFailureTextTests
         { "NotFound", new DirectoryNotFoundException(SeededMessage) },
         { "NotFound", new DriveNotFoundException(SeededMessage) },
         { "InvalidName", new PathTooLongException(SeededMessage) },
-        { "InvalidName", new ArgumentException(SeededMessage) },
         { "InvalidName", new IOException(SeededMessage, unchecked((int)0x8007007B)) },
+        { "InvalidName", new IOException(SeededMessage, unchecked((int)0x800700A1)) },
+        { "InvalidName", new IOException(SeededMessage, unchecked((int)0x800700CE)) },
+        { "AlreadyExists", new IOException(SeededMessage, unchecked((int)0x80070050)) },
+        { "AlreadyExists", new IOException(SeededMessage, unchecked((int)0x800700B7)) },
+        { "NetworkUnavailable", new IOException(SeededMessage, unchecked((int)0x800704CF)) },
         { "AccessDenied", new UnauthorizedAccessException(SeededMessage) },
         { "AccessDenied", new IOException(SeededMessage, unchecked((int)0x80070013)) },
         { "DiskFull", new IOException(SeededMessage, unchecked((int)0x80070070)) },
@@ -94,6 +99,79 @@ public sealed class FileFailureTextTests
         Assert.Equal(FileFailureKind.Other, FileFailureText.Classify(new ArgumentNullException("p", SeededMessage)));
         Assert.Equal(FileFailureKind.Other, FileFailureText.Classify(new ArgumentOutOfRangeException("p", SeededMessage)));
         Assert.Equal(FileFailureKind.Other, FileFailureText.Classify(new InvalidOperationException(SeededMessage)));
+    }
+
+    [Fact]
+    public async Task APlainArgumentException_IsOtherByDefault_AndNeverLeaksItsText()
+    {
+        var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
+        var ex = new ArgumentException(SeededMessage);
+
+        Assert.Equal(FileFailureKind.Other, FileFailureText.Classify(ex));
+        string text = FileFailureText.Describe(ex, localizer);
+
+        Assert.Equal(
+            localizer.Format(OtherKeyName, $"{nameof(ArgumentException)} 0x{ex.HResult:X8}"),
+            text);
+        AssertNoLeak(text, ex);
+    }
+
+    [Fact]
+    public async Task AnArgumentException_IsAnInvalidName_WhenTheCallerSaysSo()
+    {
+        var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
+        var ex = new ArgumentException(SeededMessage);
+
+        Assert.Equal(FileFailureKind.InvalidName, FileFailureText.Classify(ex, argumentMeansInvalidName: true));
+        string text = FileFailureText.Describe(ex, localizer, argumentMeansInvalidName: true);
+
+        Assert.Equal(localizer["FileFailureInvalidName"], text);
+        AssertNoLeak(text, ex);
+    }
+
+    [Fact]
+    public void TheArgumentOption_DoesNotTurnOtherArgumentFamiliesIntoAName()
+    {
+        Assert.Equal(
+            FileFailureKind.Other,
+            FileFailureText.Classify(new ArgumentNullException("p", SeededMessage), argumentMeansInvalidName: true));
+        Assert.Equal(
+            FileFailureKind.Other,
+            FileFailureText.Classify(new ArgumentOutOfRangeException("p", SeededMessage), argumentMeansInvalidName: true));
+    }
+
+    [Fact]
+    public void TheArgumentOption_AlsoReachesAnArgumentExceptionBehindAWrapper()
+    {
+        var ex = new InvalidOperationException(SeededMessage, new ArgumentException(SeededMessage));
+
+        Assert.Equal(FileFailureKind.Other, FileFailureText.Classify(ex));
+        Assert.Equal(FileFailureKind.InvalidName, FileFailureText.Classify(ex, argumentMeansInvalidName: true));
+    }
+
+    [Fact]
+    public async Task TheInvalidNameSentence_DoesNotAssertACauseThatCanBeFalse()
+    {
+        var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync();
+
+        string text = localizer["FileFailureInvalidName"];
+
+        Assert.Equal(
+            "This name is not accepted. It may be empty, too long, or contain a character or a sequence that is not allowed.",
+            text);
+    }
+
+    [Fact]
+    public async Task TheNewSentences_InFrench_CarryTheirAccents()
+    {
+        var localizer = await CommandLibraryTestHelpers.CreateAppLocalizerAsync("fr");
+
+        Assert.Equal(
+            "Un fichier ou un dossier portant ce nom existe déjà.",
+            localizer["FileFailureAlreadyExists"]);
+        Assert.Equal(
+            "Ce nom n'est pas accepté. Il est peut-être vide, trop long, ou contient un caractère ou une suite de caractères interdits.",
+            localizer["FileFailureInvalidName"]);
     }
 
     [Fact]

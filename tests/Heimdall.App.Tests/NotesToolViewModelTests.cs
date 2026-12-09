@@ -280,6 +280,23 @@ public sealed class NotesToolViewModelTests
     }
 
     [Fact]
+    public async Task ReloadAsync_WhenTheStorageRefusesAName_ShowsTheNotAcceptedSentence()
+    {
+        var storage = CreateStorage(Seed("alpha.md", "# Alpha\nalpha"));
+        var vm = await CreateViewModelAsync(storage);
+        storage.ListFailure = new ArgumentException("Invalid file name.");
+
+        await vm.ReloadAsync();
+
+        var localizer = await CreateLocalizerAsync("en");
+        Assert.True(vm.StatusIsError);
+        Assert.Equal(
+            localizer.Format("ToolNotesStatusError", localizer["FileFailureInvalidName"]),
+            vm.StatusMessage);
+        Assert.DoesNotContain("Invalid file name.", vm.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ReportFailure_OnACancellation_LeavesTheStatusUnchanged()
     {
         var vm = await CreateViewModelAsync(CreateStorage(Seed("alpha.md", "# Alpha\nalpha")));

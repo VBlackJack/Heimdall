@@ -230,7 +230,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             return;
         }
 
-        SetStatus(string.Format(L(templateKey), FileFailureText.Describe(ex, _localizer)), isError: true);
+        SetStatus(string.Format(L(templateKey), FileFailureText.Describe(ex, _localizer, argumentMeansInvalidName: true)),
+            isError: true);
     }
 
     public async Task ReloadAsync(

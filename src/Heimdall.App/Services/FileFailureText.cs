@@ -28,6 +28,7 @@ internal enum FileFailureKind
     InUse,
     NotFound,
     InvalidName,
+    AlreadyExists,
     NetworkUnavailable,
     Other,
 }
@@ -66,11 +67,13 @@ public static class FileFailureText
     // ERROR_WRITE_PROTECT: the volume or medium is write protected, so access is refused.
     private const int Win32WriteProtect = 19;
 
-    private const int Win32NetworkPathNotFound = 53;
+    // ERROR_BAD_NETPATH: the network path was not found.
+    private const int Win32BadNetworkPath = 53;
 
     private const int Win32UnexpectedNetworkError = 59;
 
-    private const int Win32BadNetworkPath = 51;
+    // ERROR_REM_NOT_LIST: the remote computer is not available.
+    private const int Win32RemoteNotListed = 51;
 
     private const int Win32NetworkNameDeleted = 64;
 
@@ -84,8 +87,14 @@ public static class FileFailureText
 
     private const int Win32FileNameExcedRange = 206;
 
-    // ERROR_CONNECTION_UNAVAIL: the mapped network drive is not connected.
-    private const int Win32ConnectionUnavailable = 1231;
+    // ERROR_FILE_EXISTS: the file exists and the operation does not overwrite it.
+    private const int Win32FileExists = 80;
+
+    // ERROR_ALREADY_EXISTS: the file or folder cannot be created because it already exists.
+    private const int Win32AlreadyExists = 183;
+
+    // ERROR_NETWORK_UNREACHABLE: the network location cannot be reached.
+    private const int Win32NetworkUnreachable = 1231;
 
     private const string DiskFullKey = "SftpErrorLocalDiskFull";
 
@@ -96,6 +105,8 @@ public static class FileFailureText
     private const string NotFoundKey = "FileFailureNotFound";
 
     private const string InvalidNameKey = "FileFailureInvalidName";
+
+    private const string AlreadyExistsKey = "FileFailureAlreadyExists";
 
     private const string NetworkUnavailableKey = "FileFailureNetworkUnavailable";
 
@@ -121,33 +132,37 @@ public static class FileFailureText
     }
 
     /// <summary>Returns the localized sentence for an exception thrown by a file operation.</summary>
-    public static string Describe(Exception ex, LocalizationManager localizer)
+    public static string Describe(
+        Exception ex,
+        LocalizationManager localizer,
+        bool argumentMeansInvalidName = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
         ArgumentNullException.ThrowIfNull(localizer);
 
-        return Classify(ex) switch
+        return Classify(ex, argumentMeansInvalidName) switch
         {
             FileFailureKind.DiskFull => localizer[DiskFullKey],
             FileFailureKind.AccessDenied => localizer[AccessDeniedKey],
             FileFailureKind.InUse => localizer[InUseKey],
             FileFailureKind.NotFound => localizer[NotFoundKey],
             FileFailureKind.InvalidName => localizer[InvalidNameKey],
+            FileFailureKind.AlreadyExists => localizer[AlreadyExistsKey],
             FileFailureKind.NetworkUnavailable => localizer[NetworkUnavailableKey],
             _ => localizer.Format(OtherKey, $"{ex.GetType().Name} 0x{ex.HResult:X8}"),
         };
     }
 
     /// <summary>Classifies an exception by its type and its Win32 code, never by its message.</summary>
-    internal static FileFailureKind Classify(Exception ex)
+    internal static FileFailureKind Classify(Exception ex, bool argumentMeansInvalidName = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
-        return Classify(ex, depth: 0);
+        return Classify(ex, argumentMeansInvalidName, depth: 0);
     }
 
-    private static FileFailureKind Classify(Exception ex, int depth)
+    private static FileFailureKind Classify(Exception ex, bool argumentMeansInvalidName, int depth)
     {
-        FileFailureKind own = ClassifyOne(ex);
+        FileFailureKind own = ClassifyOne(ex, argumentMeansInvalidName);
         if (own != FileFailureKind.Other || depth >= MaxUnwrapDepth)
         {
             return own;
@@ -160,7 +175,7 @@ public static class FileFailureText
             _ => ex.InnerException,
         };
 
-        return inner is null ? FileFailureKind.Other : Classify(inner, depth + 1);
+        return inner is null ? FileFailureKind.Other : Classify(inner, argumentMeansInvalidName, depth + 1);
     }
 
     // An aggregate of several failures has no single family: it stays unrecognised.
@@ -171,7 +186,7 @@ public static class FileFailureText
     }
 
     // The not-found types derive from IOException, so the type tests come before the code test.
-    private static FileFailureKind ClassifyOne(Exception ex)
+    private static FileFailureKind ClassifyOne(Exception ex, bool argumentMeansInvalidName)
     {
         switch (ex)
         {
@@ -183,8 +198,9 @@ public static class FileFailureText
                 return FileFailureKind.AccessDenied;
         }
 
-        // The exact type only: ArgumentNullException and ArgumentOutOfRangeException are not a bad name.
-        if (ex.GetType() == typeof(ArgumentException))
+        // The exact type only, and only where the caller says its storage refuses a name that way:
+        // elsewhere an ArgumentException can be anything, and its subtypes are never a bad name.
+        if (argumentMeansInvalidName && ex.GetType() == typeof(ArgumentException))
         {
             return FileFailureKind.InvalidName;
         }
@@ -207,12 +223,13 @@ public static class FileFailureText
             Win32AccessDenied or Win32WriteProtect => FileFailureKind.AccessDenied,
             Win32DiskFull or Win32HandleDiskFull => FileFailureKind.DiskFull,
             Win32SharingViolation or Win32LockViolation => FileFailureKind.InUse,
-            Win32BadNetworkPath
-                or Win32NetworkPathNotFound
+            Win32FileExists or Win32AlreadyExists => FileFailureKind.AlreadyExists,
+            Win32RemoteNotListed
+                or Win32BadNetworkPath
                 or Win32UnexpectedNetworkError
                 or Win32NetworkNameDeleted
                 or Win32BadNetworkName
-                or Win32ConnectionUnavailable => FileFailureKind.NetworkUnavailable,
+                or Win32NetworkUnreachable => FileFailureKind.NetworkUnavailable,
             _ => FileFailureKind.Other,
         };
     }
