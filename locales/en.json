@@ -1566,6 +1566,7 @@
   "DialogImportRdpFallbackName": "Imported RDP",
   "DialogImportRdpRenameSuffix": "{0} (Imported {1})",
   "DialogImportRdpStatusGateway": "Gateway {0}",
+  "DialogImportRdpStatusNlaOff": "NLA off",
   "DialogImportRdpSelectAll": "Select all",
   "DialogImportRdpSelectNone": "Select none",
   "DialogImportRdpApplyAllConflicts": "Apply to all conflicts:",

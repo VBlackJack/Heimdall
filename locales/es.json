@@ -1566,6 +1566,7 @@
   "DialogImportRdpFallbackName": "RDP importado",
   "DialogImportRdpRenameSuffix": "{0} (Importado {1})",
   "DialogImportRdpStatusGateway": "Pasarela {0}",
+  "DialogImportRdpStatusNlaOff": "NLA desactivado",
   "DialogImportRdpSelectAll": "Seleccionar todo",
   "DialogImportRdpSelectNone": "No seleccionar nada",
   "DialogImportRdpApplyAllConflicts": "Aplicar a todos los conflictos:",
