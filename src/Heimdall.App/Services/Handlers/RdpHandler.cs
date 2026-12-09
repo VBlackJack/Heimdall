@@ -220,7 +220,9 @@ internal sealed class RdpHandler : IProtocolHandler
         var isEmbedded = string.Equals(rdpMode, "Embedded", StringComparison.OrdinalIgnoreCase);
         Core.Logging.FileLogger.Info($"RDP mode: {rdpMode}");
 
-        if (settings.RequireCredentialGuard && isEmbedded)
+        // Every launch is checked, embedded or through mstsc: an external launch that skipped
+        // the check would walk around the setting with one click.
+        if (settings.RequireCredentialGuard)
         {
             CredentialGuardStatus credentialGuard =
                 await _credentialGuardService.GetStatusAsync(ct).ConfigureAwait(false);

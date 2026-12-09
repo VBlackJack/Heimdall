@@ -5875,9 +5875,11 @@
                                             <CheckBox x:Name="Mw_SettingsCredGuard"
                                                       Content="{loc:Translate SettingsLabelCredentialGuard}"
                                                       IsChecked="{Binding Settings.RequireCredentialGuard}"
-                                                      Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                                      AutomationProperties.HelpText="{loc:Translate SettingsRequireCredentialGuardHelp}"/>
                                         </DockPanel>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[RequireCredentialGuard]}"/>
+                                        <TextBlock Text="{loc:Translate SettingsRequireCredentialGuardHelp}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeSmallCaption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                         <CheckBox x:Name="Mw_SettingsRequireWindowsHello" Content="{loc:Translate SettingsLabelRequireWindowsHello}" IsChecked="{Binding Settings.RequireWindowsHelloOnConnect}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,16,0,0"
                                                   AutomationProperties.HelpText="{loc:Translate SettingsRequireWindowsHelloHelp}"/>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[RequireWindowsHelloOnConnect]}"/>

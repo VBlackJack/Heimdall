@@ -1722,12 +1722,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         CancellationToken cancellationToken,
         bool showMessage)
     {
+        // The mode no longer matters: the check covers embedded and external launches alike.
         if (!settings.RequireCredentialGuard
-            || !string.Equals(server.ConnectionType, "RDP", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(
-                RdpHandler.ResolveEffectiveMode(server, rdpModeOverride),
-                "Embedded",
-                StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(server.ConnectionType, "RDP", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

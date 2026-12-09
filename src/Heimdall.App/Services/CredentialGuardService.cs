@@ -17,6 +17,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Management;
+using Heimdall.Core.Logging;
 
 namespace Heimdall.App.Services;
 
@@ -42,7 +43,11 @@ public interface ICredentialGuardService
 /// </summary>
 internal sealed class CredentialGuardService : ICredentialGuardService
 {
+    // A WMI call that is already running cannot be interrupted, so the wait is bounded instead.
+    private static readonly TimeSpan DetectionTimeout = TimeSpan.FromSeconds(10);
+
     private readonly Func<object?> _querySecurityServicesRunning;
+    private readonly TimeSpan _detectionTimeout;
     private readonly SemaphoreSlim _detectionGate = new(1, 1);
     private CredentialGuardStatus? _cachedDefinitiveStatus;
 
@@ -52,9 +57,17 @@ internal sealed class CredentialGuardService : ICredentialGuardService
     }
 
     internal CredentialGuardService(Func<object?> querySecurityServicesRunning)
+        : this(querySecurityServicesRunning, DetectionTimeout)
+    {
+    }
+
+    internal CredentialGuardService(
+        Func<object?> querySecurityServicesRunning,
+        TimeSpan detectionTimeout)
     {
         ArgumentNullException.ThrowIfNull(querySecurityServicesRunning);
         _querySecurityServicesRunning = querySecurityServicesRunning;
+        _detectionTimeout = detectionTimeout;
     }
 
     public async Task<CredentialGuardStatus> GetStatusAsync(
@@ -75,8 +88,25 @@ internal sealed class CredentialGuardService : ICredentialGuardService
                 return cached;
             }
 
-            CredentialGuardStatus detected = await Task.Run(Detect, cancellationToken)
-                .ConfigureAwait(false);
+            Task<CredentialGuardStatus> detection = Task.Run(Detect, cancellationToken);
+            CredentialGuardStatus detected;
+            try
+            {
+                detected = await detection.WaitAsync(_detectionTimeout, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                ObserveAbandoned(detection);
+                FileLogger.Warn("[CredentialGuard] detection timed out; state is indeterminate.");
+                return Indeterminate("Credential Guard detection timed out.");
+            }
+            catch (OperationCanceledException)
+            {
+                ObserveAbandoned(detection);
+                throw;
+            }
+
             if (detected.State is not CredentialGuardState.Indeterminate)
             {
                 Volatile.Write(ref _cachedDefinitiveStatus, detected);
@@ -89,6 +119,15 @@ internal sealed class CredentialGuardService : ICredentialGuardService
             _detectionGate.Release();
         }
     }
+
+    // The abandoned task never touches the cache (only the awaiting caller writes it);
+    // its exception is observed so it cannot surface as an unobserved task exception.
+    private static void ObserveAbandoned(Task detection) =>
+        _ = detection.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     private CredentialGuardStatus Detect()
     {

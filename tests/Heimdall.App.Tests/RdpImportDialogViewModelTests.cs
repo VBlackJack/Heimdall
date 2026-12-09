@@ -232,6 +232,108 @@ public sealed class RdpImportDialogViewModelTests
         Assert.Equal("plain.rdp", row.RowAccessibleSummary);
     }
 
+    [Theory]
+    [InlineData("enablecredsspsupport:i:0", true)]
+    [InlineData("enablecredsspsupport:i:1", false)]
+    [InlineData("screen mode id:i:2", false)]
+    public async Task Row_BuiltFromRdpText_FlagsNlaOffOnlyWhenTheFileTurnsItOff(string line, bool expectedFlag)
+    {
+        var localizer = await CreateLocalizerAsync();
+        var row = await BuildRowFromRdpTextAsync(localizer, "full address:s:nla.example.com\r\n" + line + "\r\n");
+
+        Assert.Equal(expectedFlag, row.HasNlaOff);
+        if (expectedFlag)
+        {
+            Assert.Equal(localizer["DialogImportRdpStatusNlaOff"], row.NlaOffText);
+            Assert.Equal("NLA off", row.NlaOffText);
+            Assert.Contains(row.NlaOffText, row.RowAccessibleSummary, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("NLA off", row.RowAccessibleSummary, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Row_BuiltFromRdpText_WithoutAnyPerProfileSetting_IsNotFlagged()
+    {
+        var localizer = await CreateLocalizerAsync();
+        var row = await BuildRowFromRdpTextAsync(localizer, "full address:s:plain.example.com\r\n");
+
+        Assert.False(row.HasNlaOff);
+    }
+
+    [Fact]
+    public async Task Row_BuiltFromRdpText_ShowsBothMarkers_WhenNlaIsOffAndAGatewayComesAlong()
+    {
+        var localizer = await CreateLocalizerAsync();
+        var row = await BuildRowFromRdpTextAsync(
+            localizer,
+            "full address:s:fileserver.corp.local\r\n"
+            + "enablecredsspsupport:i:0\r\n"
+            + "gatewayhostname:s:gw.example.com\r\n"
+            + "gatewayusagemethod:i:1\r\n");
+
+        Assert.True(row.HasNlaOff);
+        Assert.True(row.HasGateway);
+        Assert.Contains(row.NlaOffText, row.RowAccessibleSummary, StringComparison.Ordinal);
+        Assert.Contains(row.GatewayText, row.RowAccessibleSummary, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("RDP", false, false, true)]
+    [InlineData("RDP", true, false, false)]
+    [InlineData("RDP", false, true, false)]
+    [InlineData("SSH", false, false, false)]
+    public async Task Row_BuiltFromAProfile_FlagsNlaOffOnlyWhenTheProfileWillConnectWithItOff(
+        string connectionType,
+        bool useGlobalDefaults,
+        bool nla,
+        bool expectedFlag)
+    {
+        var localizer = await CreateLocalizerAsync();
+        var row = new RdpImportRowViewModel(
+            new RdpImportPreviewEntry
+            {
+                SourceFilePath = "C:\\profiles.json",
+                ProposedName = "profile",
+                Candidate = new ServerProfileDto
+                {
+                    DisplayName = "profile",
+                    RemoteServer = "profile.example.com",
+                    RemotePort = 3389,
+                    ConnectionType = connectionType,
+                    RdpUseGlobalDefaults = useGlobalDefaults,
+                    RdpNla = nla
+                }
+            },
+            localizer);
+
+        Assert.Equal(expectedFlag, row.HasNlaOff);
+    }
+
+    private static async Task<RdpImportRowViewModel> BuildRowFromRdpTextAsync(
+        LocalizationManager localizer,
+        string rdpText)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "heimdall-nla-marker-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "profile.rdp");
+            await File.WriteAllTextAsync(path, rdpText);
+            var service = new RdpImportService(new ConfigManager(root), localizer);
+
+            var preview = await service.PreviewAsync([path], CancellationToken.None);
+
+            return new RdpImportRowViewModel(Assert.Single(preview.Entries), localizer);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Resolves the dialog markup from the compiled-in source path, so the lookup survives a build
     /// whose output directory lives outside the repository.
