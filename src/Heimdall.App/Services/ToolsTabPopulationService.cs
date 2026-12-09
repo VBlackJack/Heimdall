@@ -23,6 +23,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Heimdall.App.ViewModels;
+using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Control = System.Windows.Controls.Control;
 using FontFamily = System.Windows.Media.FontFamily;
@@ -338,19 +339,9 @@ public sealed class ToolsTabPopulationService
 
         foreach (var descriptor in sorted)
         {
-            if (hasFilter)
+            if (hasFilter && !MatchesSearch(descriptor, filter, vm.Localize))
             {
-                var label = descriptor.ResolveLabel(vm.Localize);
-                var aliases = string.Join(" ", descriptor.CommandPrefixes);
-                var descKey = descriptor.DescriptionKey ?? $"ToolDesc{descriptor.Id}";
-                var descText = descriptor.IsRecipe
-                    ? $"{descriptor.RecipeDescription} {descriptor.RecipeAuthor}"
-                    : vm.Localize(descKey);
-                var searchable = $"{label} {aliases} {descText}";
-                if (!searchable.Contains(filter, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                continue;
             }
 
             matchingToolCount++;
@@ -408,6 +399,12 @@ public sealed class ToolsTabPopulationService
             target.Children.Add(recipeWrap);
         }
 
+        // Matches in a pack the user turned off: counted, never named, shown once under the results
+        // or in the empty state.
+        var turnedOffMatchCount = hasFilter
+            ? CountTurnedOffMatches(vm.ToolAvailability, _toolRegistry.All, filter, vm.Localize)
+            : 0;
+
         if (hasFilter && matchingToolCount == 0)
         {
             var emptyState = new StackPanel
@@ -437,10 +434,83 @@ public sealed class ToolsTabPopulationService
             noResultsHint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             emptyState.Children.Add(noResultsHint);
 
+            if (turnedOffMatchCount > 0)
+            {
+                emptyState.Children.Add(CreateTurnedOffPackHint(vm, turnedOffMatchCount, HorizontalAlignment.Center));
+            }
+
             target.Children.Add(emptyState);
+        }
+        else if (turnedOffMatchCount > 0)
+        {
+            target.Children.Add(CreateTurnedOffPackHint(vm, turnedOffMatchCount, HorizontalAlignment.Left));
         }
 
         return hasFilter ? matchingToolCount : listedTools.Count;
+    }
+
+    /// <summary>
+    /// True when <paramref name="descriptor"/> answers the Tools tab search text: the text is found,
+    /// ignoring case, in its label, its aliases or its description (a recipe's description and author).
+    /// </summary>
+    internal static bool MatchesSearch(ToolDescriptor descriptor, string filter, Func<string, string> localize)
+    {
+        var label = descriptor.ResolveLabel(localize);
+        var aliases = string.Join(" ", descriptor.CommandPrefixes);
+        var descKey = descriptor.DescriptionKey ?? $"ToolDesc{descriptor.Id}";
+        var descText = descriptor.IsRecipe
+            ? $"{descriptor.RecipeDescription} {descriptor.RecipeAuthor}"
+            : localize(descKey);
+        var searchable = $"{label} {aliases} {descText}";
+        return searchable.Contains(filter, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// How many tools answer <paramref name="searchText"/> among the tools of a pack the user turned
+    /// off, by the same predicate as the visible search. Zero for an empty search.
+    /// </summary>
+    internal static int CountTurnedOffMatches(
+        IToolAvailability availability,
+        IEnumerable<ToolDescriptor> tools,
+        string? searchText,
+        Func<string, string> localize)
+    {
+        ArgumentNullException.ThrowIfNull(availability);
+        ArgumentNullException.ThrowIfNull(tools);
+        ArgumentNullException.ThrowIfNull(localize);
+
+        var filter = (searchText ?? string.Empty).Trim();
+        if (filter.Length == 0)
+        {
+            return 0;
+        }
+
+        // Only DisabledByUser: a tool the organisation forbids must stay invisible to search, this count included.
+        return tools.Count(tool =>
+            availability.GetState(tool.Id) == ToolAvailabilityState.DisabledByUser
+            && MatchesSearch(tool, filter, localize));
+    }
+
+    /// <summary>The hint line for <paramref name="count"/> matches in turned-off packs, worded by its number.</summary>
+    internal static string DescribeTurnedOffHint(LocalizationManager localizer, int count)
+    {
+        ArgumentNullException.ThrowIfNull(localizer);
+        return localizer.FormatCount(count, "ToolsTurnedOffPackHintOne", "ToolsTurnedOffPackHint", count);
+    }
+
+    private static TextBlock CreateTurnedOffPackHint(MainViewModel vm, int count, HorizontalAlignment alignment)
+    {
+        var hint = new TextBlock
+        {
+            Text = DescribeTurnedOffHint(vm.GetLocalizer(), count),
+            FontSize = (double)Application.Current.FindResource("FontSizeCaption"),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = alignment == HorizontalAlignment.Center ? TextAlignment.Center : TextAlignment.Left,
+            HorizontalAlignment = alignment,
+            Margin = new Thickness(4, 8, 0, 0)
+        };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+        return hint;
     }
 
     /// <summary>

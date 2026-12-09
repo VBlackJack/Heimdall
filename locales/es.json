@@ -6504,6 +6504,8 @@
   "ToolsToolCountOne": "{0} herramienta",
   "ToolsNoResults": "Ninguna herramienta coincidente",
   "ToolsNoResultsHint": "Prueba otro t\u00e9rmino o un alias como ping, dns, json, o password.",
+  "ToolsTurnedOffPackHint": "{0} resultados m\u00e1s en paquetes de herramientas desactivados. Active los paquetes en Ajustes.",
+  "ToolsTurnedOffPackHintOne": "{0} resultado m\u00e1s en un paquete de herramientas desactivado. Active los paquetes en Ajustes.",
   "ToolsNetworkContextWith": "Las herramientas de red usar\u00e1n el destino seleccionado: {0}",
   "ToolsNetworkContextNone": "Las herramientas de red se abrir\u00e1n sin un destino heredado.",
   "OnboardingStep1Title": "Conectar a sesiones",

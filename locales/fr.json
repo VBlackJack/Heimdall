@@ -6504,6 +6504,8 @@
   "ToolsToolCountOne": "{0} outil",
   "ToolsNoResults": "Aucun outil correspondant",
   "ToolsNoResultsHint": "Essayez un autre terme ou un alias comme ping, dns, json ou password.",
+  "ToolsTurnedOffPackHint": "{0} résultats de plus dans des packs d'outils désactivés. Activez les packs dans les Paramètres.",
+  "ToolsTurnedOffPackHintOne": "{0} résultat de plus dans un pack d'outils désactivé. Activez les packs dans les Paramètres.",
   "ToolsNetworkContextWith": "Les outils r\u00e9seau utiliseront la cible s\u00e9lectionn\u00e9e : {0}",
   "ToolsNetworkContextNone": "Les outils r\u00e9seau s'ouvriront sans cible h\u00e9rit\u00e9e.",
   "OnboardingStep1Title": "Connectez-vous \u00e0 des sessions",
