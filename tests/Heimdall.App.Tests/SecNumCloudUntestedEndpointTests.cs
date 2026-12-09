@@ -220,8 +220,10 @@ public sealed class SecNumCloudUntestedEndpointTests
         Task server = AnswerOnceAsync(listener, "SSH-2.0-not-http\r\n\r\n");
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SecNumCloudAuditEngine.FetchHttpHeadersAsync(IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None));
-        await server;
+            SecNumCloudAuditEngine.FetchHttpHeadersAsync(
+                IPAddress.Loopback.ToString(), port, useTls: false, CancellationToken.None, new NeverFiringTimeProvider())
+                .WaitAsync(HangGuard));
+        await server.WaitAsync(HangGuard);
     }
 
     [Fact]

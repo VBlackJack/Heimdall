@@ -41,6 +41,18 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         public IReadOnlyList<CredTestResultDto>? ResultsSnapshot { get; init; }
     }
 
+    /// <summary>
+    /// One scan's completion flag. Once set, the scan's late progress callbacks are ignored.
+    /// </summary>
+    private sealed class ScanRun
+    {
+        private int _completed;
+
+        public bool IsCompleted => Volatile.Read(ref _completed) != 0;
+
+        public void MarkCompleted() => Volatile.Write(ref _completed, 1);
+    }
+
     private LocalizationManager? _localizer;
     private CancellationTokenSource? _cts;
     private SshGatewayDto? _selectedGateway;
@@ -137,7 +149,15 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                 return;
             }
 
-            await ExecuteCredentialScanAsync(scanner, host, detectedServices, ct);
+            var run = new ScanRun();
+            var finalResults = await ExecuteCredentialScanAsync(scanner, host, detectedServices, run, ct);
+
+            // The progress callbacks only show the scan while it runs. The final state is written
+            // here, from the list the scan returned, so it never depends on which callback ran last.
+            // The callbacks still queued are ignored from now on: a late one cannot shrink the list.
+            run.MarkCompleted();
+            ScanResults = finalResults;
+            ProgressValue = 100;
             SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
         }
         catch (OperationCanceledException)
@@ -237,10 +257,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         return detectedServices;
     }
 
-    private async Task ExecuteCredentialScanAsync(
+    private async Task<IReadOnlyList<CredTestResultDto>> ExecuteCredentialScanAsync(
         ICredentialScanner scanner,
         string host,
         List<(int Port, string Service)> detectedServices,
+        ScanRun run,
         CancellationToken ct)
     {
         var serviceGroups = detectedServices
@@ -259,6 +280,11 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
 
         IProgress<ScanProgressUpdate> progress = new Progress<ScanProgressUpdate>(update =>
         {
+            if (run.IsCompleted)
+            {
+                return;
+            }
+
             ShowProgress = true;
             ProgressIsIndeterminate = update.IsIndeterminate;
             ProgressStatus = update.Status;
@@ -309,34 +335,33 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         var result = await scanner.TestCredentialAsync(host, port, service, user, pass, ct)
                             .ConfigureAwait(false);
 
-                        IReadOnlyList<CredTestResultDto> snapshot;
+                        // The snapshot, the counter and the report share one lock: two services
+                        // finishing together would otherwise report their snapshots out of the
+                        // order they were taken, and the older one would be shown last.
                         lock (sync)
                         {
                             collectedResults.Add(result);
-                            snapshot = [.. collectedResults
-                                .OrderBy(item => item.Port)
-                                .ThenBy(item => item.Service, StringComparer.Ordinal)
-                                .ThenBy(item => item.Username, StringComparer.Ordinal)];
-                        }
+                            IReadOnlyList<CredTestResultDto> snapshot = OrderResults(collectedResults);
 
-                        var finished = Interlocked.Increment(ref completedTests);
-                        if (result.HostKeyRefused || result.ConnectionFailed)
-                        {
-                            // The host key was not accepted, or the service could not be reached
-                            // before any credential was sent: the remaining credentials of this
-                            // port would fail the same way, so none is tried and the progress
-                            // counts them as done.
-                            finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
-                        }
+                            var finished = Interlocked.Increment(ref completedTests);
+                            if (result.HostKeyRefused || result.ConnectionFailed)
+                            {
+                                // The host key was not accepted, or the service could not be reached
+                                // before any credential was sent: the remaining credentials of this
+                                // port would fail the same way, so none is tried and the progress
+                                // counts them as done.
+                                finished = Interlocked.Add(ref completedTests, credentials.Count - index - 1);
+                            }
 
-                        progress.Report(new ScanProgressUpdate
-                        {
-                            Status = statusText,
-                            IsIndeterminate = false,
-                            Completed = finished,
-                            Total = totalTests,
-                            ResultsSnapshot = snapshot,
-                        });
+                            progress.Report(new ScanProgressUpdate
+                            {
+                                Status = statusText,
+                                IsIndeterminate = false,
+                                Completed = finished,
+                                Total = totalTests,
+                                ResultsSnapshot = snapshot,
+                            });
+                        }
 
                         if (result.HostKeyRefused || result.ConnectionFailed)
                         {
@@ -355,7 +380,18 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
 
         await Task.WhenAll(serviceTasks).ConfigureAwait(false);
         Volatile.Write(ref scanEnded, 1);
+
+        lock (sync)
+        {
+            return OrderResults(collectedResults);
+        }
     }
+
+    private static IReadOnlyList<CredTestResultDto> OrderResults(List<CredTestResultDto> results)
+        => [.. results
+            .OrderBy(item => item.Port)
+            .ThenBy(item => item.Service, StringComparer.Ordinal)
+            .ThenBy(item => item.Username, StringComparer.Ordinal)];
 
     private void ResetState()
     {

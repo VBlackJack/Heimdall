@@ -39,7 +39,7 @@ public class DefaultCredentialViewModelToolMissingTests
         vm.Host = "10.0.0.1";
         vm.AutoDetect = true;
 
-        await vm.ScanCommand.ExecuteAsync(null);
+        await QueuedSynchronizationContext.RunAndDrainAsync(() => vm.ScanCommand.ExecuteAsync(null));
 
         Assert.Single(calls);
         Assert.Single(vm.ScanResults);
