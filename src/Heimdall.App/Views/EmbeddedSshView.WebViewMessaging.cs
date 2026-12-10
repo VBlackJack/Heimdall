@@ -180,6 +180,7 @@ public partial class EmbeddedSshView
 
     private void DisableWebViewPosts()
     {
+        TerminalSizeReport.MarkSurfaceFailed();
         _terminalReady = false;
         _webViewUnavailable = true;
         _bufferReads.FailPending();
@@ -216,6 +217,7 @@ public partial class EmbeddedSshView
 
     private void ShowWebViewUnavailable(string message)
     {
+        TerminalSizeReport.MarkSurfaceFailed();
         if (_disposed)
         {
             return;
