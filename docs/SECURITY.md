@@ -117,7 +117,7 @@ some server list lines.
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
 agent preflight and SFTP connect paths never write the host, the remote port, the user name, a
 key fingerprint or the text of an exception: a failure is logged as fixed text with the exception
-type and HResult. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
+type, its codes and the method it was thrown from, inner exceptions included. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
 browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
 so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`, and
 name a connection only by the rule above. The files where an exception text could carry a
@@ -133,8 +133,9 @@ address and port of a tunnel. Values passed through a local variable were review
 
 Log lines of the RDP library (`src/Heimdall.Rdp`) and of the application's RDP files (handler,
 embedded view, certificate trust, profile resolver, keyboard hook) never write the text of an
-exception either: a failure is logged with the exception type and HResult only, including the
-credential broker diagnostic, which records the type and HResult instead of the message. A static
+exception either: a failure is logged with the exception type, its codes and the method it was thrown from (inner
+exceptions included), never its text, including the credential broker diagnostic, which records
+these instead of the message. A static
 guard (`RdpLogExceptionTextGuardTests`) checks every log call of these files for `.Message`, a whole
 exception, its `ToString` or inner exception, and the logger overloads that append one. RDP connect,
 launch, autofill and certificate lines follow the same rule as SSH: the short profile id, never the
@@ -143,7 +144,9 @@ exception text either: they show a fixed sentence chosen by the kind of failure
 (`RdpFailureDetail`: a control error with its HResult, a timeout, an access refusal, the failed
 gateway attestation step, or the type and HResult of anything else).
 
-Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and exception messages and stack traces are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
+**What the log keeps of an exception.** The text of an exception is written by whoever threw it (a library, the operating system, a remote server) and can name a host, a path, an account or a value. The file logger therefore never writes it for a handled failure. `Error`, `Warn` and `Debug` with an exception write, for each exception of the chain (inner exceptions and the members of an `AggregateException` included, at most 5 levels and 10 exceptions, with the number left out), its short type name, its HResult, the codes that name no one (`win32=` native error, `socket=` error name, `http=` error and `status=`, `line=` and `col=` of a JSON error, never its path) and the method it was thrown from (declaring type and method name, no file, no line, no argument). When that method is framework code, the first application method that called it follows. `ErrorDetailed` and `WarnDetailed` add the stack of each exception, rebuilt from its frames (type, method, file name without folder, line), never copied as text. An unobserved task exception, which is not a crash, is written with `ErrorDetailed`. `ExceptionLogText` in `src/Heimdall.Core/Logging` does this and never reads `Message`, `Data`, `Source`, `HelpLink` or a file name. The one exception is `FileLogger.Fatal`, used only by the process-level crash handlers (dispatcher, application domain), the startup failure and the last-resort error box: a crash cannot be diagnosed without the text, so that entry keeps the full `ToString()` of the exception, with the account segment of paths masked below. It can still name a host or a value, so a crash entry is to be read before a log is sent. `LogSinkExceptionTextGuardTests` lists the callers of `Fatal` and counts, per file of `src`, the log calls that still read an exception's text themselves; a count must equal its ceiling, so the list only shrinks. Hosts, display names and values that a call site writes itself are covered by the rules above, not by this one.
+
+Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and the stack traces and the text of a crash entry are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
 
 `CredentialAutofill.cs` is the canonical RDP example. Since `1d7c78c`, broker
 enumeration diagnostics are emitted as one Debug entry per autofill attempt,

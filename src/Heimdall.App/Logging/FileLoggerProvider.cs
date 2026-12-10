@@ -46,7 +46,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
                 }
                 else
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"{message}: {exception.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn(message, exception);
                 }
 
                 break;

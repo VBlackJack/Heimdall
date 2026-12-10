@@ -79,21 +79,54 @@ public class FileLoggerPathMaskingTests : IDisposable
     }
 
     [Fact]
-    public void ErrorWithException_MasksAPathCarriedByTheMessage()
+    public void Fatal_MasksAPathCarriedByTheMessageOfAnInnerException()
     {
-        var ex = ThrowMissingFileUnderProfile();
+        var ex = new InvalidOperationException("outer wrapper", ThrowMissingFileUnderProfile());
 
-        FileLogger.Error("load failed", ex);
+        FileLogger.Fatal("load failed", ex);
 
-        AssertProfileAbsent(ReadLog());
+        var content = ReadLog();
+        AssertProfileAbsent(content);
+        Assert.Contains("outer wrapper", content, StringComparison.Ordinal);
+        Assert.Contains("%USERPROFILE%", content, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ErrorDetailed_MasksThePathInTheMessageAndTheStack()
+    public void ErrorDetailed_NeverCarriesAProfilePathOfAStackTrace()
+    {
+        var ex = new ProfilePathStackException();
+
+        FileLogger.ErrorDetailed("load failed", ex);
+
+        var content = ReadLog();
+        AssertProfileAbsent(content);
+        Assert.DoesNotContain("injected-by-the-stack", content, StringComparison.Ordinal);
+        Assert.Contains(nameof(ProfilePathStackException), content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Log_MasksAProfilePathOfAStackTraceText()
+    {
+        // The masker is the second line of defence for every entry that does carry stack text.
+        FileLogger.Fatal("load failed", new ProfilePathStackException());
+
+        var content = ReadLog();
+        AssertProfileAbsent(content);
+        Assert.Contains("%USERPROFILE%", content, StringComparison.Ordinal);
+    }
+
+    private sealed class ProfilePathStackException : Exception
+    {
+        public override string? StackTrace =>
+            "   at injected-by-the-stack.Run() in " + Profile + @"\src\Injected.cs:line 12";
+    }
+
+    [Fact]
+    public void Fatal_MasksThePathInTheMessageAndTheStack()
     {
         var ex = ThrowMissingFileUnderProfile();
 
-        FileLogger.ErrorDetailed("load failed", ex);
+        FileLogger.Fatal("load failed", ex);
 
         var content = ReadLog();
         AssertProfileAbsent(content);
