@@ -267,37 +267,63 @@ public sealed class FileLogger : IDisposable
     }
 
     public static void Debug(string message) => Log("DEBUG", message);
-    public static void Debug(string message, Exception ex) => Log("DEBUG", $"{message}: {ex.Message}");
+
+    /// <summary>Records a debug line followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Debug(string message, Exception ex) => Log("DEBUG", $"{message}: {ExceptionLogText.Describe(ex)}");
+
     public static void Info(string message) => Log("INFO", message);
     public static void Warn(string message) => Log("WARN", message);
+
+    /// <summary>Records a warning followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Warn(string message, Exception ex) => Log("WARN", $"{message}: {ExceptionLogText.Describe(ex)}");
+
     public static void Error(string message) => Log("ERROR", message);
-    public static void Error(string message, Exception ex) => Log("ERROR", $"{message}: {ex.Message}");
+
+    /// <summary>Records an error followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Error(string message, Exception ex) => Log("ERROR", $"{message}: {ExceptionLogText.Describe(ex)}");
 
     /// <summary>
-    /// Records an exception with everything a reader needs to diagnose it: its type,
-    /// its stack, and the whole inner-exception chain.
+    /// Records an exception with its types, its codes, its stack and the whole inner-exception
+    /// chain, but not the text any of them carries.
     /// </summary>
     /// <remarks>
-    /// <see cref="Error(string, Exception)"/> keeps only <see cref="Exception.Message"/>,
-    /// which on a crash path is the same sentence the user just read in the dialog. The
-    /// log is the one artefact they can send when reporting the failure, so it has to
-    /// hold more than the dialog did. Reserved for that case: it is far more verbose
-    /// than the ordinary error line and would drown a routine log.
+    /// <see cref="Error(string, Exception)"/> keeps the types and the top frame on one line. This
+    /// adds each exception's stack, which says where a failure came from when the type alone
+    /// does not. It is far more verbose than the ordinary error line and would drown a routine
+    /// log. The text of an exception is written by the library, the system or the server that
+    /// threw it and can name a host, a path or an account: only <see cref="Fatal"/> keeps it.
     /// </remarks>
-    public static void ErrorDetailed(string message, Exception ex) => Log("ERROR", $"{message}: {ex}");
+    public static void ErrorDetailed(string message, Exception ex) => Log("ERROR", $"{message}: {ExceptionLogText.DescribeWithStack(ex)}");
 
     /// <summary>
-    /// Records a contained fault with the exception's type, its stack, and the inner chain.
+    /// Records a contained fault with the exception's types, codes, stack and inner chain, but not
+    /// the text any of them carries.
     /// </summary>
     /// <remarks>
     /// The counterpart of <see cref="ErrorDetailed"/> for a fault that was caught and worked
-    /// around rather than fatal. The session teardown at exit logged only
-    /// <see cref="Exception.Message"/>, and a NullReferenceException's message names no
-    /// reference: a whole shutdown's worth of that line could not say which one was null.
-    /// Reserved, like its counterpart, for a catch whose message alone has already proven
-    /// insufficient.
+    /// around rather than fatal. A NullReferenceException's message names no reference anyway:
+    /// the stack is what says which one was null. Reserved, like its counterpart, for a catch
+    /// whose types and top frame have already proven insufficient.
     /// </remarks>
-    public static void WarnDetailed(string message, Exception ex) => Log("WARN", $"{message}: {ex}");
+    public static void WarnDetailed(string message, Exception ex) => Log("WARN", $"{message}: {ExceptionLogText.DescribeWithStack(ex)}");
+
+    /// <summary>
+    /// Records the failure that ends the process or the startup: the whole text of the exception,
+    /// its stack and its inner chain, as an error line.
+    /// </summary>
+    /// <remarks>
+    /// The one place where the text of an exception is written. A crash cannot be diagnosed from
+    /// its types alone, and it is rare, so the cost of a longer entry and of a message the library
+    /// wrote is accepted here. <see cref="Log"/> still masks the account segment of every path in
+    /// it, but the text can still name a host or a value: a crash entry is to be read before the
+    /// log is sent. Every other failure goes through <see cref="Error(string, Exception)"/>,
+    /// <see cref="Warn(string, Exception)"/>, <see cref="ErrorDetailed"/> or
+    /// <see cref="WarnDetailed"/>; a guard holds the list of the callers of this one.
+    /// </remarks>
+    public static void Fatal(string message, Exception ex) => Log("ERROR", $"{message}: {ex}");
 
     /// <summary>Flushes all queued log entries to disk immediately.</summary>
     public static void Flush() => _instance?.FlushInternal();

@@ -1781,7 +1781,7 @@ public sealed class RdpActiveXHost : AxHost, IRdpSession, IReusableHost, IRdpDis
 
     private static string FormatExceptionForLog(Exception ex)
     {
-        return $"{ex.GetType().FullName} HRESULT=0x{unchecked((uint)ex.HResult):X8}";
+        return Core.Logging.ExceptionLogText.Describe(ex);
     }
 
     private static string DescribeComObject(object? obj)

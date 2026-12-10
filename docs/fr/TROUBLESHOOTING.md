@@ -706,7 +706,7 @@ Avant de diagnostiquer la connectivité, vérifiez que TFTP est activé dans Par
 <a id="sftp-sudo-fallback-auth-failure"></a>
 ## 36. SFTP - permission refusée sur le repli sudo (échec d'authentification)
 
-**Symptôme** : les opérations SFTP sur des fichiers appartenant à root affichent "Permission denied" alors que le repli sudo devrait s'activer. Le journal indique `SshAuthenticationException: Permission denied (publickey,password)`.
+**Symptôme** : les opérations SFTP sur des fichiers appartenant à root affichent "Permission denied" alors que le repli sudo devrait s'activer. Le journal indique `SshAuthenticationException` avec son HResult (le journal garde le type de l'exception et ses codes, pas le texte "Permission denied (publickey,password)" du serveur).
 
 **Cause racine** : les méthodes utilitaires sudo (`DownloadViaSudoAsync`, `UploadViaSudoAsync`) créaient un `new SshClient(connInfo)` brut, sans intégration Pageant/agent SSH ni vérification TOFU de la clé d'hôte. La connexion SSH elle-même échouait avant que la commande sudo puisse s'exécuter.
 
@@ -743,7 +743,7 @@ Le parseur utilisait `Split(null, 9)` et testait `parts.Length < 9`, ce qui éca
 <a id="sftp-typed-permission-denied-only"></a>
 ## 38. SFTP - le repli sudo n'utilise que les erreurs typées de permission refusée
 
-**Symptôme** : l'envoi ou le téléchargement d'un fichier appartenant à root affiche une erreur de transfert générique au lieu de déclencher le repli sudo. Le journal peut indiquer `SshException: Failure`.
+**Symptôme** : l'envoi ou le téléchargement d'un fichier appartenant à root affiche une erreur de transfert générique au lieu de déclencher le repli sudo. Le journal peut indiquer `SshException` (le journal garde le type de l'exception et ses codes, pas son texte "Failure").
 
 **Cause racine** : Heimdall ne considère volontairement plus les chaînes génériques `Failure` comme un refus de permission. Cette heuristique pouvait déclencher des opérations sudo privilégiées sur des échecs sans rapport avec les permissions, comme des erreurs de canal, des coupures réseau ou des refus de stratégie côté serveur.
 
