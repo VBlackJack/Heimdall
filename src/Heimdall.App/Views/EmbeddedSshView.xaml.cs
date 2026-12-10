@@ -355,6 +355,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private bool _disposed;
     private IDisposable? _lockdown;
     private bool _webViewInitializationStarted;
+
+    /// <summary>The timestamp at which the terminal surface initialisation started; 0 before it did.</summary>
+    private long _surfaceInitializationStartedAt;
     private bool _webViewInitialized;
     private bool _terminalPageNavigationPending;
     private bool _terminalPageLoaded;
@@ -825,6 +828,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         _disposed = true;
 
+        // Ends a launch that is still waiting for the first size.
+        TerminalSizeReport.MarkSurfaceFailed();
+
         StopHealthMonitor();
         StopTranscript();
         StopCastRecorderSilently();
@@ -1094,14 +1100,20 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
 
             Core.Logging.FileLogger.Info("EmbeddedSSH initializing WebView2 terminal surface");
+            _surfaceInitializationStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            TerminalSizeReport.MarkSurfaceStarted();
 
             Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 environment creation started");
             CoreWebView2Environment env = await Services.WebView2Helper.CreateEnvironmentAsync("SSH");
             Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 environment creation ended");
+            long ensureStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             await TerminalWebView.EnsureCoreWebView2Async(env);
-            Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 EnsureCoreWebView2Async returned");
+            Core.Logging.FileLogger.Info(
+                $"EmbeddedSSH WebView2 EnsureCoreWebView2Async returned after "
+                + $"{(long)System.Diagnostics.Stopwatch.GetElapsedTime(ensureStartedAt).TotalMilliseconds} ms");
             if (_disposed || !TryGetCoreWebView2(out CoreWebView2? core))
             {
+                TerminalSizeReport.MarkSurfaceFailed();
                 return;
             }
 
@@ -1168,6 +1180,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (!navArgs.IsSuccess)
         {
+            // The page will never speak: a launch that is waiting for its size must not wait on.
+            TerminalSizeReport.MarkSurfaceFailed();
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSSH terminal page navigation completed with status: {navArgs.WebErrorStatus}");
             return;
@@ -2261,7 +2275,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// </summary>
     private void RememberTerminalSize(int columns, int rows)
     {
+        bool first = TerminalSizeReport.Latest is null;
         TerminalSizeReport.Remember(columns, rows);
+        if (first && _surfaceInitializationStartedAt != 0)
+        {
+            Core.Logging.FileLogger.Info(
+                $"EmbeddedSSH terminal reported its first size {columns}x{rows} "
+                + $"{(long)System.Diagnostics.Stopwatch.GetElapsedTime(_surfaceInitializationStartedAt).TotalMilliseconds} ms "
+                + "after the surface initialisation started");
+        }
     }
 
     /// <summary>

@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- SSH through Plink: a session no longer starts at 80x24 when WebView2 starts slowly. The launch now keeps waiting for the terminal page's first size, up to 30 seconds in total, while the terminal surface is starting. If the previous terminal of the same pane had a size, that size is used at once; the size the window last showed is used only after 10 seconds, so a real size that arrives a little late wins. The wait ends at once if the surface fails or the tab closes. The terminal page also stops reporting xterm's built-in 80x24 when it could not measure its cells. The log gives the time spent starting WebView2 and until the first size (troubleshooting entry 54).
 - Command library: when the library reloaded twice at once (for example the interface language changed twice quickly, or changed while a sync, import or edit was finishing), the selected action and the search text could be lost. Both are now kept, and a search you type or clear, or an action you pick, while it reloads is the one that stays. An action your search hides is not kept selected.
 
 ## 2026-12-10: Passwords held back without NLA, Credential Guard for every RDP session, a toolbox that keeps paths and host names to itself (v2026.121001)

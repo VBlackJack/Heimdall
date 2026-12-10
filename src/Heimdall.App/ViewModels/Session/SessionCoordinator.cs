@@ -263,7 +263,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         // Wire the PTY-size relay: the SSH handler asks, just before it creates the PTY, what
         // size the connecting view's page has reported, waiting for it on the Plink path.
-        _main.ServerList.ConnectionService.ResolveInitialTerminalSize = ResolveConnectingTerminalSizeAsync;
+        _main.ServerList.ConnectionService.ResolveInitialTerminalSize =
+            (sessionId, wait, token) => ResolveConnectingTerminalSizeAsync(sessionId, wait, token, extend: false);
+        _main.ServerList.ConnectionService.ResolveInitialTerminalSizeExtended =
+            (sessionId, wait, token) => ResolveConnectingTerminalSizeAsync(sessionId, wait, token, extend: true);
 
         // The embedded client could not authenticate and Plink takes over: the pending file panel
         // can never connect, so the terminal gets its full width back before Plink launches.
@@ -2996,7 +2999,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task<TerminalSizeLookup> ResolveConnectingTerminalSizeAsync(
         string sessionId,
         TimeSpan wait,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool extend = false)
     {
         // Only a lookup that may wait takes the relayout: the zero-wait lookup of the embedded dial
         // comes first and must leave it for the Plink launch.
@@ -3020,7 +3024,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
 
         return await TerminalSizeReport
-            .ResolveAsync(ConnectingReportOf(sessionId), wait, cancellationToken, _sizeHints, sessionId)
+            .ResolveAsync(
+                ConnectingReportOf(sessionId),
+                wait,
+                cancellationToken,
+                _sizeHints,
+                sessionId,
+                extendWhileSurfaceStarts: extend)
             .ConfigureAwait(false);
     }
 
