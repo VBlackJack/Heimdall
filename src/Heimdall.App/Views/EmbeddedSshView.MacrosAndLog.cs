@@ -101,8 +101,10 @@ public partial class EmbeddedSshView
 
         if (_castRecorder is null)
         {
-            int cols = LastKnownTerminalSize?.Columns ?? 120;
-            int rows = LastKnownTerminalSize?.Rows ?? 40;
+            // A held grid is the size the remote sees; the last report is the pane capacity.
+            TerminalSize? recordedSize = _heldGrid ?? LastKnownTerminalSize;
+            int cols = recordedSize?.Columns ?? 120;
+            int rows = recordedSize?.Rows ?? 40;
             _castRecorder = new AsciinemaCastRecorder(cols, rows, _sessionLogDisplayName);
             UpdateCastRecordVisual();
             UpdateStatus(
