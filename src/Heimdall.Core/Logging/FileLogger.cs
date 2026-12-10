@@ -124,7 +124,7 @@ public sealed class FileLogger : IDisposable
         _logPath = Path.Combine(logDirectory, $"{LogFilePrefix}{DateTime.Now.ToString(LogFileDateFormat, System.Globalization.CultureInfo.InvariantCulture)}{LogFileExtension}");
         PurgeExpiredLogs(logDirectory, retentionDays, DateTime.UtcNow, _logPath);
         var interval = TimeSpan.FromMilliseconds(flushIntervalMs);
-        _flushTimer = new Timer(_ => FlushInternal(), null, TimeSpan.FromMilliseconds(initialFlushDelayMs), interval);
+        _flushTimer = new Timer(_ => OnTimerTick(), null, TimeSpan.FromMilliseconds(initialFlushDelayMs), interval);
     }
 
     /// <summary>
@@ -328,67 +328,110 @@ public sealed class FileLogger : IDisposable
     /// <summary>Flushes all queued log entries to disk immediately.</summary>
     public static void Flush() => _instance?.FlushInternal();
 
+    /// <summary>
+    /// What the periodic timer runs. A tick that finds a flush already running returns at once,
+    /// where an explicit <see cref="Flush"/> or the final flush waits for it.
+    /// </summary>
+    /// <remarks>
+    /// A tick that waited would hold a pool thread for as long as the running flush takes, and a
+    /// write that keeps failing holds the lock for its whole retry, so one thread per tick piled
+    /// up behind it. Nothing is lost by skipping: the entries stay in the queue, and the flush that
+    /// is running takes those queued before its drain ends, a failed one puts its batch back, and
+    /// the next tick (or an explicit flush) takes the rest.
+    /// </remarks>
+    /// <returns><c>true</c> when the tick found a flush running and skipped.</returns>
+    internal bool OnTimerTick()
+    {
+        if (_disposed || _queue.IsEmpty) return false;
+
+        if (!Monitor.TryEnter(_writeLock))
+        {
+            return true;
+        }
+
+        try
+        {
+            WriteQueuedBatch();
+        }
+        finally
+        {
+            Monitor.Exit(_writeLock);
+        }
+
+        return false;
+    }
+
+    /// <summary>Runs one timer tick of the global logger; for tests.</summary>
+    /// <returns><c>true</c> when the tick skipped because a flush was running.</returns>
+    internal static bool TimerTickForTest() => _instance?.OnTimerTick() ?? false;
+
     private void FlushInternal()
     {
         if (_disposed || _queue.IsEmpty) return;
 
         lock (_writeLock)
         {
-            if (_disposed || _queue.IsEmpty) return;
+            WriteQueuedBatch();
+        }
+    }
 
-            List<string> entries = [];
-            var sb = new StringBuilder();
-            while (_queue.TryDequeue(out var entry))
+    /// <summary>Writes what is queued. The caller holds <c>_writeLock</c>.</summary>
+    private void WriteQueuedBatch()
+    {
+        if (_disposed || _queue.IsEmpty) return;
+
+        List<string> entries = [];
+        var sb = new StringBuilder();
+        while (_queue.TryDequeue(out var entry))
+        {
+            Interlocked.Decrement(ref _queuedCount);
+            entries.Add(entry);
+            sb.AppendLine(entry);
+        }
+
+        if (sb.Length == 0) return;
+
+        var dropped = Interlocked.Exchange(ref _dropped, 0);
+        if (dropped > 0)
+        {
+            sb.Insert(0, string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                DroppedSummaryFormat,
+                DateTime.Now,
+                dropped) + Environment.NewLine);
+        }
+
+        var text = sb.ToString();
+        int[] retryDelaysMs = [10, 50, 200];
+        string? writtenPath = null;
+        for (var attempt = 0; attempt <= retryDelaysMs.Length && writtenPath is null; attempt++)
+        {
+            try
             {
-                Interlocked.Decrement(ref _queuedCount);
-                entries.Add(entry);
-                sb.AppendLine(entry);
+                var path = ResolveWritablePath(Encoding.UTF8.GetByteCount(text));
+                File.AppendAllText(path, text, Encoding.UTF8);
+                writtenPath = path;
             }
-
-            if (sb.Length == 0) return;
-
-            var dropped = Interlocked.Exchange(ref _dropped, 0);
-            if (dropped > 0)
+            catch (IOException) when (attempt < retryDelaysMs.Length)
             {
-                sb.Insert(0, string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    DroppedSummaryFormat,
-                    DateTime.Now,
-                    dropped) + Environment.NewLine);
+                Thread.Sleep(retryDelaysMs[attempt]);
             }
-
-            var text = sb.ToString();
-            int[] retryDelaysMs = [10, 50, 200];
-            string? writtenPath = null;
-            for (var attempt = 0; attempt <= retryDelaysMs.Length && writtenPath is null; attempt++)
+            catch (IOException)
             {
-                try
-                {
-                    var path = ResolveWritablePath(Encoding.UTF8.GetByteCount(text));
-                    File.AppendAllText(path, text, Encoding.UTF8);
-                    writtenPath = path;
-                }
-                catch (IOException) when (attempt < retryDelaysMs.Length)
-                {
-                    Thread.Sleep(retryDelaysMs[attempt]);
-                }
-                catch (IOException)
-                {
-                    WriteFailedForTest?.Invoke();
-                    RequeueNewest(entries, dropped);
-                    return;
-                }
-                catch
-                {
-                    Interlocked.Add(ref _dropped, dropped + entries.Count);
-                    return;
-                }
+                WriteFailedForTest?.Invoke();
+                RequeueNewest(entries, dropped);
+                return;
             }
-
-            if (writtenPath is not null)
+            catch
             {
-                ApplyAclOnce(writtenPath);
+                Interlocked.Add(ref _dropped, dropped + entries.Count);
+                return;
             }
+        }
+
+        if (writtenPath is not null)
+        {
+            ApplyAclOnce(writtenPath);
         }
     }
 

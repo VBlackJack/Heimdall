@@ -43,6 +43,9 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
         "heimdall-kept-notice-" + Guid.NewGuid().ToString("N"));
 
     private readonly string _editorFolder;
+    /// <summary>The idle interval of the other log tests: the test flushes explicitly before it reads.</summary>
+    private const int IdleFlushIntervalMs = 60000;
+
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
     private bool _locked;
     private bool _shuttingDown;
@@ -577,7 +580,7 @@ public sealed class InlineEditKeptNoticeTests : IDisposable
     {
         string directory = Path.Combine(_root, "log-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        FileLogger.Initialize(directory, flushIntervalMs: 10);
+        FileLogger.Initialize(directory, flushIntervalMs: IdleFlushIntervalMs);
         return directory;
     }
 
