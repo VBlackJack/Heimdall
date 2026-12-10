@@ -163,6 +163,122 @@ public sealed class LogSinkExceptionTextGuardTests
         }
     }
 
+    // Remote text that is not an exception: the standard error and output of a remote command, the
+    // standard streams of a child process, and the text of a message the VNC page sends. A length
+    // of any of them may be written; the text may not. Each form is matched inside the arguments
+    // of a log call only.
+    private static readonly Regex RemoteTextInLogCall = new(
+        @"(?<![\w@])(?:stderr|stdout|stdErr|stdOut|StdErr|StdOut|standardError|standardOutput|StandardError|StandardOutput)\b(?!\s*\??\s*\.\s*Length)"
+            + @"|(?<![\w.@])error\b(?!\s*\??\s*\.\s*Length)"
+            + @"|(?<![\w.])message\s*\["
+            + @"|(?<![\w.])(?:payload|errorMsg)\b(?!\s*\??\s*\.\s*Length)"
+            + @"|(?<![\w.@])(?:standardErrorText|standardOutputText|errorText|errorOutput)\b(?!\s*\??\s*\.\s*Length)"
+            + @"|(?<![\w@])(?:cmd|command|cmdResult|sshCommand|result|response|process|proc)\s*\??\s*\.\s*(?:Error|Result|StandardError|StandardOutput|ErrorOutput)\b(?!\s*\??\s*\.\s*Length)"
+            + @"|(?<![\w@])(?:failure|Failure)\s*\??\s*\.\s*Reason\b",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    [Fact]
+    public void NoLogCallWritesTheTextOfARemoteStreamOrOfAPageMessage()
+    {
+        string root = FindRepoRoot();
+        Dictionary<string, int> measured = new(StringComparer.Ordinal);
+        foreach (string file in SourceFiles())
+        {
+            string source = File.ReadAllText(Path.Combine(root, file));
+            int count = RemoteTextReadCount(source);
+            if (count > 0)
+            {
+                measured[file] = count;
+            }
+        }
+
+        List<string> offenders = Compare(measured, RemoteTextExemptions);
+
+        Assert.True(
+            offenders.Count == 0,
+            "A log call writes the text of a remote stream (stderr, stdout) or of a page message. "
+                + "Write its length, its exit status or what the code made of it instead:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void TheRemoteTextDetectorSeesTheFormsItIsMeantToRefuseAndIgnoresTheOthers()
+    {
+        string[] dirty =
+        {
+            """FileLogger.Warn($"sudo {label} refused: {error}");""",
+            """FileLogger.Warn($"probe said: {stderr}");""",
+            """FileLogger.Info("out: " + stdout);""",
+            """FileLogger.Warn($"remote: {result.StandardError}");""",
+            """FileLogger.Info($"VNC console: {payload}");""",
+            """FileLogger.Warn($"VNC disconnect detail: {message["disconnect-detail:".Length..]}");""",
+            """FileLogger.Error($"VNC error: {errorMsg}");""",
+            """logWarn($"exec failed: {stdErr}");""",
+            """FileLogger.Warn($"ssh said: {cmd.Error}");""",
+            """FileLogger.Warn($"ssh said: {command?.Error}");""",
+            """FileLogger.Warn($"ssh said: {standardErrorText}");""",
+            """FileLogger.Warn($"sign-in refused: {failure.Reason}");""",
+            """FileLogger.Warn($"exec: {result.StandardOutput}");""",
+        };
+        string[] clean =
+        {
+            """FileLogger.Warn($"sudo {label} refused: exit={exit} stderrLength={error.Length}");""",
+            """FileLogger.Warn($"probe said {stderr.Length} chars");""",
+            """FileLogger.Info($"VNC console [{level}]: length={payload.Length}");""",
+            """FileLogger.Error(VncPageLogText.ErrorLine(id, errorMsg));""",
+            """Show(stderr); FileLogger.Info("shown to the user");""",
+            """FileLogger.Info("the stderr is never written");""",
+            """// FileLogger.Warn($"{stderr}");""",
+            """FileLogger.Warn($"exec exited {cmd.ExitStatus}, {cmd.Error.Length} chars");""",
+            """FileLogger.Warn($"refused ({ex.Reason})");""",
+            """FileLogger.Warn($"exec: {result.ExitStatus}");""",
+        };
+
+        List<string> missed = dirty.Where(fixture => RemoteTextReadCount(fixture) != 1).ToList();
+        List<string> wrong = clean.Where(fixture => RemoteTextReadCount(fixture) != 0).ToList();
+
+        Assert.True(missed.Count == 0, "A remote text read went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+        Assert.True(wrong.Count == 0, "A form that writes no remote text was counted in:" + Environment.NewLine + string.Join(Environment.NewLine, wrong));
+    }
+
+    // The files whose log calls match the remote text patterns without writing remote text, with
+    // the count measured in each and the reason; the count must equal what is measured.
+    private static readonly Dictionary<string, int> RemoteTextExemptions = new(StringComparer.Ordinal)
+    {
+        // The two geometry diagnostics of Heimdall's own terminal page: "WxH@ratio" numbers.
+        ["src/Heimdall.App/Views/EmbeddedSshView.xaml.cs"] = 2,
+
+        // "error" is the Win32 error number of the failed CredRead.
+        ["src/Heimdall.Core/Security/WindowsCredentialManagerProvider.cs"] = 1,
+    };
+
+    private static readonly Regex VncPageLogTextCall = new(
+        @"VncPageLogText\s*\.\s*\w+\s*\(",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    // The arguments of the VncPageLogText helpers are blanked: they hand the page text to the code
+    // that reduces it to a level and a length.
+    private static int RemoteTextReadCount(string source)
+    {
+        string code = LogSourceLexer.Lex(source).Code;
+        char[] masked = code.ToCharArray();
+        foreach (Match helper in VncPageLogTextCall.Matches(code))
+        {
+            int end = ArgumentsEnd(code, helper.Index + helper.Length);
+            for (int index = helper.Index; index < end && index < masked.Length; index++)
+            {
+                masked[index] = ' ';
+            }
+        }
+
+        string cleaned = new(masked);
+        return FileLoggerCallsInCode(code)
+            .Sum(call => RemoteTextInLogCall.Matches(cleaned[call.Start..call.End]).Count);
+    }
+
     [Fact]
     public void TheDiscoveryFindsLoggerLikeDelegatesAndPropertiesAndIgnoresTheOthers()
     {
