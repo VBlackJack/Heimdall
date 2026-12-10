@@ -779,6 +779,11 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
 
     partial void OnSearchTextChanged(string value)
     {
+        if (_reloadsInFlight > 0 && !_reloadWritesSearch)
+        {
+            _reloadSearchText = value;
+        }
+
         if (_loadingSelection) return;
         _ = ApplySearchAsync(value);
     }
@@ -786,6 +791,13 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
     partial void OnSelectedEntryChanged(CommandLibraryActionEntry? value)
     {
         DuplicateSelectedCommand.NotifyCanExecuteChanged();
+
+        if (_reloadsInFlight > 0 && !_reloadWritesSelection && !_rebuildingEntries)
+        {
+            _reloadPickMade = true;
+            _reloadPickedActionId = value?.Source.Id;
+        }
+
         if (_loadingSelection) return;
         SelectAction(value);
     }
@@ -880,14 +892,24 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
             var culture = _localizer?.CurrentLocale;
 
             ResetParameterSubscriptions();
-            _allEntries.Clear();
-            foreach (var action in actions)
+            // A list bound to the entries drops its selection when they are cleared and pushes a
+            // null back; that null is the rebuild's, not the operator's.
+            _rebuildingEntries = true;
+            try
             {
-                // The row shows the operator's language; edits start from the stored pivot.
-                _allEntries.Add(new CommandLibraryActionEntry(
-                    ActionLocalizer.Localize(action, culture),
-                    this,
-                    action));
+                _allEntries.Clear();
+                foreach (var action in actions)
+                {
+                    // The row shows the operator's language; edits start from the stored pivot.
+                    _allEntries.Add(new CommandLibraryActionEntry(
+                        ActionLocalizer.Localize(action, culture),
+                        this,
+                        action));
+                }
+            }
+            finally
+            {
+                _rebuildingEntries = false;
             }
 
             _categoryList = actions
@@ -1093,22 +1115,132 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
     /// The one path every reload goes through, so <see cref="SelectedEntry"/> never points at
     /// an entry from before the reload: the old row is dropped first and the selection is
     /// resolved again by action id, the way the capture path opens on a new action.
+    /// <para>
+    /// A reload empties the selection and the search text while it runs, so a second reload that
+    /// starts meanwhile would read an empty state. The action id and the search text to restore
+    /// are therefore kept in fields while any reload is in flight: a reload that starts during
+    /// another one reuses them (an explicit id replaces the kept one), and only the reload that
+    /// ends last restores the selection and clears the fields. Edits the reloads did not make
+    /// themselves are recorded as they happen: a search typed or cleared meanwhile replaces the
+    /// kept text, and an action the operator picks or deselects meanwhile replaces the kept id.
+    /// A null that the entries' rebuild pushes through a bound list is not a deselection by the
+    /// operator and is ignored.
+    /// </para>
     /// </remarks>
     public async Task ReloadAsync(string? selectActionId)
     {
-        var preservedSearch = SearchText;
-        SelectedEntry = null;
-        ResetSelection();
-        ResetSearchState();
-        await InitializeAsync(_targetHost, initialActionId: null, _username);
-        await ApplySearchAsync(preservedSearch);
+        BeginReload(selectActionId);
+        string? restoreActionId = null;
+        var restores = false;
+
+        try
+        {
+            _reloadWritesSelection = true;
+            try
+            {
+                SelectedEntry = null;
+            }
+            finally
+            {
+                _reloadWritesSelection = false;
+            }
+
+            ResetSelection();
+
+            _reloadWritesSearch = true;
+            try
+            {
+                ResetSearchState();
+            }
+            finally
+            {
+                _reloadWritesSearch = false;
+            }
+
+            await InitializeAsync(_targetHost, initialActionId: null, _username);
+
+            // The search is applied in place: it writes SearchText itself, before its first wait.
+            Task applySearch;
+            _reloadWritesSearch = true;
+            try
+            {
+                applySearch = ApplySearchAsync(_reloadSearchText);
+            }
+            finally
+            {
+                _reloadWritesSearch = false;
+            }
+
+            await applySearch;
+        }
+        finally
+        {
+            _reloadsInFlight--;
+            if (_reloadsInFlight == 0)
+            {
+                restores = true;
+                restoreActionId = _reloadPickMade ? _reloadPickedActionId : _reloadSelectActionId;
+                _reloadSelectActionId = null;
+                _reloadSearchText = string.Empty;
+                _reloadPickMade = false;
+                _reloadPickedActionId = null;
+            }
+        }
+
+        if (!restores)
+        {
+            return;
+        }
 
         // A deleted action is simply gone: no selection, and no "not found" warning in the log.
-        if (_allEntries.Any(entry => string.Equals(entry.Source.Id, selectActionId, StringComparison.Ordinal)))
+        var fresh = _allEntries.FirstOrDefault(
+            entry => string.Equals(entry.Source.Id, restoreActionId, StringComparison.Ordinal));
+        if (fresh is null)
         {
-            SelectActionById(selectActionId);
+            SelectedEntry = null;
+        }
+        else if (!ReferenceEquals(SelectedEntry, fresh))
+        {
+            SelectedEntry = fresh;
         }
     }
+
+    /// <summary>
+    /// Records what a reload has to restore, unless another reload already holds it.
+    /// </summary>
+    private void BeginReload(string? selectActionId)
+    {
+        if (_reloadsInFlight == 0)
+        {
+            _reloadSelectActionId = selectActionId;
+            _reloadSearchText = SearchText;
+            _reloadPickMade = false;
+            _reloadPickedActionId = null;
+        }
+        else if (!string.IsNullOrEmpty(selectActionId))
+        {
+            // An id a caller names outranks an earlier pick by hand.
+            _reloadSelectActionId = selectActionId;
+            _reloadPickMade = false;
+            _reloadPickedActionId = null;
+        }
+
+        _reloadsInFlight++;
+    }
+
+    private int _reloadsInFlight;
+    private string? _reloadSelectActionId;
+    private string _reloadSearchText = string.Empty;
+
+    // The operator's own pick (or deselection) made while a reload runs, and whether one was made.
+    private bool _reloadPickMade;
+    private string? _reloadPickedActionId;
+
+    // True while a reload writes SelectedEntry or SearchText itself, and while the entries are
+    // rebuilt (a bound list then pushes a null): those writes are not the operator's edits.
+    private bool _reloadWritesSelection;
+    private bool _reloadWritesSearch;
+    private bool _rebuildingEntries;
 
     // ── Selection ─────────────────────────────────────────────────
 
