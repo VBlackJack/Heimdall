@@ -45,6 +45,9 @@ public sealed class RecoveredEditsDialogViewModelTests : IDisposable
         Path.GetTempPath(),
         "heimdall-recovered-dialog-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>The idle interval of the other log tests: the test flushes explicitly before it reads.</summary>
+    private const int IdleFlushIntervalMs = 60000;
+
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
     private readonly LocalizationManager _localizer = LoadEnglish();
     private readonly RecoveredEditStore _store;
@@ -548,7 +551,7 @@ public sealed class RecoveredEditsDialogViewModelTests : IDisposable
     {
         string directory = Path.Combine(_root, "log-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        FileLogger.Initialize(directory, flushIntervalMs: 10);
+        FileLogger.Initialize(directory, flushIntervalMs: IdleFlushIntervalMs);
         return directory;
     }
 

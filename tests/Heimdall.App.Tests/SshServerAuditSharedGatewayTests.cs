@@ -26,38 +26,73 @@ namespace Heimdall.App.Tests;
 public sealed class SshServerAuditSharedGatewayTests
 {
     private const int ConcurrentProbes = 4;
-    private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Only turns a hang into a failure. It is far above any stall of a loaded machine, and no
+    /// assertion depends on how much of it is used.
+    /// </summary>
+    private static readonly TimeSpan GenerousBound = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// After the others are accounted for, how long a held change still looks for an overlap.
+    /// A longer window only makes a missing lock easier to see, it never makes a passing run fail.
+    /// </summary>
+    private static readonly TimeSpan OverlapWindow = TimeSpan.FromMilliseconds(50);
 
     [Fact]
     public async Task ConcurrentProbes_NeverChangeTheForwardListAtTheSameTime()
     {
         using var gatewayLock = new SemaphoreSlim(1, 1);
         var forwards = new List<int>();
+        var attachPhase = new ContendedPhase(ConcurrentProbes - 1);
+        var detachPhase = new ContendedPhase(ConcurrentProbes);
+        var allProbing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probing = 0;
         int inside = 0;
         int maxInside = 0;
 
-        void Mutate(Action change)
+        // The first change of a phase is held until the other probes are accounted for, so a
+        // missing lock lets them in while the first change is still running.
+        void Mutate(ContendedPhase phase, Action change)
         {
             int now = Interlocked.Increment(ref inside);
             InterlockedMax(ref maxInside, now);
-            Thread.Sleep(20);
+            if (now > 1)
+            {
+                phase.MarkOverlap();
+            }
+
+            phase.HoldIfFirst();
             change();
             Interlocked.Decrement(ref inside);
         }
 
         var tasks = Enumerable.Range(0, ConcurrentProbes).Select(i => Task.Run(() =>
-            SshServerAuditViewModel.ProbeThroughSharedForwardAsync(
+        {
+            Task<int> probeTask = SshServerAuditViewModel.ProbeThroughSharedForwardAsync(
                 gatewayLock,
-                attach: () => Mutate(() => forwards.Add(i)),
+                attach: () => Mutate(attachPhase, () => forwards.Add(i)),
                 probe: async () =>
                 {
-                    await Task.Delay(10).ConfigureAwait(false);
+                    if (Interlocked.Increment(ref probing) == ConcurrentProbes)
+                    {
+                        allProbing.SetResult();
+                    }
+
+                    // All probes finish their attach before any detaches, so the detaches contend.
+                    await allProbing.Task.ConfigureAwait(false);
+                    detachPhase.Account();
                     return i;
                 },
-                detach: () => Mutate(() => forwards.Remove(i)),
-                CancellationToken.None))).ToArray();
+                detach: () => Mutate(detachPhase, () => forwards.Remove(i)),
+                CancellationToken.None);
 
-        int[] results = await Task.WhenAll(tasks).WaitAsync(TestTimeout);
+            // The probe call came back: it either waits for the lock or already ran its attach.
+            attachPhase.Account();
+            return probeTask;
+        })).ToArray();
+
+        int[] results = await Task.WhenAll(tasks).WaitAsync(GenerousBound);
 
         Assert.Equal(1, maxInside);
         Assert.Empty(forwards);
@@ -89,7 +124,7 @@ public sealed class SshServerAuditSharedGatewayTests
                 detach: static () => { },
                 CancellationToken.None)).ToArray();
 
-        bool[] results = await Task.WhenAll(tasks).WaitAsync(TestTimeout);
+        bool[] results = await Task.WhenAll(tasks).WaitAsync(GenerousBound);
 
         Assert.All(results, Assert.True);
     }
@@ -171,7 +206,7 @@ public sealed class SshServerAuditSharedGatewayTests
         Assert.False(detached);
         gatewayLock.Release();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TestTimeout));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(GenerousBound));
         Assert.True(detached);
         Assert.Equal(1, gatewayLock.CurrentCount);
     }
@@ -194,6 +229,48 @@ public sealed class SshServerAuditSharedGatewayTests
 
         Assert.Equal("ok", result);
         Assert.Equal(new[] { "attach", "probe", "detach" }, steps);
+    }
+
+    /// <summary>
+    /// One phase (all attaches, or all detaches) of the contention test. Its first change waits on a
+    /// signal, not on a delay, until the other probes are accounted for.
+    /// </summary>
+    private sealed class ContendedPhase(int expectedAccounted)
+    {
+        private readonly TaskCompletionSource _settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _accounted;
+        private int _overlaps;
+        private int _firstTaken;
+
+        public void Account()
+        {
+            if (Interlocked.Increment(ref _accounted) >= expectedAccounted)
+            {
+                _settled.TrySetResult();
+            }
+        }
+
+        /// <summary>A change started while another one was running: nothing more to wait for.</summary>
+        public void MarkOverlap()
+        {
+            Interlocked.Increment(ref _overlaps);
+            _settled.TrySetResult();
+        }
+
+        public void HoldIfFirst()
+        {
+            if (Interlocked.Exchange(ref _firstTaken, 1) != 0)
+            {
+                return;
+            }
+
+            if (!_settled.Task.Wait(GenerousBound))
+            {
+                throw new TimeoutException("The other probes never reached the gateway lock.");
+            }
+
+            SpinWait.SpinUntil(() => Volatile.Read(ref _overlaps) > 0, OverlapWindow);
+        }
     }
 
     private static void InterlockedMax(ref int target, int value)
