@@ -42,9 +42,61 @@ public sealed class LogSinkExceptionTextGuardTests
 
     private static readonly string[] BuildOutputSegments = { "/obj/", "/bin/" };
 
-    private static readonly Regex FileLoggerCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
-
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(3);
+
+    // The names of the logging delegates and diagnostic helpers (a leading underscore is allowed and
+    // a call may be written name(...) or name?.Invoke(...)). A name that a source declares as a
+    // delegate and that looks like a logger but is on neither list fails the discovery test, so a
+    // new delegate is noticed. Declared before the regex that is built from it.
+    private static readonly string[] SinkDelegateNames =
+    {
+        "log", "logWarn", "logWarning", "logInfo", "logError", "logDebug", "warn", "logger", "Logger",
+        "LogWriteErrorOnce", "WarnDiagnostic", "TerminalSizeLog", "failureLogWriter",
+    };
+
+    // The calls the guard reads: FileLogger itself; the logging delegates and properties of
+    // SinkDelegateNames, called name(...) or name?.Invoke(...), an explicit list because a generic
+    // "any callback" rule would flag every status and UI callback; the two private diagnostic
+    // helpers of the session log and the NDJSON log (LogWriteErrorOnce, WarnDiagnostic); and every
+    // ILogger extension call on a field or variable named logger.
+    private static readonly Regex FileLoggerCallStart = new(
+        @"FileLogger\s*\.\s*\w+\s*\("
+            + @"|(?<![\w.])_?(?:" + string.Join("|", SinkDelegateNames) + @")\s*(?:\?\s*\.\s*Invoke\s*)?\("
+            + @"|(?<!\w)_?logger\s*\??\s*\.\s*Log\w*\s*\(",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    // The calls of FileLogger alone, which the reach test counts on their own.
+    private static readonly Regex OnlyFileLoggerCallStart = new(
+        @"FileLogger\s*\.\s*\w+\s*\(",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    // Declared delegates whose name contains log or warn and that are not a sink of the application
+    // log, each with its reason.
+    private static readonly Dictionary<string, string> NotASinkDelegates = new(StringComparer.Ordinal);
+
+    // A delegate declaration: its type (Action, Func or a type named ...LogWriter, ...LogSink or
+    // ...LogCallback), then the name of a field, a parameter or a property (a "{" may follow it).
+    // A name looks like a logger when it starts with log or warn (after an optional "on"), or ends
+    // in Log, Warn, LogWriter, LogSink or LogCallback: "Dialog", "OperationWarningRaised" and
+    // "sessionLoggingEnabledProvider" are not logger-like names.
+    private static readonly Regex LoggerLikeDelegateDeclaration = new(
+        @"(?<![\w.])(?:Action<[^<>()]*>|Func<[^<>()]*>|\w*Log(?:Writer|Sink|Callback)\w*)\??\s+_?(?<name>(?:[Oo]n)?(?:[Ll]og|[Ww]arn)\w*|\w*(?:Log|Warn)(?:Writer|Sink|Callback)?)\s*(?=[,;)={])",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    // An ILogger extension call: its first argument may be the exception (the overload that hands it
+    // to the sink, which reduces it to its type and codes); any later argument may not be one.
+    private static readonly Regex ILoggerCallStart = new(
+        @"(?<!\w)_?logger\s*\??\s*\.\s*Log(?:Trace|Debug|Information|Warning|Error|Critical)\s*\(",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex BareExceptionArgument = new(
+        @"^\s*(?:e|ex|ex[A-Z]\w*|\w*Ex|\w*[Ee]xception)\s*$",
+        RegexOptions.Compiled,
+        RegexTimeout);
 
     // "var m = <expression>;", "string m = ...;", "m = ...;" and "m += ...;": the local and its initializer.
     private static readonly Regex LocalAssignment = new(
@@ -64,15 +116,11 @@ public sealed class LogSinkExceptionTextGuardTests
         "src/Heimdall.App/Views/Tools/",
     };
 
-    // The files that still read exception text inside a FileLogger call, with the count measured in
-    // each. Only the WinRM preflight is listed, with its reason; every other call passes the exception
-    // to an overload. A new site fails the guard and a ceiling would have to be written to let it pass.
-    private static readonly Dictionary<string, int> Ceilings = new(StringComparer.Ordinal)
-    {
-        // The preflight line writes a message held in a local before it reaches the logger; it is
-        // cleaned with the WinRM preflight change, which owns that file. The ceiling goes with it.
-        ["src/Heimdall.App/Services/WinRm/WinRmPreflight.cs"] = 1,
-    };
+    // The files that still read exception text inside a log call (FileLogger, a logging delegate, a
+    // diagnostic helper or an ILogger call), with the count measured in each. None is listed: every
+    // call passes the exception to an overload or describes it. A new site fails the guard and a
+    // ceiling would have to be written to let it pass.
+    private static readonly Dictionary<string, int> Ceilings = new(StringComparer.Ordinal);
 
     // The only places that write a whole exception: the process-level crash handlers and the
     // startup failure path. A crash cannot be diagnosed without the text and is rare.
@@ -113,6 +161,69 @@ public sealed class LogSinkExceptionTextGuardTests
             int calls = inFolder.Sum(file => FileLoggerCalls(File.ReadAllText(Path.Combine(root, file))).Count);
             Assert.True(calls > 0, $"The scan found no FileLogger call in {folder}; the guard may be vacuous.");
         }
+    }
+
+    [Fact]
+    public void TheDiscoveryFindsLoggerLikeDelegatesAndPropertiesAndIgnoresTheOthers()
+    {
+        string[] sinks =
+        {
+            "internal Action<string> TerminalSizeLog { get; set; } = FileLogger.Info;",
+            "public Handler(ITunnelService tunnel, Action<string>? onWarn)",
+            "private readonly Action<string> _logWarning;",
+            "public Sweeper(TunnelFailureLogWriter failureLogWriter = null)",
+            "public int Sweep(Action<string>? warn = null)",
+            "public Action<string> Logger { get; init; }",
+        };
+        string[] others =
+        {
+            "private readonly Action<string> _setStatusText;",
+            "public event Action<string>? OperationWarningRaised;",
+            "Func<bool> sessionLoggingEnabledProvider,",
+            "Action<string> isStartupDialogOpen,",
+            "Action onPrologueFailure,",
+        };
+
+        List<string> missed = sinks.Where(fixture => DeclaredLoggerLikeNames(fixture).Count != 1).ToList();
+        List<string> wrong = others.Where(fixture => DeclaredLoggerLikeNames(fixture).Count != 0).ToList();
+
+        Assert.True(missed.Count == 0, "A logger-like delegate went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+        Assert.True(wrong.Count == 0, "A name that is no logger was found in:" + Environment.NewLine + string.Join(Environment.NewLine, wrong));
+    }
+
+    private static List<string> DeclaredLoggerLikeNames(string source) =>
+        LoggerLikeDelegateDeclaration.Matches(LogSourceLexer.Lex(source).Code)
+            .Select(match => match.Groups["name"].Value)
+            .ToList();
+
+    [Fact]
+    public void EveryDelegateThatLooksLikeALoggerIsOnTheListOfSinks()
+    {
+        string root = FindRepoRoot();
+        SortedSet<string> unknown = new(StringComparer.Ordinal);
+        SortedSet<string> declared = new(StringComparer.Ordinal);
+        foreach (string file in SourceFiles())
+        {
+            string code = LogSourceLexer.Lex(File.ReadAllText(Path.Combine(root, file))).Code;
+            foreach (Match match in LoggerLikeDelegateDeclaration.Matches(code))
+            {
+                string name = match.Groups["name"].Value;
+                declared.Add(name);
+                if (!SinkDelegateNames.Contains(name, StringComparer.Ordinal)
+                    && !NotASinkDelegates.ContainsKey(name))
+                {
+                    unknown.Add($"{name} ({file})");
+                }
+            }
+        }
+
+        Assert.True(declared.Count > 0, "The scan found no logging delegate; the discovery may be vacuous.");
+        Assert.True(
+            unknown.Count == 0,
+            "A delegate that looks like a logger is declared and is on neither list of the guard. "
+                + "Add it to SinkDelegateNames if it writes to the application log, or to NotASinkDelegates with its reason:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, unknown));
     }
 
     [Fact]
@@ -180,6 +291,20 @@ public sealed class LogSinkExceptionTextGuardTests
             """Action log = () => { var text = ex.Message; FileLogger.Warn(text); };""",
             """void F(Exception ex, string c = "") { var text = ex.Message; FileLogger.Warn(text); } private int _x;""",
             """catch (Exception ex) { string text = $"lookup {name}: {ex.InnerException?.Message} done"; FileLogger.Info(text); }""",
+            """catch (Exception ex) { logWarn($"[App] cleanup: {ex.Message}"); }""",
+            """catch (Exception ex) { logWarn($"[App] {name} failed: {ex}"); }""",
+            """catch (IOException failure) { warn($"[Size] could not create: {failure.Message}"); }""",
+            """catch (Exception ex) { logger($"[View] {operation} failed: {ex.Message}"); }""",
+            """catch (IOException ex) { LogWriteErrorOnce(ex.Message); }""",
+            """catch (Exception ex) { WarnDiagnostic("LogWriteError", key, ex.Message); }""",
+            """catch (Exception ex) { _logger.LogWarning("could not delete {Path}: {Reason}", path, ex.Message); }""",
+            """catch (Exception ex) { _logger.LogWarning("could not list {Root}: {Reason}", root, ex.ToString()); }""",
+            """catch (Exception ex) { _logger.LogWarning("could not list {Root}: {Reason}", root, ex); }""",
+            """catch (Exception ex) { _logger.LogWarning(ex, "could not list {Root}: {Reason}", root, ex.Message); }""",
+            """catch (Exception ex) { var reason = ex.Message; LogWriteErrorOnce(reason); }""",
+            """catch (Exception ex) { warn?.Invoke($"Stale sweep: could not delete: {ex.Message}"); }""",
+            """catch (Exception ex) { _log?.Invoke($"failed: {ex}"); }""",
+            """catch (Exception ex) { _failureLogWriter(true, ex.Message); }""",
         };
 
         List<string> missed = fixtures
@@ -218,6 +343,19 @@ public sealed class LogSinkExceptionTextGuardTests
             """catch (Exception ex) { FileLogger.Warn("before"); var text = ex.Message; Show(text); }""",
             """catch (Exception ex) { FileLogger.Warn(string.Concat("a", ex.GetType().Name)); }""",
             """catch (Exception ex) { FileLogger.Warn($"{(flag ? ex.HResult : 0)}"); }""",
+            """catch (Exception ex) { logWarn($"[App] cleanup: {ExceptionLogText.Describe(ex)}"); }""",
+            """catch (Exception ex) { logWarn($"[App] failed: {ExceptionLogText.DescribeWithStack(ex)}"); }""",
+            """catch (IOException ex) { LogWriteErrorOnce(ExceptionLogText.Describe(ex)); }""",
+            """catch (Exception ex) { WarnDiagnostic("LogWriteError", key, ExceptionLogText.Describe(ex)); }""",
+            """catch (Exception ex) { _logger.LogError(ex, "Failed to clone from {RemoteUrl}", sanitizedUrl); }""",
+            """catch (Exception ex) { _logger.LogWarning(ex, "Attempt {Attempt} failed", attempt); }""",
+            """_logger.LogWarning("import failed: {ErrorCount} error(s)", result.Errors.Count);""",
+            """catch (Exception ex) { warn($"[Size] could not create: {ex.GetType().Name}"); Show(ex.Message); }""",
+            """catch (Exception ex) { _logger.LogWarning("Pull failed with {ErrorCode}", result.ErrorCode); Show(ex.Message); }""",
+            """catch (Exception ex) { var reason = ex.Message; Show(reason); logWarn("quiet"); }""",
+            """catch (Exception ex) { warn?.Invoke($"could not delete one entry: {ex.GetType().Name}"); }""",
+            """catch (Exception ex) { _log?.Invoke(ExceptionLogText.Describe(ex)); Show(ex.Message); }""",
+            """catch (Exception ex) { _failureLogWriter(true, $"failed ({code})"); }""",
         };
 
         List<string> flagged = clean
@@ -274,7 +412,8 @@ public sealed class LogSinkExceptionTextGuardTests
         foreach (string file in SourceFiles())
         {
             string source = File.ReadAllText(Path.Combine(root, file));
-            if (!source.Contains("FileLogger", StringComparison.Ordinal))
+            if (!source.Contains("log", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains("warn", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -337,11 +476,65 @@ public sealed class LogSinkExceptionTextGuardTests
                 .Count(name => Regex.IsMatch(arguments, @"(?<![\w.@])" + Regex.Escape(name) + @"\b", RegexOptions.None, RegexTimeout));
         }
 
-        return direct + indirect;
+        return direct + indirect + BareExceptionArgumentCount(code);
     }
 
-    private static List<(int Start, int End)> FileLoggerCalls(string source) =>
-        FileLoggerCallsInCode(LogSourceLexer.Lex(source).Code);
+    // An exception handed to an ILogger call as a template argument, not as the first argument,
+    // formats as its whole text.
+    private static int BareExceptionArgumentCount(string code)
+    {
+        int count = 0;
+        foreach (Match start in ILoggerCallStart.Matches(code))
+        {
+            int from = start.Index + start.Length;
+            int end = ArgumentsEnd(code, from) - 1;
+            if (end < from)
+            {
+                continue;
+            }
+
+            count += TopLevelArguments(code[from..end])
+                .Skip(1)
+                .Count(argument => BareExceptionArgument.IsMatch(argument));
+        }
+
+        return count;
+    }
+
+    private static List<string> TopLevelArguments(string arguments)
+    {
+        List<string> parts = new();
+        int depth = 0;
+        int start = 0;
+        for (int index = 0; index < arguments.Length; index++)
+        {
+            char c = arguments[index];
+            if (c is '(' or '[' or '{')
+            {
+                depth++;
+            }
+            else if (c is ')' or ']' or '}')
+            {
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                parts.Add(arguments[start..index]);
+                start = index + 1;
+            }
+        }
+
+        parts.Add(arguments[start..]);
+        return parts;
+    }
+
+    private static List<(int Start, int End)> FileLoggerCalls(string source)
+    {
+        string code = LogSourceLexer.Lex(source).Code;
+        return OnlyFileLoggerCallStart.Matches(code)
+            .Select(start => (start.Index, ArgumentsEnd(code, start.Index + start.Length)))
+            .ToList();
+    }
 
     private static List<(int Start, int End)> FileLoggerCallsInCode(string code)
     {

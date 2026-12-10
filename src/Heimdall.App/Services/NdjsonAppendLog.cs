@@ -176,7 +176,7 @@ public abstract class NdjsonAppendLog<TRecord> : IDisposable
                         _queue.Enqueue(batch[i]);
                     }
 
-                    LogWriteErrorOnce(ex.Message);
+                    LogWriteErrorOnce(Core.Logging.ExceptionLogText.Describe(ex));
                     return;
                 }
                 catch

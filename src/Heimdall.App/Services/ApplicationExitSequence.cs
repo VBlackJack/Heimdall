@@ -62,7 +62,7 @@ internal static class ApplicationExitSequence
             }
             catch (Exception ex)
             {
-                logWarn($"[App] session snapshot capture failed: {ex.Message}");
+                logWarn($"[App] session snapshot capture failed: {Core.Logging.ExceptionLogText.Describe(ex)}");
             }
         }
 
@@ -73,7 +73,7 @@ internal static class ApplicationExitSequence
         }
         catch (Exception ex)
         {
-            logWarn($"[App] session cleanup: {ex.Message}");
+            logWarn($"[App] session cleanup: {Core.Logging.ExceptionLogText.Describe(ex)}");
         }
 
         if (snapshotService is null || sessions is null)
@@ -99,7 +99,7 @@ internal static class ApplicationExitSequence
         }
         catch (Exception ex)
         {
-            logWarn($"[App] session snapshot save failed: {ex.Message}");
+            logWarn($"[App] session snapshot save failed: {Core.Logging.ExceptionLogText.Describe(ex)}");
         }
     }
 }

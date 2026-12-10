@@ -3813,7 +3813,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                 var (operation, logger) = ((string Operation, Action<string> Logger))state!;
                 Exception exception = faultedTask.Exception?.GetBaseException()
                     ?? new InvalidOperationException("Task faulted without an exception.");
-                logger($"[EmbeddedSftpView] {operation} failed: {exception.Message}");
+                logger($"[EmbeddedSftpView] {operation} failed: {Core.Logging.ExceptionLogText.Describe(exception)}");
             },
             (operationName, logger),
             CancellationToken.None,

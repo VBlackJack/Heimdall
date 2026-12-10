@@ -94,7 +94,8 @@ public sealed class ApplicationExitSequenceTests
         Assert.Contains(
             warnings,
             warning => warning.Contains("session cleanup", StringComparison.Ordinal)
-                && warning.Contains("host refused", StringComparison.Ordinal));
+                && warning.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)
+                && !warning.Contains("host refused", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -116,7 +117,10 @@ public sealed class ApplicationExitSequenceTests
         Assert.True(closed);
         Assert.False(service.Cleared);
         Assert.Null(service.Saved);
-        Assert.Contains(warnings, warning => warning.Contains("projection failed", StringComparison.Ordinal));
+        Assert.Contains(
+            warnings,
+            warning => warning.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)
+                && !warning.Contains("projection failed", StringComparison.Ordinal));
     }
 
     [Fact]

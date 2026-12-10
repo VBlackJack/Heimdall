@@ -87,7 +87,7 @@ internal static class BoundedDispatcherWait
         catch (InvalidOperationException ex)
         {
             // Dispatcher processing suspended: nothing can be pumped from here.
-            logWarn($"[App] bounded dispatcher wait could not pump: {ex.Message}");
+            logWarn($"[App] bounded dispatcher wait could not pump: {Core.Logging.ExceptionLogText.Describe(ex)}");
         }
         finally
         {

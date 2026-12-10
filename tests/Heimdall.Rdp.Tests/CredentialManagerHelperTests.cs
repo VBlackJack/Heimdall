@@ -417,6 +417,33 @@ public sealed class CredentialManagerHelperTests
     }
 
     [Fact]
+    public void SweepStaleOwnedCredentials_WhenADeleteFails_WarnsWithTheErrorCodeAndNotTheTarget()
+    {
+        const int accessDenied = 5;
+        List<string> warnings = [];
+
+        CredentialManagerHelper.SweepStaleOwnedCredentials(
+            SweepNow,
+            (string _, out IReadOnlyList<CredentialManagerHelper.StoredCredentialSummary> credentials, out int errorCode) =>
+            {
+                credentials =
+                [
+                    new("TERMSRV/payroll-db01.contoso.example", CredentialManagerHelper.CredTypeDomainPassword, MarkerAgedBy(TimeSpan.FromHours(1))),
+                ];
+                errorCode = 0;
+                return true;
+            },
+            (_, _) => new CredentialManagerHelper.CredentialDeleteResult(false, accessDenied),
+            warnings.Add,
+            (_, _) => new(true, true, true, null));
+
+        string warning = Assert.Single(warnings);
+        Assert.Contains("WIN32_ERROR_" + accessDenied, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("TERMSRV", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("contoso", warning, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void SweepStaleOwnedCredentials_NothingStored_DeletesNothingAndStaysSilent()
     {
         List<string> warnings = [];
@@ -466,7 +493,7 @@ public sealed class CredentialManagerHelperTests
     }
 
     [Fact]
-    public void SweepStaleOwnedCredentials_DeleteFails_WarnsWithTheTargetOnlyAndKeepsGoing()
+    public void SweepStaleOwnedCredentials_DeleteFails_WarnsWithTheErrorCodeOnlyAndKeepsGoing()
     {
         List<string> warnings = [];
         string staleMarker = MarkerAgedBy(TimeSpan.FromHours(1));
@@ -492,7 +519,8 @@ public sealed class CredentialManagerHelperTests
 
         Assert.Equal(1, count);
         string warning = Assert.Single(warnings);
-        Assert.Contains("TERMSRV/first", warning, StringComparison.Ordinal);
+        Assert.Contains("WIN32_ERROR_5", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("TERMSRV", warning, StringComparison.Ordinal);
         Assert.DoesNotContain(staleMarker, warning, StringComparison.Ordinal);
     }
 }

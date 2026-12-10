@@ -142,7 +142,7 @@ public sealed class PlinkSizeSessionTests
         string? name = PlinkSizeSession.TryCreate(registry, Columns, Rows, warnings.Add);
 
         name.Should().BeNull();
-        warnings.Should().ContainSingle().Which.Should().Contain("denied");
+        warnings.Should().ContainSingle().Which.Should().Contain(nameof(UnauthorizedAccessException)).And.NotContain("denied");
         registry.GetSessionNames().Should().NotContain(n => PlinkSizeSessionNaming.IsHeimdallSession(n));
         registry.Deleted.Should().ContainSingle();
     }
@@ -169,7 +169,7 @@ public sealed class PlinkSizeSessionTests
         Action delete = () => PlinkSizeSession.Delete(registry, PlinkSizeSessionNaming.CreateName(), warnings.Add);
 
         delete.Should().NotThrow();
-        warnings.Should().ContainSingle().Which.Should().Contain("busy");
+        warnings.Should().ContainSingle().Which.Should().Contain(nameof(IOException)).And.NotContain("busy");
     }
 
     [Fact]
