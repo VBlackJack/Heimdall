@@ -363,12 +363,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             if (!updated)
             {
                 FileLogger.Warn(
-                    $"[TunnelsViewModel] profile '{activeTab.OriginalServerId}' not found; using tab-local panel state only.");
+                    $"[TunnelsViewModel] profile {LogIdentity.Profile(activeTab.OriginalServerId)} not found; using tab-local panel state only.");
                 return;
             }
 
             FileLogger.Info(
-                $"[TunnelsViewModel] persisted tunnels panel expanded={expanded} for profile '{activeTab.OriginalServerId}'.");
+                $"[TunnelsViewModel] persisted tunnels panel expanded={expanded} for profile {LogIdentity.Profile(activeTab.OriginalServerId)}.");
         }
         catch (Exception ex)
         {

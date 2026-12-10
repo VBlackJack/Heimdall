@@ -121,9 +121,55 @@ un appel de journal des bibliothèques SSH, SFTP et RDP, des fichiers SSH, SFTP,
 passerelle et clé d'hôte de l'application, et du chemin de connexion commun, qui interpole un nom
 affiché, un serveur distant, une passerelle RD, un hôte ou un membre `.Host`. Exceptions acceptées :
 l'adresse de liaison en boucle locale et le port local d'un tunnel ne nomment rien (P3-9), et les
-chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10). Pas encore
-couverts : les lignes WinRM, web, Citrix et de découverte réseau, et certaines lignes de la liste des
-serveurs.
+chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10).
+
+**La même règle couvre maintenant tous les appels `FileLogger` de `src`, pas seulement les fichiers
+ci-dessus.** Les appels contrôlés n'écrivent ni le nom affiché d'un profil, le nom de serveur d'une
+tâche planifiée, un serveur ou un point de terminaison distant, un membre hôte, le titre d'une
+fenêtre, d'un onglet ou d'un volet, ni un id brut de serveur, de session, de profil ou de source de
+sessions partagées, qu'il soit interpolé, passé en argument nu ou confié à `string.Format` ou à un
+format de localisation, y compris par une variable locale affectée directement depuis l'un d'eux dans
+la même méthode. Les
+gestionnaires WinRM, web et Citrix, la liste des serveurs (connexion simple et en lot, confiance
+d'exécution, fournisseur d'identifiants), le coordinateur de sessions, le service de division, le
+gestionnaire de sessions embarquées, le service de fenêtres de session, le modèle de vue des
+tunnels, le code des sessions partagées (fournisseur, cache de source, surveillance de source,
+rapport d'import), le planificateur de tâches et son modèle de vue, le lecteur et le service de
+macros, la saisie automatique RDP (elle garde la classe de la fenêtre et le nom du processus, jamais
+le titre d'une fenêtre étrangère, qui peut porter un hôte), l'invite de certificat RDP et le
+recadrage de la zone de travail la suivent. En plus de `Profile` et `Gateway`, `LogIdentity` écrit
+`Session` (une clé forgée depuis un id de profil GUID s'écrit le profil et son discriminant à 8
+chiffres hexadécimaux, pour rapprocher les lignes d'un même onglet, et la clé d'un volet SFTP
+compagnon s'écrit comme son onglet SSH suivi de `sftp=` et de son propre jeton ; toute autre clé,
+comme un id importé qui ressemble seulement à une clé forgée, n'est jamais décodée et s'écrit
+`session=` et sa forme courte, qu'on ne peut pas rapprocher d'une ligne `profile=` ; un onglet
+d'outil s'écrit `tool tab`, jamais un profil ni une connexion rapide ; une clé vide s'écrit
+`no session` ; quand la valeur est un id de profil, la ligne utilise `Profile`), `Scope`
+(`scope=1a2b3c4d`, pour la portée aléatoire d'une invite), `Identifier`, `ScheduledTask` (`task=1a2b3c4d`, avec
+le profil seulement si la tâche en a un : une tâche sans id de profil n'est pas une connexion
+rapide), `Source` (une seule forme courte par source partagée, `source=1a2b3c4d`) et `Macro`
+(`macro=1a2b3c4d`). La forme courte d'un id qui n'est pas un GUID est constituée des 8 premiers
+chiffres hexadécimaux de son SHA-256 sans sel : elle cache le texte, mais quelqu'un qui peut deviner
+l'id (un nom d'hôte, un nom de client) peut confirmer sa supposition dans le journal. Aucune ligne n'écrit plus le nom d'un dossier de l'arbre
+des serveurs, le nom d'une macro, le nom, le chemin ou le dossier surveillé d'une source
+partagée, une application Citrix publiée ou l'adresse StoreFront, l'alias d'une entrée OpenSSH
+importée, la clé d'une entrée de clé d'hôte ou de certificat de confiance ou le point de
+terminaison d'un certificat web de confiance. `ConnectionIdentityLogGuardTests` fait respecter sur tout `src` les noms et les
+id bruts du premier paragraphe ; il ne contrôle pas les noms de dossier, de macro, Citrix et
+OpenSSH de ce paragraphe, que les modifications ci-dessus ont retirés et que la relecture
+maintient hors du journal (les exceptions nommées, chacune avec sa raison, sont listées dans le test ; il n'y en a aucune
+aujourd'hui). Le serveur TFTP de l'outil de serveur de fichiers écrit encore l'adresse du client qui demande un
+fichier (`EphemeralFileServer.cs`, deux lignes), car cette adresse est la seule raison d'être de la
+ligne. Pas encore couverts : le texte du côté distant d'une session VNC (la raison de refus
+et le texte d'erreur du serveur, que la vue VNC embarquée écrit tels qu'elle les a reçus) ; le texte
+qui atteint le journal par un paramètre de méthode, un
+résultat, un délégué de journalisation ou un argument `ILogger` (la vérification préalable WinRM, le
+journal NDJSON, la séquence de sortie et ses étapes, l'arrêt de la déconnexion RDP, la session de
+taille Plink, le service de journal de session, le rappel de la vue du navigateur SFTP, les textes
+de raison qu'une source de sessions partagées rapporte quand son fichier ne s'analyse pas), les
+chemins de fichier du lanceur Citrix et du fichier ICA, et un hôte tenu dans une variable locale
+d'un autre nom que ceux de la garde (`host`, `target`, `address`), relu à la main, comme les cibles
+propres des outils réseau.
 
 Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
 SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais

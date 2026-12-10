@@ -177,7 +177,7 @@ public sealed class OpenSshConfigImporter(IConfigManager configManager, Localiza
             {
                 warningCount++;
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"OpenSSH import preserved missing IdentityFile path for alias '{candidate.Alias}': {candidate.IdentityFile}");
+                    $"OpenSSH import preserved missing IdentityFile path for an imported entry: {candidate.IdentityFile}");
             }
 
             plannedProfiles.Add(profile);

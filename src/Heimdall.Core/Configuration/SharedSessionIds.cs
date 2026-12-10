@@ -105,7 +105,7 @@ public static partial class SharedSessionIds
     /// The warning a door logs when it turns a foreign identifier out of this namespace.
     /// </summary>
     public static string DescribeRemint(string? candidateId) =>
-        $"An imported entry carried the identifier '{candidateId}', which belongs to the shared "
+        $"An imported entry carried {Logging.LogIdentity.Identifier(candidateId)}, which belongs to the shared "
         + "session namespace; a fresh identifier was assigned so it cannot stand in for a shared session.";
 
     [GeneratedRegex("^[a-z0-9]{1,64}$")]

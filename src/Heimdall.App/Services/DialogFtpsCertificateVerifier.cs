@@ -40,7 +40,7 @@ internal sealed class DialogFtpsCertificateVerifier(
         if (app is null)
         {
             FileLogger.Warn(
-                $"DialogFtpsCertificateVerifier invoked without Application.Current for {prompt.Host}:{prompt.Port}; rejecting certificate.");
+                $"DialogFtpsCertificateVerifier invoked without Application.Current; rejecting certificate.");
             return FtpsCertificateDecision.Reject;
         }
 

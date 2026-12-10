@@ -65,12 +65,12 @@ public sealed class WindowsCredentialManagerProvider : ICredentialProvider
             if (error == ErrorNotFound)
             {
                 Logging.FileLogger.Warn(
-                    $"WindowsCredentialManagerProvider: no credential found for target '{target}'");
+                    $"WindowsCredentialManagerProvider: no credential found for the requested entry");
             }
             else
             {
                 Logging.FileLogger.Warn(
-                    $"WindowsCredentialManagerProvider: CredRead failed for target '{target}' (error {error})");
+                    $"WindowsCredentialManagerProvider: CredRead failed (error {error})");
             }
 
             return null;
@@ -95,7 +95,7 @@ public sealed class WindowsCredentialManagerProvider : ICredentialProvider
             if (string.IsNullOrEmpty(password))
             {
                 Logging.FileLogger.Warn(
-                    $"WindowsCredentialManagerProvider: credential '{target}' has an empty password blob");
+                    $"WindowsCredentialManagerProvider: the credential has an empty password blob");
                 return null;
             }
 

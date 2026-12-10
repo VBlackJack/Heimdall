@@ -56,7 +56,7 @@ public static class MacroService
         var json = JsonSerializer.Serialize(macro, JsonOptions);
         await SecureFileWriter.WriteAllTextAtomicAsync(filePath, json).ConfigureAwait(false);
 
-        Core.Logging.FileLogger.Info($"Macro saved: {Path.GetFileName(filePath)}");
+        Core.Logging.FileLogger.Info($"Macro saved: {Core.Logging.LogIdentity.Macro(macro.Id)}");
     }
 
     private static void EnsureMacroDirectory()
@@ -99,7 +99,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}", ex);
+                Core.Logging.FileLogger.Warn($"Failed to load a macro file", ex);
             }
         }
 
@@ -129,7 +129,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}", ex);
+                Core.Logging.FileLogger.Warn($"Failed to load a macro file", ex);
             }
         }
 
@@ -145,7 +145,7 @@ public static class MacroService
         if (File.Exists(filePath))
         {
             File.Delete(filePath);
-            Core.Logging.FileLogger.Info($"Macro deleted: {Path.GetFileName(filePath)}");
+            Core.Logging.FileLogger.Info($"Macro deleted: {Core.Logging.LogIdentity.Macro(id)}");
         }
     }
 }

@@ -874,7 +874,7 @@ public partial class ConnectionViewModel : ObservableObject
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.WarnDetailed(
-                    $"Silent close failed for session '{session.Title}', continuing with the remaining sessions",
+                    $"Silent close failed for {Core.Logging.LogIdentity.Session(session.ServerId)}, continuing with the remaining sessions",
                     ex);
             }
         }

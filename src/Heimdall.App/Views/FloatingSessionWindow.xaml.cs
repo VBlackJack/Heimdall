@@ -123,7 +123,7 @@ public partial class FloatingSessionWindow : Window
         RestoreSession(vm);
 
         Heimdall.Core.Logging.FileLogger.Info(
-            string.Format(_localizer["LogSessionReattached"], _session.Title));
+            string.Format(_localizer["LogSessionReattached"], Heimdall.Core.Logging.LogIdentity.Session(_session.ServerId)));
 
         Close();
     }

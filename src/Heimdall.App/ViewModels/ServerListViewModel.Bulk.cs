@@ -1050,7 +1050,7 @@ public partial class ServerListViewModel
                         ids.Length,
                         targetGatewayId));
                 Core.Logging.FileLogger.Warn(
-                    $"UpdateGatewayReferencesAsync skipped {ids.Length} item(s) because gateway '{targetGatewayId}' no longer exists.");
+                    $"UpdateGatewayReferencesAsync skipped {ids.Length} item(s) because {Core.Logging.LogIdentity.Gateway(targetGatewayId)} no longer exists.");
                 return 0;
             }
 
@@ -1091,13 +1091,13 @@ public partial class ServerListViewModel
         {
             string targetLabel = request.Choice switch
             {
-                ServerBulkEditGatewayChoice.UseGateway => canonicalTargetGatewayId!,
+                ServerBulkEditGatewayChoice.UseGateway => Core.Logging.LogIdentity.Gateway(canonicalTargetGatewayId),
                 ServerBulkEditGatewayChoice.DirectConnection => "direct connection",
                 ServerBulkEditGatewayChoice.InheritFolderDefault => "folder default",
                 _ => throw new UnreachableException()
             };
             Core.Logging.FileLogger.Info(
-                $"UpdateGatewayReferencesAsync updated gateway reference to '{targetLabel}' for {updatedCount} item(s) in a single transaction.");
+                $"UpdateGatewayReferencesAsync updated gateway reference to {targetLabel} for {updatedCount} item(s) in a single transaction.");
         }
 
         return updatedCount;
@@ -1303,7 +1303,7 @@ public partial class ServerListViewModel
         if (movedCount > 0)
         {
             Core.Logging.FileLogger.Info(
-                $"MoveServersToProjectCoreAsync moved {moveCandidates.Count} item(s) to '{NormalizeProjectForSelection(normalizedTarget)}' in a single transaction.");
+                $"MoveServersToProjectCoreAsync moved {moveCandidates.Count} item(s) to a project in a single transaction.");
         }
 
         return movedCount;
@@ -1382,7 +1382,7 @@ public partial class ServerListViewModel
             {
                 skips.Add(BulkConnectSkipReason.ToolEntry);
                 Core.Logging.FileLogger.Info(
-                    $"ConnectServersBulkCoreAsync skipped tool entry '{server.DisplayName}'.");
+                    $"ConnectServersBulkCoreAsync skipped a tool entry.");
                 continue;
             }
 
@@ -1390,7 +1390,7 @@ public partial class ServerListViewModel
             {
                 skips.Add(BulkConnectSkipReason.AlreadyConnecting);
                 Core.Logging.FileLogger.Info(
-                    $"ConnectServersBulkCoreAsync skipped already-connecting item '{server.DisplayName}'.");
+                    $"ConnectServersBulkCoreAsync skipped already-connecting item {Core.Logging.LogIdentity.Profile(server.Id)}.");
                 continue;
             }
 
@@ -1398,7 +1398,7 @@ public partial class ServerListViewModel
             {
                 skips.Add(BulkConnectSkipReason.ProfileMissing);
                 Core.Logging.FileLogger.Warn(
-                    $"ConnectServersBulkCoreAsync skipped missing DTO for id={server.Id}.");
+                    $"ConnectServersBulkCoreAsync skipped missing DTO for {Core.Logging.LogIdentity.Profile(server.Id)}.");
                 continue;
             }
 
@@ -1429,7 +1429,7 @@ public partial class ServerListViewModel
             {
                 skips.Add(BulkConnectSkipReason.ExternalCredentialsUnresolved);
                 Core.Logging.FileLogger.Info(
-                    $"ConnectServersBulkCoreAsync skipped '{admitted[index].Server.DisplayName}' because credentials could not be resolved silently.");
+                    $"ConnectServersBulkCoreAsync skipped {Core.Logging.LogIdentity.Profile(admitted[index].Server.Id)} because credentials could not be resolved silently.");
                 continue;
             }
 
@@ -1523,7 +1523,7 @@ public partial class ServerListViewModel
             {
                 skips.Add(BulkConnectSkipReason.AlreadyConnecting);
                 Core.Logging.FileLogger.Info(
-                    $"ConnectServersBulkCoreAsync skipped already-connecting item '{candidate.Server.DisplayName}' at execution time.");
+                    $"ConnectServersBulkCoreAsync skipped already-connecting item {Core.Logging.LogIdentity.Profile(candidate.Server.Id)} at execution time.");
                 continue;
             }
 
@@ -1537,7 +1537,7 @@ public partial class ServerListViewModel
 
                 string sessionId = SessionIdCodec.Create(candidate.Server.Id);
                 Core.Logging.FileLogger.Info(
-                    $"ConnectServersBulkCoreAsync: {candidate.Server.DisplayName} type={candidate.ServerDto.ConnectionType} gateway={candidate.ServerDto.SshGatewayId} sessionId={sessionId}");
+                    $"ConnectServersBulkCoreAsync: {Core.Logging.LogIdentity.Profile(candidate.Server.Id)} type={candidate.ServerDto.ConnectionType} {Core.Logging.LogIdentity.Gateway(candidate.ServerDto.SshGatewayId)} {Core.Logging.LogIdentity.Session(sessionId)}");
 
                 // Remembered passwords only: a batch asks nothing, one modal per session would be
                 // a storm. The gate and the vault ran when the plan was prepared.
@@ -1732,7 +1732,7 @@ public partial class ServerListViewModel
         if (moved)
         {
             Core.Logging.FileLogger.Info(
-                $"MoveServersToGroupCoreAsync moved {moveCandidates.Count} item(s) to '{normalizedTarget ?? "<root>"}' in a single transaction.");
+                $"MoveServersToGroupCoreAsync moved {moveCandidates.Count} item(s) to a group in a single transaction.");
         }
 
         return moved;

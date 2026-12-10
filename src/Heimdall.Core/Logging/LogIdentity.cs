@@ -17,6 +17,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Heimdall.Core.Codecs;
 using Heimdall.Core.Configuration;
 
 namespace Heimdall.Core.Logging;
@@ -46,6 +47,36 @@ public static class LogIdentity
     /// <summary>What a log line says when a connection uses no gateway.</summary>
     public const string NoGateway = "no gateway";
 
+    /// <summary>What a log line says for a tab that is a tool, not a connection.</summary>
+    public const string ToolTab = "tool tab";
+
+    /// <summary>What a log line says when it has no session key to name.</summary>
+    public const string NoSession = "no session";
+
+    /// <summary>What a log line says when it has no scope to name.</summary>
+    public const string NoScope = "no scope";
+
+    /// <summary>What a log line says when it has no identifier to name.</summary>
+    public const string NoId = "no id";
+
+    /// <summary>What a log line says when it has no shared-session source to name.</summary>
+    public const string NoSource = "no source";
+
+    /// <summary>What a log line says for a scheduled task that carries no id.</summary>
+    public const string NoTask = "task without id";
+
+    /// <summary>What a log line says for a macro that carries no id.</summary>
+    public const string NoMacro = "macro without id";
+
+    /// <summary>The prefix of the key a tool tab runs under.</summary>
+    private const string ToolTabKeyPrefix = "tool-";
+
+    /// <summary>The prefix of the key a companion SFTP pane runs under.</summary>
+    private const string CompanionKeyPrefix = "sftp-";
+
+    /// <summary>How many hex digits end a companion key (a GUID in N format).</summary>
+    private const int CompanionTokenLength = 32;
+
     /// <summary>Marks a short id that is a hash of a non-GUID id rather than its prefix.</summary>
     public const string HashedIdPrefix = "#";
 
@@ -65,6 +96,120 @@ public static class LogIdentity
         string.IsNullOrWhiteSpace(gatewayId)
             ? NoGateway
             : "gateway=" + ShortId(gatewayId);
+
+    /// <summary>
+    /// A session key. Only the shapes this application mints are decoded: <c>guid_8hex</c> is the
+    /// profile as <see cref="Profile"/> writes it, then <c>session=</c> and the discriminator, so
+    /// the lines of one tab can be matched with each other; a companion SFTP key
+    /// (<c>sftp-{ssh key}-{32 hex}</c>) is the line of its SSH tab followed by <c>sftp=</c> and the
+    /// first digits of its own token. Any other key is opaque: an imported profile keeps the id its
+    /// file carried (<c>prod_20260131</c> looks like a minted key and is not one), so the whole key
+    /// is written as <c>session=</c> and its short form, never decoded. A tool tab is
+    /// <see cref="ToolTab"/>, never a profile or a quick connect; a blank key is
+    /// <see cref="NoSession"/>. When the value is known to be an inventory id, use
+    /// <see cref="Profile"/>.
+    /// </summary>
+    public static string Session(string? sessionKey)
+    {
+        if (string.IsNullOrWhiteSpace(sessionKey))
+        {
+            return NoSession;
+        }
+
+        string key = sessionKey.Trim();
+        if (key.StartsWith(ToolTabKeyPrefix, StringComparison.Ordinal))
+        {
+            return ToolTab;
+        }
+
+        if (TryCompanionKey(key, out string sshKey, out string token))
+        {
+            return Session(sshKey) + " sftp=" + token[..ShortIdLength];
+        }
+
+        bool minted = SessionIdCodec.TryGetInventoryId(key, out string inventoryId);
+        if (minted && (AdHocProfileIds.IsAdHoc(inventoryId) || Guid.TryParse(inventoryId, out _)))
+        {
+            return Profile(inventoryId) + " session=" + key[(inventoryId.Length + 1)..];
+        }
+
+        return Guid.TryParse(key, out _) || AdHocProfileIds.IsAdHoc(key)
+            ? Profile(key)
+            : "session=" + ShortId(key);
+    }
+
+    /// <summary>
+    /// <c>scope=1a2b3c4d</c> for an opaque scope identifier (a prompt scope is a random GUID, not a
+    /// profile), or <see cref="NoScope"/> when there is none.
+    /// </summary>
+    public static string Scope(string? scopeId) =>
+        string.IsNullOrWhiteSpace(scopeId)
+            ? NoScope
+            : "scope=" + ShortId(scopeId);
+
+    /// <summary>
+    /// <c>id=1a2b3c4d</c> for an identifier that is not known to be a profile, or
+    /// <see cref="NoId"/> when there is none.
+    /// </summary>
+    public static string Identifier(string? id) =>
+        string.IsNullOrWhiteSpace(id)
+            ? NoId
+            : "id=" + ShortId(id);
+
+    private static bool TryCompanionKey(string key, out string sshKey, out string token)
+    {
+        sshKey = string.Empty;
+        token = string.Empty;
+        if (!key.StartsWith(CompanionKeyPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        int separator = key.LastIndexOf('-');
+        if (separator <= CompanionKeyPrefix.Length || key.Length - separator - 1 != CompanionTokenLength)
+        {
+            return false;
+        }
+
+        string candidate = key[(separator + 1)..];
+        if (!candidate.All(Uri.IsHexDigit))
+        {
+            return false;
+        }
+
+        token = candidate;
+        sshKey = key[CompanionKeyPrefix.Length..separator];
+        return true;
+    }
+
+    /// <summary>
+    /// <c>task=1a2b3c4d</c> for a scheduled task, followed by the profile it targets when it
+    /// names one. A task with no profile id is a task, not a quick connect, so nothing is said of
+    /// a profile for it.
+    /// </summary>
+    public static string ScheduledTask(string? taskId, string? profileId = null)
+    {
+        string task = string.IsNullOrWhiteSpace(taskId) ? NoTask : "task=" + ShortId(taskId);
+        return string.IsNullOrWhiteSpace(profileId) ? task : task + " " + Profile(profileId);
+    }
+
+    /// <summary>
+    /// <c>macro=1a2b3c4d</c> for a macro. A macro's name and its file name are free text of the
+    /// user, so a log line names it by the short form of its id only.
+    /// </summary>
+    public static string Macro(string? macroId) =>
+        string.IsNullOrWhiteSpace(macroId)
+            ? NoMacro
+            : "macro=" + ShortId(macroId);
+
+    /// <summary>
+    /// <c>source=1a2b3c4d</c> for a shared-session source, or <see cref="NoSource"/> when there
+    /// is none. One short form for every line of one source.
+    /// </summary>
+    public static string Source(string? sourceId) =>
+        string.IsNullOrWhiteSpace(sourceId)
+            ? NoSource
+            : "source=" + ShortId(sourceId);
 
     /// <summary>
     /// The short form of an id: the first hex digits of a GUID, or a hash prefix for anything else.

@@ -41,6 +41,10 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
     private const string SecretPaneTitle = "Confidential Pane Title";
     private const string SecretText = "secret-library-text-9f3a";
     private const string SessionId = "session-id-7c1";
+    private const string SourceSessionId = "source-session-id";
+
+    private static readonly string SessionTag = LogIdentity.Session(SessionId);
+    private static readonly string SourceTag = LogIdentity.Session(SourceSessionId);
 
     private readonly string _tempDir;
     private readonly string _logDir;
@@ -86,7 +90,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         _sut.RegisterSession(session);
 
-        AssertLine("RegisterSession ignored", SessionId);
+        AssertLine("RegisterSession ignored", SessionTag);
     }
 
     [Fact]
@@ -97,7 +101,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         await _sut.SplitSessionWithServerAsync(session, "server-1", SplitOrientation.Vertical, "no-such-pane");
 
-        AssertLine("Split aborted: target pane", SessionId, "no-such-pane");
+        AssertLine("Split aborted: target pane", SessionTag, "no-such-pane");
     }
 
     [Fact]
@@ -108,7 +112,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         await _sut.SplitSessionWithServerAsync(session, "server-1", SplitOrientation.Vertical);
 
-        AssertLine("Split rejected", SessionId);
+        AssertLine("Split rejected", SessionTag);
     }
 
     [Fact]
@@ -122,7 +126,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         await _sut.SplitSessionWithServerAsync(session, "server-1", SplitOrientation.Vertical, "pane-a");
 
-        AssertLine("Split cancelled for session", SessionId);
+        AssertLine("Split cancelled for session", SessionTag);
     }
 
     [Fact]
@@ -133,7 +137,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
         bool split = _sut.SplitSessionWithTool(session, "PING", SplitOrientation.Vertical);
 
         Assert.True(split);
-        AssertLine("Split session '", SessionId, "with tool 'PING'");
+        AssertLine("with tool 'PING'", "Split session " + SessionTag);
     }
 
     [Fact]
@@ -160,7 +164,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         _sut.MergeExistingSession(target, source.ServerId, SplitOrientation.Vertical);
 
-        AssertLine("Merge blocked: source session", "source-session-id");
+        AssertLine("Merge blocked: source session", SourceTag);
     }
 
     [Fact]
@@ -184,7 +188,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         _sut.MergeExistingSession(target, source.ServerId, SplitOrientation.Vertical);
 
-        AssertLine("Merged session", "source-session-id", SessionId);
+        AssertLine("Merged session", SourceTag, SessionTag);
     }
 
     [Fact]
@@ -220,7 +224,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         _sut.CloseAllPanes(session, CloseRequest.Interactive(DisconnectReason.UserAction));
 
-        AssertLine("CloseAllPanes withheld", SessionId, "Deny");
+        AssertLine("CloseAllPanes withheld", SessionTag, "Deny");
     }
 
     [Fact]
@@ -236,7 +240,7 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         await _sut.ReconnectPaneAsync(session, "pane-a");
 
-        AssertLine("ReconnectPane cancelled for session", SessionId);
+        AssertLine("ReconnectPane cancelled for session", SessionTag);
     }
 
     [Fact]
@@ -252,7 +256,30 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
 
         _sut.ToggleSplitOrientation(session);
 
-        AssertLine("Toggled split orientation", SessionId, "Vertical");
+        AssertLine("Toggled split orientation", SessionTag, "Vertical");
+    }
+
+    [Fact]
+    public void ToggleSplitOrientation_WithAMintedKey_LogsTheProfileAndDiscriminatorOnly()
+    {
+        const string profile = "3f9a1b2c-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+        string key = profile + "_1a2b3c4d";
+        SessionTabViewModel session = MakeSession(
+            new SplitContainerModel
+            {
+                First = MakePane("pane-a", "SSH"),
+                Second = MakePane("pane-b", "SSH"),
+                Orientation = SplitOrientation.Horizontal
+            });
+        session.ServerId = key;
+
+        _sut.ToggleSplitOrientation(session);
+
+        string line = AssertLine("Toggled split orientation", LogIdentity.Session(key), "Vertical");
+        Assert.Contains("3f9a1b2c", line);
+        Assert.Contains("1a2b3c4d", line);
+        Assert.DoesNotContain(profile, line);
+        Assert.DoesNotContain(key, line);
     }
 
     [Fact]
@@ -290,6 +317,8 @@ public sealed class SplitServiceLogTitleTests : IAsyncLifetime
         Assert.DoesNotContain(SecretTitle, line);
         Assert.DoesNotContain(SecretPaneTitle, line);
         Assert.DoesNotContain(SecretText, line);
+        Assert.DoesNotContain(SessionId, line);
+        Assert.DoesNotContain(SourceSessionId, line);
         return line;
     }
 

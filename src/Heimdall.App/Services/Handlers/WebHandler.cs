@@ -180,11 +180,11 @@ internal sealed class WebHandler : IProtocolHandler
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or FileNotFoundException)
         {
-            Core.Logging.FileLogger.Warn($"Web external launch failed for {server.DisplayName}", ex);
+            Core.Logging.FileLogger.Warn($"Web external launch failed for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}", ex);
             return Fail(server.Id, _localizer.Format("ErrorWebExternalLaunchFailed", ex.Message));
         }
 
-        Core.Logging.FileLogger.Info($"Web console {server.DisplayName} opened externally.");
+        Core.Logging.FileLogger.Info($"Web console {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} opened externally.");
 
         // A browser that hands the address to an instance already running returns no process,
         // or one that exits at once: there is nothing left to watch, so the row goes back to idle

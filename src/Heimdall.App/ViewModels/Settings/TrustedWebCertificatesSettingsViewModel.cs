@@ -163,7 +163,7 @@ public sealed partial class TrustedWebCertificatesSettingsViewModel : Observable
         catch (Exception ex)
         {
             // A confirmation that could not be shown is not a yes.
-            FileLogger.Warn($"Trusted web certificates: the confirmation could not be shown, so {row.Endpoint} was kept", ex);
+            FileLogger.Warn($"Trusted web certificates: the confirmation could not be shown, so the entry was kept", ex);
             StatusMessage = _localizer.Format("ToastTrustedWebCertificateForgetFailed", ex.Message);
             return;
         }

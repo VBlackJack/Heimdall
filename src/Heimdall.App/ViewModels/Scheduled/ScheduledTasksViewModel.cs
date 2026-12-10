@@ -278,7 +278,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
     private async Task OnTaskDueAsync(ScheduledTaskDto task)
     {
         FileLogger.Info(
-            $"Executing scheduled task '{task.ServerName}' (serverId={task.ServerId}, type={task.ConnectionType}).");
+            $"Executing scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} (type={task.ConnectionType}).");
 
         _main.StatusText = _localizer.Format(
             "StatusScheduledTaskTriggered", task.ServerName, task.ConnectionType);
@@ -329,7 +329,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
             };
 
             FileLogger.Warn(
-                $"Scheduled task '{task.ServerName}' (serverId={task.ServerId}) connected nothing: "
+                $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connected nothing: "
                 + $"{diagnosis}. Re-point the task at the profile you mean.");
             _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed",
                 $"Server '{task.ServerName}' not found");
@@ -343,7 +343,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         catch (Exception ex)
         {
             FileLogger.Error(
-                $"Scheduled task '{task.ServerName}' connection failed", ex);
+                $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connection failed", ex);
             _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed", ex.Message);
         }
 

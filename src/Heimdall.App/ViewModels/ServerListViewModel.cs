@@ -830,7 +830,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 if (!string.Equals(GatedValues(AsLoaded(stored)), shownValues, StringComparison.Ordinal))
                 {
                     Core.Logging.FileLogger.Warn(
-                        $"Execution-trust for '{profile.DisplayName}' not saved: the stored profile changed after the question was shown.");
+                        $"Execution-trust for {Core.Logging.LogIdentity.Profile(profile.InventoryProfileId)} not saved: the stored profile changed after the question was shown.");
                     return false;
                 }
 
@@ -841,7 +841,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Failed to persist execution-trust for '{profile.DisplayName}'", ex);
+                $"Failed to persist execution-trust for {Core.Logging.LogIdentity.Profile(profile.InventoryProfileId)}", ex);
         }
     }
 
@@ -1369,7 +1369,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         if (server is null)
         {
             Core.Logging.FileLogger.Warn(
-                $"RestoreServerAsync could not find server with id={originalServerId}.");
+                $"RestoreServerAsync could not find server {Core.Logging.LogIdentity.Profile(originalServerId)}.");
             return false;
         }
 
@@ -2220,7 +2220,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             if (credential is null)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"External credential provider returned no result for {serverDto.DisplayName}");
+                    $"External credential provider returned no result for {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)}");
                 if (passwordOptional)
                 {
                     return false;
@@ -2246,7 +2246,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
 
             Core.Logging.FileLogger.Info(
-                $"External credential provider resolved password for {serverDto.DisplayName}");
+                $"External credential provider resolved password for {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)}");
             return false;
         }
         catch (OperationCanceledException)
@@ -2258,7 +2258,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"External credential provider failed for {serverDto.DisplayName}", ex);
+                $"External credential provider failed for {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)}", ex);
             if (passwordOptional)
             {
                 return false;

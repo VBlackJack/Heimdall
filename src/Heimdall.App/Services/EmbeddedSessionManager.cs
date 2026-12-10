@@ -669,13 +669,13 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             {
                 _connectionSm.TryTransition(serverId, ConnectionState.Connected);
                 WriteHostStatus(sessionTab, view.OwningPane, SessionStatusTokens.Connected);
-                Core.Logging.FileLogger.Info($"VNC connected: {serverId}");
+                Core.Logging.FileLogger.Info($"VNC connected: {Core.Logging.LogIdentity.Session(serverId)}");
             };
             view.SessionDisconnected += (serverId) =>
             {
                 _connectionSm.TryTransition(serverId, ConnectionState.Disconnected);
                 WriteHostStatus(sessionTab, view.OwningPane, SessionStatusTokens.Disconnected);
-                Core.Logging.FileLogger.Info($"VNC disconnected: {serverId}");
+                Core.Logging.FileLogger.Info($"VNC disconnected: {Core.Logging.LogIdentity.Session(serverId)}");
             };
             view.SessionError += (serverId, errorMsg) =>
             {
@@ -685,7 +685,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 // Free-form on purpose, as on the other failure paths: the pane shows the reason,
                 // and the display converter passes it through unchanged.
                 WriteHostStatus(sessionTab, view.OwningPane, localizedMsg);
-                Core.Logging.FileLogger.Error($"VNC error for {serverId}: length={errorMsg?.Length ?? 0}");
+                Core.Logging.FileLogger.Error($"VNC error for {Core.Logging.LogIdentity.Session(serverId)}: length={errorMsg?.Length ?? 0}");
             };
             WireVncSplitRequested(view, sessionTab);
             WireVncReconnectRequested(view, sessionTab);
@@ -697,7 +697,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                         // The message can name a host: log type and HResult, keep the stack for diagnosis.
                         var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"VNC init failed for {sessionTab.ServerId}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
+                            $"VNC init failed for {Core.Logging.LogIdentity.Session(sessionTab.ServerId)}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -716,13 +716,13 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             {
                 _connectionSm.TryTransition(serverId, ConnectionState.Connected);
                 WriteHostStatus(sessionTab, view.OwningPane, SessionStatusTokens.Connected);
-                Core.Logging.FileLogger.Info($"Web console loaded: {serverId}");
+                Core.Logging.FileLogger.Info($"Web console loaded: {Core.Logging.LogIdentity.Session(serverId)}");
             };
             view.SessionError += (serverId, errorMsg) =>
             {
                 _connectionSm.SetError(serverId, errorMsg);
                 WriteHostStatus(sessionTab, view.OwningPane, errorMsg);
-                Core.Logging.FileLogger.Warn($"Web console error for {serverId}: length={errorMsg?.Length ?? 0}");
+                Core.Logging.FileLogger.Warn($"Web console error for {Core.Logging.LogIdentity.Session(serverId)}: length={errorMsg?.Length ?? 0}");
             };
             view.SessionRetrying += (serverId) =>
             {
@@ -741,7 +741,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                         // The message can name a host: log type and HResult, keep the stack for diagnosis.
                         var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"Web console init failed for {sessionTab.ServerId}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
+                            $"Web console init failed for {Core.Logging.LogIdentity.Session(sessionTab.ServerId)}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -1318,7 +1318,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         if (_connectionSm.TryEndSession(pane.ServerId, reason))
         {
             Core.Logging.FileLogger.Info(
-                $"Session ended with its pane open: {pane.ServerId} " +
+                $"Session ended with its pane open: {Core.Logging.LogIdentity.Session(pane.ServerId)} " +
                 $"({(reason is null ? ConnectionState.Disconnected : ConnectionState.Error)}).");
         }
     }

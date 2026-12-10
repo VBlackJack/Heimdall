@@ -257,7 +257,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
                 return;
             }
 
-            FileLogger.Error($"Web console init failed for {_session?.ServerId}", ex);
+            FileLogger.Error($"Web console init failed for {LogIdentity.Session(_session?.ServerId)}", ex);
             ReportFailure(ex.Message);
         }
     }
@@ -345,7 +345,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
             return;
         }
 
-        FileLogger.Warn($"Web console {_session.ServerId} navigation failed: {e.WebErrorStatus}.");
+        FileLogger.Warn($"Web console {LogIdentity.Session(_session.ServerId)} navigation failed: {e.WebErrorStatus}.");
         ReportFailure(reason);
     }
 

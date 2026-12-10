@@ -303,7 +303,7 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
             SettingRanges.Of(nameof(AppSettings.SharedSourceReloadRetryDelayMs)).Clamp(settings.SharedSourceReloadRetryDelayMs));
 
         SharedSessionImportReportBuilder.Options reportOptions = SharedSessionImportReportBuilder.Options.FromSettings(settings);
-        ReadOutcome read = await ReadWithRetriesAsync(path, attempts, retryDelay, cancellationToken).ConfigureAwait(false);
+        ReadOutcome read = await ReadWithRetriesAsync(source.Id, path, attempts, retryDelay, cancellationToken).ConfigureAwait(false);
         string reason;
         string logReason;
         if (read.Content is { } content)
@@ -329,8 +329,8 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
                     parsed.Gateways);
                 _lastGood[source.Id] = loaded;
                 FileLogger.Info(
-                    $"Shared sessions: source '{name}' ({source.Id}) loaded {parsed.Profiles.Count} profile(s), "
-                    + $"{parsed.Gateways.Count} gateway(s), {parsed.Warnings.Count} warning(s), {parsed.Dropped} dropped, from {path}.");
+                    $"Shared sessions: {LogIdentity.Source(source.Id)} loaded {parsed.Profiles.Count} profile(s), "
+                    + $"{parsed.Gateways.Count} gateway(s), {parsed.Warnings.Count} warning(s), {parsed.Dropped} dropped.");
 
                 if (_cache is not null)
                 {
@@ -356,7 +356,7 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
 
         if (previous is not null && previous.Profiles.Count > 0)
         {
-            FileLogger.Warn($"Shared sessions: source '{name}' ({source.Id}) keeps its previous sessions: {logReason}");
+            FileLogger.Warn($"Shared sessions: {LogIdentity.Source(source.Id)} keeps its previous sessions: {logReason}");
             return previous with
             {
                 State = previous.State with
@@ -400,19 +400,19 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
         if (!string.Equals(copy.OriginalPath, path, StringComparison.OrdinalIgnoreCase))
         {
             FileLogger.Warn(
-                $"Shared sessions: the offline copy of source {source.Id} was taken from {copy.OriginalPath}, not {path}; ignored.");
+                $"Shared sessions: the offline copy of {LogIdentity.Source(source.Id)} was taken from another path; ignored.");
             return null;
         }
 
         Parsed? parsed = TryParse(source.Id, name, copy.Content, resolver, reportOptions, out string? parseError, out string? parseErrorLog);
         if (parsed is null || parsed.Profiles.Count == 0)
         {
-            FileLogger.Warn($"Shared sessions: the offline copy of source {source.Id} holds no usable session{(parseErrorLog is null ? string.Empty : ": " + parseErrorLog)}");
+            FileLogger.Warn($"Shared sessions: the offline copy of {LogIdentity.Source(source.Id)} holds no usable session{(parseErrorLog is null ? string.Empty : ": " + parseErrorLog)}");
             return null;
         }
 
         FileLogger.Warn(
-            $"Shared sessions: source '{name}' ({source.Id}) loaded {parsed.Profiles.Count} profile(s) from its offline copy "
+            $"Shared sessions: {LogIdentity.Source(source.Id)} loaded {parsed.Profiles.Count} profile(s) from its offline copy "
             + $"of {copy.LoadedAtUtc:O}: {logReason}");
         return new SourceLoad(
             new SharedSessionSourceState(
@@ -545,6 +545,7 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
     /// between two: a sync client holds a file it is writing, and deletes and recreates it.
     /// </summary>
     private async Task<ReadOutcome> ReadWithRetriesAsync(
+        string? sourceId,
         string path,
         int attempts,
         TimeSpan retryDelay,
@@ -574,7 +575,7 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
                 failure = ex;
                 if (attempt < attempts)
                 {
-                    FileLogger.Info($"Shared sessions: {path} could not be read (attempt {attempt} of {attempts}): {ExceptionLogText.Describe(ex)}");
+                    FileLogger.Info($"Shared sessions: {LogIdentity.Source(sourceId)} could not be read (attempt {attempt} of {attempts}): {ExceptionLogText.Describe(ex)}");
                 }
             }
         }
@@ -645,7 +646,7 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
 
     private static SourceLoad Failed(SharedSessionSourceDto source, string name, string path, string message, string? logMessage = null)
     {
-        FileLogger.Warn($"Shared sessions: source '{name}' ({source.Id}) not loaded: {logMessage ?? message}");
+        FileLogger.Warn($"Shared sessions: {LogIdentity.Source(source.Id)} not loaded: {logMessage ?? message}");
         return new SourceLoad(
             new SharedSessionSourceState(
                 source.Id ?? string.Empty,
