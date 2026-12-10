@@ -111,8 +111,47 @@ refuses a log call of the SSH, SFTP and RDP libraries, of the application's SSH,
 Plink, gateway and host-key files, and of the shared connect path that interpolates a display name,
 a remote server, an RD Gateway, a host or a `.Host` member. Accepted exceptions: the loopback bind
 address and local port of a tunnel name nothing (P3-9), and file and remote paths go through the
-path masker below (P3-10). Not covered yet: the WinRM, web, Citrix and network discovery lines, and
-some server list lines.
+path masker below (P3-10).
+
+**The same rule now covers every `FileLogger` call of `src`, not only the files above.** The checked calls
+write no profile display name, a scheduled task's server name, a remote server or endpoint, a host
+member, the title of a window, a tab or a pane, or a raw server, session, profile or shared source
+id, whether it is interpolated, passed as a bare argument or handed to `string.Format` or a localizer
+format, and also through a local variable assigned straight from one of them in the same method. The WinRM, web and Citrix
+handlers, the server list (single and bulk connect, execution trust, credential provider), the
+session coordinator, the split service, the embedded session manager, the session window service,
+the tunnels view model, the shared sessions code (provider, source cache, source watcher, import
+report), the task scheduler and its view model, the macro player and service, the RDP autofill (it
+keeps the window class and the process name, never a foreign window's title, which can carry a
+host), the RDP certificate prompt and the working-area clamp follow it. Besides `Profile` and
+`Gateway`, `LogIdentity` writes `Session` (a key minted from a GUID profile id reads as the profile
+and its 8 hex digit discriminator, so the lines of one tab can be matched, and a companion SFTP
+pane's key reads as its SSH tab followed by `sftp=` and its own token; any other key, such as an
+imported id that only looks like a minted one, is never decoded and is written as `session=` and
+its short form, which cannot be matched with a `profile=` line; a tool tab is `tool tab`, never a
+profile or a quick connect; a blank key is `no session`; where the value is a profile id the line
+uses `Profile`), `Scope` (`scope=1a2b3c4d`, for the random scope of a prompt), `Identifier`, `ScheduledTask` (`task=1a2b3c4d`, with the profile
+only when the task has one: a task without a profile id is not a quick connect), `Source` (one
+short form per shared source, `source=1a2b3c4d`) and `Macro` (`macro=1a2b3c4d`). The short form of an id that is not a GUID is the first 8 hex digits
+of its unsalted SHA-256: it hides the text, but someone who can guess the id (a host name, a
+customer name) can confirm the guess against the log. No line
+writes any more the name of a server tree folder, a macro's name, the name, the
+path or the watched folder of a shared source, a published Citrix application or the StoreFront
+address, the alias of an imported OpenSSH entry, the key of a trusted host key or certificate
+entry or the endpoint of a trusted web certificate. `ConnectionIdentityLogGuardTests` enforces the
+names and the raw ids listed in the first paragraph over all of `src`; it does not check the
+folder, macro, Citrix and OpenSSH names of this paragraph, which the edits above removed and
+review keeps out (named exceptions, each with its reason, are listed in the test; there is none
+today). The TFTP server of the file server tool still writes the address of the client that asks for a
+file (`EphemeralFileServer.cs`, two lines), because that address is the only thing the line is
+for. Not covered yet: the text of the remote side of a VNC session (the server's refusal reason and
+error text, which the embedded VNC view writes as it received them); text that reaches the log
+through a method parameter, a result, a logging delegate or an `ILogger` argument (the WinRM preflight, the NDJSON append log, the exit sequence and
+its steps, the RDP disconnect teardown, the Plink size session, the session log service, the SFTP
+browser view's callback, the reason texts a shared session source reports when its file fails to
+parse), file paths of the Citrix launcher and ICA file, and a host held in a local variable of
+another name than the guard lists (`host`, `target`, `address`), which is reviewed by hand, as are
+the network tools' own targets.
 
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
 agent preflight and SFTP connect paths never write the host, the remote port, the user name, a

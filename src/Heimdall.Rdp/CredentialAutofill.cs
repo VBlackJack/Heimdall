@@ -248,7 +248,7 @@ public static partial class CredentialAutofill
                 if (target is not null)
                 {
                     FileLogger.Info(
-                        $"CredentialAutofill dialog candidate found on scan {scan}: handle=0x{target.Value.Handle.ToInt64():X} class={target.Value.ClassName} title='{target.Value.Title}' pid={target.Value.ProcessId} process={target.Value.ProcessName}");
+                        $"CredentialAutofill dialog candidate found on scan {scan}: handle=0x{target.Value.Handle.ToInt64():X} class={target.Value.ClassName} pid={target.Value.ProcessId} process={target.Value.ProcessName}");
 
                     // Allow the dialog to fully render.
                     await Task.Delay(DefaultFocusDelay, cancellationToken).ConfigureAwait(false);
@@ -596,7 +596,7 @@ public static partial class CredentialAutofill
     private static bool InjectPassword(WindowInfo dialog, char[] passwordBuffer)
     {
         FileLogger.Info(
-            $"CredentialAutofill injecting: handle=0x{dialog.Handle.ToInt64():X} class={dialog.ClassName} title='{dialog.Title}'");
+            $"CredentialAutofill injecting: handle=0x{dialog.Handle.ToInt64():X} class={dialog.ClassName}");
 
         SetForegroundWindow(dialog.Handle);
         var foregroundHandle = GetForegroundWindow();
@@ -729,7 +729,7 @@ public static partial class CredentialAutofill
 
                 SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
                 FileLogger.Info(
-                    $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X} title='{targetButton.Title}'");
+                    $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
                 return true;
             });
     }

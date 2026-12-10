@@ -411,7 +411,7 @@ public static class WorkingAreaMinimumBehavior
         {
             // A window that cannot be measured keeps the height it declared.
             Core.Logging.FileLogger.Warn(
-                $"Working-area height clamp skipped for '{window.Title}'", ex);
+                $"Working-area height clamp skipped for a {window.GetType().Name}", ex);
         }
     }
 
@@ -495,7 +495,7 @@ public static class WorkingAreaMinimumBehavior
             // A window that cannot be measured keeps its declared minimum: worse than clamped, but
             // never worse than a window that fails to open.
             Core.Logging.FileLogger.Warn(
-                $"Working-area minimum clamp skipped for '{window.Title}'", ex);
+                $"Working-area minimum clamp skipped for a {window.GetType().Name}", ex);
         }
     }
 }

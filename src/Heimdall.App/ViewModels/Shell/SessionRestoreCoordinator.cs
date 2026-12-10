@@ -120,7 +120,7 @@ public sealed class SessionRestoreCoordinator : ISessionRestoreCoordinator
             {
                 // Swallowed on purpose: the sessions queued behind this one are independent, and
                 // the shortfall is reported once below rather than per failure.
-                FileLogger.Error($"Session snapshot restore failed for {session.ServerId}.", ex);
+                FileLogger.Error($"Session snapshot restore failed for {LogIdentity.Profile(session.ServerId)}.", ex);
             }
         }
 

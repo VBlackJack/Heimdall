@@ -678,7 +678,7 @@ public partial class ServerListViewModel
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Failed to save the colour of folder '{folderPath}'", ex);
+            Core.Logging.FileLogger.Warn($"Failed to save the colour of a server folder", ex);
         }
     }
 

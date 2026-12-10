@@ -272,8 +272,31 @@ public sealed class MainWindowTreeDnsWarmupTests
             CancellationToken.None);
 
         string entry = Assert.Single(log);
-        Assert.Contains("gateway-only.example.test", entry, StringComparison.Ordinal);
+        Assert.DoesNotContain("gateway-only.example.test", entry, StringComparison.Ordinal);
         Assert.Contains(nameof(SocketException), entry, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The lookup logs through a profile tag, never the host: the tag is built from the profile id
+    /// and handed to the lookup, whose log delegate writes it in front of the message.
+    /// </summary>
+    [Fact]
+    public void WarmDns_SourceContract_HandsTheProfileTagToTheLookup()
+    {
+        string body = "{" + ExtractMethodBody(
+            ReadTreeInteractionsSource(),
+            "private void WarmDns(ServerItemViewModel server)") + "}";
+
+        Assert.True(
+            Views.EmbeddedRdp.ViewSource.IsStatementOfTheMethodBody(
+                body,
+                "string profileTag = Heimdall.Core.Logging.LogIdentity.Profile(server.Id);"),
+            "WarmDns must build the profile tag from the profile id.");
+        Assert.True(
+            Views.EmbeddedRdp.ViewSource.IsStatementOfTheMethodBody(
+                body,
+                "_ = WarmDnsAsync(server.RemoteServer, profileTag, cancellationToken);"),
+            "WarmDns must hand the tag to the lookup, not the host.");
     }
 
     /// <summary>

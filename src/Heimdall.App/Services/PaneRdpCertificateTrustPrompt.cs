@@ -146,8 +146,8 @@ internal sealed class PaneRdpCertificateTrustPrompt(
             // stops", which the coalescer above may well not do: another pane holding the same
             // question can have answered, and this connection is then handed that answer.
             FileLogger.Warn(
-                "[RdpCertPrompt] no session surface is registered for scope "
-                + $"'{context.PromptScopeId}' ({LogTag(context)}); the question "
+                "[RdpCertPrompt] no session surface is registered for "
+                + $"{LogIdentity.Scope(context.PromptScopeId)} ({LogTag(context)}); the question "
                 + "was not asked here, and no answer was recorded for it.");
             return Task.FromResult(RdpTrustAnswer.NotAsked);
         }

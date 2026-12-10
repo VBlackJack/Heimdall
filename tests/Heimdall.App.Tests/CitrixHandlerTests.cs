@@ -20,6 +20,7 @@ using Heimdall.App.Services;
 using Heimdall.App.Services.Handlers;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Security.Vault;
 using Heimdall.Core.StateMachine;
 
@@ -377,7 +378,11 @@ public sealed class CitrixHandlerTests
         Assert.Equal(2, logs.Count);
         Assert.All(logs, log =>
         {
-            Assert.Contains(safeLogUrl, log, StringComparison.Ordinal);
+            Assert.Contains(LogIdentity.Profile(server.Id), log, StringComparison.Ordinal);
+            Assert.DoesNotContain(safeLogUrl, log, StringComparison.Ordinal);
+            Assert.DoesNotContain("citrix.example.com", log, StringComparison.Ordinal);
+            Assert.DoesNotContain(server.Id, log, StringComparison.Ordinal);
+            Assert.DoesNotContain(server.DisplayName, log, StringComparison.Ordinal);
             Assert.DoesNotContain(rawUrl, log, StringComparison.Ordinal);
             Assert.DoesNotContain("access_token", log, StringComparison.Ordinal);
             Assert.DoesNotContain("fragment", log, StringComparison.Ordinal);

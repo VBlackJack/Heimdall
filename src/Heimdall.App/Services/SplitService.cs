@@ -126,7 +126,7 @@ public sealed class SplitService : ISplitService
         {
             cts.Dispose();
             Core.Logging.FileLogger.Debug(
-                $"RegisterSession ignored: session '{session.ServerId}' is already registered.");
+                $"RegisterSession ignored: session {Core.Logging.LogIdentity.Session(session.ServerId)} is already registered.");
         }
     }
 
@@ -194,7 +194,7 @@ public sealed class SplitService : ISplitService
             if (targetPane is null)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"Split aborted: target pane '{paneId}' not found in session '{session.ServerId}'.");
+                    $"Split aborted: target pane '{paneId}' not found in session {Core.Logging.LogIdentity.Session(session.ServerId)}.");
                 return;
             }
 
@@ -202,7 +202,7 @@ public sealed class SplitService : ISplitService
             {
                 SetStatusText?.Invoke(_localizer["SplitMaxPanesReached"]);
                 Core.Logging.FileLogger.Info(
-                    $"Split rejected: max {MaxPanesPerTab} panes reached for '{session.ServerId}'.");
+                    $"Split rejected: max {MaxPanesPerTab} panes reached for {Core.Logging.LogIdentity.Session(session.ServerId)}.");
                 return;
             }
 
@@ -217,7 +217,7 @@ public sealed class SplitService : ISplitService
             if (serverDto is null)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"Split aborted: server '{serverId}' not found in inventory.");
+                    $"Split aborted: server {Core.Logging.LogIdentity.Profile(serverId)} not found in inventory.");
                 return;
             }
 
@@ -318,7 +318,7 @@ public sealed class SplitService : ISplitService
                 orientation, container.SplitRatio);
 
             Core.Logging.FileLogger.Info(
-                $"Split session with server '{serverDto.Id}' as {orientation}.");
+                $"Split session with server {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)} as {orientation}.");
         }
         catch (OperationCanceledException)
         {
@@ -328,7 +328,7 @@ public sealed class SplitService : ISplitService
             }
 
             Core.Logging.FileLogger.Info(
-                $"Split cancelled for session '{session.ServerId}' - tab closed during connection.");
+                $"Split cancelled for session {Core.Logging.LogIdentity.Session(session.ServerId)} - tab closed during connection.");
         }
         catch (Exception ex)
         {
@@ -425,7 +425,7 @@ public sealed class SplitService : ISplitService
             session.RootContent, targetPane.PaneId, container));
 
         Core.Logging.FileLogger.Info(
-            $"Split session '{session.ServerId}' with tool '{toolId}' as {orientation}.");
+            $"Split session {Core.Logging.LogIdentity.Session(session.ServerId)} with tool '{toolId}' as {orientation}.");
         return true;
     }
 
@@ -468,7 +468,7 @@ public sealed class SplitService : ISplitService
         {
             SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
             Core.Logging.FileLogger.Warn(
-                $"Merge aborted: source '{sourceSessionId}' not found, same as target, or has no host control.");
+                $"Merge aborted: source {Core.Logging.LogIdentity.Session(sourceSessionId)} not found, same as target, or has no host control.");
             return;
         }
 
@@ -506,7 +506,7 @@ public sealed class SplitService : ISplitService
         {
             SetStatusText?.Invoke(_localizer["SplitMergeBlockedByConnecting"]);
             Core.Logging.FileLogger.Info(
-                $"Merge blocked: source session '{source.ServerId}' has not attached yet.");
+                $"Merge blocked: source session {Core.Logging.LogIdentity.Session(source.ServerId)} has not attached yet.");
             return;
         }
 
@@ -586,7 +586,7 @@ public sealed class SplitService : ISplitService
         }
 
         Core.Logging.FileLogger.Info(
-            $"Merged session '{sourceSessionId}' into '{target.ServerId}' as {orientation} split.");
+            $"Merged session {Core.Logging.LogIdentity.Session(sourceSessionId)} into {Core.Logging.LogIdentity.Session(target.ServerId)} as {orientation} split.");
 
         var sourceOriginalId = SplitTreeHelper.FirstLeaf(sourceContent)?.OriginalServerId ?? "";
         LayoutMemory.Record(
@@ -792,7 +792,7 @@ public sealed class SplitService : ISplitService
             {
                 MarkPaneReconnectFailed(pane, "ErrorServerNotFound", detail: null);
                 Core.Logging.FileLogger.Warn(
-                    $"ReconnectPane failed: server '{serverId}' no longer in inventory.");
+                    $"ReconnectPane failed: server {Core.Logging.LogIdentity.Profile(serverId)} no longer in inventory.");
                 return;
             }
 
@@ -840,7 +840,7 @@ public sealed class SplitService : ISplitService
                     pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
                     SetStatusText?.Invoke(needMessage);
                     Core.Logging.FileLogger.Info(
-                        $"ReconnectPane stopped on a question for server '{paneScopedServerDto.Id}'.");
+                        $"ReconnectPane stopped on a question for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)}.");
                     return;
                 }
 
@@ -856,7 +856,7 @@ public sealed class SplitService : ISplitService
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
                 Core.Logging.FileLogger.Warn(
-                    $"ReconnectPane failed for server '{paneScopedServerDto.Id}'.");
+                    $"ReconnectPane failed for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)}.");
                 return;
             }
 
@@ -873,7 +873,7 @@ public sealed class SplitService : ISplitService
                 SafeDisposeSessionResult(result.Session);
                 CleanupOrphanedPane(paneScopedServerDto.Id);
                 Core.Logging.FileLogger.Info(
-                    $"ReconnectPane cancelled for server '{paneScopedServerDto.Id}' - session or pane removed.");
+                    $"ReconnectPane cancelled for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)} - session or pane removed.");
                 return;
             }
 
@@ -924,7 +924,7 @@ public sealed class SplitService : ISplitService
             TryTeardownFailedDispatchState(ref pendingDispatchKey, "ReconnectPane cancellation");
             ReleaseOldConnectionStateOnce("ReconnectPane cancellation");
             Core.Logging.FileLogger.Info(
-                $"ReconnectPane cancelled for session '{session.ServerId}' - tab closed during reconnection.");
+                $"ReconnectPane cancelled for session {Core.Logging.LogIdentity.Session(session.ServerId)} - tab closed during reconnection.");
         }
         catch (Exception ex)
         {
@@ -1040,7 +1040,7 @@ public sealed class SplitService : ISplitService
                 DisconnectDetachedHosts(session, detachedHostControls);
                 detachedHostControls = null;
                 Core.Logging.FileLogger.Info(
-                    $"Swap split panes aborted for '{session.ServerId}' - tab closed during the swap.");
+                    $"Swap split panes aborted for {Core.Logging.LogIdentity.Session(session.ServerId)} - tab closed during the swap.");
                 return;
             }
 
@@ -1053,13 +1053,13 @@ public sealed class SplitService : ISplitService
             session.NotifyShimPropertiesChanged();
 
             Core.Logging.FileLogger.Info(
-                string.Format(_localizer["LogSplitSwapped"], session.ServerId));
+                string.Format(_localizer["LogSplitSwapped"], Core.Logging.LogIdentity.Session(session.ServerId)));
         }
         catch (OperationCanceledException)
         {
             TryRestoreDetachedHostControls(session, detachedHostControls);
             Core.Logging.FileLogger.Info(
-                $"Swap split panes cancelled for session '{session.ServerId}'.");
+                $"Swap split panes cancelled for session {Core.Logging.LogIdentity.Session(session.ServerId)}.");
         }
         catch (Exception ex)
         {
@@ -1091,7 +1091,7 @@ public sealed class SplitService : ISplitService
 
         Core.Logging.FileLogger.Info(
             string.Format(_localizer["LogSplitOrientationToggled"],
-                session.ServerId, container.Orientation));
+                Core.Logging.LogIdentity.Session(session.ServerId), container.Orientation));
     }
 
     // ── Cleanup ──────────────────────────────────────────────────────
@@ -1116,12 +1116,12 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Connection state teardown failed for orphaned server '{serverId}': "
+                $"Connection state teardown failed for orphaned server {Core.Logging.LogIdentity.Session(serverId)}: "
                 + $"{SshDialogFailureText.LogDetail(ex)}. Continuing the cleanup.");
         }
 
         Core.Logging.FileLogger.Info(
-            $"Cleaned up orphaned pane resources for server '{serverId}'.");
+            $"Cleaned up orphaned pane resources for server {Core.Logging.LogIdentity.Session(serverId)}.");
     }
 
     private void TeardownFailedConnectionState(string? serverId)
@@ -1147,7 +1147,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to tear down the failed attempt state for '{key}': {SshDialogFailureText.LogDetail(ex)}");
+                $"{context}: failed to tear down the failed attempt state for {Core.Logging.LogIdentity.Session(key)}: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 
@@ -1173,7 +1173,7 @@ public sealed class SplitService : ISplitService
         if (decision.Verdict != CloseVerdict.Allow)
         {
             Core.Logging.FileLogger.Info(
-                $"CloseAllPanes withheld for '{session.ServerId}': {decision.Verdict}.");
+                $"CloseAllPanes withheld for {Core.Logging.LogIdentity.Session(session.ServerId)}: {decision.Verdict}.");
             string reasonKey = decision.ReasonKey ?? CloseGuardLocaleKeys.BlockedGeneric;
             return decision.Verdict == CloseVerdict.Defer
                 ? PaneCloseResult.Deferred(reasonKey)
@@ -1388,7 +1388,7 @@ public sealed class SplitService : ISplitService
     private void NotifyForcedEmbeddedMode(ServerProfileDto serverDto)
     {
         Core.Logging.FileLogger.Info(
-            $"SplitService converted server '{serverDto.Id}' from External to Embedded for split-pane hosting");
+            $"SplitService converted server {Core.Logging.LogIdentity.Profile(serverDto.InventoryProfileId)} from External to Embedded for split-pane hosting");
         _dialogService.ShowInfo(
             _localizer["SplitForcedEmbeddedTitle"],
             _localizer.Format("SplitForcedEmbeddedMessage", serverDto.DisplayName));
@@ -1417,7 +1417,7 @@ public sealed class SplitService : ISplitService
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"{context}: failed to release old connection state for '{oldServerId}': {SshDialogFailureText.LogDetail(ex)}");
+                $"{context}: failed to release old connection state for {Core.Logging.LogIdentity.Session(oldServerId)}: {SshDialogFailureText.LogDetail(ex)}");
         }
     }
 

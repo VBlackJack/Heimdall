@@ -71,7 +71,7 @@ public static class AdHocProfileIds
     /// reader looking for two defects.
     /// </remarks>
     public static string DescribeRemint(string? candidateId) =>
-        $"Imported profile carried the identifier '{candidateId}', which belongs to the "
+        $"Imported profile carried {Logging.LogIdentity.Identifier(candidateId)}, which belongs to the "
         + "quick-connect namespace; a fresh identifier was assigned so it cannot share a "
         + "certificate approval with a destination typed by hand.";
 }

@@ -199,7 +199,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
         {
-            FileLogger.Warn($"Shared sessions: source {sourceId} is not watched, its path is not usable", ex);
+            FileLogger.Warn($"Shared sessions: {LogIdentity.Source(sourceId)} is not watched, its path is not usable", ex);
             return null;
         }
 
@@ -242,7 +242,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
             }
 
             FileLogger.Info(
-                $"Shared sessions: the folder of source {sourceId} does not exist yet ({watch.Directory}); "
+                $"Shared sessions: the folder of {LogIdentity.Source(sourceId)} does not exist yet; "
                 + $"tried again every {RewatchInterval.TotalSeconds:0} s.");
             return false;
         }
@@ -265,7 +265,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         catch (Exception ex) when (ex is ArgumentException or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
         {
             fileWatcher?.Dispose();
-            FileLogger.Warn($"Shared sessions: source {sourceId} could not be watched", ex);
+            FileLogger.Warn($"Shared sessions: {LogIdentity.Source(sourceId)} could not be watched", ex);
             return false;
         }
 
@@ -284,7 +284,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
     internal void OnWatchFailed(string sourceId, FileSystemWatcher? failed, string reason)
     {
         FileLogger.Warn(
-            $"Shared sessions: the watch on source {sourceId} reported an error ({reason}); "
+            $"Shared sessions: the watch on {LogIdentity.Source(sourceId)} reported an error ({reason}); "
             + $"tried again every {RewatchInterval.TotalSeconds:0} s.");
         lock (_gate)
         {
@@ -318,7 +318,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
             }
 
             watch.RewatchTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            FileLogger.Info($"Shared sessions: source {sourceId} is watched again; it is read again.");
+            FileLogger.Info($"Shared sessions: {LogIdentity.Source(sourceId)} is watched again; it is read again.");
         }
 
         NotifyChanged(sourceId);
@@ -345,7 +345,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Shared sessions: reloading source {sourceId} after a change failed", ex);
+            FileLogger.Warn($"Shared sessions: reloading {LogIdentity.Source(sourceId)} after a change failed", ex);
         }
     }
 

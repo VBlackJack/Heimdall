@@ -1386,7 +1386,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key for {key}", ex);
+                $"Failed to persist a host key", ex);
         }
     }
 
@@ -1406,7 +1406,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key metadata for {key}", ex);
+                $"Failed to persist host key metadata", ex);
         }
     }
 
@@ -1481,7 +1481,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key removal for {key}", ex);
+                $"Failed to persist a host key removal", ex);
         }
     }
 
@@ -1500,7 +1500,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist FTPS certificate metadata for {key}", ex);
+                $"Failed to persist FTPS certificate metadata", ex);
         }
     }
 
@@ -1526,7 +1526,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist the web console zoom for {profileId}", ex);
+                $"Failed to persist the web console zoom for {Heimdall.Core.Logging.LogIdentity.Profile(profileId)}", ex);
         }
     }
 
@@ -1545,7 +1545,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist web certificate metadata for {key}", ex);
+                $"Failed to persist web certificate metadata", ex);
         }
     }
 
