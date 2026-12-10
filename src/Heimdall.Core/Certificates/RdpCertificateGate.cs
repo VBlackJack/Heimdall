@@ -109,6 +109,30 @@ public static class RdpCertificateGate
             : RdpConnectionDecision.Proceed;
 
     /// <summary>
+    /// Whether the stored password may be handed to the control for this connection.
+    /// </summary>
+    /// <param name="authenticationLevel">The level that was applied to the control.</param>
+    /// <param name="outcome">
+    /// What the certificate check concluded, or null when none ran, none could run or it threw.
+    /// </param>
+    /// <returns>
+    /// True when the level is not <see cref="NoServerAuthenticationRequired"/> (Windows
+    /// authenticates the server itself), or when it is and the user trusted the certificate.
+    /// False otherwise, including at level 0 with no outcome.
+    /// </returns>
+    /// <remarks>
+    /// <see cref="Decide"/> lets a session open on every outcome but two, which is right for the
+    /// session and wrong for the secret: an unreachable probe, an endpoint with no certificate
+    /// and an absent check all open the session while nobody verified who answers. With nothing
+    /// else checking the server, the password goes only where a person vouched for it.
+    /// </remarks>
+    public static bool MayHandStoredPassword(
+        int authenticationLevel,
+        RdpVerificationOutcome? outcome)
+        => authenticationLevel != NoServerAuthenticationRequired
+            || outcome == RdpVerificationOutcome.TrustedByUser;
+
+    /// <summary>
     /// Runs the check when one is owed, and says what to do with the connection.
     /// </summary>
     /// <param name="authenticationLevel">The level about to be applied.</param>

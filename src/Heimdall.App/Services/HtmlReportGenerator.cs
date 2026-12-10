@@ -391,11 +391,10 @@ code {
     private static void AppendSummary(StringBuilder sb, AuditReport report, Func<string, string> l)
     {
         var allChecks = report.Chapters.SelectMany(c => c.Checks).ToList();
-        var passCount = allChecks.Count(c => c.Status == AuditStatus.Pass);
-        var warnCount = allChecks.Count(c => c.Status == AuditStatus.Warning);
-        var failCount = allChecks.Count(c => c.Status == AuditStatus.Fail);
-        var errorCount = allChecks.Count(c => c.Status == AuditStatus.Error);
-        var skippedCount = allChecks.Count(c => c.Status == AuditStatus.Skipped);
+        // The rows count the scored checks only, so they agree with the percentage beside them.
+        var tally = AuditScore.Tally(allChecks);
+        var skippedCount = allChecks.Count(c => c.Status == AuditStatus.Skipped && !c.IsInformational);
+        var informationalCount = allChecks.Count(c => c.IsInformational);
 
         // Skipped and informational checks do not count; with no scored check there is no score.
         var compliancePercent = AuditScore.Compute(allChecks);
@@ -419,11 +418,15 @@ code {
         // Status counts table
         sb.AppendLine("<div class=\"summary-table\">");
         sb.AppendLine("<table>");
-        AppendSummaryRow(sb, "pass", l("AuditStatusPass"), passCount, l("AuditReportChecks"));
-        AppendSummaryRow(sb, "warning", l("AuditStatusWarn"), warnCount, l("AuditReportChecks"));
-        AppendSummaryRow(sb, "fail", l("AuditStatusFail"), failCount, l("AuditReportChecks"));
-        AppendSummaryRow(sb, "error", l("AuditStatusError"), errorCount, l("AuditReportChecks"));
+        AppendSummaryRow(sb, "pass", l("AuditStatusPass"), tally.Pass, l("AuditReportChecks"));
+        AppendSummaryRow(sb, "warning", l("AuditStatusWarn"), tally.Warning, l("AuditReportChecks"));
+        AppendSummaryRow(sb, "fail", l("AuditStatusFail"), tally.Fail, l("AuditReportChecks"));
+        AppendSummaryRow(sb, "error", l("AuditStatusError"), tally.Error, l("AuditReportChecks"));
         AppendSummaryRow(sb, "skipped", l("AuditStatusSkip"), skippedCount, l("AuditReportChecks"));
+        if (informationalCount > 0)
+        {
+            AppendSummaryRow(sb, "skipped", l("AuditCheckInformational"), informationalCount, l("AuditReportChecks"));
+        }
         sb.AppendLine("</table>");
         sb.AppendLine("</div>");
 

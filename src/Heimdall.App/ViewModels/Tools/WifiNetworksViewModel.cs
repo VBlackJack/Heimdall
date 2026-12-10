@@ -112,7 +112,7 @@ public sealed partial class WifiNetworksViewModel : ObservableObject, IDisposabl
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WifiNetworks scan failed: {ex.Message}");
+            FileLogger.Warn($"WifiNetworks scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ErrorText = ex.Message;
             HasError = true;
         }

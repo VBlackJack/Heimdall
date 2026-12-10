@@ -204,8 +204,8 @@ public partial class CertInspectorView : UserControl, IToolView
         BtnCopyAll.Content = L("ToolCertBtnCopyAll");
         BtnExportCsv.Content = L("ToolCertBtnExport");
 
-        BtnProfileQuick.ToolTip = $"{L("ToolCertScanProfileQuick")} ({NetworkToolPresets.TlsQuickScanPorts.Length} ports)";
-        BtnProfileExtended.ToolTip = $"{L("ToolCertScanProfileExtended")} ({NetworkToolPresets.TlsExtendedScanPorts.Length} ports)";
+        BtnProfileQuick.ToolTip = DescribeScanProfile(_localizer, L("ToolCertScanProfileQuick"), NetworkToolPresets.TlsQuickScanPorts.Length);
+        BtnProfileExtended.ToolTip = DescribeScanProfile(_localizer, L("ToolCertScanProfileExtended"), NetworkToolPresets.TlsExtendedScanPorts.Length);
         AutomationProperties.SetName(BtnProfileQuick, L("ToolCertScanProfileQuick"));
         AutomationProperties.SetName(BtnProfileExtended, L("ToolCertScanProfileExtended"));
         AutomationProperties.SetName(BtnProfileCustom, L("ToolCertScanProfileCustom"));
@@ -387,7 +387,7 @@ public partial class CertInspectorView : UserControl, IToolView
         }
 
         BtnCheck.Content = _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
-        BtnCheck.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnCheck.ClearValue(Button.ForegroundProperty);
         BtnCheck.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnCheck, _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck"));
         SetScanInputsEnabled(true);
@@ -398,7 +398,7 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtSubject.Text = summary.Subject;
         TxtIssuer.Text = summary.Issuer;
         TxtValidFrom.Text = summary.NotBefore.ToString("yyyy-MM-dd HH:mm:ss UTC");
-        TxtValidTo.Text = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({summary.DaysRemaining} {L("ToolCertDaysRemaining")})";
+        TxtValidTo.Text = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(_localizer, summary.DaysRemaining)})";
         TxtSerial.Text = summary.Serial;
         TxtThumbprint.Text = summary.Thumbprint;
         TxtSigAlg.Text = summary.SigAlgorithm;
@@ -410,7 +410,7 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtExpiration.Text = summary.ExpirationStatus switch
         {
             CertExpirationStatus.Expired => L("ToolCertExpired"),
-            CertExpirationStatus.Warning => string.Format(L("ToolCertExpiringSoon"), summary.DaysRemaining),
+            CertExpirationStatus.Warning => DescribeExpiringSoon(_localizer, summary.DaysRemaining),
             _ => string.Format(L("ToolCertValid"), summary.DaysRemaining)
         };
 
@@ -418,7 +418,7 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtHostnameMatch.Text = summary.HostnameMatches
             ? "\u2714 " + L("ToolCertHostnameMatch")
             : "\u2716 " + L("ToolCertHostnameMismatch");
-        TxtHostnameMatch.Foreground = (Brush)FindResource(summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush");
+        TxtHostnameMatch.SetResourceReference(TextBlock.ForegroundProperty, summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush");
         TlsHostPanel.Visibility = Visibility.Visible;
 
         ChainList.ItemsSource = summary.Chain;
@@ -464,7 +464,7 @@ public partial class CertInspectorView : UserControl, IToolView
             var expirationText = summary.ExpirationStatus switch
             {
                 CertExpirationStatus.Expired => L("ToolCertExpired"),
-                CertExpirationStatus.Warning => string.Format(L("ToolCertExpiringSoon"), summary.DaysRemaining),
+                CertExpirationStatus.Warning => DescribeExpiringSoon(_localizer, summary.DaysRemaining),
                 _ => string.Format(L("ToolCertValid"), summary.DaysRemaining)
             };
 
@@ -475,7 +475,7 @@ public partial class CertInspectorView : UserControl, IToolView
                 Subject = summary.Subject,
                 Issuer = summary.Issuer,
                 ValidFrom = summary.NotBefore.ToString("yyyy-MM-dd HH:mm:ss UTC"),
-                ValidTo = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({summary.DaysRemaining} {L("ToolCertDaysRemaining")})",
+                ValidTo = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(_localizer, summary.DaysRemaining)})",
                 Serial = summary.Serial,
                 Thumbprint = summary.Thumbprint,
                 SigAlgorithm = summary.SigAlgorithm,
@@ -575,6 +575,34 @@ public partial class CertInspectorView : UserControl, IToolView
     public bool CanClose() => !_vm.IsChecking;
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>
+    /// The days left of a certificate: counted, and worded as expired for a date in the past
+    /// rather than as a negative number of days left.
+    /// </summary>
+    internal static string DescribeDaysRemaining(LocalizationManager? localizer, int days) =>
+        days < 0
+            ? localizer?.FormatCount(-(long)days, "ToolCertDaysExpiredOne", "ToolCertDaysExpired", -(long)days)
+                ?? "ToolCertDaysExpired"
+            : localizer?.FormatCount(days, "ToolCertDaysLeftOne", "ToolCertDaysLeft", days)
+                ?? "ToolCertDaysLeft";
+
+    /// <summary>The banner of a certificate that expires within the warning window.</summary>
+    internal static string DescribeExpiringSoon(LocalizationManager? localizer, int days) =>
+        localizer?.FormatCount(days, "ToolCertExpiringSoonOne", "ToolCertExpiringSoon", days)
+            ?? "ToolCertExpiringSoon";
+
+    /// <summary>The tooltip of a scan profile: its name and how many ports it covers.</summary>
+    internal static string DescribeScanProfile(LocalizationManager? localizer, string profileLabel, int portCount)
+    {
+        if (localizer is null)
+        {
+            return profileLabel;
+        }
+
+        string ports = localizer.FormatCount(portCount, "ToolCertScanProfilePortsOne", "ToolCertScanProfilePorts", portCount);
+        return localizer.Format("ToolCertScanProfileTooltip", profileLabel, ports);
+    }
 
     private void ReportRouteStatus(string message)
     {

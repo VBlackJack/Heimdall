@@ -90,7 +90,7 @@ public partial class TotpGeneratorView : UserControl, IToolView
     {
         if (!_vm.CanCopy()) return;
         try { CopySensitive(_vm.CurrentCode); CopyFeedbackHelper.ShowCopyFeedback(sender as Button); }
-        catch (Exception ex) { FileLogger.Warn($"TotpGenerator clipboard copy failed: {ex.Message}"); }
+        catch (Exception ex) { FileLogger.Warn($"TotpGenerator clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}"); }
     }
 
     /// <summary>A one-time code must stay out of the clipboard history and the cloud clipboard.</summary>

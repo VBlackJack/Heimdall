@@ -249,11 +249,11 @@ public sealed partial class JsonFormatterViewModel : ObservableObject, IDisposab
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case JsonStatusKind.Prettified:
-                StatusText = string.Format(CultureInfo.CurrentCulture, L("ToolJsonStatusPrettified"), _lastStatusLength);
+                StatusText = DescribePrettified(_localizer, _lastStatusLength);
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case JsonStatusKind.Minified:
-                StatusText = string.Format(CultureInfo.CurrentCulture, L("ToolJsonStatusMinified"), _lastStatusLength);
+                StatusText = DescribeMinified(_localizer, _lastStatusLength);
                 StatusForegroundBrushKey = "TextSecondaryBrush";
                 break;
             case JsonStatusKind.ParseErrorAtPosition:
@@ -284,6 +284,16 @@ public sealed partial class JsonFormatterViewModel : ObservableObject, IDisposab
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The status line after a prettify, worded by the length of the result.</summary>
+    internal static string DescribePrettified(LocalizationManager? localizer, int length)
+        => localizer?.FormatCount(length, "ToolJsonStatusPrettifiedOne", "ToolJsonStatusPrettified", length)
+            ?? "ToolJsonStatusPrettified";
+
+    /// <summary>The status line after a minify, worded by the length of the result.</summary>
+    internal static string DescribeMinified(LocalizationManager? localizer, int length)
+        => localizer?.FormatCount(length, "ToolJsonStatusMinifiedOne", "ToolJsonStatusMinified", length)
+            ?? "ToolJsonStatusMinified";
 
     private enum JsonStatusKind
     {

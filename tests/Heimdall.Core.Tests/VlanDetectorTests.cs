@@ -47,6 +47,25 @@ public class VlanDetectorTests
     }
 
     [Fact]
+    public void InferFromHosts_Slash32_IsNotWidenedToSlash24()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.5"), "10.0.0.5/32");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.5/32", vlans[0].Subnet);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash31_IsNotWidenedToSlash24()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.4", "10.0.0.5"), "10.0.0.5/31");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.4/31", vlans[0].Subnet);
+        Assert.Equal(2, vlans[0].MemberIps.Count);
+    }
+
+    [Fact]
     public void InferFromHosts_EmptyList_ReturnsEmpty()
     {
         var vlans = VlanDetector.InferFromHosts([]);
@@ -73,6 +92,42 @@ public class VlanDetectorTests
 
         Assert.Single(vlans);
         Assert.Equal("192.168.1.254", vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash32OnDot1_HasNoGateway()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.1"), "10.0.0.1/32");
+
+        Assert.Single(vlans);
+        Assert.Null(vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash31_HasNoGateway()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.0", "10.0.0.1"), "10.0.0.0/31");
+
+        Assert.Single(vlans);
+        Assert.Null(vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash30_StillNamesDot1()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.1", "10.0.0.2"), "10.0.0.0/30");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.1", vlans[0].Gateway);
+    }
+
+    [Fact]
+    public void InferFromHosts_Slash24WithOnlyDot254_NamesIt()
+    {
+        var vlans = VlanDetector.InferFromHosts(CreateHosts("10.0.0.254"), "10.0.0.0/24");
+
+        Assert.Single(vlans);
+        Assert.Equal("10.0.0.254", vlans[0].Gateway);
     }
 
     [Fact]

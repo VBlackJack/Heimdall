@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Services;
@@ -191,17 +192,17 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
 
         if (diff.NewHosts.Count > 0)
         {
-            parts.Add(string.Format(Lk("ToolNetMapDiffNew"), diff.NewHosts.Count));
+            parts.Add(DescribeDiffNew(_localizer, diff.NewHosts.Count));
         }
 
         if (diff.RemovedHosts.Count > 0)
         {
-            parts.Add(string.Format(Lk("ToolNetMapDiffRemoved"), diff.RemovedHosts.Count));
+            parts.Add(DescribeDiffRemoved(_localizer, diff.RemovedHosts.Count));
         }
 
         if (diff.ModifiedHosts.Count > 0)
         {
-            parts.Add(string.Format(Lk("ToolNetMapDiffChanged"), diff.ModifiedHosts.Count));
+            parts.Add(DescribeDiffChanged(_localizer, diff.ModifiedHosts.Count));
         }
 
         if (parts.Count == 0)
@@ -296,7 +297,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"NetworkCartography history save failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"NetworkCartography history save failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             try
@@ -307,7 +308,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"NetworkCartography KB merge failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"NetworkCartography KB merge failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
 
             LastSnapshot = snapshot;
@@ -317,18 +318,9 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
 
             var totalServices = snapshot.Hosts.Sum(host => host.Services.Count);
             var totalRoles = snapshot.Hosts.Count(host => host.PrimaryRole is not null);
-            var durationText = snapshot.Duration.TotalSeconds < 60
-                ? $"{snapshot.Duration.TotalSeconds:F1}s"
-                : $"{snapshot.Duration.TotalMinutes:F1}m";
-
             StatusText = snapshot.Hosts.Count == 0
                 ? Lk("ToolNetMapNoHostsFound")
-                : string.Format(
-                    Lk("ToolNetMapStatusComplete"),
-                    snapshot.Hosts.Count,
-                    totalServices,
-                    totalRoles,
-                    durationText);
+                : DescribeComplete(_localizer, snapshot.Hosts.Count, totalServices, totalRoles, snapshot.Duration, CultureInfo.CurrentCulture);
 
             var serviceNames = snapshot.Hosts
                 .SelectMany(host => host.Services)
@@ -336,11 +328,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
                 .Select(service => service.ServiceName!)
                 .Distinct()
                 .Count();
-            StatsText = string.Format(
-                Lk("ToolNetMapStats"),
-                snapshot.Hosts.Count,
-                totalServices,
-                serviceNames);
+            StatsText = DescribeStats(_localizer, snapshot.Hosts.Count, totalServices, serviceNames);
 
             await LoadKbStatsAsync();
         }
@@ -350,7 +338,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"NetworkCartography scan failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             SetError(string.Format(Lk("ToolNetMapErrorScanFailed"), ex.Message));
         }
         finally
@@ -446,11 +434,60 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         CanClearKb = !IsScanning && !isEmpty;
         KbStatsText = isEmpty
             ? Lk("ToolNetMapKbStatsNever")
-            : string.Format(
-                Lk("ToolNetMapKbStats"),
+            : DescribeKbStats(
+                _localizer,
                 KnowledgeBaseManager.HostCount(_knowledgeBase!),
                 FormatTimeAgo(_knowledgeBase!.LastUpdated));
     }
+
+    /// <summary>The diff chip for hosts that appeared since the compared scan.</summary>
+    internal static string DescribeDiffNew(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolNetMapDiffNewOne", "ToolNetMapDiffNew", count) ?? "ToolNetMapDiffNew";
+
+    /// <summary>The diff chip for hosts that disappeared since the compared scan.</summary>
+    internal static string DescribeDiffRemoved(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolNetMapDiffRemovedOne", "ToolNetMapDiffRemoved", count)
+            ?? "ToolNetMapDiffRemoved";
+
+    /// <summary>The diff chip for hosts that changed since the compared scan.</summary>
+    internal static string DescribeDiffChanged(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolNetMapDiffChangedOne", "ToolNetMapDiffChanged", count)
+            ?? "ToolNetMapDiffChanged";
+
+    /// <summary>The status line once a scan finished with hosts.</summary>
+    internal static string DescribeComplete(
+        LocalizationManager? localizer, int hosts, int services, int roles, TimeSpan duration, CultureInfo culture)
+    {
+        if (localizer is null)
+        {
+            return "ToolNetMapStatusComplete";
+        }
+
+        var durationText = DurationFormatter.FormatWithTenths(duration, key => localizer[key], culture);
+        return localizer.Format(
+            "ToolNetMapStatusComplete",
+            CountHosts(localizer, hosts),
+            localizer.FormatCount(services, "ToolNetMapCountServicesOne", "ToolNetMapCountServices", services),
+            localizer.FormatCount(roles, "ToolNetMapCountRolesOne", "ToolNetMapCountRoles", roles),
+            durationText);
+    }
+
+    /// <summary>The statistics line shown beside the results.</summary>
+    internal static string DescribeStats(LocalizationManager? localizer, int hosts, int openPorts, int services) =>
+        localizer?.Format(
+            "ToolNetMapStats",
+            CountHosts(localizer, hosts),
+            localizer.FormatCount(openPorts, "ToolNetMapCountOpenPortsOne", "ToolNetMapCountOpenPorts", openPorts),
+            localizer.FormatCount(services, "ToolNetMapCountServicesOne", "ToolNetMapCountServices", services))
+        ?? "ToolNetMapStats";
+
+    /// <summary>The knowledge base line: its host count and when it was last updated.</summary>
+    internal static string DescribeKbStats(LocalizationManager? localizer, int hosts, string updated) =>
+        localizer?.FormatCount(hosts, "ToolNetMapKbStatsOne", "ToolNetMapKbStats", hosts, updated)
+            ?? "ToolNetMapKbStats";
+
+    private static string CountHosts(LocalizationManager localizer, int hosts) =>
+        localizer.FormatCount(hosts, "ToolNetMapCountHostsOne", "ToolNetMapCountHosts", hosts);
 
     private string FormatTimeAgo(DateTime utcTime)
     {

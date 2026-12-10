@@ -63,7 +63,7 @@ public sealed class ExternalToolProviderService
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"[ExternalToolProvider] {provider.Name} scan failed: {ex.Message}");
+                    $"[ExternalToolProvider] {provider.Name} scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
 

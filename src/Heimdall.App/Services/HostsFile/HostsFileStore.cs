@@ -246,7 +246,7 @@ public sealed class HostsFileStore
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // The save already succeeded; an old backup left behind costs only disk space.
-                Core.Logging.FileLogger.Warn($"[HostsFileStore] Could not delete old backup '{stale}': {ex.Message}");
+                Core.Logging.FileLogger.Warn($"[HostsFileStore] Could not delete an old backup: {ex.GetType().Name} 0x{ex.HResult:X8}");
             }
         }
     }

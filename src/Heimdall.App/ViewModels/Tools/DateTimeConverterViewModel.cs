@@ -222,20 +222,25 @@ public sealed partial class DateTimeConverterViewModel : ObservableObject, IDisp
         }
     }
 
-    private string FormatRelative(RelativeDuration duration)
+    private string FormatRelative(RelativeDuration duration) => DescribeRelative(_localizer, duration);
+
+    /// <summary>A relative time, such as "in 3 hours" or "1 day ago", worded by its number.</summary>
+    internal static string DescribeRelative(LocalizationManager? localizer, RelativeDuration duration)
     {
-        var key = duration.Unit switch
+        string L(string key) => localizer?[key] ?? key;
+
+        var (oneKey, otherKey) = duration.Unit switch
         {
-            RelativeTimeUnit.Seconds => "ToolDateTimeRelativeSeconds",
-            RelativeTimeUnit.Minutes => "ToolDateTimeRelativeMinutes",
-            RelativeTimeUnit.Hours => "ToolDateTimeRelativeHours",
-            RelativeTimeUnit.Days => "ToolDateTimeRelativeDays",
-            RelativeTimeUnit.Months => "ToolDateTimeRelativeMonths",
-            RelativeTimeUnit.Years => "ToolDateTimeRelativeYears",
+            RelativeTimeUnit.Seconds => ("ToolDateTimeRelativeSecondsOne", "ToolDateTimeRelativeSeconds"),
+            RelativeTimeUnit.Minutes => ("ToolDateTimeRelativeMinutesOne", "ToolDateTimeRelativeMinutes"),
+            RelativeTimeUnit.Hours => ("ToolDateTimeRelativeHoursOne", "ToolDateTimeRelativeHours"),
+            RelativeTimeUnit.Days => ("ToolDateTimeRelativeDaysOne", "ToolDateTimeRelativeDays"),
+            RelativeTimeUnit.Months => ("ToolDateTimeRelativeMonthsOne", "ToolDateTimeRelativeMonths"),
+            RelativeTimeUnit.Years => ("ToolDateTimeRelativeYearsOne", "ToolDateTimeRelativeYears"),
             _ => throw new ArgumentOutOfRangeException(nameof(duration)),
         };
 
-        var relative = string.Format(CultureInfo.CurrentCulture, L(key), duration.Value);
+        var relative = localizer?.FormatCount(duration.Value, oneKey, otherKey, duration.Value) ?? otherKey;
         return duration.IsPast
             ? string.Format(CultureInfo.CurrentCulture, L("ToolDateTimeRelativeAgo"), relative)
             : string.Format(CultureInfo.CurrentCulture, L("ToolDateTimeRelativeIn"), relative);

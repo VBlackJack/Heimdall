@@ -96,7 +96,7 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         if (!IsAvailable)
         {
             Core.Logging.FileLogger.Warn(
-                $"Milkdown editor asset not found at '{EditorHtmlPath}'");
+                "Milkdown editor asset not found");
             LoadingPanel.Visibility = Visibility.Visible;
             return;
         }
@@ -117,7 +117,7 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         try
         {
             Core.Logging.FileLogger.Info(
-                $"Milkdown editor initializing from '{EditorHtmlPath}'");
+                "Milkdown editor initializing");
             var env = await WebView2Helper.CreateEnvironmentAsync("MilkdownEditor")
                 .ConfigureAwait(true);
 
@@ -147,14 +147,14 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
                 WebViewAssetAccess.MarkdownEditor);
 
             Core.Logging.FileLogger.Info(
-                $"Milkdown virtual host mapped to '{assetsFolder}'");
+                "Milkdown virtual host mapped");
             core.Navigate(EditorDocumentPolicy.TrustedDocument.AbsoluteUri);
             Core.Logging.FileLogger.Info("Milkdown navigation started");
         }
         catch (Exception ex)
         {
             _initialized = false;
-            Core.Logging.FileLogger.Warn($"Milkdown editor init failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Milkdown editor init failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             LoadingPanel.Visibility = Visibility.Visible;
         }
     }
@@ -330,7 +330,7 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Milkdown message parse error: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Milkdown message parse error: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

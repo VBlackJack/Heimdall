@@ -318,7 +318,7 @@ public partial class DefaultCredentialView : UserControl, IToolView
         }
 
         BtnScan.Content = L("ToolDefCredBtnScan");
-        BtnScan.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnScan.ClearValue(Button.ForegroundProperty);
         BtnScan.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnScan, L("ToolDefCredBtnScan"));
     }

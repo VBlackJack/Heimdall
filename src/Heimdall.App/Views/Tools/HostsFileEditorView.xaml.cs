@@ -122,11 +122,15 @@ public partial class HostsFileEditorView : UserControl, IToolView
             }
             catch (UnauthorizedAccessException)
             {
-                TxtLastModified.Text = L("ToolHostsEditorReadDenied");
+                ShowErrorState(L("ToolHostsEditorReadDenied"));
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                TxtLastModified.Text = ex.Message;
+                ShowErrorState(L("ToolHostsEditorFileNotFound"));
+            }
+            catch (IOException)
+            {
+                ShowErrorState(L("ToolHostsEditorReadFailed"));
             }
         }
 

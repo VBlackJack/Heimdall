@@ -208,7 +208,7 @@ public sealed partial class HmacGeneratorViewModel : ObservableObject, IDisposab
             _cachedHmacBytes = bytes;
             IsEmptyStateVisible = false;
             RefreshFormattedOutput();
-            ByteLengthText = string.Format(L("ToolHmacByteLengthFormat"), bytes.Length, bytes.Length * 8);
+            ByteLengthText = DescribeByteLength(_localizer, bytes.Length);
             UpdateVerifyResult();
         }
         catch (NotSupportedException)
@@ -225,7 +225,7 @@ public sealed partial class HmacGeneratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"HmacGenerator computation failed: {ex.Message}");
+            FileLogger.Warn($"HmacGenerator computation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _cachedHmacBytes = null;
             OutputText = string.Empty;
             ByteLengthText = string.Empty;
@@ -269,7 +269,7 @@ public sealed partial class HmacGeneratorViewModel : ObservableObject, IDisposab
     {
         if (_cachedHmacBytes is not null)
         {
-            ByteLengthText = string.Format(L("ToolHmacByteLengthFormat"), _cachedHmacBytes.Length, _cachedHmacBytes.Length * 8);
+            ByteLengthText = DescribeByteLength(_localizer, _cachedHmacBytes.Length);
         }
 
         if (_cachedHmacBytes is null &&
@@ -290,6 +290,11 @@ public sealed partial class HmacGeneratorViewModel : ObservableObject, IDisposab
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The size line of a computed HMAC, worded by its byte count, then its bit count.</summary>
+    internal static string DescribeByteLength(LocalizationManager? localizer, int byteCount)
+        => localizer?.FormatCount(byteCount, "ToolHmacByteLengthFormatOne", "ToolHmacByteLengthFormat", byteCount, byteCount * 8)
+            ?? "ToolHmacByteLengthFormat";
 }
 
 public sealed record HmacAlgorithmOption(HashAlgorithmKind Kind, string DisplayName);

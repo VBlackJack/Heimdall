@@ -36,8 +36,8 @@ public sealed record ImportedTrustFlag(
 /// </summary>
 /// <remarks>
 /// <para>Each of these lets the remote end reach into this machine: the SSH agent signs for it,
-/// X11 forwarding lets it read the local display and keyboard, and drive and USB redirection
-/// expose local files and devices. Whoever wrote the file decided them for a host of their
+/// X11 forwarding lets it read the local display and keyboard, and drive, USB, webcam and COM port
+/// redirection expose local files and devices. Whoever wrote the file decided them for a host of their
 /// choosing; a rogue .rdp file with drive redirection is a known phishing vector. The user turns
 /// one back on in the profile when they trust its source.</para>
 /// <para>Smart card redirection is deliberately absent: smart card logon needs it, and using the
@@ -70,6 +70,16 @@ public static class ImportedTrustFlags
             "ServerDialogRedirectUsb",
             static profile => profile.RdpRedirectUsb,
             static profile => profile.RdpRedirectUsb = false),
+        new(
+            nameof(ServerProfileDto.RdpRedirectWebcam),
+            "ServerDialogRedirectWebcam",
+            static profile => profile.RdpRedirectWebcam,
+            static profile => profile.RdpRedirectWebcam = false),
+        new(
+            nameof(ServerProfileDto.RdpRedirectComPorts),
+            "ServerDialogRedirectComPorts",
+            static profile => profile.RdpRedirectComPorts,
+            static profile => profile.RdpRedirectComPorts = false),
     ];
 
     /// <summary>

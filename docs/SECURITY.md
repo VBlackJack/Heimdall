@@ -124,7 +124,9 @@ name a connection only by the rule above. The files where an exception text coul
 credential, a token, a path or a host no longer write it either: vault dialogs and Windows Hello,
 WinRM credential bootstrap and its janitor, the command credential provider, the server list's
 credential lookup, the ephemeral file server, the VNC view and proxy, the Citrix view, the default
-credential tool, and the SSH host key prompt and persistence, checked by
+credential tool, the SSH host key prompt and persistence, and the toolbox (Notes, the diagram
+editor, the hosts file editor, the network map, the scanners, the audits and the other tools),
+whose lines no longer name a note, a file, a host or an address either, checked by
 `TargetedLogExceptionTextGuardTests`. Log lines of the server list may still write exception text. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
@@ -215,8 +217,11 @@ settings say. The forward is always written with its bind address
 `-a` and `-x` forbid agent and X11 forwarding, and plink loads a temporary clean
 saved session (`-load`) that copies nothing from "Default Settings" and writes
 only safe values (`LocalPortAcceptAll`, `AgentFwd`, `X11Forward`,
-`PortForwardings`, `ProxyMethod`, `RemoteCommand`, `LogType` and the other
-settings that could expose or redirect the tunnel). If that session cannot be
+`PortForwardings`, `ProxyMethod`, `RemoteCommand`, `LogType`, `AuthGSSAPIKEX`
+and the other settings that could expose or redirect the tunnel).
+`AuthGSSAPIKEX` is forced to 0 because a GSSAPI key exchange sends no host key,
+so it would bypass the host key pin (GSSAPI user authentication is left as it
+is). If that session cannot be
 written to `HKCU\Software\SimonTatham\PuTTY\Sessions`, the tunnel is refused
 and plink is not started. The ownership check is exact: a listener on `0.0.0.0`
 is never taken for the loopback endpoint, and the tunnel is refused as not
@@ -480,7 +485,7 @@ stored fingerprint immediately, otherwise asks an injectable
 before launching plink with `-hostkey`. If neither path can resolve a
 Heimdall-trusted fingerprint, the operation returns
 `SshFailureCode.HostKeyUnavailable` and refuses to fall back to PuTTY/Plink's
-own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values plus `AuthGSSAPI=0` and `AuthGSSAPIKEX=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
+own cache. The probe runs plink with a manual host key no server can present, so the connection ends at the key check. plink has no option to turn GSSAPI off, and a GSSAPI key exchange sends no host key, so that manual key would not be checked and, on a domain-joined machine talking to a server that enables it, plink could authenticate with Kerberos during the probe. The probe therefore loads a dedicated clean saved session with `-load` (`PlinkCleanSession.ProbeValues`): the tunnel's safe values (which include `AuthGSSAPIKEX=0`) plus `AuthGSSAPI=0`, and nothing from the user's PuTTY "Default Settings". The session is removed after the run, and the probe does not start when it cannot be created. The parser still refuses a transcript that shows a GSSAPI key exchange.
 
 Reusable tunnel identity includes the remote target, forwarding mode, and a
 versioned SHA-256 gateway chain key over length-prefixed IDs, endpoints,
@@ -550,6 +555,14 @@ many, and a prompt users learn to click through is worse than no prompt. This
 also means no connection that has verification today gains a network round
 trip.
 
+**With NLA off, the saved password follows the verdict, not the session.** The
+session opens whatever the check concluded, except when the user refuses the
+certificate. The saved password is another matter: it is sent to the control only
+when the user trusted the certificate. In every other case (an unreachable probe,
+no certificate offered, a gateway-routed profile, a missing verifier) the session
+still opens, the user name stays filled in, a short notice says the password was
+not sent, and the user types the password in the session.
+
 **The check is embedded-only.** `RdpCertificateGate` has call sites in
 `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs` and nowhere else. A launch that
 resolves to the external client - a profile whose RDP mode is `External`, or a
@@ -588,8 +601,9 @@ older marker format that carries no timestamp, is never touched.
 opens its own TCP connection, performs the X.224 negotiation, and reads the
 certificate offered by the TLS layer. If the endpoint is unreachable, keeps
 standard RDP security and offers no certificate at all, or the probe throws,
-Heimdall has verified **nothing** and the connection is opened exactly as it
-would have been without this feature. Refusing on an unverifiable endpoint
+Heimdall has verified **nothing** and the connection is opened as it would
+have been without this feature, except that with NLA off the saved password is
+not sent (see above). Refusing on an unverifiable endpoint
 would turn a verification step into a new way to fail on a path that worked
 before; accepting one as verified would be strictly worse than never having
 built any of this.
@@ -1819,13 +1833,16 @@ A profile from a file can start a program on this computer (local shell executab
 
 Import also turns off the trust switches of `ImportedTrustFlags` on every
 profile it creates, whatever the file says: SSH agent forwarding, SSH X11
-forwarding, RDP drive redirection and RDP USB redirection. The OpenSSH import
+forwarding, RDP drive redirection, RDP USB redirection, RDP webcam redirection
+and RDP COM port redirection. The OpenSSH import
 reads `ForwardAgent` and `ForwardX11` and turns both off, the import report lists
 what was turned off, and an import that replaces an existing profile turns off
 only the switches the file would turn on, so a switch the user had already turned
 on stays on. `RemoteCommand` and `SetEnv` are kept, but only the
 `ExecutionConfirmed` approval above lets them run; an automatic reconnect never
-asks for it and stops instead (see the automatic reconnect rule above).
+asks for it and stops instead (see the automatic reconnect rule above). NLA is
+imported as the file says, but the import preview flags a profile whose file
+turns it off.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 
@@ -2115,7 +2132,7 @@ Residuals, stated plainly:
   `dotnet format --verify-no-changes`, the blocking test lane (the suite minus
   the cases marked `CIUnstable` or `RequiresDesktop`, which run in two further
   lanes that report their failures without turning the run red), JSON locale
-  parity (every catalogue holds exactly the English key set, currently 7,500+
+  parity (every catalogue holds exactly the English key set, currently 7,600+
   keys each), and an informational `dotnet list package --vulnerable` scan.
 - Dependency scan for manual review: `dotnet list Heimdall.slnx package
   --vulnerable --include-transitive`. CI emits warnings but does not gate on

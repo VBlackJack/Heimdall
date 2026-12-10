@@ -39,6 +39,7 @@ internal sealed class DiagramDraftStore
     private const string DraftDirectoryName = "diagram-drafts";
     private const string DraftExtension = ".drawio";
     private const string UnsavedKey = "unsaved";
+    private const string TempExtension = ".tmp";
 
     private readonly string _directory;
 
@@ -72,13 +73,84 @@ internal sealed class DiagramDraftStore
         try
         {
             Directory.CreateDirectory(_directory);
-            File.WriteAllText(DraftPathFor(documentPath), xml, Encoding.UTF8);
+            WriteUtf8Atomic(DraftPathFor(documentPath), xml);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not write the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not write the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Replaces the application's own file <paramref name="path"/> through a restricted temporary
+    /// file so a failure leaves the previous file intact. The bytes are UTF-8 with a byte order mark.
+    /// </summary>
+    public static void WriteUtf8Atomic(string path, string text)
+    {
+        Core.Security.SecureFileWriter.WriteBytesAtomic(path, Utf8WithByteOrderMark(text));
+    }
+
+    /// <summary>
+    /// Replaces the user's own document <paramref name="path"/>. The temporary file is created
+    /// beside it with the folder's inherited permissions and moved over the target, so the
+    /// document keeps the permissions the user's folder gives it. When the folder refuses the
+    /// temporary file the document is written in place, as it was before.
+    /// </summary>
+    public static void WriteUserDocument(string path, string text)
+    {
+        byte[] bytes = Utf8WithByteOrderMark(text);
+        string fullPath = Path.GetFullPath(path);
+        string directory = Path.GetDirectoryName(fullPath)!;
+        string tempPath = Path.Combine(
+            directory, $"{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}{TempExtension}");
+
+        try
+        {
+            File.WriteAllBytes(tempPath, bytes);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            DeleteQuietly(tempPath);
+            Core.Logging.FileLogger.Warn(
+                $"[DiagramEditor] Could not stage the document beside its target ({ex.GetType().Name}); writing it in place.");
+            File.WriteAllBytes(fullPath, bytes);
+            return;
+        }
+
+        try
+        {
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        catch
+        {
+            DeleteQuietly(tempPath);
+            throw;
+        }
+    }
+
+    private static byte[] Utf8WithByteOrderMark(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        byte[] preamble = Encoding.UTF8.GetPreamble();
+        byte[] body = Encoding.UTF8.GetBytes(text);
+        byte[] bytes = new byte[preamble.Length + body.Length];
+        preamble.CopyTo(bytes, 0);
+        body.CopyTo(bytes, preamble.Length);
+        return bytes;
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A leftover temporary file is not worth masking the original failure.
         }
     }
 
@@ -95,7 +167,7 @@ internal sealed class DiagramDraftStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not read the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -113,7 +185,7 @@ internal sealed class DiagramDraftStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not discard the draft: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not discard the draft: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

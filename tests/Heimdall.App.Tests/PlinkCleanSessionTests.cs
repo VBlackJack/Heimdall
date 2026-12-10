@@ -76,7 +76,8 @@ public sealed class PlinkCleanSessionTests
             ("LogType", 0, RegistryValueKind.DWord),
             ("ConnectionSharing", 0, RegistryValueKind.DWord),
             ("GssapiFwd", 0, RegistryValueKind.DWord),
-            ("SshManualHostKeys", string.Empty, RegistryValueKind.String)
+            ("SshManualHostKeys", string.Empty, RegistryValueKind.String),
+            ("AuthGSSAPIKEX", 0, RegistryValueKind.DWord)
         ];
 
         written.Should().HaveCount(expected.Length);
@@ -84,6 +85,18 @@ public sealed class PlinkCleanSessionTests
         {
             written.Should().ContainSingle(v => v.Name == valueName && v.Kind == kind && v.Value.Equals(value));
         }
+    }
+
+    [Fact]
+    public void TryCreate_TurnsGssapiKeyExchangeOff_SoTheHostKeyPinIsNeverSkipped()
+    {
+        InMemoryPuttySessionRegistry registry = new();
+
+        string? name = PlinkCleanSession.TryCreate(registry, _ => { });
+
+        IReadOnlyList<PuttyRegistryValue> written = registry.ReadSession(name!)!;
+        written.Should().ContainSingle(v => v.Name == "AuthGSSAPIKEX" && v.Kind == RegistryValueKind.DWord && v.Value.Equals(0));
+        written.Should().NotContain(v => v.Name == "AuthGSSAPI");
     }
 
     [Fact]

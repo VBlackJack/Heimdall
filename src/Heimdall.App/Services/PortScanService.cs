@@ -15,6 +15,7 @@
  */
 
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Heimdall.Core.Configuration;
@@ -70,6 +71,14 @@ public sealed class PortScanService : IPortScanService
         var completed = 0;
         var lockObject = new object();
 
+        // Through a gateway the remote side resolves the name; direct probes connect to one address
+        // resolved here, so an unresolvable name is an error and not a list of closed ports.
+        IPAddress? directAddress = null;
+        if (_gateway is null)
+        {
+            directAddress = await HostResolver.ResolveFirstAsync(host, ct).ConfigureAwait(false);
+        }
+
         SshClient? tunnelClient = null;
         if (_gateway is not null)
         {
@@ -90,7 +99,7 @@ public sealed class PortScanService : IPortScanService
 
                     var probeResult = tunnelClient is not null
                         ? await ProbePortViaTunnelAsync(tunnelClient, host, port, ct).ConfigureAwait(false)
-                        : await ProbePortDirectAsync(host, port, ct).ConfigureAwait(false);
+                        : await ProbePortDirectAsync(directAddress!, port, ct).ConfigureAwait(false);
 
                     int current;
                     lock (lockObject)
@@ -141,7 +150,7 @@ public sealed class PortScanService : IPortScanService
         return results;
     }
 
-    private static async Task<PortProbeResult> ProbePortDirectAsync(string host, int port, CancellationToken ct)
+    private static async Task<PortProbeResult> ProbePortDirectAsync(IPAddress address, int port, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
 
@@ -151,7 +160,7 @@ public sealed class PortScanService : IPortScanService
             using var timeout = new CancellationTokenSource(PortScanEngine.ConnectTimeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
-            await client.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
+            await client.ConnectAsync(address, port, linked.Token).ConfigureAwait(false);
             stopwatch.Stop();
 
             var service = NetworkToolPresets.GetPortServiceLabel(port);

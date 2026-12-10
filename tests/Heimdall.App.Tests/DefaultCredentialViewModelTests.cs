@@ -66,7 +66,7 @@ public class DefaultCredentialViewModelTests
         vm.Host = "10.0.0.1";
         vm.AutoDetect = false;
 
-        await vm.ScanCommand.ExecuteAsync(null);
+        await QueuedSynchronizationContext.RunAndDrainAsync(() => vm.ScanCommand.ExecuteAsync(null));
 
         Assert.Empty(probed);
         Assert.NotEmpty(tested);
@@ -97,7 +97,7 @@ public class DefaultCredentialViewModelTests
         vm.Host = "10.0.0.1";
         vm.AutoDetect = true;
 
-        await vm.ScanCommand.ExecuteAsync(null);
+        await QueuedSynchronizationContext.RunAndDrainAsync(() => vm.ScanCommand.ExecuteAsync(null));
 
         Assert.True(vm.ShowResults);
         Assert.NotEmpty(vm.ScanResults);
@@ -144,7 +144,7 @@ public class DefaultCredentialViewModelTests
         vm.Host = "10.0.0.1";
         vm.AutoDetect = false;
 
-        await vm.ScanCommand.ExecuteAsync(null);
+        await QueuedSynchronizationContext.RunAndDrainAsync(() => vm.ScanCommand.ExecuteAsync(null));
 
         Assert.True(vm.ShowResults);
         Assert.Contains(vm.ScanResults, result => result.Status == CredTestStatus.Error);

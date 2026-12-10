@@ -280,6 +280,22 @@ internal sealed class SilentDialogService : AppDialogService
         return Task.FromResult(ConfirmResult);
     }
 
+    /// <summary>Every labeled confirmation raised, with the button labels it carried.</summary>
+    public List<(string Title, string Severity, string ConfirmLabel, string DeclineLabel)> LabeledConfirms { get; } = [];
+
+    public Task<bool> ShowConfirmAsync(
+        string title,
+        string message,
+        string severity,
+        string confirmLabel,
+        string declineLabel)
+    {
+        LabeledConfirms.Add((title, severity, confirmLabel, declineLabel));
+        Shown.Add($"confirm:{title}");
+        ConfirmMessages.Add(message);
+        return Task.FromResult(ConfirmResult);
+    }
+
     public Task<bool?> ShowSaveDiscardCancelAsync(string title, string message)
         => Task.FromResult<bool?>(false);
 

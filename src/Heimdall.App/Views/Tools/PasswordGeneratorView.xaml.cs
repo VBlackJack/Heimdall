@@ -119,7 +119,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         UpdateSyllableUiHints();
         UpdateStrengthBarBrush();
         UpdateStrengthBarWidth();
-        SylTotalLengthText.Text = string.Format(L("ToolPwdGenTotalLength"), _vm.SyllableTotalLength);
+        SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);
         UpdateQuickLengthHighlight();
 
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
@@ -431,7 +431,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         }
         else if (string.Equals(e.PropertyName, nameof(PasswordGeneratorViewModel.SyllableTotalLength), StringComparison.Ordinal))
         {
-            SylTotalLengthText.Text = string.Format(L("ToolPwdGenTotalLength"), _vm.SyllableTotalLength);
+            SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);
         }
         else if (string.Equals(e.PropertyName, nameof(PasswordGeneratorViewModel.SelectedModeIndex), StringComparison.Ordinal))
         {
@@ -580,6 +580,11 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The total length line of the syllable mode, worded by its character count.</summary>
+    internal static string DescribeTotalLength(LocalizationManager? localizer, int length)
+        => localizer?.FormatCount(length, "ToolPwdGenTotalLengthOne", "ToolPwdGenTotalLength", length)
+            ?? "ToolPwdGenTotalLength";
 
     /// <summary>The note under the preset list naming the presets saved in other modes.</summary>
     internal static string DescribeSavedElsewhere(LocalizationManager? localizer, int count) =>
@@ -1475,7 +1480,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         RebuildPresetList();
         UpdateModeDescription();
         UpdateSyllableUiHints();
-        SylTotalLengthText.Text = string.Format(L("ToolPwdGenTotalLength"), _vm.SyllableTotalLength);
+        SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);
         if (HelpPanel.Visibility == Visibility.Visible)
         {
             TxtHelpContent.Text = L("ToolHelpPASSWORD").Replace("\\n", "\n");

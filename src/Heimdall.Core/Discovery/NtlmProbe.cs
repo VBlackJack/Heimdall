@@ -119,8 +119,8 @@ public static class NtlmProbe
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Log("DEBUG",
-                $"NTLM probe failed for {host}: {ex.GetType().Name}: {ex.Message}");
+            Logging.FileLogger.Debug(
+                $"NTLM probe failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return (null, smbInfo);
         }
     }

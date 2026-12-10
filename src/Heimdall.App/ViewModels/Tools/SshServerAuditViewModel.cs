@@ -255,13 +255,8 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
             {
                 var drift = SshServerAuditEngine.CompareAgainstBaseline(FleetResults, previousBaseline);
                 LastFleetDrift = drift;
-                FleetDriftSummaryText = string.Format(
-                    CultureInfo.CurrentCulture,
-                    L("ToolSshServerAuditFleetDriftSummary"),
-                    drift.Improved,
-                    drift.Regressed,
-                    drift.Unchanged,
-                    drift.NewHosts);
+                FleetDriftSummaryText = DescribeFleetDriftSummary(
+                    _localizer, drift.Improved, drift.Regressed, drift.Unchanged, drift.NewHosts);
             }
         }
         catch (OperationCanceledException)
@@ -363,6 +358,23 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The drift of a fleet scan against the last one, each count worded by its number.</summary>
+    internal static string DescribeFleetDriftSummary(
+        LocalizationManager? localizer, int improved, int regressed, int unchanged, int newHosts)
+    {
+        if (localizer is null)
+        {
+            return "ToolSshServerAuditFleetDriftSummary";
+        }
+
+        return localizer.Format(
+            "ToolSshServerAuditFleetDriftSummary",
+            localizer.FormatCount(improved, "ToolSshServerAuditDriftCountImprovedOne", "ToolSshServerAuditDriftCountImproved", improved),
+            localizer.FormatCount(regressed, "ToolSshServerAuditDriftCountRegressedOne", "ToolSshServerAuditDriftCountRegressed", regressed),
+            localizer.FormatCount(unchanged, "ToolSshServerAuditDriftCountUnchangedOne", "ToolSshServerAuditDriftCountUnchanged", unchanged),
+            localizer.FormatCount(newHosts, "ToolSshServerAuditDriftCountNewOne", "ToolSshServerAuditDriftCountNew", newHosts));
+    }
 
     /// <summary>
     /// Maps a probe failure to a fixed localized sentence by kind. The exception text is never

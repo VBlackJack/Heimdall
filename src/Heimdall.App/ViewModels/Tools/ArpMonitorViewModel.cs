@@ -185,7 +185,7 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"ArpMonitor: failed to read ARP table: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"ArpMonitor: failed to read ARP table: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await RunOnUiAsync(() =>
             {
                 HasError = true;
@@ -282,7 +282,7 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
         EmptyStateText = IsRunning
             ? L("ToolArpEmptyStateRunning")
             : L("ToolArpEmptyState");
-        TotalText = string.Format(L("ToolArpTotal"), Entries.Count);
+        TotalText = DescribeTotal(_localizer, Entries.Count);
         LastRefreshText = string.IsNullOrEmpty(_lastRefreshTimestamp)
             ? string.Empty
             : string.Format(L("ToolArpLastRefresh"), _lastRefreshTimestamp);
@@ -343,4 +343,8 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The on-screen total line, worded by its entry count.</summary>
+    internal static string DescribeTotal(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolArpTotalOne", "ToolArpTotal", count) ?? "ToolArpTotal";
 }

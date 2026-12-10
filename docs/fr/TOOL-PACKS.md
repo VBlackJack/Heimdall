@@ -135,7 +135,8 @@ Ce qui se passe ensuite :
 
 - Les outils d'un pack désactivé disparaissent de l'onglet Outils, de la barre latérale, de la palette
   de commandes et du sélecteur d'outils. Si vous essayez quand même d'en ouvrir un, la barre d'état
-  dit pourquoi c'est refusé.
+  dit pourquoi c'est refusé. Une recherche dans l'onglet Outils qui correspond à des outils d'un
+  pack désactivé indique combien correspondent et renvoie aux Paramètres, sans les nommer.
 - Un onglet déjà ouvert reste ouvert jusqu'à ce que vous le fermiez. Un onglet de recette arrête
   une exécution en cours et ne peut plus s'exécuter tant que le pack n'est pas revenu.
 - Vos favoris et vos entrées enregistrées reviennent quand vous réactivez le pack.

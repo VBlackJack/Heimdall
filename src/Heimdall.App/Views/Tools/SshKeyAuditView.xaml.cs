@@ -42,6 +42,8 @@ public partial class SshKeyAuditView : UserControl, IToolView
 {
     private const int DebounceDelayMs = 200;
     private const string KeyFileFilterKey = "ToolSshAuditKeyFileFilter";
+    private const string DeployFailedKey = "ToolSshKeyGenDeployFailed";
+    private const string FleetComplianceFailedKey = "ToolSshAuditFleetError";
 
     private LocalizationManager? _localizer;
     private HeimdallThemeService? _themeService;
@@ -229,12 +231,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.ShowStatus(
-                string.Format(
-                    CultureInfo.CurrentCulture,
-                    L("ToolSshKeyGenDeployFailed"),
-                    ex.Message),
-                isError: true);
+            _vm.ShowStatus(DescribeDeployFailure(ex, _localizer), isError: true);
         }
         finally
         {
@@ -450,7 +447,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
             var confirmed = await dialogService.ShowConfirmAsync(
                 L("ToolSshAuditAgentClearConfirmTitle"),
                 L("ToolSshAuditAgentClearConfirmMessage"),
-                "warning").ConfigureAwait(true);
+                "warning",
+                L("BtnRemove"),
+                L("BtnCancel")).ConfigureAwait(true);
 
             if (!confirmed)
             {
@@ -563,10 +562,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
             }).ToList();
 
             AgentKeysList.ItemsSource = rows;
-            AgentInspectorSummary.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                L("ToolSshAuditAgentInspectorSummary"),
-                rows.Count);
+            AgentInspectorSummary.Text = DescribeAgentInspectorSummary(_localizer, rows.Count);
             AgentInspectorEmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
@@ -609,7 +605,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SSH agent key deploy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.ShowStatus(string.Format(CultureInfo.CurrentCulture, L("ToolSshKeyGenDeployFailed"), ex.Message), isError: true);
+            _vm.ShowStatus(DescribeDeployFailure(ex, _localizer), isError: true);
         }
     }
 
@@ -838,6 +834,47 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private string L(string key) => _localizer?[key] ?? key;
 
+    /// <summary>The status line when a public key deployment fails.</summary>
+    internal static string DescribeDeployFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(DeployFailedKey, SshDialogFailureText.Describe(ex, loc, targetHost: null));
+    }
+
+    /// <summary>The status line when the fleet compliance scan fails to load the configuration.</summary>
+    internal static string DescribeFleetComplianceFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(FleetComplianceFailedKey, FileFailureText.Describe(ex, loc));
+    }
+
+    /// <summary>The count of keys loaded in the SSH agents, worded by its number.</summary>
+    internal static string DescribeAgentInspectorSummary(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolSshAuditAgentInspectorSummaryOne", "ToolSshAuditAgentInspectorSummary", count)
+            ?? "ToolSshAuditAgentInspectorSummary";
+
+    /// <summary>The fleet compliance summary: the score, then each audited count worded by its number.</summary>
+    internal static string DescribeFleetSummary(
+        LocalizationManager? localizer, int scorePercent, int profiles, int gateways, int hostKeys, int findings)
+    {
+        if (localizer is null)
+        {
+            return "ToolSshAuditFleetSummary";
+        }
+
+        return localizer.Format(
+            "ToolSshAuditFleetSummary",
+            scorePercent,
+            localizer.FormatCount(profiles, "ToolSshAuditFleetCountProfilesOne", "ToolSshAuditFleetCountProfiles", profiles),
+            localizer.FormatCount(gateways, "ToolSshAuditFleetCountGatewaysOne", "ToolSshAuditFleetCountGateways", gateways),
+            localizer.FormatCount(hostKeys, "ToolSshAuditFleetCountHostKeysOne", "ToolSshAuditFleetCountHostKeys", hostKeys),
+            localizer.FormatCount(findings, "ToolSshAuditFleetFindingsOne", "ToolSshAuditFleetFindings", findings));
+    }
+
     private async void OnScanFleetClick(object sender, RoutedEventArgs e)
     {
         if (_disposed)
@@ -912,10 +949,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
             Heimdall.Core.Logging.FileLogger.Warn($"[SshKeyAudit] Fleet compliance scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             if (!_disposed)
             {
-                FleetComplianceStatusText.Text = string.Format(
-                    CultureInfo.CurrentCulture,
-                    L("ToolSshAuditFleetError"),
-                    ex.Message);
+                FleetComplianceStatusText.Text = _localizer is null
+                    ? FleetComplianceFailedKey
+                    : DescribeFleetComplianceFailure(ex, _localizer);
             }
         }
         finally
@@ -980,21 +1016,13 @@ public partial class SshKeyAuditView : UserControl, IToolView
 
     private void RenderFleetReport(SshFleetComplianceReport report)
     {
-        string findingsFragment = _localizer is not null
-            ? _localizer.FormatCount(
-                report.Findings.Count,
-                "ToolSshAuditFleetFindingsOne",
-                "ToolSshAuditFleetFindings",
-                report.Findings.Count)
-            : report.Findings.Count.ToString(CultureInfo.CurrentCulture);
-        FleetComplianceSummary.Text = string.Format(
-            CultureInfo.CurrentCulture,
-            L("ToolSshAuditFleetSummary"),
+        FleetComplianceSummary.Text = DescribeFleetSummary(
+            _localizer,
             report.ScorePercent,
             report.ProfilesAudited,
             report.GatewaysAudited,
             report.HostKeysAudited,
-            findingsFragment);
+            report.Findings.Count);
         BtnExportFleetCsv.Visibility = Visibility.Visible;
 
         if (report.Findings.Count == 0)

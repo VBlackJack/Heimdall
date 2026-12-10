@@ -1722,12 +1722,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         CancellationToken cancellationToken,
         bool showMessage)
     {
+        // The mode no longer matters: the check covers embedded and external launches alike.
         if (!settings.RequireCredentialGuard
-            || !string.Equals(server.ConnectionType, "RDP", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(
-                RdpHandler.ResolveEffectiveMode(server, rdpModeOverride),
-                "Embedded",
-                StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(server.ConnectionType, "RDP", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -1748,7 +1745,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
 
         Core.Logging.FileLogger.Warn(
-            _localizer.Format("LogEmbeddedCredentialGuardBlocked", server.DisplayName));
+            _localizer.Format(
+                "LogEmbeddedCredentialGuardBlocked",
+                Core.Logging.LogIdentity.Profile(server.InventoryProfileId)));
         if (showMessage)
         {
             _dialogService.ShowError(
@@ -2292,6 +2291,15 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             CredentialProviderArgumentException argument => DescribeRefusedArgument(_localizer, argument),
             _ => _localizer.Format("ErrorCredentialProviderFailed", failure.Message),
         };
+    }
+
+    /// <summary>The status line a failed SSH key command is reported with, never the exception's own text.</summary>
+    internal static string DescribeSshKeyCommandFailure(Exception failure, LocalizationManager localizer, string? targetHost)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        ArgumentNullException.ThrowIfNull(localizer);
+
+        return SshDialogFailureText.Describe(failure, localizer, targetHost);
     }
 
     /// <summary>Tells the user which value the credential command refused and what to change.</summary>
@@ -2913,8 +2921,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Context-menu SSH public key deploy failed: {ex.Message}");
-            StatusMessageRequested?.Invoke(_localizer.Format("ToolSshKeyGenDeployFailed", ex.Message));
+            FileLogger.Warn($"Context-menu SSH public key deploy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            StatusMessageRequested?.Invoke(_localizer.Format("ToolSshKeyGenDeployFailed", DescribeSshKeyCommandFailure(ex, _localizer, server.RemoteServer)));
         }
     }
 
@@ -2986,8 +2994,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Context-menu SSH key rotation failed: {ex.Message}");
-            StatusMessageRequested?.Invoke(_localizer.Format("SshKeyRotateFailed", ex.Message));
+            FileLogger.Warn($"Context-menu SSH key rotation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            StatusMessageRequested?.Invoke(_localizer.Format("SshKeyRotateFailed", DescribeSshKeyCommandFailure(ex, _localizer, server.RemoteServer)));
         }
     }
 
@@ -3028,8 +3036,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Context-menu SSH authorized_keys manager failed: {ex.Message}");
-            StatusMessageRequested?.Invoke(ex.Message);
+            FileLogger.Warn($"Context-menu SSH authorized_keys manager failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            StatusMessageRequested?.Invoke(DescribeSshKeyCommandFailure(ex, _localizer, server.RemoteServer));
         }
     }
 
@@ -3054,8 +3062,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Fleet SSH authorized_keys manager failed: {ex.Message}");
-            StatusMessageRequested?.Invoke(ex.Message);
+            FileLogger.Warn($"Fleet SSH authorized_keys manager failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            StatusMessageRequested?.Invoke(DescribeSshKeyCommandFailure(ex, _localizer, null));
         }
     }
 
@@ -3386,7 +3394,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Failed to save tree expand state: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Failed to save tree expand state: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 

@@ -19,6 +19,7 @@ using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.Services.Import;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 
 namespace Heimdall.App.ViewModels.Dialogs;
@@ -334,6 +335,7 @@ public partial class RdpImportRowViewModel : ObservableObject
         HasNameConflict = previewEntry.HasNameConflict;
         ConflictingExistingName = previewEntry.ConflictingExistingName;
         Gateway = previewEntry.Candidate.RdpGateway;
+        HasNlaOff = WillConnectWithNlaOff(previewEntry.Candidate);
         UnknownKeyCount = previewEntry.UnknownKeyCount;
         HasSkippedMappings = previewEntry.SkippedMappings.Count > 0;
         IsSelected = !previewEntry.HasParseError;
@@ -370,6 +372,13 @@ public partial class RdpImportRowViewModel : ObservableObject
 
     public bool HasGateway => !string.IsNullOrWhiteSpace(Gateway);
 
+    /// <summary>
+    /// True when the profile would connect with Network Level Authentication off. The profile's own
+    /// value only counts when it does not follow the application defaults, because the connect-time
+    /// resolver ignores it otherwise.
+    /// </summary>
+    public bool HasNlaOff { get; }
+
     public int UnknownKeyCount { get; }
 
     public bool HasUnknownKeys => UnknownKeyCount > 0;
@@ -391,6 +400,8 @@ public partial class RdpImportRowViewModel : ObservableObject
     public string SkippedMappingsText => _localizer["DialogImportRdpStatusPartialMapping"];
 
     public string GatewayText => _localizer.Format("DialogImportRdpStatusGateway", Gateway ?? string.Empty);
+
+    public string NlaOffText => _localizer["DialogImportRdpStatusNlaOff"];
 
     public string ConflictAccessibleName => _localizer.Format("A11yRdpImportConflictForName", ProposedName);
 
@@ -420,6 +431,11 @@ public partial class RdpImportRowViewModel : ObservableObject
                 segments.Add(GatewayText);
             }
 
+            if (HasNlaOff)
+            {
+                segments.Add(NlaOffText);
+            }
+
             if (HasUnknownKeys)
             {
                 segments.Add(UnknownKeysText);
@@ -433,6 +449,14 @@ public partial class RdpImportRowViewModel : ObservableObject
             return string.Join(", ", segments);
         }
     }
+
+    private static bool WillConnectWithNlaOff(ServerProfileDto candidate) =>
+        string.Equals(
+            ConnectionTypeCatalog.Canonicalize(candidate.ConnectionType ?? string.Empty),
+            ConnectionTypeCatalog.Canonicalize("RDP"),
+            StringComparison.Ordinal)
+        && !candidate.RdpUseGlobalDefaults
+        && !candidate.RdpNla;
 
     [ObservableProperty]
     private bool _isSelected;

@@ -98,6 +98,8 @@ public static class PrivilegeLauncher
     private const int SERVICE_POLL_INTERVAL_MS = 250;
     private const string PrivLaunchArg = "--privlaunch";
     private const string PayloadArg = "--payload";
+    private const string FileNotFoundPrefix = "File not found: ";
+    private const string FileNotFoundReason = "File not found.";
 
     /// <summary>Exit code of the elevated child: success.</summary>
     internal const int ExitCodeSuccess = 0;
@@ -429,7 +431,7 @@ public static class PrivilegeLauncher
         string levelStr = args[1];
         if (!Enum.TryParse<PrivilegeLevel>(levelStr, ignoreCase: true, out PrivilegeLevel level))
         {
-            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation request with invalid level '{levelStr}'.");
+            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation request with an invalid level argument ({levelStr.Length} characters).");
             refusal = PrivilegeLaunchRefusal.InvalidLevel;
             return ExitCodeRefused;
         }
@@ -448,14 +450,19 @@ public static class PrivilegeLauncher
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload decode: {ex.Message}");
+            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload decode: {ex.GetType().Name} 0x{ex.HResult:X8}");
             refusal = PrivilegeLaunchRefusal.PayloadUndecodable;
             return ExitCodeRefused;
         }
 
         if (!TryValidateLaunchPayload(payload, out string validationError, level))
         {
-            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload validation: {validationError}");
+            // The file-not-found reason carries the executable path from the command line: log the
+            // reason without it. Every other reason is a fixed sentence of this class.
+            string loggedReason = validationError.StartsWith(FileNotFoundPrefix, StringComparison.Ordinal)
+                ? FileNotFoundReason
+                : validationError;
+            FileLogger.Warn($"[PrivilegeLauncher] Rejected self-elevation payload validation: {loggedReason}");
             refusal = PrivilegeLaunchRefusal.PayloadInvalid;
             return ExitCodeRefused;
         }
@@ -1028,7 +1035,7 @@ public static class PrivilegeLauncher
 
         if (Path.IsPathFullyQualified(payload.Exe) && !File.Exists(payload.Exe))
         {
-            errorMessage = $"File not found: {payload.Exe}";
+            errorMessage = FileNotFoundPrefix + payload.Exe;
             return false;
         }
 

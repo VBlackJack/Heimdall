@@ -138,7 +138,9 @@ pourrait porter un identifiant, un jeton, un chemin ou un hôte ne l'écrivent p
 de dialogue du coffre et Windows Hello, amorçage d'identifiant WinRM et son nettoyeur, fournisseur
 d'identifiant par commande, recherche d'identifiant de la liste des serveurs, serveur de fichiers
 éphémère, vue et proxy VNC, vue Citrix, outil d'identifiants par défaut, invite et persistance des
-clés d'hôte SSH, vérifié par `TargetedLogExceptionTextGuardTests`. Les lignes de
+clés d'hôte SSH, et la boîte à outils (Notes, l'éditeur de diagrammes, l'éditeur du fichier hosts,
+la carte réseau, les scanners, les audits et les autres outils), dont les lignes ne nomment plus
+non plus une note, un fichier, un hôte ou une adresse, vérifié par `TargetedLogExceptionTextGuardTests`. Les lignes de
 journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
@@ -241,8 +243,11 @@ liaison (`-L 127.0.0.1:<port>:<hôte>:<port>`, ou l'alias `127.0.0.x` du tunnel)
 session enregistrée temporaire et propre (`-load`) qui ne copie rien de
 "Default Settings" et n'écrit que des valeurs sûres (`LocalPortAcceptAll`,
 `AgentFwd`, `X11Forward`, `PortForwardings`, `ProxyMethod`, `RemoteCommand`,
-`LogType` et les autres réglages qui pourraient exposer ou détourner le
-tunnel). Si cette session ne peut pas être écrite sous
+`LogType`, `AuthGSSAPIKEX` et les autres réglages qui pourraient exposer ou
+détourner le tunnel). `AuthGSSAPIKEX` est forcé à 0 parce qu'un échange de clés
+GSSAPI n'envoie aucune clé d'hôte : il contournerait l'épinglage de la clé
+d'hôte (l'authentification GSSAPI de l'utilisateur reste inchangée). Si cette
+session ne peut pas être écrite sous
 `HKCU\Software\SimonTatham\PuTTY\Sessions`, le tunnel est refusé et plink n'est
 pas lancé. La vérification du propriétaire est exacte : une écoute sur `0.0.0.0`
 n'est jamais prise pour le point de terminaison de bouclage, et le tunnel est
@@ -536,7 +541,7 @@ accepte immédiatement une empreinte stockée ; sinon il demande la clé présen
 avant de lancer plink avec `-hostkey`. Si aucun de ces chemins ne parvient à
 résoudre une empreinte de confiance pour Heimdall, l'opération retourne
 `SshFailureCode.HostKeyUnavailable` et refuse de se rabattre sur le cache
-propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé. plink n'a aucune option pour désactiver GSSAPI, et un échange de clés GSSAPI n'envoie aucune clé d'hôte : cette clé manuelle ne serait pas vérifiée et, sur une machine jointe à un domaine face à un serveur qui l'active, plink pourrait s'authentifier avec Kerberos pendant la sonde. La sonde charge donc avec `-load` une session enregistrée propre et dédiée (`PlinkCleanSession.ProbeValues`) : les valeurs sûres du tunnel plus `AuthGSSAPI=0` et `AuthGSSAPIKEX=0`, et rien des "Default Settings" PuTTY de l'utilisateur. La session est supprimée après l'exécution, et la sonde ne démarre pas quand elle ne peut pas être créée. L'analyseur refuse toujours une transcription qui montre un échange de clés GSSAPI.
+propre à PuTTY/Plink. La sonde lance plink avec une clé d'hôte manuelle qu'aucun serveur ne peut présenter, de sorte que la connexion s'arrête au contrôle de clé. plink n'a aucune option pour désactiver GSSAPI, et un échange de clés GSSAPI n'envoie aucune clé d'hôte : cette clé manuelle ne serait pas vérifiée et, sur une machine jointe à un domaine face à un serveur qui l'active, plink pourrait s'authentifier avec Kerberos pendant la sonde. La sonde charge donc avec `-load` une session enregistrée propre et dédiée (`PlinkCleanSession.ProbeValues`) : les valeurs sûres du tunnel (qui incluent `AuthGSSAPIKEX=0`) plus `AuthGSSAPI=0`, et rien des "Default Settings" PuTTY de l'utilisateur. La session est supprimée après l'exécution, et la sonde ne démarre pas quand elle ne peut pas être créée. L'analyseur refuse toujours une transcription qui montre un échange de clés GSSAPI.
 
 L'identité d'un tunnel réutilisable inclut la cible distante, le mode de
 transfert et un hachage SHA-256 versionné des identifiants, adresses, comptes,
@@ -614,6 +619,16 @@ l'utilisateur apprend à valider sans lire vaut moins que pas d'invite du tout.
 Cela signifie aussi qu'aucune connexion déjà vérifiée ne gagne d'aller-retour
 réseau.
 
+**Avec NLA désactivé, le mot de passe enregistré suit le verdict, pas la
+session.** La session s'ouvre quel que soit le résultat de la vérification, sauf
+quand l'utilisateur refuse le certificat. Le mot de passe enregistré est une
+autre affaire : il n'est transmis au contrôle que si l'utilisateur a approuvé le
+certificat. Dans tous les autres cas (sonde injoignable, aucun certificat
+présenté, profil passant par une passerelle, vérificateur absent), la session
+s'ouvre quand même, le nom d'utilisateur reste renseigné, un court avis indique
+que le mot de passe n'a pas été envoyé, et l'utilisateur le saisit dans la
+session.
+
 **La vérification n'existe que sur le chemin embarqué.** `RdpCertificateGate`
 n'a de site d'appel que dans `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs`,
 nulle part ailleurs. Un lancement qui aboutit au client externe - un profil dont
@@ -658,8 +673,9 @@ horodatage, n'est jamais touchée.
 X.224 et lit le certificat présenté par la couche TLS. Si le point de
 terminaison est injoignable, s'il conserve la sécurité RDP standard et ne
 présente aucun certificat, ou si la sonde lève une exception, Heimdall n'a
-**rien** vérifié et la connexion s'ouvre exactement comme elle l'aurait fait
-sans cette fonctionnalité. Refuser sur un point de terminaison invérifiable
+**rien** vérifié et la connexion s'ouvre comme elle l'aurait fait sans cette
+fonctionnalité, sauf qu'avec NLA désactivé le mot de passe enregistré n'est pas
+transmis (voir plus haut). Refuser sur un point de terminaison invérifiable
 transformerait une étape de vérification en une nouvelle façon d'échouer sur un
 chemin qui fonctionnait avant ; en accepter un comme vérifié serait strictement
 pire que de n'avoir jamais construit tout ceci.
@@ -2039,7 +2055,7 @@ relancé.
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
-L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP et redirection USB RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut).
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive.
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
@@ -2354,7 +2370,7 @@ Limites résiduelles, dites franchement :
   bloquante (la suite moins les cas marqués `CIUnstable` ou `RequiresDesktop`,
   qui tournent dans deux autres lanes signalant leurs échecs sans faire rougir
   l'exécution), la parité des locales JSON (chaque catalogue porte exactement
-  le jeu de clés anglais, actuellement 7 500+ clés) et une analyse informative
+  le jeu de clés anglais, actuellement 7 600+ clés) et une analyse informative
   `dotnet list package --vulnerable`.
 - Analyse des dépendances pour revue manuelle : `dotnet list Heimdall.slnx
   package --vulnerable --include-transitive`. La CI émet des avertissements mais

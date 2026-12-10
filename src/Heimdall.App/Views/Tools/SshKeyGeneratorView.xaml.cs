@@ -345,10 +345,7 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn($"SSH public key deployment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ShowValidation(string.Format(
-                CultureInfo.CurrentCulture,
-                L("ToolSshKeyGenDeployFailed"),
-                ex.Message));
+            ShowValidation(SshKeyAuditView.DescribeDeployFailure(ex, _localizer));
         }
         finally
         {

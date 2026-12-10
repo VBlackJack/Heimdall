@@ -199,7 +199,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
     {
         _setBusy?.Invoke(false);
         BtnTrace.Content = L("ToolTraceBtnTrace");
-        BtnTrace.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnTrace.ClearValue(Button.ForegroundProperty);
         BtnTrace.Style = (Style)FindResource("PrimaryButtonStyle");
         System.Windows.Automation.AutomationProperties.SetName(BtnTrace, L("ToolTraceBtnTrace"));
         TxtHost.IsReadOnly = false;
@@ -238,10 +238,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
                 break;
 
             case nameof(TracerouteViewModel.SessionCompleted) when _vm.SessionCompleted:
-                SetStatus(string.Format(
-                    CultureInfo.InvariantCulture,
-                    L("ToolTraceComplete"),
-                    _vm.Hops.Count));
+                SetStatus(TracerouteViewModel.DescribeComplete(_localizer, _vm.Hops.Count));
                 break;
 
             case nameof(TracerouteViewModel.ShowError) when _vm.ShowError:
@@ -261,7 +258,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
     private void SetStatus(string message, string brushResourceKey = "TextSecondaryBrush")
     {
         TxtStatus.Text = message;
-        TxtStatus.Foreground = (Brush)FindResource(brushResourceKey);
+        TxtStatus.SetResourceReference(TextBlock.ForegroundProperty, brushResourceKey);
     }
 
     private void ShowTraceError(string message, bool keepResultsVisible = false)
@@ -288,7 +285,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Traceroute clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Traceroute clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

@@ -23,8 +23,8 @@ namespace Heimdall.App.Tests;
 /// Source guard over the files of the targeted exception-text lot (challenge of 2026-12-08): vault
 /// dialogs and Windows Hello, WinRM credential bootstrap and its janitor, the command credential
 /// provider, the server list's credential lookup, the ephemeral file server, the VNC view and proxy,
-/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence. No log
-/// call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
+/// the Citrix view, the default credential tool, and the SSH host key prompt and persistence, and the toolbox views, view models, services and engines cleaned on
+/// 2026-12-09. No log call of these files writes the text of an exception, whether through <c>.Message</c>, a whole
 /// exception in a hole, an exception's <c>ToString</c> or inner exception, or a logger overload that
 /// appends the exception. A failure is logged with its type and HResult only.
 /// </summary>
@@ -35,8 +35,8 @@ namespace Heimdall.App.Tests;
 /// </remarks>
 public sealed class TargetedLogExceptionTextGuardTests
 {
-    // Floor: measured on 2026-12-08 after the change, 122 log calls across the 16 files.
-    private const int LogCallFloor = 100;
+    // Floor: measured on 2026-12-09 after the change, 263 log calls across the 60 files.
+    private const int LogCallFloor = 260;
 
     private static readonly string[] ScannedFiles =
     {
@@ -56,9 +56,78 @@ public sealed class TargetedLogExceptionTextGuardTests
         @"src\Heimdall.App\Views\Tools\DefaultCredentialView.xaml.cs",
         @"src\Heimdall.App\ViewModels\Dialogs\HostKeyPromptDialogViewModel.cs",
         @"src\Heimdall.App\Services\HostKeyPersistenceCoalescer.cs",
+
+        // Toolbox cleanup (2026-12-09), services.
+        @"src\Heimdall.App\Services\ExternalToolProviderService.cs",
+        @"src\Heimdall.App\Services\HostsFile\HostsFileStore.cs",
+        @"src\Heimdall.App\Services\PasswordPresetStorage.cs",
+        @"src\Heimdall.App\Services\DiagramDraftStore.cs",
+        @"src\Heimdall.App\Services\DiagramRecentFiles.cs",
+        @"src\Heimdall.App\Services\DiagramTemplates.cs",
+        @"src\Heimdall.App\Services\NoteFileWriter.cs",
+        @"src\Heimdall.App\Services\NotesStorageService.cs",
+
+        // Toolbox cleanup, view models.
+        @"src\Heimdall.App\ViewModels\Tools\ArpMonitorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\CertInspectorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\CronJobViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\HashGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\HmacGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\NetworkCartographyViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\TlsAuditViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\TotpGeneratorViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Tools\WifiNetworksViewModel.cs",
+
+        // Toolbox cleanup, views.
+        @"src\Heimdall.App\Views\Tools\ArpMonitorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\BannerGrabberView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\CommandLibraryView.BottomPanel.cs",
+        @"src\Heimdall.App\Views\Tools\CommandLibraryView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\DiagramEditorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\FirewallTesterView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\HttpHeaderAnalyzerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\LogViewerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\MilkdownEditorControl.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\NetworkCartographyView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\NotesToolView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\PingToolView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\PortScannerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SecNumCloudAuditView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SmbEnumeratorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\SnmpWalkerView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TcpPingView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TcpTracerouteView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\TotpGeneratorView.xaml.cs",
+        @"src\Heimdall.App\Views\Tools\WifiNetworksView.xaml.cs",
+
+        // Toolbox cleanup, core engines.
+        @"src\Heimdall.Core\Discovery\CartographyEngine.cs",
+        @"src\Heimdall.Core\Discovery\KnowledgeBaseManager.cs",
+        @"src\Heimdall.Core\Discovery\NtlmProbe.cs",
+        @"src\Heimdall.Core\Discovery\UdpProbeEngine.cs",
+        @"src\Heimdall.Core\Security\NetworkScanner.cs",
+        @"src\Heimdall.Core\Security\PrivilegeLauncher.cs",
+        @"src\Heimdall.Core\Security\TlsAuditEngine.cs",
     };
 
+    // The two places that log a blocked embedded RDP launch (the connect path and the server list's
+    // pre-check), and the service whose failure reason ends up in the Credential Guard check line.
+    private static readonly string[] CredentialGuardLogFiles =
+    {
+        @"src\Heimdall.App\Services\Handlers\RdpHandler.cs",
+        @"src\Heimdall.App\ViewModels\ServerListViewModel.cs",
+    };
+
+    private const string CredentialGuardServiceFile = @"src\Heimdall.App\Services\CredentialGuardService.cs";
+
+    private const string BlockedLaunchLocaleKey = "LogEmbeddedCredentialGuardBlocked";
+
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
+
+    private static readonly Regex GuardStatusStart = new(@"new\s+CredentialGuardStatus\s*\(", RegexOptions.Compiled);
+
+    // The profile's display name in code, as an argument of a log line: a name the user typed.
+    private static readonly Regex DisplayNameInCode = new(@"\bDisplayName\b", RegexOptions.Compiled);
 
     private static readonly Regex ExceptionMessage = new(@"\.Message\b", RegexOptions.Compiled);
 
@@ -148,6 +217,90 @@ public sealed class TargetedLogExceptionTextGuardTests
     }
 
     [Fact]
+    public void TheBlockedEmbeddedLaunchLineNamesNoProfileDisplayName()
+    {
+        string root = FindRepoRoot();
+        List<string> offenders = new();
+        foreach (string relative in CredentialGuardLogFiles)
+        {
+            string path = Path.Combine(root, relative);
+            Assert.True(File.Exists(path), $"Listed source file not found: {path}");
+
+            List<LogCall> lines = CallsIn(Path.GetFileName(path), File.ReadAllText(path))
+                .Where(call => call.Raw.Contains(BlockedLaunchLocaleKey, StringComparison.Ordinal))
+                .ToList();
+
+            Assert.True(lines.Count >= 1, $"No blocked-launch log line was found in {relative}; the guard may be vacuous.");
+            offenders.AddRange(DisplayNameOffenders(lines));
+        }
+
+        Assert.True(
+            offenders.Count == 0,
+            "A log line names the profile's display name; use the profile tag:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void TheCredentialGuardFailureReasonCarriesNoExceptionText()
+    {
+        string path = Path.Combine(FindRepoRoot(), CredentialGuardServiceFile);
+        Assert.True(File.Exists(path), $"Listed source file not found: {path}");
+
+        List<LogCall> statuses = CallsIn(Path.GetFileName(path), File.ReadAllText(path), GuardStatusStart);
+
+        Assert.True(statuses.Count >= 1, "No status was built in the Credential Guard service; the guard may be vacuous.");
+        Assert.True(
+            ExceptionTextOffenders(statuses).Count == 0,
+            "The failure reason is logged by its callers; it must carry the type and HResult only:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, ExceptionTextOffenders(statuses)));
+    }
+
+    [Fact]
+    public void ADisplayNameInABlockedLaunchLineIsCaught()
+    {
+        string[] fixtures =
+        {
+            """FileLogger.Warn(_localizer.Format("LogEmbeddedCredentialGuardBlocked", server.DisplayName));""",
+            """Core.Logging.FileLogger.Warn(_localizer.Format("LogEmbeddedCredentialGuardBlocked", profile.DisplayName));""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => DisplayNameOffenders(CallsIn("Other.cs", fixture)).Count == 0)
+            .ToList();
+        List<LogCall> clean = CallsIn(
+            "Other.cs",
+            """FileLogger.Warn(_localizer.Format("LogEmbeddedCredentialGuardBlocked", profileTag));""");
+
+        Assert.True(
+            missed.Count == 0,
+            "A display name went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+        Assert.Empty(DisplayNameOffenders(clean));
+    }
+
+    [Fact]
+    public void AStatusBuiltFromExceptionTextIsCaught()
+    {
+        string[] fixtures =
+        {
+            """new CredentialGuardStatus(CredentialGuardState.Indeterminate, $"{ex.GetType().Name}: {ex.Message}");""",
+            """new CredentialGuardStatus(CredentialGuardState.Indeterminate, $"{ex}");""",
+        };
+        string clean =
+            """new CredentialGuardStatus(CredentialGuardState.Indeterminate, $"{ex.GetType().Name} 0x{ex.HResult:X8}");""";
+
+        List<string> missed = fixtures
+            .Where(fixture => ExceptionTextOffenders(CallsIn("Other.cs", fixture, GuardStatusStart)).Count == 0)
+            .ToList();
+
+        Assert.True(
+            missed.Count == 0,
+            "Exception text went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+        Assert.Empty(ExceptionTextOffenders(CallsIn("Other.cs", clean, GuardStatusStart)));
+    }
+
+    [Fact]
     public void TheTypeAndHResultAndOrdinaryHolesAreNotAnOffence()
     {
         string[] fixtures =
@@ -230,11 +383,26 @@ public sealed class TargetedLogExceptionTextGuardTests
             .Select(finding => $"{finding.Call.File}: {finding.Rule} '{finding.Match}' in: {Compact(finding.Call.Raw)}")
             .ToList();
 
-    private static List<LogCall> CallsIn(string file, string source)
+    // The exception-text findings only: a status is built with two arguments by design.
+    private static List<string> ExceptionTextOffenders(IEnumerable<LogCall> calls) =>
+        Findings(calls)
+            .Where(finding => finding.Rule != "second argument")
+            .Select(finding => $"{finding.Call.File}: {finding.Rule} '{finding.Match}' in: {Compact(finding.Call.Raw)}")
+            .ToList();
+
+    private static List<string> DisplayNameOffenders(IEnumerable<LogCall> calls) =>
+        calls
+            .Where(call => DisplayNameInCode.IsMatch(call.Code))
+            .Select(call => $"{call.File}: display name in: {Compact(call.Raw)}")
+            .ToList();
+
+    private static List<LogCall> CallsIn(string file, string source) => CallsIn(file, source, LogCallStart);
+
+    private static List<LogCall> CallsIn(string file, string source, Regex callStart)
     {
         LexedSource lexed = Lex(source);
         List<LogCall> calls = new();
-        foreach (Match start in LogCallStart.Matches(lexed.Code))
+        foreach (Match start in callStart.Matches(lexed.Code))
         {
             int end = ArgumentsEnd(lexed.Code, start.Index + start.Length);
             List<string> holes = lexed.Holes

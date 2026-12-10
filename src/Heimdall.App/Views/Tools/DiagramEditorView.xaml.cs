@@ -16,7 +16,6 @@
 
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -45,6 +44,8 @@ namespace Heimdall.App.Views.Tools;
 /// </remarks>
 public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUnsavedWork
 {
+    private const string WebViewNotFoundKey = "ErrorWebView2NotFound";
+    private const string WebViewUnavailableKey = "ToolDiagramWebViewUnavailable";
     private const string VirtualHost = "heimdall-drawio.local";
     private const string HostPagePath = "heimdall-host.html";
     private const string DarkTheme = "dark";
@@ -119,8 +120,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
             if (!Directory.Exists(assetsPath))
             {
                 Core.Logging.FileLogger.Warn(
-                    "[DiagramEditor] Draw.io assets not found at " + assetsPath +
-                    " - expected in Release builds only.");
+                    "[DiagramEditor] Draw.io assets not found - expected in Release builds only.");
                 ShowFallback(L("DiagramEditorDebugOnly"));
                 return;
             }
@@ -153,8 +153,8 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] WebView2 initialization failed: {ex.Message}");
-            ShowFallback(ex.Message);
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] WebView2 initialization failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            ShowFallback(_localizer is null ? WebViewUnavailableKey : DescribeInitFailure(ex, _localizer));
         }
     }
 
@@ -350,7 +350,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorExportFailed"), ex.Message));
         }
     }
@@ -500,7 +500,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Merge failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Merge failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorMergeFailed"), ex.Message));
         }
     }
@@ -585,7 +585,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Open failed for '{path}': {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Open failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorOpenFailed"), ex.Message));
             return false;
         }
@@ -639,7 +639,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         try
         {
-            File.WriteAllText(path, xml, Encoding.UTF8);
+            DiagramDraftStore.WriteUserDocument(path, xml);
             _document.MarkWritten(path, xml);
             _drafts.Discard(path);
             _drafts.Discard(null);
@@ -650,7 +650,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Save failed for '{path}': {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Save failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorSaveFailed"), ex.Message));
             return false;
         }
@@ -783,7 +783,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (JsonException ex)
         {
-            Core.Logging.FileLogger.Debug($"[DiagramEditor] Malformed link payload: {ex.Message}");
+            Core.Logging.FileLogger.Debug($"[DiagramEditor] Malformed link payload: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -846,7 +846,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not open external link: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"[DiagramEditor] Could not open external link: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -972,6 +972,22 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         FallbackMessage.Text = message;
     }
 
+    /// <summary>The fallback panel text when the WebView2 surface of the editor cannot start.</summary>
+    internal static string DescribeInitFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        if (ex is WebView2RuntimeNotFoundException)
+        {
+            return loc[WebViewNotFoundKey];
+        }
+
+        return FileFailureText.Classify(ex) == FileFailureKind.Other
+            ? loc[WebViewUnavailableKey]
+            : FileFailureText.Describe(ex, loc);
+    }
+
     private string L(string key) => _localizer?[key] ?? key;
 
     /// <inheritdoc />
@@ -998,7 +1014,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         catch (Exception ex)
         {
             // Disposal may fail if WebView2 was never initialized.
-            Core.Logging.FileLogger.Debug($"[DiagramEditor] Dispose: {ex.Message}");
+            Core.Logging.FileLogger.Debug($"[DiagramEditor] Dispose: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         GC.SuppressFinalize(this);

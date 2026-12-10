@@ -16,6 +16,7 @@
 
 using System.IO;
 using Heimdall.App.Services;
+using Heimdall.App.Views.EmbeddedRdp;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
@@ -102,6 +103,9 @@ internal sealed class RdpHandler : IProtocolHandler
         _writeProtectedRdpFile = writeProtectedRdpFile ?? Core.Security.SecureFileWriter.WriteAndProtect;
     }
 
+    /// <summary>Formats a locale key for the neutral failure sentence of <see cref="RdpFailureDetail"/>.</summary>
+    private string FormatFailureDetail(string key, object[] args) => _localizer.Format(key, args);
+
     /// <summary>
     /// Reclaims what earlier processes left behind: the temporary .rdp files in the temp
     /// directory and the Credential Manager entries written for them. Never throws.
@@ -134,6 +138,13 @@ internal sealed class RdpHandler : IProtocolHandler
             Core.Logging.FileLogger.Warn($"Stale RDP credential sweep threw: {ex.GetType().FullName}");
         }
     }
+
+    /// <summary>
+    /// The native error number of a failed process start, which tells apart the causes that share
+    /// one HResult. A number only, never the text of the exception.
+    /// </summary>
+    private static string NativeErrorCodeSuffix(Exception ex)
+        => ex is System.ComponentModel.Win32Exception win32 ? $" native={win32.NativeErrorCode}" : string.Empty;
 
     private static void SweepStaleOwnedCredentials()
     {
@@ -209,7 +220,9 @@ internal sealed class RdpHandler : IProtocolHandler
         var isEmbedded = string.Equals(rdpMode, "Embedded", StringComparison.OrdinalIgnoreCase);
         Core.Logging.FileLogger.Info($"RDP mode: {rdpMode}");
 
-        if (settings.RequireCredentialGuard && isEmbedded)
+        // Every launch is checked, embedded or through mstsc: an external launch that skipped
+        // the check would walk around the setting with one click.
+        if (settings.RequireCredentialGuard)
         {
             CredentialGuardStatus credentialGuard =
                 await _credentialGuardService.GetStatusAsync(ct).ConfigureAwait(false);
@@ -224,7 +237,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 }
 
                 Core.Logging.FileLogger.Warn(
-                    _localizer.Format("LogEmbeddedCredentialGuardBlocked", server.DisplayName));
+                    _localizer.Format("LogEmbeddedCredentialGuardBlocked", profileTag));
                 return new ConnectionResult(
                     false,
                     _localizer["ErrorEmbeddedCredentialGuardRequired"],
@@ -410,7 +423,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
                         null,
-                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(swEx));
+                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(swEx, FormatFailureDetail));
                 }
             }
             else
@@ -426,7 +439,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         false,
                         _localizer["RdpErrorRdpFileWrite"],
                         null,
-                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(writeEx));
+                        RdpSessionDiagnosticFactory.FromRdpFileWriteException(writeEx, FormatFailureDetail));
                 }
             }
 
@@ -437,23 +450,23 @@ internal sealed class RdpHandler : IProtocolHandler
             }
             catch (Exception launchEx)
             {
-                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
+                Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}{NativeErrorCodeSuffix(launchEx)}");
                 return new ConnectionResult(
                     false,
                     _localizer["RdpErrorMstscLaunch"],
                     null,
-                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx));
+                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx, FormatFailureDetail));
             }
 
             if (mstscProcess is null)
             {
-                var launchEx = new InvalidOperationException(_localizer["RdpErrorMstscLaunch"]);
+                var launchEx = new RdpLocalizedFailureException(_localizer["RdpErrorMstscLaunch"]);
                 Core.Logging.FileLogger.Error($"RDP launch failed: {launchEx.GetType().Name} 0x{launchEx.HResult:X8}");
                 return new ConnectionResult(
                     false,
                     launchEx.Message,
                     null,
-                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx));
+                    RdpSessionDiagnosticFactory.FromMstscLaunchException(launchEx, FormatFailureDetail));
             }
 
             var mstscPid = mstscProcess.Id;
@@ -627,7 +640,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 false,
                 _localizer["RdpGatewayAttestationFailed"],
                 null,
-                RdpSessionDiagnosticFactory.FromGenericException(gex));
+                RdpSessionDiagnosticFactory.FromGenericException(gex, FormatFailureDetail));
         }
         catch (Exception ex)
         {
@@ -636,7 +649,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 false,
                 _localizer["RdpErrorLaunchFailed"],
                 null,
-                RdpSessionDiagnosticFactory.FromGenericException(ex));
+                RdpSessionDiagnosticFactory.FromGenericException(ex, FormatFailureDetail));
         }
         finally
         {

@@ -25,6 +25,21 @@ namespace Heimdall.Core.Discovery;
 /// </summary>
 public static class VlanDetector
 {
+    /// <summary>Widest scanned prefix honoured (/16).</summary>
+    private const int MinPrefixLength = 16;
+
+    /// <summary>Longest scanned prefix honoured (/32, a single host; /31 is point-to-point).</summary>
+    private const int MaxPrefixLength = 32;
+
+    /// <summary>First prefix length whose segment is too small to have a gateway (/31 point-to-point).</summary>
+    private const int FirstPrefixWithoutGateway = 31;
+
+    /// <summary>Last octet of the conventional low gateway address.</summary>
+    private const int GatewayFirstOctet = 1;
+
+    /// <summary>Last octet of the conventional high gateway address.</summary>
+    private const int GatewayLastOctet = 254;
+
     /// <summary>
     /// Infer VLAN/subnet segments from discovered hosts by grouping IPs
     /// using the scanned CIDR prefix length. Falls back to /24 if no
@@ -37,7 +52,7 @@ public static class VlanDetector
         if (scannedCidr is not null)
         {
             var slashIdx = scannedCidr.IndexOf('/');
-            if (slashIdx >= 0 && int.TryParse(scannedCidr[(slashIdx + 1)..], out var p) && p >= 16 && p <= 30)
+            if (slashIdx >= 0 && int.TryParse(scannedCidr[(slashIdx + 1)..], out var p) && p >= MinPrefixLength && p <= MaxPrefixLength)
                 prefixLen = p;
         }
 
@@ -65,15 +80,19 @@ public static class VlanDetector
         foreach (var (subnet, members) in segments.OrderBy(s => s.Key))
         {
             // Try to detect gateway (first or last usable address)
+            // A /31 or /32 segment holds one host or a point-to-point pair: no gateway to name.
             string? gateway = null;
-            foreach (var member in members)
+            if (prefixLen < FirstPrefixWithoutGateway)
             {
-                if (!IPAddress.TryParse(member, out var mip)) continue;
-                var lastOctet = mip.GetAddressBytes()[3];
-                if (lastOctet is 1 or 254)
+                foreach (var member in members)
                 {
-                    gateway = member;
-                    break;
+                    if (!IPAddress.TryParse(member, out var mip)) continue;
+                    var lastOctet = mip.GetAddressBytes()[3];
+                    if (lastOctet == GatewayFirstOctet || lastOctet == GatewayLastOctet)
+                    {
+                        gateway = member;
+                        break;
+                    }
                 }
             }
 

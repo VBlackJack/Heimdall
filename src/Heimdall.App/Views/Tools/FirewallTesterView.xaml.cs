@@ -210,7 +210,7 @@ public partial class FirewallTesterView : UserControl, IToolView
     private string BuildLocalizedSummary(IReadOnlyList<FwProbeResult> results)
     {
         var summary = FirewallProbeEngine.ComputeSummary(results);
-        return string.Format(L("ToolFwSummary"), summary.Open, summary.Closed, summary.Timeout, summary.Total);
+        return FirewallTesterViewModel.DescribeSummary(_localizer, summary);
     }
 
     private void StopTest()
@@ -415,7 +415,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"FirewallTester CSV export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"FirewallTester CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusExportFailed"), ex.Message),
                 showEmptyState: false,
@@ -443,7 +443,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"FirewallTester clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"FirewallTester clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

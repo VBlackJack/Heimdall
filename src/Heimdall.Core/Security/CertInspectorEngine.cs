@@ -20,6 +20,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Heimdall.Core.Localization;
 
 namespace Heimdall.Core.Security;
 
@@ -289,12 +290,21 @@ public static class CertInspectorEngine
     /// <summary>
     /// Builds a plain-text report for a single certificate (clipboard copy).
     /// </summary>
+    /// <param name="summary">The certificate to report.</param>
+    /// <param name="host">The host the certificate was read from.</param>
+    /// <param name="localize">Maps a key to its text.</param>
+    /// <param name="countLocalizer">
+    /// Words the days left in the language of <paramref name="localize"/>; when omitted, through
+    /// <paramref name="localize"/> under the English rule.
+    /// </param>
     public static string BuildDetailsText(
         CertInspectionSummary summary,
         string host,
-        Func<string, string>? localize = null)
+        Func<string, string>? localize = null,
+        ICountLocalizer? countLocalizer = null)
     {
         var builder = new StringBuilder();
+        ICountLocalizer counts = countLocalizer ?? DelegateCountLocalizer.English(key => L(localize, key));
         builder.AppendLine($"{L(localize, "ToolCertDetailHost")}: {host}:{summary.Port}");
         builder.AppendLine($"{L(localize, "ToolCertTlsVersion")}: {summary.TlsVersion}");
         builder.AppendLine(summary.HostnameMatches
@@ -304,7 +314,7 @@ public static class CertInspectorEngine
         builder.AppendLine($"{L(localize, "ToolCertIssuer")}: {summary.Issuer}");
         builder.AppendLine($"{L(localize, "ToolCertValidFrom")}: {summary.NotBefore:yyyy-MM-dd HH:mm:ss UTC}");
         builder.AppendLine(
-            $"{L(localize, "ToolCertValidTo")}: {summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({summary.DaysRemaining} {L(localize, "ToolCertDaysRemaining")})");
+            $"{L(localize, "ToolCertValidTo")}: {summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(summary.DaysRemaining, counts)})");
         builder.AppendLine($"{L(localize, "ToolCertSerial")}: {summary.Serial}");
         builder.AppendLine($"{L(localize, "ToolCertSha256Label")}: {summary.Thumbprint}");
         builder.AppendLine($"{L(localize, "ToolCertSigAlg")}: {summary.SigAlgorithm}");
@@ -316,6 +326,17 @@ public static class CertInspectorEngine
             builder.AppendLine($"{L(localize, "ToolCertSans")}: {string.Join(", ", realSans)}");
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Words the days left on a certificate, "expired N days ago" once the date has passed.
+    /// </summary>
+    private static string DescribeDaysRemaining(int days, ICountLocalizer counts)
+    {
+        long magnitude = Math.Abs((long)days);
+        return days < 0
+            ? counts.FormatCount(magnitude, "ToolCertDaysExpiredOne", "ToolCertDaysExpired", magnitude)
+            : counts.FormatCount(magnitude, "ToolCertDaysLeftOne", "ToolCertDaysLeft", magnitude);
     }
 
     /// <summary>

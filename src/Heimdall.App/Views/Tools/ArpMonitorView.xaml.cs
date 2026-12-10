@@ -164,7 +164,14 @@ public partial class ArpMonitorView : UserControl, IToolView
     {
         var toggleKey = _vm.IsRunning ? "ToolArpBtnStop" : "ToolArpBtnStart";
         BtnToggle.Content = L(toggleKey);
-        BtnToggle.Foreground = (Brush)FindResource(_vm.IsRunning ? "ErrorTextBrush" : "TextPrimaryBrush");
+        if (_vm.IsRunning)
+        {
+            BtnToggle.SetResourceReference(Button.ForegroundProperty, "ErrorTextBrush");
+        }
+        else
+        {
+            BtnToggle.ClearValue(Button.ForegroundProperty);
+        }
         BtnToggle.Style = (Style)FindResource(_vm.IsRunning ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         AutomationProperties.SetName(BtnToggle, L(toggleKey));
 
@@ -225,7 +232,7 @@ public partial class ArpMonitorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"ArpMonitor clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"ArpMonitor clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

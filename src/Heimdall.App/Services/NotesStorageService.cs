@@ -157,6 +157,7 @@ public sealed class NoteTreeNode
 
 public sealed class NotesStorageService : INotesStorageService
 {
+    private const string TemporaryRenameExtension = ".rename.tmp";
     private const string EscapableBracket = "[";
     private const string EscapedBracket = "\\[";
 
@@ -302,13 +303,13 @@ public sealed class NotesStorageService : INotesStorageService
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    FileLogger.Warn($"Could not remove the orphaned staged note '{tempPath}': {ex.Message}");
+                    FileLogger.Warn($"Could not remove an orphaned staged note: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"Orphaned staged note sweep failed: {ex.Message}");
+            FileLogger.Warn($"Orphaned staged note sweep failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
@@ -474,7 +475,7 @@ public sealed class NotesStorageService : INotesStorageService
 
         if (!_writeLock.Wait(_syncSaveLockWait))
         {
-            FileLogger.Warn($"SaveNote timed out waiting for write lock: {filePath}");
+            FileLogger.Warn("SaveNote timed out waiting for write lock");
             return false;
         }
 
@@ -538,17 +539,26 @@ public sealed class NotesStorageService : INotesStorageService
         var newPath = Path.Combine(directory, sanitized);
         ValidatePathWithinRoot(newPath);
 
-        if (string.Equals(filePath, newPath, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(filePath, newPath, StringComparison.Ordinal))
         {
             return filePath;
         }
 
+        var caseOnlyRename = string.Equals(filePath, newPath, StringComparison.OrdinalIgnoreCase);
+
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            newPath = GetUniquePath(newPath);
             var content = File.ReadAllText(filePath, Utf8NoBom);
-            File.Move(filePath, newPath);
+            if (caseOnlyRename)
+            {
+                MoveViaTemporaryName(filePath, newPath, directory);
+            }
+            else
+            {
+                newPath = GetUniquePath(newPath);
+                File.Move(filePath, newPath);
+            }
 
             var updatedContent = UpdatePrimaryHeading(content, desiredTitle);
             if (!string.Equals(updatedContent, content, StringComparison.Ordinal))
@@ -646,6 +656,35 @@ public sealed class NotesStorageService : INotesStorageService
         finally
         {
             _writeLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Renames a file to a name that differs only by letter case. The file system compares names
+    /// ignoring case, so the move goes through a temporary name in the same folder; if the second
+    /// move fails the original name is restored so the note is never lost.
+    /// </summary>
+    private static void MoveViaTemporaryName(string filePath, string newPath, string directory)
+    {
+        var temporaryPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + TemporaryRenameExtension);
+        File.Move(filePath, temporaryPath);
+        try
+        {
+            File.Move(temporaryPath, newPath);
+        }
+        catch
+        {
+            try
+            {
+                File.Move(temporaryPath, filePath);
+            }
+            catch (Exception restoreEx)
+            {
+                FileLogger.Error(
+                    $"Case-only note rename: restoring the original name failed: {restoreEx.GetType().Name} 0x{restoreEx.HResult:X8}");
+            }
+
+            throw;
         }
     }
 

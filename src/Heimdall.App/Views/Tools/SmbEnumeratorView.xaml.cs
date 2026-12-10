@@ -248,7 +248,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         }
 
         BtnEnumerate.Content = L("ToolSmbBtnEnum");
-        BtnEnumerate.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnEnumerate.ClearValue(Button.ForegroundProperty);
         BtnEnumerate.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnEnumerate, L("ToolSmbBtnEnum"));
     }
@@ -267,7 +267,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SmbEnumerator clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SmbEnumerator clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

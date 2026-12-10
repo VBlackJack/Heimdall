@@ -188,6 +188,16 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// </summary>
     internal int TelnetExchangeTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
 
+    /// <summary>
+    /// The limit the SSH library puts on one connect and key exchange. Tests lengthen it: a refused
+    /// connection to a closed loopback port can take seconds on Windows, longer than the default
+    /// under load, and would then read as a timeout instead of a refusal.
+    /// </summary>
+    internal int SshConnectTimeoutMs { get; init; } = DefaultCredentialEngine.ConnectTimeoutMs;
+
+    /// <summary>The message of the cancellation raised when a stop ended a check; never shown to the user.</summary>
+    private const string StoppedDuringCheckMessage = "The scan was stopped while a check was running.";
+
     public async Task<bool> ProbePortAsync(string host, int port, CancellationToken ct)
     {
         // The SNMP port is UDP: it is probed with a datagram, never with a TCP connection.
@@ -338,9 +348,17 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 HostKeyFingerprint = hostKeyFingerprint,
             };
         }
-        catch (Exception) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Exception stopped) when (ct.IsCancellationRequested)
+        {
+            // The user stopped the scan while a check was running: a library that ignores the token
+            // (the SSH connect) fails with its own exception, which is the stop, not a failed scan.
+            // The scanner's own timeouts never cancel the caller's token, so they are not caught here.
+            // The original stays as the inner exception, so a programming error after a stop is kept.
+            throw new OperationCanceledException(StoppedDuringCheckMessage, stopped, ct);
         }
         catch (Exception ex)
         {
@@ -602,7 +620,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
 
             var connInfo = new PasswordConnectionInfo(connectHost, connectPort, user, pass)
             {
-                Timeout = TimeSpan.FromMilliseconds(DefaultCredentialEngine.ConnectTimeoutMs),
+                Timeout = TimeSpan.FromMilliseconds(SshConnectTimeoutMs),
             };
 
             using var client = new SshClient(connInfo);

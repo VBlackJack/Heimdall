@@ -173,6 +173,11 @@ public sealed partial class PortScanViewModel : ObservableObject, IDisposable
         {
             // User cancelled the scan.
         }
+        catch (HostResolutionException)
+        {
+            ClearResults();
+            SetError(Lk("ErrorInvalidHost"));
+        }
         catch (Exception ex)
         {
             SetError(string.Format(Lk("ToolTunnelFailed"), ex.Message));

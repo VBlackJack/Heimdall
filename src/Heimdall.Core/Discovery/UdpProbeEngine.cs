@@ -106,7 +106,7 @@ public static class UdpProbeEngine
         catch (OperationCanceledException) { return (null, null, null); }
         catch (Exception ex)
         {
-            FileLogger.Log("DEBUG", $"NetBIOS query to {ip} failed: {ex.Message}");
+            FileLogger.Debug($"NetBIOS query failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return (null, null, null);
         }
     }
@@ -266,7 +266,7 @@ public static class UdpProbeEngine
         catch (OperationCanceledException) { return null; }
         catch (Exception ex)
         {
-            FileLogger.Log("DEBUG", $"SNMP query to {ip} failed: {ex.Message}");
+            FileLogger.Debug($"SNMP query failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return null;
         }
     }
@@ -556,7 +556,7 @@ public static class UdpProbeEngine
         catch (OperationCanceledException) { /* expected */ }
         catch (Exception ex)
         {
-            FileLogger.Log("DEBUG", $"mDNS discovery failed: {ex.Message}");
+            FileLogger.Debug($"mDNS discovery failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         return results;
@@ -748,7 +748,7 @@ public static class UdpProbeEngine
         catch (OperationCanceledException) { /* expected */ }
         catch (Exception ex)
         {
-            FileLogger.Log("DEBUG", $"SSDP discovery failed: {ex.Message}");
+            FileLogger.Debug($"SSDP discovery failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
 
         return results;

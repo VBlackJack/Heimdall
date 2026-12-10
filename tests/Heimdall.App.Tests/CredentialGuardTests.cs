@@ -151,7 +151,7 @@ public sealed class CredentialGuardTests
     }
 
     [Fact]
-    public async Task ConnectAsync_RequiredExternalRdpNeverChecksCredentialGuard()
+    public async Task ConnectAsync_RequiredExternalRdpWithInactiveCredentialGuardIsRefused()
     {
         var tunnel = new TrackingTunnelService();
         var detector = new StubCredentialGuardService(CredentialGuardState.Inactive);
@@ -169,10 +169,10 @@ public sealed class CredentialGuardTests
             CancellationToken.None,
             RdpModeOverride.ForceExternal);
 
-        Assert.True(result.Success);
-        Assert.Equal(0, detector.CallCount);
-        Assert.Equal(1, tunnel.SetupCallCount);
-        Assert.Equal(1, launcher.LaunchCallCount);
+        Assert.False(result.Success);
+        Assert.Equal(1, detector.CallCount);
+        Assert.Equal(0, tunnel.SetupCallCount);
+        Assert.Equal(0, launcher.LaunchCallCount);
     }
 
     [Fact]

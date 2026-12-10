@@ -4179,12 +4179,12 @@
                                                                   SelectedValuePath="Tag"
                                                                   Margin="0,0,6,0"
                                                                   AutomationProperties.Name="{loc:Translate SettingsTerminalHighlightColorLabel}">
-                                                            <ComboBoxItem Content="red" Tag="red"/>
-                                                            <ComboBoxItem Content="yellow" Tag="yellow"/>
-                                                            <ComboBoxItem Content="green" Tag="green"/>
-                                                            <ComboBoxItem Content="cyan" Tag="cyan"/>
-                                                            <ComboBoxItem Content="magenta" Tag="magenta"/>
-                                                            <ComboBoxItem Content="blue" Tag="blue"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorRed}" Tag="red"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorYellow}" Tag="yellow"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorGreen}" Tag="green"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorCyan}" Tag="cyan"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorMagenta}" Tag="magenta"/>
+                                                            <ComboBoxItem Content="{loc:Translate SettingsTerminalHighlightColorBlue}" Tag="blue"/>
                                                         </ComboBox>
                                                         <Button Grid.Column="3"
                                                                 Command="{Binding Settings.AddHighlightRuleCommand}"
@@ -5875,9 +5875,11 @@
                                             <CheckBox x:Name="Mw_SettingsCredGuard"
                                                       Content="{loc:Translate SettingsLabelCredentialGuard}"
                                                       IsChecked="{Binding Settings.RequireCredentialGuard}"
-                                                      Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                      Foreground="{DynamicResource TextPrimaryBrush}"
+                                                      AutomationProperties.HelpText="{loc:Translate SettingsRequireCredentialGuardHelp}"/>
                                         </DockPanel>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[RequireCredentialGuard]}"/>
+                                        <TextBlock Text="{loc:Translate SettingsRequireCredentialGuardHelp}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeSmallCaption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                         <CheckBox x:Name="Mw_SettingsRequireWindowsHello" Content="{loc:Translate SettingsLabelRequireWindowsHello}" IsChecked="{Binding Settings.RequireWindowsHelloOnConnect}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,16,0,0"
                                                   AutomationProperties.HelpText="{loc:Translate SettingsRequireWindowsHelloHelp}"/>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[RequireWindowsHelloOnConnect]}"/>

@@ -41,6 +41,9 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public partial class SshServerAuditView : UserControl, IToolView
 {
+    private const string FleetFailedKey = "ToolSshServerAuditFleetFailed";
+    private const string BaselineSaveFailedKey = "ToolSshServerAuditFleetBaselineSaveFailed";
+
     public sealed class AlgorithmDisplayItem
     {
         public string Category { get; init; } = string.Empty;
@@ -296,7 +299,10 @@ public partial class SshServerAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             FileLogger.Warn($"[SshServerAudit] fleet audit failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            if (!_disposed) ReportStatusText(ex.Message);
+            if (!_disposed)
+            {
+                ReportStatusText(_localizer is null ? FleetFailedKey : DescribeFleetFailure(ex, _localizer));
+            }
         }
     }
 
@@ -356,6 +362,24 @@ public partial class SshServerAuditView : UserControl, IToolView
     }
 
     private void OnGatewaySelected(SshGatewayDto? gateway) => _vm.SetGateway(gateway);
+
+    /// <summary>The status line when the fleet audit fails as a whole.</summary>
+    internal static string DescribeFleetFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(FleetFailedKey, FileFailureText.Describe(ex, loc));
+    }
+
+    /// <summary>The status line when the baseline of an audit that completed could not be saved.</summary>
+    internal static string DescribeBaselineSaveFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(BaselineSaveFailedKey, FileFailureText.Describe(ex, loc));
+    }
 
     private void ReportStatusText(string message)
     {
@@ -517,15 +541,18 @@ public partial class SshServerAuditView : UserControl, IToolView
         {
             TryDeleteTempFile(tmp);
             FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ReportStatusText(ex.Message);
+            ReportBaselineSaveFailure(ex);
         }
         catch (UnauthorizedAccessException ex)
         {
             TryDeleteTempFile(tmp);
             FileLogger.Warn($"[SshServerAudit] Save fleet baseline failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ReportStatusText(ex.Message);
+            ReportBaselineSaveFailure(ex);
         }
     }
+
+    private void ReportBaselineSaveFailure(Exception ex) =>
+        ReportStatusText(_localizer is null ? BaselineSaveFailedKey : DescribeBaselineSaveFailure(ex, _localizer));
 
     private static void TryDeleteTempFile(string path)
     {

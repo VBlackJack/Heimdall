@@ -230,7 +230,7 @@ public partial class HttpHeaderAnalyzerView : UserControl, IToolView
         }
 
         BtnCheck.Content = L("ToolHttpHeadersBtnCheck");
-        BtnCheck.Foreground = (Brush)FindResource("TextPrimaryBrush");
+        BtnCheck.ClearValue(Button.ForegroundProperty);
         BtnCheck.Style = (Style)FindResource("PrimaryButtonStyle");
         AutomationProperties.SetName(BtnCheck, L("ToolHttpHeadersBtnCheck"));
     }
@@ -249,7 +249,7 @@ public partial class HttpHeaderAnalyzerView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"HttpHeaderAnalyzer clipboard copy failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"HttpHeaderAnalyzer clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _viewState.ShowError(
                 string.Format(L("StatusClipboardCopyFailed"), ex.Message),
                 showEmptyState: false,

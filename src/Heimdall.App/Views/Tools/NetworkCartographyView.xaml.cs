@@ -16,6 +16,7 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
@@ -37,6 +38,7 @@ namespace Heimdall.App.Views.Tools;
 public partial class NetworkCartographyView : UserControl, IToolView
 {
     private const int LargeSubnetThreshold = 512;
+    private const string KbClearFailedKey = "ToolNetMapErrorKbClearFailed";
 
     private LocalizationManager? _localizer;
     private bool _disposed;
@@ -387,12 +389,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         var tlsStatus = "";
         if (tlsCert is not null)
         {
-            if (tlsCert.IsExpired)
-                tlsStatus = $"{L("ToolNetMapCertExpired")}!";
-            else if (tlsCert.ExpiresSoon)
-                tlsStatus = $"{tlsCert.TlsVersion} ({L("ToolNetMapCertExpiring")} {tlsCert.NotAfter:yyyy-MM-dd})";
-            else
-                tlsStatus = $"{tlsCert.TlsVersion} ({L("ToolNetMapCertValid")} {tlsCert.NotAfter:yyyy-MM-dd})";
+            tlsStatus = DescribeTlsStatus(_localizer, tlsCert);
         }
 
         var osGuess = host.OsFingerprint?.OsGuess ?? "-";
@@ -485,7 +482,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
             if (host.SmbInfo.ServerStartTime is not null)
             {
                 var uptime = DateTime.UtcNow - host.SmbInfo.ServerStartTime.Value;
-                tooltipParts.Add($"{L("ToolNetMapTipUptime")}: {uptime.Days}d {uptime.Hours}h");
+                tooltipParts.Add($"{L("ToolNetMapTipUptime")}: {DescribeUptime(_localizer, uptime)}");
             }
         }
         if (host.HttpFingerprint is not null)
@@ -583,7 +580,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"NetworkCartography CSV export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.StatusText = string.Format(L("StatusExportFailed"), ex.Message);
         }
     }
@@ -621,7 +618,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"NetworkCartography Draw.io export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography Draw.io export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.StatusText = string.Format(L("StatusExportFailed"), ex.Message);
         }
     }
@@ -651,7 +648,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"NetworkCartography edit diagram failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography edit diagram failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.StatusText = string.Format(L("ToolNetMapErrorEditDiagramFailed"), ex.Message);
         }
     }
@@ -716,7 +713,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Subnet detection failed for {gateway.Name}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"NetworkCartography subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _vm.StatusText = L("ToolNetMapSubnetDetectFailed");
         }
     }
@@ -795,7 +792,9 @@ public partial class NetworkCartographyView : UserControl, IToolView
         var confirmed = await dialogService.ShowConfirmAsync(
             L("ToolNetMapTitle"),
             L("ToolNetMapKbClearConfirm"),
-            "info");
+            "warning",
+            L("ToolNetMapBtnClearKb"),
+            L("BtnCancel"));
         if (!confirmed)
         {
             return;
@@ -807,17 +806,40 @@ public partial class NetworkCartographyView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"KB clear failed: {ex.Message}");
-            _vm.StatusText = string.Format(L("ToolNetMapErrorKbClearFailed"), ex.Message);
+            Core.Logging.FileLogger.Warn($"KB clear failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            _vm.StatusText = _localizer is null ? L(KbClearFailedKey) : DescribeKbClearFailure(ex, _localizer);
         }
     }
 
     private string L(string key) => _localizer?[key] ?? key;
 
+    /// <summary>The status line when clearing the knowledge base fails.</summary>
+    internal static string DescribeKbClearFailure(Exception ex, LocalizationManager loc)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        ArgumentNullException.ThrowIfNull(loc);
+
+        return loc.Format(KbClearFailedKey, FileFailureText.Describe(ex, loc));
+    }
+
     /// <summary>The status line once subnets were detected through a gateway.</summary>
     internal static string DescribeDetectedSubnets(LocalizationManager? localizer, int count, string gatewayName) =>
         localizer?.FormatCount(count, "ToolNetMapSubnetDetectedOne", "ToolNetMapSubnetDetected", count, gatewayName)
             ?? "ToolNetMapSubnetDetected";
+
+    /// <summary>The TLS column of a host row: the certificate's state and its expiry date.</summary>
+    internal static string DescribeTlsStatus(LocalizationManager? localizer, CertificateInfo certificate)
+    {
+        var key = certificate.IsExpired
+            ? "ToolNetMapTlsExpired"
+            : certificate.ExpiresSoon ? "ToolNetMapTlsExpiring" : "ToolNetMapTlsValid";
+        return localizer?.Format(key, certificate.TlsVersion, certificate.NotAfter.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+            ?? key;
+    }
+
+    /// <summary>The uptime shown in a host tooltip.</summary>
+    internal static string DescribeUptime(LocalizationManager? localizer, TimeSpan uptime) =>
+        localizer?.Format("ToolNetMapUptimeFormat", uptime.Days, uptime.Hours) ?? "ToolNetMapUptimeFormat";
 
     public bool CanClose() => !_vm.IsScanning;
 

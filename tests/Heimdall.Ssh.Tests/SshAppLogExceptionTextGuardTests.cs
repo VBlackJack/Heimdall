@@ -29,7 +29,10 @@ namespace Heimdall.Ssh.Tests;
 /// <remarks>
 /// The scanner is the lexer of <c>SshLibraryLogIdentityGuardTests</c>, copied. It does not police
 /// hosts, ports or profile names in these files: that is an open decision, not a defect this guard
-/// pins. Files are chosen by name so a new SSH file of the application is covered without an edit.
+/// pins. Files are chosen by name so a new SSH file of the application is covered without an edit;
+/// the server list and the session coordinator, whose names do not say SSH, are listed by path.
+/// A file that logs through an injected warning delegate is listed by name too, and its delegate
+/// calls are read like FileLogger calls.
 /// </remarks>
 public sealed class SshAppLogExceptionTextGuardTests
 {
@@ -43,6 +46,28 @@ public sealed class SshAppLogExceptionTextGuardTests
         @"ssh|sftp|knownhost|tunnel|plink",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    // Files whose names do not say SSH but whose SSH failure paths log, listed by path. These files
+    // are large and mostly about other things, so only their log calls whose message names SSH,
+    // SFTP, Plink or authorized_keys are read; the rest of their log lines are another decision.
+    private static readonly string[] ExtraScannedFiles =
+    {
+        @"src\Heimdall.App\ViewModels\ServerListViewModel.cs",
+        @"src\Heimdall.App\ViewModels\Session\SessionCoordinator.cs",
+    };
+
+    private static readonly Regex SshRelatedCall = new(
+        @"ssh|sftp|plink|authorized_keys",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Files that log through an injected warning delegate (named _warn or warn), as well as
+    // through FileLogger: the delegate's calls are scanned like a FileLogger call. Only
+    // files whose delegate sites are already clean are listed; a file is added once its own
+    // tests no longer pin exception text in the warning.
+    private static readonly string[] DelegateLoggerFileNames =
+    {
+        "PlinkSizeSessionJanitor.cs",
+    };
+
     // Files that must be reached and carry at least one log call, so an empty scan cannot pass.
     private static readonly string[] ReachedFileNames =
     {
@@ -53,9 +78,18 @@ public sealed class SshAppLogExceptionTextGuardTests
         "EmbeddedSftpViewModel.cs",
         "KnownHostsImporter.cs",
         "SshServerAuditView.xaml.cs",
+        "ServerListViewModel.cs",
+        "SessionCoordinator.cs",
+        "PlinkSizeSessionJanitor.cs",
     };
 
     private static readonly Regex LogCallStart = new(@"FileLogger\s*\.\s*\w+\s*\(", RegexOptions.Compiled);
+
+    // A call through the injected warning delegate: _warn(, warn(, warn?.Invoke(. Never preceded by
+    // a word character or a dot, so a member such as options.warn( is not taken for it.
+    private static readonly Regex DelegateLogCallStart = new(
+        @"(?<![\w.])_?warn\s*(?:\?\s*\.\s*Invoke\s*)?\(",
+        RegexOptions.Compiled);
 
     private static readonly Regex ExceptionMessage = new(@"\.Message\b", RegexOptions.Compiled);
 
@@ -154,6 +188,48 @@ public sealed class SshAppLogExceptionTextGuardTests
     }
 
     [Fact]
+    public void ACallThroughAWarningDelegateIsCaught()
+    {
+        string[] fixtures =
+        {
+            """_warn($"[Janitor] Enumerate failed: {ex.Message}");""",
+            """warn($"[Session] Could not delete the session {name}: {ex.Message}");""",
+            """warn?.Invoke($"sweep failed: {ex}");""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => Offenders(CallsIn("Other.cs", fixture, DelegateLogCallStart)).Count == 0)
+            .ToList();
+
+        Assert.True(
+            missed.Count == 0,
+            "Exception text went unnoticed in:" + Environment.NewLine + string.Join(Environment.NewLine, missed));
+    }
+
+    [Fact]
+    public void ADelegateCallWithoutExceptionTextOrAMemberNamedWarnIsNotAnOffence()
+    {
+        string[] fixtures =
+        {
+            """_warn($"[Janitor] Enumerate failed: {ex.GetType().Name} 0x{ex.HResult:X8}");""",
+            """warn($"[Session] Could not delete the session {name}");""",
+        };
+
+        List<string> flagged = fixtures
+            .Where(fixture =>
+            {
+                List<LogCall> calls = CallsIn("Other.cs", fixture, DelegateLogCallStart);
+                return calls.Count != 1 || Offenders(calls).Count != 0;
+            })
+            .ToList();
+
+        Assert.True(
+            flagged.Count == 0,
+            "A clean call was flagged:" + Environment.NewLine + string.Join(Environment.NewLine, flagged));
+        Assert.Empty(CallsIn("Other.cs", "options.warn(ex.Message);", DelegateLogCallStart));
+    }
+
+    [Fact]
     public void TheTypeAndHResultAndOrdinaryHolesAreNotAnOffence()
     {
         string[] fixtures =
@@ -196,13 +272,35 @@ public sealed class SshAppLogExceptionTextGuardTests
         string directory = Path.Combine(FindRepoRoot(), ScannedDirectory);
         Assert.True(Directory.Exists(directory), $"Source directory not found: {directory}");
 
-        Dictionary<string, List<LogCall>> byFile = new(StringComparer.Ordinal);
-        foreach (string path in Directory
+        List<string> paths = Directory
             .EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories)
-            .Where(path => !IsInBuildOutput(directory, path) && ScannedFileName.IsMatch(Path.GetFileName(path))))
+            .Where(path => !IsInBuildOutput(directory, path) && ScannedFileName.IsMatch(Path.GetFileName(path)))
+            .ToList();
+        HashSet<string> extraNames = new(StringComparer.Ordinal);
+        foreach (string relative in ExtraScannedFiles)
+        {
+            string extra = Path.Combine(FindRepoRoot(), relative);
+            Assert.True(File.Exists(extra), $"Source file not found: {extra}");
+            paths.Add(extra);
+            extraNames.Add(Path.GetFileName(extra));
+        }
+
+        Dictionary<string, List<LogCall>> byFile = new(StringComparer.Ordinal);
+        foreach (string path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             string name = Path.GetFileName(path);
-            List<LogCall> calls = CallsIn(name, File.ReadAllText(path));
+            string source = File.ReadAllText(path);
+            List<LogCall> calls = CallsIn(name, source, LogCallStart);
+            if (extraNames.Contains(name))
+            {
+                calls = calls.Where(call => SshRelatedCall.IsMatch(call.Raw)).ToList();
+            }
+
+            if (DelegateLoggerFileNames.Contains(name, StringComparer.Ordinal))
+            {
+                calls.AddRange(CallsIn(name, source, DelegateLogCallStart));
+            }
+
             if (byFile.TryGetValue(name, out List<LogCall>? existing))
             {
                 existing.AddRange(calls);
@@ -254,11 +352,13 @@ public sealed class SshAppLogExceptionTextGuardTests
             .Select(finding => $"{finding.Call.File}: {finding.Rule} '{finding.Match}' in: {Compact(finding.Call.Raw)}")
             .ToList();
 
-    private static List<LogCall> CallsIn(string file, string source)
+    private static List<LogCall> CallsIn(string file, string source) => CallsIn(file, source, LogCallStart);
+
+    private static List<LogCall> CallsIn(string file, string source, Regex callStart)
     {
         LexedSource lexed = Lex(source);
         List<LogCall> calls = new();
-        foreach (Match start in LogCallStart.Matches(lexed.Code))
+        foreach (Match start in callStart.Matches(lexed.Code))
         {
             int end = ArgumentsEnd(lexed.Code, start.Index + start.Length);
             List<string> holes = lexed.Holes

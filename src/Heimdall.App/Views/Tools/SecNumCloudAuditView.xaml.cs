@@ -211,7 +211,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Subnet detection failed for {gateway.Name}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await Dispatcher.InvokeAsync(() =>
                 TxtDetected.Text = L("ToolSubnetDetectFailed"));
         }
@@ -228,15 +228,18 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             return;
         }
 
-        if (text.Contains('/'))
+        var parsed = ParseScope(text);
+        if (parsed.ErrorKey is not null)
         {
-            TxtDetected.Text = string.Format(L("ToolAuditDetectedCidr"), text.Split('\n', '\r')[0].Trim());
+            TxtDetected.Text = "";
+        }
+        else if (parsed.Subnet is { } subnet)
+        {
+            TxtDetected.Text = string.Format(L("ToolAuditDetectedCidr"), subnet);
         }
         else
         {
-            var lines = text.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-            var count = lines.Count(l => !string.IsNullOrWhiteSpace(l));
-            TxtDetected.Text = DescribeDetectedHosts(_localizer, count);
+            TxtDetected.Text = DescribeDetectedHosts(_localizer, parsed.Targets.Count);
         }
     }
 
@@ -272,6 +275,90 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
     }
 
+    /// <summary>The audit scope read from the text box: host targets, or one subnet, or the key of the error.</summary>
+    internal sealed record ScopeParseResult(IReadOnlyList<string> Targets, string? Subnet, string? ErrorKey);
+
+    /// <summary>
+    /// Reads the scope text, one entry per line. An entry holding a square bracket is refused as a target
+    /// (a bracketed address, with or without a port), and so is an entry holding a percent sign (an IPv6
+    /// zone id). An entry without "://" whose text before the first
+    /// slash is an IPv4 address, or whose text after the last slash is made of digits, is a subnet
+    /// candidate. Any other entry holding a slash, a backslash, or a colon (unless it is a bare IP
+    /// address) is not a host name and is refused. The rest are host targets.
+    /// A scope is either host lines or exactly one readable subnet; anything else is refused instead of
+    /// dropping lines. Error precedence: target, then subnet, then mixed scope.
+    /// </summary>
+    internal static ScopeParseResult ParseScope(string scopeText)
+    {
+        ArgumentNullException.ThrowIfNull(scopeText);
+
+        var subnets = new List<string>();
+        var targets = new List<string>();
+        var hasBadTarget = false;
+
+        foreach (var line in scopeText.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var entry = line.Trim();
+            if (entry.Length == 0) continue;
+
+            if (entry.Contains('[') || entry.Contains(']') || entry.Contains('%'))
+            {
+                hasBadTarget = true;
+            }
+            else if (IsSubnetCandidate(entry))
+            {
+                subnets.Add(entry);
+            }
+            else if (entry.Contains('/') || entry.Contains('\\')
+                || (entry.Contains(':') && !System.Net.IPAddress.TryParse(entry, out _)))
+            {
+                hasBadTarget = true;
+            }
+            else
+            {
+                targets.Add(entry);
+            }
+        }
+
+        if (hasBadTarget)
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorTarget");
+        }
+
+        if (subnets.Any(s => !CartographyEngine.IsScannableCidr(s)))
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorSubnet");
+        }
+
+        if (subnets.Count > 1 || (subnets.Count == 1 && targets.Count > 0))
+        {
+            return new ScopeParseResult([], null, "ToolAuditErrorMixedScope");
+        }
+
+        return new ScopeParseResult(targets, subnets.Count == 1 ? subnets[0] : null, null);
+    }
+
+    /// <summary>
+    /// An entry is a subnet candidate when it has no "://" and either its text before the first slash is an
+    /// IPv4 address (so a mistyped subnet such as "10.0.0.0/24/" or "10.0.0.0/" gets the subnet error), or
+    /// the text after the last slash is a non-empty run of ASCII digits. A bare "/" is not a candidate.
+    /// </summary>
+    private static bool IsSubnetCandidate(string entry)
+    {
+        if (entry.Contains("://", StringComparison.Ordinal)) return false;
+        var firstSlash = entry.IndexOf('/');
+        if (firstSlash < 0) return false;
+
+        if (System.Net.IPAddress.TryParse(entry[..firstSlash], out var address)
+            && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            return true;
+        }
+
+        var suffix = entry[(entry.LastIndexOf('/') + 1)..];
+        return suffix.Length > 0 && suffix.All(char.IsAsciiDigit);
+    }
+
     private async Task StartAuditAsync()
     {
         var scopeText = TxtScope.Text.Trim();
@@ -287,27 +374,19 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             return;
         }
 
-        // Parse scope: CIDR or host list
-        string? subnet = null;
-        var targets = new List<string>();
-
-        var lines = scopeText.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        foreach (var line in lines)
+        // Parse scope: CIDR or host list, refused when it cannot be read as one or the other
+        var parsed = ParseScope(scopeText);
+        if (parsed.ErrorKey is { } errorKey)
         {
-            var entry = line.Trim();
-            if (string.IsNullOrWhiteSpace(entry)) continue;
-
-            if (entry.Contains('/'))
-            {
-                subnet = entry;
-            }
-            else
-            {
-                targets.Add(entry);
-            }
+            ProgressPanel.Visibility = Visibility.Collapsed;
+            TxtPhase.Text = string.Empty;
+            TxtCurrentCheck.Text = string.Empty;
+            ShowInlineError(L(errorKey));
+            RestoreContentState();
+            return;
         }
 
-        var scope = new AuditScope(targets, subnet, _selectedGateway?.Id);
+        var scope = new AuditScope(parsed.Targets, parsed.Subnet, _selectedGateway?.Id);
 
         var depth = CmbDepth.SelectedItem is ComboBoxItem item && item.Tag is AuditDepth d
             ? d : AuditDepth.Standard;
@@ -377,7 +456,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 var stats = new List<string>
                 {
                     string.Format(L("ToolAuditDuration"), FormatDuration(duration)),
-                    string.Format(L("ToolAuditCheckCount"), totalChecks),
+                    DescribeCheckCount(_localizer, totalChecks),
                 };
                 TxtFooterStats.Text = string.Join(" | ", stats);
 
@@ -485,10 +564,10 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         HideInlineError();
 
         // Overall compliance
-        var passChecks = report.Chapters.Sum(c => c.PassCount);
-        var warnChecks = report.Chapters.Sum(c => c.WarnCount);
-        var failChecks = report.Chapters.Sum(c => c.FailCount);
-        var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
+        // The headline counts the scored checks only, so it agrees with the percentage beside it.
+        var allChecks = report.Chapters.SelectMany(c => c.Checks).ToList();
+        var tally = AuditScore.Tally(allChecks);
+        var compliance = AuditScore.Compute(allChecks);
 
         // No scored check (nothing answered, or only informational checks): no score, not 0 %.
         TxtCompliancePercent.Text = compliance is { } score ? $"{score}%" : NoScoreText;
@@ -496,18 +575,20 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             ? GetComplianceBrush(percent)
             : (Brush)FindResource("TextDisabledBrush");
 
-        TxtPassCount.Text = $"{L("ToolAuditPass")}: {passChecks}";
-        TxtPassCount.Foreground = (Brush)FindResource("SuccessTextBrush");
-        TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {warnChecks}";
-        TxtWarnCount.Foreground = (Brush)FindResource("WarningTextBrush");
-        TxtFailCount.Text = $"{L("ToolAuditFail")}: {failChecks}";
-        TxtFailCount.Foreground = (Brush)FindResource("ErrorTextBrush");
+        TxtPassCount.Text = $"{L("ToolAuditPass")}: {tally.Pass}";
+        TxtPassCount.SetResourceReference(TextBlock.ForegroundProperty, "SuccessTextBrush");
+        TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {tally.Warning}";
+        TxtWarnCount.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
+        TxtFailCount.Text = $"{L("ToolAuditFail")}: {tally.Fail}";
+        TxtFailCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
+        TxtErrorCount.Text = $"{L("ToolAuditError")}: {tally.Error}";
+        TxtErrorCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
 
         // The percentage is the live region, and it speaks for the whole badge: four regions
         // updated together would queue four announcements for one audit.
         AutomationProperties.SetName(
             TxtCompliancePercent,
-            $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text})");
+            $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text}, {TxtErrorCount.Text})");
         Behaviors.LiveRegionBehavior.Announce(TxtCompliancePercent);
 
         // Chapters as Expanders
@@ -778,7 +859,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud HTML export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud HTML export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }
@@ -803,7 +884,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud CSV export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }
@@ -830,7 +911,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SecNumCloud Draw.io export failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SecNumCloud Draw.io export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
         }
     }
@@ -891,6 +972,10 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The footer line naming how many checks the audit performed.</summary>
+    internal static string DescribeCheckCount(LocalizationManager? localizer, int count) =>
+        localizer?.FormatCount(count, "ToolAuditCheckCountOne", "ToolAuditCheckCount", count) ?? "ToolAuditCheckCount";
 
     /// <summary>The standalone HTML report, written in the interface language and declaring it.</summary>
     internal static string BuildHtmlReport(AuditReport report, LocalizationManager? localizer) =>

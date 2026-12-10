@@ -914,6 +914,12 @@ ne codez pas en dur de texte destiné aux utilisateurs dans le moteur.
 - Le score de conformité (`AuditScore`) vaut contrôles réussis sur contrôles
   testés et non informatifs. S'il n'y en a aucun, la vue et le rapport HTML
   n'affichent pas de score au lieu de 0 %.
+- Le périmètre contient soit un sous-réseau IPv4 de `/16` à `/32` (un `/31` ou
+  un `/32` est un lien point à point ou un seul hôte), soit des noms d'hôte et
+  adresses IP, un par ligne. Une URL, un chemin, un hôte avec un port, une
+  adresse avec un identifiant de zone, un mélange de sous-réseau et d'hôtes, ou
+  plus d'un sous-réseau est refusé avant le début de l'audit. Les compteurs de
+  résultats ne comptent que les contrôles notés, comme le score.
 
 ### Clés d'hôte SSH pendant les tests d'identifiants par défaut
 
@@ -1055,7 +1061,7 @@ parle à quoi, et pas seulement ce qui existe :
 
 - Un couloir par rôle classifié, plus un pour les hôtes sans port ouvert.
 - Un noeud de segment par VLAN détecté, ou un seul pour le sous-réseau scanné
-  lorsque aucun VLAN n'a été détecté. Un segment affiche sa passerelle.
+  lorsque aucun VLAN n'a été détecté. Un segment affiche sa passerelle, sauf sur un scan en /31 ou /32.
   L'appartenance et les passerelles viennent de `VlanInfo`, qui porte déjà les
   deux.
 - Une arête de chaque hôte vers son segment. Un hôte qui est lui-même la
@@ -1144,7 +1150,9 @@ du document. Un brouillon est supprimé dès que le document atteint son vrai
 fichier ; un brouillon encore présent à l'ouverture signifie donc que la session
 précédente ne s'est pas terminée, et l'éditeur le repropose. L'état lui-même vit
 dans `DiagramDocumentState`, qui répond à ce qu'un enregistrement doit faire
-ensuite et s'il reste du travail non enregistré.
+ensuite et s'il reste du travail non enregistré. Le fichier et son brouillon
+sont écrits dans un fichier temporaire qui remplace ensuite l'ancien en une
+seule étape : un enregistrement qui échoue laisse le fichier précédent intact.
 
 ### Langue, thème et WebView2
 

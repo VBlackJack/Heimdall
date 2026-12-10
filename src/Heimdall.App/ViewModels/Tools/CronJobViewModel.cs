@@ -214,7 +214,7 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
                 L("ToolCronJobErrorFailed"),
                 ex.Message);
             HasTasksError = true;
-            FileLogger.Warn($"CronJobViewModel tasks load failed: {ex.Message}");
+            FileLogger.Warn($"CronJobViewModel tasks load failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -339,14 +339,8 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
     {
         StatusText = _lastStatusKind switch
         {
-            CronJobStatusKind.Parsed => string.Format(
-                CultureInfo.InvariantCulture,
-                L("ToolCronJobStatusParsed"),
-                _lastParsedCount),
-            CronJobStatusKind.Tasks => string.Format(
-                CultureInfo.InvariantCulture,
-                L("ToolCronJobStatusTasks"),
-                _lastTasksCount),
+            CronJobStatusKind.Parsed => DescribeParsed(_localizer, _lastParsedCount),
+            CronJobStatusKind.Tasks => DescribeTasks(_localizer, _lastTasksCount),
             _ => string.Empty,
         };
     }
@@ -410,6 +404,16 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The status line after a crontab parse, worded by its entry count.</summary>
+    internal static string DescribeParsed(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolCronJobStatusParsedOne", "ToolCronJobStatusParsed", count)
+            ?? "ToolCronJobStatusParsed";
+
+    /// <summary>The status line after a task listing, worded by its task count.</summary>
+    internal static string DescribeTasks(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolCronJobStatusTasksOne", "ToolCronJobStatusTasks", count)
+            ?? "ToolCronJobStatusTasks";
 
     public void Dispose()
     {

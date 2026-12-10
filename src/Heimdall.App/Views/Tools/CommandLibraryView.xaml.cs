@@ -236,7 +236,7 @@ public partial class CommandLibraryView : UserControl, IToolView, ICommandCaptur
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Failed to open link: {ex.Message}");
+                $"[CommandLibrary] Failed to open link: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
         e.Handled = true;
     }

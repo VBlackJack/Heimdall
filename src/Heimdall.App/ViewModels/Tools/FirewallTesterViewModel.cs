@@ -235,7 +235,7 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
         ClosedCount = summary.Closed;
         TimeoutCount = summary.Timeout;
         SummaryText = summary.Total > 0
-            ? Format("ToolFwSummary", summary.Open, summary.Closed, summary.Timeout, summary.Total)
+            ? DescribeSummary(_localizer, summary)
             : string.Empty;
     }
 
@@ -246,6 +246,19 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
     }
 
     private string L(string key) => _localizer?[key] ?? key;
+
+    /// <summary>The probe summary line, worded by each of its counts.</summary>
+    internal static string DescribeSummary(LocalizationManager? localizer, FwProbeSummary summary)
+    {
+        if (localizer is null)
+        {
+            return $"ToolFwSummary {summary.Open} {summary.Closed} {summary.Timeout} {summary.Total}";
+        }
+
+        var open = localizer.FormatCount(summary.Open, "ToolFwCountOpenOne", "ToolFwCountOpen", summary.Open);
+        var closed = localizer.FormatCount(summary.Closed, "ToolFwCountClosedOne", "ToolFwCountClosed", summary.Closed);
+        return localizer.Format("ToolFwSummary", open, closed, summary.Timeout, summary.Total);
+    }
 
     private string Format(string key, params object[] args)
     {

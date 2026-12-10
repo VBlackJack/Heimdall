@@ -52,6 +52,57 @@ public sealed class AuditScoreTests
         Assert.Equal(33, AuditScore.Compute(checks));
     }
 
+    [Fact]
+    public void Tally_LeavesOutInformationalAndSkippedChecks()
+    {
+        AuditCheck[] checks =
+        [
+            Check(AuditStatus.Pass),
+            Check(AuditStatus.Pass, informational: true),
+            Check(AuditStatus.Warning, informational: true),
+            Check(AuditStatus.Skipped),
+        ];
+
+        Assert.Equal(new AuditTally(1, 0, 0, 0), AuditScore.Tally(checks));
+    }
+
+    [Fact]
+    public void Tally_CountsErrorChecks()
+    {
+        AuditCheck[] checks = [Check(AuditStatus.Error), Check(AuditStatus.Error), Check(AuditStatus.Fail)];
+
+        Assert.Equal(new AuditTally(0, 0, 1, 2), AuditScore.Tally(checks));
+    }
+
+    [Fact]
+    public void Tally_AgreesWithComputeOnAMixedSet()
+    {
+        AuditCheck[] checks =
+        [
+            Check(AuditStatus.Pass),
+            Check(AuditStatus.Pass),
+            Check(AuditStatus.Warning),
+            Check(AuditStatus.Fail),
+            Check(AuditStatus.Error),
+            Check(AuditStatus.Skipped),
+            Check(AuditStatus.Warning, informational: true),
+        ];
+
+        var tally = AuditScore.Tally(checks);
+        var percent = (int)Math.Round(100.0 * tally.Pass / (tally.Pass + tally.Warning + tally.Fail + tally.Error));
+
+        Assert.Equal(AuditScore.Compute(checks), percent);
+    }
+
+    [Fact]
+    public void Tally_WhenEverythingIsInformational_IsZeroAndComputeIsNull()
+    {
+        AuditCheck[] checks = [Check(AuditStatus.Pass, informational: true), Check(AuditStatus.Fail, informational: true)];
+
+        Assert.Equal(new AuditTally(0, 0, 0, 0), AuditScore.Tally(checks));
+        Assert.Null(AuditScore.Compute(checks));
+    }
+
     private static AuditCheck Check(AuditStatus status, bool informational = false) => new()
     {
         Id = "X",
