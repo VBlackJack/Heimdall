@@ -1559,7 +1559,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         Core.Logging.FileLogger.Warn(
-            $"EmbeddedSSH dropped unknown WebView2 terminal message: {DescribeWebViewText(message)}");
+            $"EmbeddedSSH dropped unknown WebView2 terminal message: length={message.Length}");
     }
 
     private void HandleLibraryRequest(TerminalLibraryRequest request, string selection)

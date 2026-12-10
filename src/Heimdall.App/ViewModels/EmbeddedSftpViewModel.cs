@@ -2789,11 +2789,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (exitStatus == PrivilegedFileCommands.NonRegularTargetExitStatus
             && PrivilegedFileCommands.HasEntryRefusalMarker(error))
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused the entry: {error}");
-            throw new SudoEntryRefusedException(
-                PrivilegedFileCommands.ParseEntryRefusalReason(error),
-                error,
-                remotePath);
+            // The remote text and the path are never written: the reason the code read from it, the
+            // exit status and the length say what happened.
+            EntryRefusalReason entryReason = PrivilegedFileCommands.ParseEntryRefusalReason(error);
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP sudo {operationLabel} refused the entry: reason={entryReason} exit={exitStatus} stderrLength={error.Length}");
+            throw new SudoEntryRefusedException(entryReason, error, remotePath);
         }
 
         // Before the sudo wording is read: a path or a hard link refusal belongs to the entry, and a
@@ -2801,7 +2802,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         EntryRefusalReason? transferRefusal = PrivilegedFileCommands.ParseTransferRefusal(error, exitStatus);
         if (transferRefusal is not null)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused the path: {error}");
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP sudo {operationLabel} refused the path: reason={transferRefusal.Value} exit={exitStatus} stderrLength={error.Length}");
             throw new PrivilegedTransferRefusedException(transferRefusal.Value, remotePath ?? string.Empty);
         }
 
@@ -2827,7 +2829,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         // coreutils are not GNU. Its own message, not "transfer failed".
         if (exitStatus == PrivilegedFileCommands.ToolingUnavailableExitStatus)
         {
-            Core.Logging.FileLogger.Warn($"EmbeddedSFTP sudo {operationLabel} refused by the tooling probe: {error}");
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP sudo {operationLabel} refused by the tooling probe: exit={exitStatus} stderrLength={error.Length}");
             throw new SudoToolingUnavailableException(error);
         }
 
