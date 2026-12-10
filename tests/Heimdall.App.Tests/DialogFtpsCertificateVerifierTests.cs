@@ -31,6 +31,9 @@ public sealed class DialogVerifierFileLoggerCollection
 [Collection(DialogVerifierFileLoggerCollection.Name)]
 public sealed class DialogFtpsCertificateVerifierTests : IDisposable
 {
+    /// <summary>The idle interval of the other log tests: the test flushes explicitly before it reads.</summary>
+    private const int IdleFlushIntervalMs = 60000;
+
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
 
     public DialogFtpsCertificateVerifierTests()
@@ -52,7 +55,7 @@ public sealed class DialogFtpsCertificateVerifierTests : IDisposable
             "heimdall-dialog-ftps-tests",
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(logDirectory);
-        FileLogger.Initialize(logDirectory, flushIntervalMs: 10);
+        FileLogger.Initialize(logDirectory, flushIntervalMs: IdleFlushIntervalMs);
         var verifier = new DialogFtpsCertificateVerifier(
             localizer,
             new TrustPromptCoordinator());
