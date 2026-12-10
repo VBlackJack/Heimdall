@@ -48,6 +48,8 @@ public sealed class ConnectionService : IConnectionService
     private Func<ServerProfileDto, Task<bool>>? _confirmSshStartupTrust;
     private Func<ServerProfileDto, Task<bool>>? _confirmRemoteForwardTrust;
     private Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? _resolveInitialTerminalSize;
+
+    private Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? _resolveInitialTerminalSizeExtended;
     private Action<string>? _plinkRetryStarting;
 
     /// <summary>Cached snapshot of the latest application settings.</summary>
@@ -90,6 +92,23 @@ public sealed class ConnectionService : IConnectionService
             if (_handlers.TryGetValue("SSH", out IProtocolHandler? handler) && handler is SshHandler sshHandler)
             {
                 sshHandler.ResolveInitialTerminalSize = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The same relay for a transport that cannot resize after launch (Plink): it may wait past the
+    /// configured time while the terminal surface is still starting.
+    /// </summary>
+    internal Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? ResolveInitialTerminalSizeExtended
+    {
+        get => _resolveInitialTerminalSizeExtended;
+        set
+        {
+            _resolveInitialTerminalSizeExtended = value;
+            if (_handlers.TryGetValue("SSH", out IProtocolHandler? handler) && handler is SshHandler sshHandler)
+            {
+                sshHandler.ResolveInitialTerminalSizeExtended = value;
             }
         }
     }
@@ -160,6 +179,7 @@ public sealed class ConnectionService : IConnectionService
         {
             sshHandler.SetStatusText = _setStatusText;
             sshHandler.ResolveInitialTerminalSize = _resolveInitialTerminalSize;
+            sshHandler.ResolveInitialTerminalSizeExtended = _resolveInitialTerminalSizeExtended;
             sshHandler.PlinkRetryStarting = _plinkRetryStarting;
         }
 

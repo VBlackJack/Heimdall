@@ -222,6 +222,11 @@
             var fontSizeMax = /*{{TERMINAL_FONT_MAX}}*/;
             var currentFontSize = baseFontSize;
             var resizeDebounceMilliseconds = 60;
+            // While a size report is owed because the cell metrics could not be measured, the
+            // page tries again on a timer: the metrics can appear with no resize, font, visibility
+            // or zoom event. A timer rather than requestAnimationFrame, which stops when hidden.
+            var owedReportRetryMilliseconds = 250;
+            var owedReportMaxRetries = 40;
             var scrollbackLines = /*{{TERMINAL_SCROLLBACK}}*/;
             var highlightsEnabled = /*{{TERMINAL_HIGHLIGHTS}}*/;
             var highlightUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -398,13 +403,72 @@
                 }
             }
 
+            // Returns whether the cell metrics could be measured. When they cannot, the fit does
+            // nothing and the grid is still xterm's built-in default, which is not a measurement.
             function fitTerminal() {
                 if (!fitAddon || !term) {
-                    return;
+                    return false;
+                }
+                var proposed = fitAddon.proposeDimensions();
+                if (!proposed || !isFinite(proposed.cols) || !isFinite(proposed.rows)) {
+                    return false;
                 }
                 // The new size reaches the host through term.onResize; posting it here as
                 // well would send two messages for every change of size.
                 fitAddon.fit();
+                return true;
+            }
+
+            // A report that could not be made because the cell metrics were not measurable yet:
+            // null when none is owed, else whether it is the forced one.
+            var unmeasuredReportForce = null;
+            var owedReportRetryHandle = 0;
+            var owedReportRetries = 0;
+
+            // The owed report was delivered (or is no longer owed): stop retrying.
+            function clearOwedReport() {
+                unmeasuredReportForce = null;
+                owedReportRetries = 0;
+                if (owedReportRetryHandle) {
+                    window.clearTimeout(owedReportRetryHandle);
+                    owedReportRetryHandle = 0;
+                }
+            }
+
+            function armOwedReportRetry() {
+                if (owedReportRetryHandle || unmeasuredReportForce === null) {
+                    return;
+                }
+                owedReportRetryHandle = window.setTimeout(function () {
+                    owedReportRetryHandle = 0;
+                    owedReportRetries++;
+                    refitTerminal();
+                    if (owedReportRetries < owedReportMaxRetries) {
+                        armOwedReportRetry();
+                    }
+                }, owedReportRetryMilliseconds);
+            }
+
+            // Refits, and makes the report that was owed once the metrics can be measured.
+            function refitTerminal() {
+                if (unmeasuredReportForce === null) {
+                    fitTerminal();
+                    return;
+                }
+                // The owed report is made from here, once and with its own marker: the resize
+                // event of this fit must not post an unmarked copy of the same size first.
+                var measured;
+                suppressResizePost = true;
+                try {
+                    measured = fitTerminal();
+                } finally {
+                    suppressResizePost = false;
+                }
+                if (measured) {
+                    var force = unmeasuredReportForce;
+                    clearOwedReport();
+                    postTerminalSize(force);
+                }
             }
 
             // Sends the grid to the host, once per distinct size unless forced.
@@ -422,12 +486,25 @@
             // Fits without letting onResize report, then reports from here. The report is made by
             // this function rather than by fitTerminal, which leaves every report to onResize.
             function fitAndReportOnce(force) {
+                var measured;
                 suppressResizePost = true;
                 try {
-                    fitTerminal();
+                    measured = fitTerminal();
                 } finally {
                     suppressResizePost = false;
                 }
+                if (!measured) {
+                    // Never post a size that was not measured: remember it is owed, and the next
+                    // successful refit makes the report.
+                    if (unmeasuredReportForce === null) {
+                        // A new report is owed: it gets the whole number of tries.
+                        owedReportRetries = 0;
+                    }
+                    unmeasuredReportForce = force || unmeasuredReportForce === true;
+                    armOwedReportRetry();
+                    return;
+                }
+                clearOwedReport();
                 postTerminalSize(force);
             }
 
@@ -535,7 +612,7 @@
                 size = Math.max(fontSizeMin, Math.min(fontSizeMax, size));
                 currentFontSize = size;
                 term.options.fontSize = size;
-                fitTerminal();
+                refitTerminal();
             }
 
             // ── Search ──────────────────────────────────────────────
@@ -1385,18 +1462,18 @@
                         window.clearTimeout(pendingResizeHandle);
                     }
                     pendingResizeHandle = window.setTimeout(function () {
-                        fitTerminal();
+                        refitTerminal();
                     }, resizeDebounceMilliseconds);
                 }).observe(terminalElement);
 
                 // Cell metrics that were not measurable at ready: refit once they are, when the web
                 // fonts have loaded and when a page that was hidden at load becomes visible.
                 if (document.fonts && document.fonts.ready) {
-                    document.fonts.ready.then(fitTerminal);
+                    document.fonts.ready.then(refitTerminal);
                 }
                 document.addEventListener('visibilitychange', function () {
                     if (document.visibilityState === 'visible') {
-                        fitTerminal();
+                        refitTerminal();
                     }
                 });
             }
