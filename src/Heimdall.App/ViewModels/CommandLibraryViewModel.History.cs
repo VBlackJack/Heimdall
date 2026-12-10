@@ -160,7 +160,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Failed to load history: {ex.Message}");
+                "[CommandLibrary] Failed to load history", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibErrorTitle"), ex.Message);
         }
     }
@@ -189,7 +189,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Failed to clear history: {ex.Message}");
+                "[CommandLibrary] Failed to clear history", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibErrorTitle"), ex.Message);
         }
     }
@@ -348,7 +348,7 @@ public sealed partial class CommandLibraryViewModel
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[CommandLibrary] Failed to record history: {ex.Message}");
+                    "[CommandLibrary] Failed to record history", ex);
             }
         });
     }

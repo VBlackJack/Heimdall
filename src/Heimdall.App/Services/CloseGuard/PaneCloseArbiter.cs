@@ -77,7 +77,7 @@ public sealed class PaneCloseArbiter : IPaneCloseArbiter
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"CloseGuard SampleCloseGuardState threw; deferring. {ex.Message}");
+                    "CloseGuard SampleCloseGuardState threw; deferring", ex);
                 deferredNow.Add(new DeferredGuard(guard, 0, CloseGuardLocaleKeys.BlockedGeneric));
                 worst = CloseDecision.Defer(CloseGuardLocaleKeys.BlockedGeneric, 0);
                 continue;
@@ -124,7 +124,7 @@ public sealed class PaneCloseArbiter : IPaneCloseArbiter
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"CloseGuard PollClose threw; deferring to the async stage. {ex.Message}");
+                    "CloseGuard PollClose threw; deferring to the async stage", ex);
                 decision = CloseDecision.Defer(CloseGuardLocaleKeys.BlockedGeneric, state.Epoch);
             }
 
@@ -255,7 +255,7 @@ public sealed class PaneCloseArbiter : IPaneCloseArbiter
             // retried, and every silent-intent path bypasses guards entirely, so no pane can become
             // permanently unclosable. The synchronous stage fails to a defer for the same reason.
             Core.Logging.FileLogger.Warn(
-                $"CloseGuard ResolveCloseAsync threw; treated as a refusal. {ex.Message}");
+                "CloseGuard ResolveCloseAsync threw; treated as a refusal", ex);
             granted = false;
         }
 

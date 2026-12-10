@@ -270,7 +270,7 @@ public static class SecureFileWriter
             // Only the ACL-aware create is allowed to select this path. Generic I/O
             // failures during staging must propagate so the live target stays intact.
             TryDeleteTemp(tempPath, fileOperations);
-            FileLogger.Warn($"Restrictive ACL create unavailable; using atomic post-ACL fallback: {ex.Message}");
+            FileLogger.Warn("Restrictive ACL create unavailable; using atomic post-ACL fallback", ex);
             await WriteWithPostAclFallbackAsync(
                 tempPath,
                 targetPath,
@@ -321,7 +321,7 @@ public static class SecureFileWriter
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"Post-write ACL application skipped (non-NTFS or restricted): {ex.Message}");
+                FileLogger.Warn("Post-write ACL application skipped (non-NTFS or restricted)", ex);
             }
 
             fileOperations.Move(tempPath, targetPath, overwrite: true);

@@ -742,7 +742,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TwinShell] Startup Git sync report failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[TwinShell] Startup Git sync report failed", ex);
         }
     }
 
@@ -815,7 +815,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Info(
-                $"MsTscAx.MsTscAx registration lookup threw {ex.GetType().FullName}: {ex.Message} HRESULT=0x{unchecked((uint)ex.HResult):X8}");
+                $"MsTscAx.MsTscAx registration lookup threw {Heimdall.Core.Logging.ExceptionLogText.Describe(ex)}");
         }
     }
 
@@ -1386,7 +1386,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key for {key}: {ex.Message}");
+                $"Failed to persist host key for {key}", ex);
         }
     }
 
@@ -1406,7 +1406,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key metadata for {key}: {ex.Message}");
+                $"Failed to persist host key metadata for {key}", ex);
         }
     }
 
@@ -1481,7 +1481,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key removal for {key}: {ex.Message}");
+                $"Failed to persist host key removal for {key}", ex);
         }
     }
 
@@ -1500,7 +1500,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist FTPS certificate metadata for {key}: {ex.Message}");
+                $"Failed to persist FTPS certificate metadata for {key}", ex);
         }
     }
 
@@ -1526,7 +1526,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist the web console zoom for {profileId}: {ex.Message}");
+                $"Failed to persist the web console zoom for {profileId}", ex);
         }
     }
 
@@ -1545,7 +1545,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist web certificate metadata for {key}: {ex.Message}");
+                $"Failed to persist web certificate metadata for {key}", ex);
         }
     }
 
@@ -1612,7 +1612,7 @@ public partial class App : System.Windows.Application
             {
                 sw.Stop();
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"RDP COM pre-warm failed after {sw.ElapsedMilliseconds}ms: {ex.Message}");
+                    $"RDP COM pre-warm failed after {sw.ElapsedMilliseconds}ms", ex);
             }
         });
         thread.SetApartmentState(System.Threading.ApartmentState.STA);
@@ -1847,7 +1847,7 @@ public partial class App : System.Windows.Application
         {
             // A failure to surface must not take down the instance that is working.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SingleInstance] could not surface the existing window: {ex.Message}");
+                "[SingleInstance] could not surface the existing window", ex);
         }
     }
 
@@ -1978,7 +1978,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[App] localization lookup: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[App] localization lookup", ex);
         }
 
         try
@@ -1993,7 +1993,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[App] themed error dialog failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[App] themed error dialog failed", ex);
         }
 
         // Last-resort fallback: the themed path is unreachable (DI broken, dispatcher
@@ -2125,7 +2125,7 @@ public partial class App : System.Windows.Application
                 rdpHandler.FlushPendingCleanups();
             }
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] RDP artifact cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] RDP artifact cleanup", ex); }
     }
 
     /// <summary>Closes every active tunnel (Plink tunnel processes).</summary>
@@ -2145,7 +2145,7 @@ public partial class App : System.Windows.Application
         {
             _mainViewModel?.StopScheduler();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] scheduler cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] scheduler cleanup", ex); }
     }
 
     /// <summary>Stops the managed X11 server.</summary>
@@ -2155,7 +2155,7 @@ public partial class App : System.Windows.Application
         {
             _serviceProvider?.GetService<X11ServerManager>()?.Stop();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] X11 cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] X11 cleanup", ex); }
     }
 
     /// <summary>Releases sleep prevention.</summary>
@@ -2165,7 +2165,7 @@ public partial class App : System.Windows.Application
         {
             SleepPrevention.ForceRelease();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] sleep prevention cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] sleep prevention cleanup", ex); }
     }
 
     /// <summary>

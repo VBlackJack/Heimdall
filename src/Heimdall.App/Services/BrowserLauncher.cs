@@ -48,7 +48,7 @@ public sealed class BrowserLauncher : IBrowserLauncher
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[Updates] opening the release URL failed: {ex.Message}");
+            FileLogger.Warn("[Updates] opening the release URL failed", ex);
         }
     }
 }

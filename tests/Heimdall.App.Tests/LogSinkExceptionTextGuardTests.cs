@@ -48,7 +48,7 @@ public sealed class LogSinkExceptionTextGuardTests
 
     // "var m = <expression>;", "string m = ...;", "m = ...;" and "m += ...;": the local and its initializer.
     private static readonly Regex LocalAssignment = new(
-        @"(?<![\w.@])(?:(?:var|string\??)\s+)?(?<name>@?\w+)\s*\+?(?<![=!<>])=(?![=>])(?<init>[^;{}]*);",
+        @"(?<![\w.@])(?:(?:var|string\??)\s+)?(?<name>@?\w+)\s*\+?(?<![=!<>])=(?![=>])(?<init>(?:[^;{}]|\{[^{};]*\})*);",
         RegexOptions.Compiled,
         RegexTimeout);
 
@@ -65,96 +65,13 @@ public sealed class LogSinkExceptionTextGuardTests
     };
 
     // The files that still read exception text inside a FileLogger call, with the count measured in
-    // each. Sites that interpolate a message themselves belong to the following lots of the cleaning
-    // and leave this list as they are converted to the exception overloads.
+    // each. Only the WinRM preflight is listed, with its reason; every other call passes the exception
+    // to an overload. A new site fails the guard and a ceiling would have to be written to let it pass.
     private static readonly Dictionary<string, int> Ceilings = new(StringComparer.Ordinal)
     {
-        ["src/Heimdall.App/App.xaml.cs"] = 16,
-        ["src/Heimdall.App/Behaviors/WorkingAreaMinimumBehavior.cs"] = 2,
-        ["src/Heimdall.App/Extensions/TaskExtensions.cs"] = 1,
-        ["src/Heimdall.App/MainWindow.WindowUI.cs"] = 2,
-        ["src/Heimdall.App/MainWindow.xaml.cs"] = 12,
-        ["src/Heimdall.App/Services/BrowserLauncher.cs"] = 1,
-        ["src/Heimdall.App/Services/CitrixProcessScan.cs"] = 3,
-        ["src/Heimdall.App/Services/CitrixSessionHandle.cs"] = 1,
-        ["src/Heimdall.App/Services/CloseGuard/PaneCloseArbiter.cs"] = 3,
-        ["src/Heimdall.App/Services/CommandLibrarySettingsService.cs"] = 2,
-        ["src/Heimdall.App/Services/FileShareService.cs"] = 2,
-        ["src/Heimdall.App/Services/GitIdentityReader.cs"] = 1,
-        ["src/Heimdall.App/Services/Handlers/FtpHandler.cs"] = 2,
-        ["src/Heimdall.App/Services/Handlers/LocalShellHandler.cs"] = 3,
-        ["src/Heimdall.App/Services/Handlers/WebHandler.cs"] = 1,
-        ["src/Heimdall.App/Services/Handlers/WinRmHandler.cs"] = 3,
-        ["src/Heimdall.App/Services/HeimdallThemeService.cs"] = 2,
-        ["src/Heimdall.App/Services/Import/CommandLibraryTransferService.cs"] = 1,
-        ["src/Heimdall.App/Services/LoggingRemoteBrowser.cs"] = 1,
-        ["src/Heimdall.App/Services/MacroService.cs"] = 2,
-        ["src/Heimdall.App/Services/SessionHealthMonitor.cs"] = 2,
-        ["src/Heimdall.App/Services/SessionOperationEmitter.cs"] = 1,
-        ["src/Heimdall.App/Services/SessionSnapshot/SessionSnapshotService.cs"] = 2,
-        ["src/Heimdall.App/Services/SessionTabContextMenuFactory.cs"] = 2,
-        ["src/Heimdall.App/Services/SharedSessions/SharedSessionProvider.cs"] = 2,
-        ["src/Heimdall.App/Services/SharedSessions/SharedSessionSecretStore.cs"] = 2,
-        ["src/Heimdall.App/Services/SharedSessions/SharedSessionSourceCache.cs"] = 3,
-        ["src/Heimdall.App/Services/SharedSessions/SharedSessionSourceWatcher.cs"] = 3,
-        ["src/Heimdall.App/Services/SingleInstanceGuard.cs"] = 1,
-        ["src/Heimdall.App/Services/SystemUpdateInstallerHost.cs"] = 1,
-        ["src/Heimdall.App/Services/TaskSchedulerService.cs"] = 4,
-        ["src/Heimdall.App/Services/TwinShellBootstrapper.cs"] = 4,
-        ["src/Heimdall.App/Services/UpdateInstallFlow.cs"] = 3,
-        ["src/Heimdall.App/Services/VisibleWindowSnapshot.cs"] = 1,
-        ["src/Heimdall.App/Services/WebView2Helper.cs"] = 1,
-        ["src/Heimdall.App/Services/WebView2Lockdown.cs"] = 2,
-        ["src/Heimdall.App/Services/WinFormsMonitorEnumerator.cs"] = 1,
-        ["src/Heimdall.App/Services/WindowClosingFlow.cs"] = 2,
-        ["src/Heimdall.App/Services/WindowWorkingAreaProvider.cs"] = 2,
-        ["src/Heimdall.App/Services/WindowsHelloService.cs"] = 2,
-        ["src/Heimdall.App/Services/WindowsTpmPresenceService.cs"] = 1,
-        ["src/Heimdall.App/Services/X11ServerManager.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/CommandLibrary/RunbookRunViewModel.cs"] = 2,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.Commands.cs"] = 3,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.Filtering.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.History.cs"] = 3,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.RunbookRun.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.Runbooks.cs"] = 2,
-        ["src/Heimdall.App/ViewModels/CommandLibraryViewModel.cs"] = 3,
-        ["src/Heimdall.App/ViewModels/CommandPalette/CommandPaletteViewModel.SnippetDetail.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/CommandPalette/CommandPaletteViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/Dialogs/CommandLibraryPickerDialogViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/Dialogs/FtpsCertificatePromptDialogViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/Dialogs/ServerDialogViewModel.cs"] = 4,
-        ["src/Heimdall.App/ViewModels/Dialogs/SharedSessionImportReportDialogViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/EmbeddedEditorViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/LocalFileBrowserViewModel.cs"] = 4,
-        ["src/Heimdall.App/ViewModels/MainViewModel.cs"] = 3,
-        ["src/Heimdall.App/ViewModels/Scheduled/ScheduledTasksViewModel.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/ServerListViewModel.Filtering.cs"] = 2,
-        ["src/Heimdall.App/ViewModels/ServerListViewModel.SharedSessions.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/ServerListViewModel.cs"] = 4,
-        ["src/Heimdall.App/ViewModels/Settings/TrustedWebCertificatesSettingsViewModel.cs"] = 2,
-        ["src/Heimdall.App/ViewModels/SettingsViewModel.SavedSettings.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/SettingsViewModel.SharedSessionSources.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/SettingsViewModel.cs"] = 4,
-        ["src/Heimdall.App/ViewModels/Shell/SessionRestoreCoordinator.cs"] = 1,
-        ["src/Heimdall.App/ViewModels/Sidebar/SidebarViewModel.cs"] = 1,
-        ["src/Heimdall.App/Views/Dialogs/AsciinemaPlayerDialog.xaml.cs"] = 5,
-        ["src/Heimdall.App/Views/EmbeddedCitrixView.xaml.cs"] = 1,
-        ["src/Heimdall.App/Views/EmbeddedEditorView.xaml.cs"] = 2,
-        ["src/Heimdall.App/Views/EmbeddedWebView.xaml.cs"] = 5,
-        ["src/Heimdall.App/Views/LocalFileBrowserView.xaml.cs"] = 10,
-        ["src/Heimdall.App/Views/SessionPaneControl.xaml.cs"] = 1,
-        ["src/Heimdall.Core/Configuration/CitrixCacheScanner.cs"] = 1,
-        ["src/Heimdall.Core/Configuration/ConfigManager.cs"] = 4,
-        ["src/Heimdall.Core/Configuration/SplitLayoutMemory.cs"] = 2,
-        ["src/Heimdall.Core/Configuration/ToolPackMigration.cs"] = 1,
-        ["src/Heimdall.Core/Security/SecureFileWriter.cs"] = 2,
-        ["src/Heimdall.Core/Security/SftpSudoFallbackPolicy.cs"] = 1,
-        ["src/Heimdall.Core/Security/ToolPackPolicy.cs"] = 1,
-        ["src/Heimdall.Core/Updates/GitHubReleaseClient.cs"] = 6,
-        ["src/Heimdall.Core/Updates/UpdateOutcomeStore.cs"] = 2,
-        ["src/Heimdall.Core/Updates/VariantDetector.cs"] = 1,
-        ["src/Heimdall.Terminal/ConPty/ConPtySession.cs"] = 7,
-        ["src/Heimdall.Terminal/PipeModeSession.cs"] = 9,
+        // The preflight line writes a message held in a local before it reaches the logger; it is
+        // cleaned with the WinRM preflight change, which owns that file. The ceiling goes with it.
+        ["src/Heimdall.App/Services/WinRm/WinRmPreflight.cs"] = 1,
     };
 
     // The only places that write a whole exception: the process-level crash handlers and the
@@ -259,6 +176,10 @@ public sealed class LogSinkExceptionTextGuardTests
             """catch (Exception ex) { FileLogger.Warn($"lookup: {ex.Data["key"]}"); }""",
             """catch (Exception ex) { var text = ex.Message; FileLogger.Warn(text); }""",
             """catch (Exception ex) { string text; text = ex.ToString(); FileLogger.Warn($"lookup: {text}"); }""",
+            """catch (Exception ex) { var text = $"lookup: {ex.Message}"; FileLogger.Warn(text); }""",
+            """Action log = () => { var text = ex.Message; FileLogger.Warn(text); };""",
+            """void F(Exception ex, string c = "") { var text = ex.Message; FileLogger.Warn(text); } private int _x;""",
+            """catch (Exception ex) { string text = $"lookup {name}: {ex.InnerException?.Message} done"; FileLogger.Info(text); }""",
         };
 
         List<string> missed = fixtures
@@ -292,6 +213,8 @@ public sealed class LogSinkExceptionTextGuardTests
             """catch (Exception ex) { FileLogger.Warn($"{nameof(ex.Message)} is not read"); }""",
             """catch (Exception ex) { var text = result.Message; FileLogger.Warn(text); }""",
             """catch (Exception ex) { var text = ex.Message; Show(text); FileLogger.Info("shown to the user"); }""",
+            """catch (Exception ex) { var text = $"lookup: {result.Message}"; FileLogger.Warn(text); }""",
+            """catch (Exception ex) { var text = $"lookup: {ex.Message}"; Show(text); FileLogger.Warn("shown to the user only"); }""",
             """catch (Exception ex) { FileLogger.Warn("before"); var text = ex.Message; Show(text); }""",
             """catch (Exception ex) { FileLogger.Warn(string.Concat("a", ex.GetType().Name)); }""",
             """catch (Exception ex) { FileLogger.Warn($"{(flag ? ex.HResult : 0)}"); }""",

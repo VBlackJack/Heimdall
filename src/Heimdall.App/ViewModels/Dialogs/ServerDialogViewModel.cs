@@ -1274,7 +1274,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[ServerDialog] reachability test failed: {ex.Message}");
+            FileLogger.Warn("[ServerDialog] reachability test failed", ex);
             TestChipState = SshTestChipState.Failure;
             TestChipText = ScopeToDirectRoute(string.Format(
                 CultureInfo.CurrentCulture,
@@ -1486,7 +1486,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[ServerDialog] agent chip probe failed: {ex.Message}");
+            FileLogger.Warn("[ServerDialog] agent chip probe failed", ex);
             agents = null;
         }
 
@@ -1516,7 +1516,10 @@ public partial class ServerDialogViewModel : ObservableValidator
             // nothing else would ever observe it.
             _ = RefreshAgentChipAsync().ContinueWith(
                 probe => FileLogger.Warn(
-                    $"[ServerDialog] agent chip refresh failed: {probe.Exception?.GetBaseException().Message}"),
+                    "[ServerDialog] agent chip refresh failed: "
+                        + (probe.Exception?.GetBaseException() is { } failure
+                            ? ExceptionLogText.Describe(failure)
+                            : "no exception")),
                 CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted,
                 TaskScheduler.Default);
@@ -1593,7 +1596,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed: {ex.GetBaseException().Message}");
+            FileLogger.Warn($"SSH agent {agent.Name}: identity lookup failed", ex.GetBaseException());
             return [];
         }
     }

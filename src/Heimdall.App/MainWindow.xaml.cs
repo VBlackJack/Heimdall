@@ -513,7 +513,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Core.Logging.FileLogger.Warn($"[Updates] periodic check: {ex.Message}");
+                    Core.Logging.FileLogger.Warn("[Updates] periodic check", ex);
                 }
             }
         }
@@ -541,7 +541,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[Updates] previous attempt report: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[Updates] previous attempt report", ex);
         }
     }
 
@@ -558,7 +558,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[Updates] startup check: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[Updates] startup check", ex);
         }
     }
 
@@ -823,7 +823,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
             SwitchToTab(ShellTab.Sessions);
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Error($"Tab switch failed: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private async void OnTunnelsTabChecked(object sender, RoutedEventArgs e)
@@ -833,7 +833,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
             SwitchToTab(ShellTab.Tunnels);
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Error($"Tab switch failed: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private async void OnScheduledTabChecked(object sender, RoutedEventArgs e)
@@ -843,7 +843,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
             SwitchToTab(ShellTab.Scheduled);
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Error($"Tab switch failed: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private void OnSettingsTabChecked(object sender, RoutedEventArgs e)
@@ -1077,7 +1077,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error($"Add tool failed: {ex.Message}");
+            Core.Logging.FileLogger.Error("Add tool failed", ex);
         }
     }
 
@@ -1093,7 +1093,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 vm.ToolsTab.InvalidateSections();
             }
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Error($"Tab switch failed: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private void OnAboutTabChecked(object sender, RoutedEventArgs e)
@@ -3328,7 +3328,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"Credential provider preset not applied: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("Credential provider preset not applied", ex);
         }
     }
 
@@ -3411,7 +3411,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Command library token commit failed [{ex.GetType().Name}]: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Command library token commit failed", ex);
             ApplyCommandLibraryTokenSaveError();
         }
         finally
@@ -4204,7 +4204,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandPalette] Failed to open link: {ex.Message}");
+                "[CommandPalette] Failed to open link", ex);
         }
         e.Handled = true;
     }
@@ -4337,7 +4337,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error($"[MainWindow] Failed to restart the file share after a settings save: {ex.Message}");
+            Core.Logging.FileLogger.Error("[MainWindow] Failed to restart the file share after a settings save", ex);
         }
         finally
         {

@@ -33,7 +33,7 @@ internal static class TaskExtensions
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Fire-and-forget task failed: {ex.Message}", ex);
+            FileLogger.Error("Fire-and-forget task failed", ex);
         }
     }
 }

@@ -383,7 +383,7 @@ public partial class CommandLibraryPickerDialogViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CommandLibraryPicker] preview generate failed: {ex.Message}");
+            FileLogger.Warn("[CommandLibraryPicker] preview generate failed", ex);
             GeneratedCommand = template.CommandPattern;
         }
     }

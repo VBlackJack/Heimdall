@@ -390,7 +390,7 @@ public partial class LocalFileBrowserView : UserControl
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] file open: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] file open", ex);
             _viewModel.ReportOpenFailure(entry.Name, ex.Message);
         }
     }
@@ -413,7 +413,7 @@ public partial class LocalFileBrowserView : UserControl
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"Open With failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("Open With failed", ex);
         }
     }
 
@@ -435,7 +435,7 @@ public partial class LocalFileBrowserView : UserControl
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] open in Explorer: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] open in Explorer", ex);
             }
         }
         else
@@ -446,7 +446,7 @@ public partial class LocalFileBrowserView : UserControl
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] open Explorer: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] open Explorer", ex);
             }
         }
     }
@@ -478,7 +478,7 @@ public partial class LocalFileBrowserView : UserControl
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"Failed to open editor: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("Failed to open editor", ex);
         }
     }
 
@@ -529,7 +529,7 @@ public partial class LocalFileBrowserView : UserControl
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[LocalFileBrowser] paste handler failed: {ex.Message}");
+                "[LocalFileBrowser] paste handler failed", ex);
         }
     }
 
@@ -707,7 +707,7 @@ public partial class LocalFileBrowserView : UserControl
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] drop failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] drop failed", ex);
         }
     }
 
@@ -787,7 +787,7 @@ public partial class LocalFileBrowserView : UserControl
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[LocalFileBrowser] delete handler failed: {ex.Message}");
+                "[LocalFileBrowser] delete handler failed", ex);
         }
     }
 
@@ -805,7 +805,7 @@ public partial class LocalFileBrowserView : UserControl
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[LocalFileBrowser] rename handler failed: {ex.Message}");
+                "[LocalFileBrowser] rename handler failed", ex);
         }
     }
 
@@ -818,7 +818,7 @@ public partial class LocalFileBrowserView : UserControl
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[LocalFileBrowser] new folder handler failed: {ex.Message}");
+                "[LocalFileBrowser] new folder handler failed", ex);
         }
     }
 

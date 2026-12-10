@@ -109,7 +109,7 @@ public sealed class UpdateService : IUpdateService
         {
             // The maintainer's signal stays: a tag this client cannot read is a mistake
             // somebody has to see, and the log is where they see it.
-            FileLogger.Warn($"Update check: release tag '{release.TagName}' is not a valid Heimdall version.");
+            FileLogger.Warn($"Update check: release tag '{LogValueText.ForLog(release.TagName)}' is not a valid Heimdall version.");
 
             // But the USER is told the truth, which is that there is nothing to install -
             // not that the check failed. Two unrelated conditions used to share one status:
@@ -142,7 +142,7 @@ public sealed class UpdateService : IUpdateService
         // release page.
         if (!_variantDetector.IsInstalledInPlace())
         {
-            FileLogger.Info($"Update check: release {release.TagName} is available but this copy was not installed by the installer.");
+            FileLogger.Info($"Update check: release {LogValueText.ForLog(release.TagName)} is available but this copy was not installed by the installer.");
             return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, releaseRef);
         }
 
@@ -152,7 +152,7 @@ public sealed class UpdateService : IUpdateService
             .FirstOrDefault(a => string.Equals(a.Name, installerName, StringComparison.OrdinalIgnoreCase));
         if (selectedAsset is null)
         {
-            FileLogger.Warn($"Update check: release {release.TagName} has no installer asset '{installerName}'.");
+            FileLogger.Warn($"Update check: release {LogValueText.ForLog(release.TagName)} has no installer asset '{installerName}'.");
             return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, releaseRef);
         }
 
@@ -160,7 +160,7 @@ public sealed class UpdateService : IUpdateService
         var sha256 = await ResolveSha256Async(checksumAsset, installerName, cancellationToken).ConfigureAwait(false);
         if (!IsSha256Hex(sha256))
         {
-            FileLogger.Warn($"Update check: release {release.TagName} has no valid SHA-256 for '{installerName}'.");
+            FileLogger.Warn($"Update check: release {LogValueText.ForLog(release.TagName)} has no valid SHA-256 for '{installerName}'.");
             return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, releaseRef);
         }
 
@@ -226,7 +226,9 @@ public sealed class UpdateService : IUpdateService
 
             if (update.Sha256 is null)
             {
-                throw new InvalidOperationException("Refusing to use an update with no published SHA-256 checksum.");
+                throw UpdateVerificationFailures.Tagged(
+                    "Refusing to use an update with no published SHA-256 checksum.",
+                    UpdateVerificationFailures.ChecksumMissing);
             }
 
             var integrityLease = new FileStream(
@@ -268,7 +270,9 @@ public sealed class UpdateService : IUpdateService
                 await RefuseIfTheDownloadedBytesAreTheRepublishedOnesAsync(
                     update, actualSha256, cancellationToken).ConfigureAwait(false);
 
-                throw new InvalidOperationException("The downloaded update failed SHA-256 verification.");
+                throw UpdateVerificationFailures.Tagged(
+                    "The downloaded update failed SHA-256 verification.",
+                    UpdateVerificationFailures.ChecksumMismatch);
             }
 
             return new VerifiedUpdatePackage(
@@ -369,7 +373,7 @@ public sealed class UpdateService : IUpdateService
         }
 
         FileLogger.Warn(
-            $"Update install: release {update.TagName} was republished since it was checked.");
+            $"Update install: release {LogValueText.ForLog(update.TagName)} was republished since it was checked.");
         throw new UpdateSupersededException(update.TagName, update.Sha256.Trim(), publishedNow);
     }
 
@@ -405,7 +409,7 @@ public sealed class UpdateService : IUpdateService
         }
 
         FileLogger.Warn(
-            $"Update install: release {update.TagName} was republished while it was downloading.");
+            $"Update install: release {LogValueText.ForLog(update.TagName)} was republished while it was downloading.");
         throw new UpdateSupersededException(update.TagName, update.Sha256?.Trim(), publishedNow);
     }
 

@@ -202,7 +202,7 @@ public sealed class SingleInstanceGuard : IDisposable
             or WaitHandleCannotBeOpenedException)
         {
             // A named object the current token cannot open is not a second instance.
-            FileLogger.Warn($"[SingleInstance] guard unavailable, starting unguarded: {ex.Message}");
+            FileLogger.Warn("[SingleInstance] guard unavailable, starting unguarded", ex);
             mutex?.Dispose();
             activationEvent?.Dispose();
             return SingleInstanceOutcome.Unavailable;

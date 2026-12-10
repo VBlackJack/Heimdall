@@ -54,7 +54,7 @@ internal static class VisibleWindowSnapshot
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Visible-window baseline capture failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Visible-window baseline capture failed", ex);
         }
 
         return visible;

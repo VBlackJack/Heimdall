@@ -697,7 +697,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                         // The message can name a host: log type and HResult, keep the stack for diagnosis.
                         var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"VNC init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
+                            $"VNC init failed for {sessionTab.ServerId}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -741,7 +741,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                         // The message can name a host: log type and HResult, keep the stack for diagnosis.
                         var baseEx = t.Exception.GetBaseException();
                         Core.Logging.FileLogger.Error(
-                            $"Web console init failed for {sessionTab.ServerId}: {SshDialogFailureText.LogDetail(baseEx)}{Environment.NewLine}{baseEx.StackTrace}");
+                            $"Web console init failed for {sessionTab.ServerId}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(baseEx)}");
                     }
                 },
                     TaskContinuationOptions.OnlyOnFaulted);
@@ -934,7 +934,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                     // The stack is kept: this catch is the only record of a host teardown fault. The message is left
                     // out because it can name a host or profile.
                     Core.Logging.FileLogger.Warn(
-                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
+                        $"EmbeddedSessionManager.DisconnectSession host dispose failed paneId={pane.PaneId} reason={reason}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(ex)}");
                 }
                 break;
 

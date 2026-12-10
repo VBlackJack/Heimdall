@@ -148,14 +148,14 @@ public sealed class TaskSchedulerService : IDisposable
                                 }
                                 catch (Exception ex)
                                 {
-                                    FileLogger.Error($"Scheduled task callback failed for '{task.ServerName}': {ex.Message}");
+                                    FileLogger.Error($"Scheduled task callback failed for '{task.ServerName}'", ex);
                                 }
                             });
                         }
                     }
                     catch (Exception ex)
                     {
-                        FileLogger.Error($"Scheduled task dispatch failed for '{task.ServerName}': {ex.Message}");
+                        FileLogger.Error($"Scheduled task dispatch failed for '{task.ServerName}'", ex);
                     }
 
                     // Persist updated LastRun/NextRun (fully await before releasing tick guard)
@@ -172,14 +172,14 @@ public sealed class TaskSchedulerService : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        FileLogger.Error($"Failed to persist scheduled task state: {ex.Message}");
+                        FileLogger.Error("Failed to persist scheduled task state", ex);
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"TaskSchedulerService tick error: {ex.Message}");
+            FileLogger.Error("TaskSchedulerService tick error", ex);
         }
         finally
         {

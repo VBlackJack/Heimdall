@@ -117,7 +117,7 @@ public sealed partial class CommandLibraryViewModel
             if (token.IsCancellationRequested) return;
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Search failed: {ex.Message}");
+                "[CommandLibrary] Search failed", ex);
             _searchRanks = null;
 
             // A failed term is not claimed either, so retyping it retries the search

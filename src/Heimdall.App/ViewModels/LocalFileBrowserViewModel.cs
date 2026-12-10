@@ -776,7 +776,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"Properties read failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("Properties read failed", ex);
         }
     }
 
@@ -834,7 +834,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"LocalFileBrowser load failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("LocalFileBrowser load failed", ex);
             if (generation == _loadGeneration)
             {
                 StatusText = L10n("FileBrowserLoadError");
@@ -862,7 +862,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] skip inaccessible directory: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] skip inaccessible directory", ex);
             }
         }
 
@@ -875,7 +875,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[LocalFileBrowser] skip inaccessible file: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[LocalFileBrowser] skip inaccessible file", ex);
             }
         }
 

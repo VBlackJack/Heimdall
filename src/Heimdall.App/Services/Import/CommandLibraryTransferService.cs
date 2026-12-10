@@ -110,7 +110,7 @@ public sealed class CommandLibraryTransferService(
             // reached the view model's generic envelope, which showed the raw exception
             // message - unlocalized, and carrying the full path into a dialog.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Import could not read the file: {ex.Message}");
+                "[CommandLibrary] Import could not read the file", ex);
             return CommandLibraryImportResult.FileUnreadable();
         }
 

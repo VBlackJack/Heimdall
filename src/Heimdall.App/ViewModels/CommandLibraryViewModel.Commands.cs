@@ -209,7 +209,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Favorite toggle failed: {ex.Message}");
+                "[CommandLibrary] Favorite toggle failed", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibErrorTitle"), ex.Message);
         }
     }
@@ -297,7 +297,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] {logLabel} failed: {ex.Message}");
+                $"[CommandLibrary] {logLabel} failed", ex);
             _dialogService.ShowError(LocalizeKey(errorTitleKey), ex.Message);
             return false;
         }
@@ -744,7 +744,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Sync failed: {ex.Message}");
+                "[CommandLibrary] Sync failed", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibSyncError"), ex.Message);
         }
         finally

@@ -162,7 +162,7 @@ public sealed class SessionRestoreCoordinator : ISessionRestoreCoordinator
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            FileLogger.Warn($"Session restore could not resolve the snapshot's servers: {ex.Message}");
+            FileLogger.Warn("Session restore could not resolve the snapshot's servers", ex);
             return host.RestorableServers;
         }
     }

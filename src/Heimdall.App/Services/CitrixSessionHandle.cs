@@ -402,7 +402,7 @@ internal sealed class CitrixSessionHandle : IDisposable
         {
             // The process ended between the liveness check and the call, or it cannot be ended
             // from here. Either way this runs on close paths that must go on releasing the rest.
-            Core.Logging.FileLogger.Warn($"[CitrixSessionHandle] terminate: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[CitrixSessionHandle] terminate", ex);
             return false;
         }
     }

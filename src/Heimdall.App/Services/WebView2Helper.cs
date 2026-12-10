@@ -285,7 +285,7 @@ public static class WebView2Helper
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"WebView2 detection error: {ex.Message}");
+            Core.Logging.FileLogger.Warn("WebView2 detection error", ex);
         }
 
         Core.Logging.FileLogger.Warn(

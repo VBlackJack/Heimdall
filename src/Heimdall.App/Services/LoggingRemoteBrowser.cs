@@ -311,7 +311,7 @@ public sealed class LoggingRemoteBrowser
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"LoggingRemoteBrowser: failed to record {_protocol} operation: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"LoggingRemoteBrowser: failed to record {_protocol} operation", ex);
         }
     }
 

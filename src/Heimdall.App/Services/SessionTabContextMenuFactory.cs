@@ -812,7 +812,7 @@ public sealed class SessionTabContextMenuFactory
                         }
                         catch (Exception ex)
                         {
-                            FileLogger.Warn($"Macro playback failed: {ex.Message}");
+                            FileLogger.Warn("Macro playback failed", ex);
                         }
                     }
                 };
@@ -850,7 +850,7 @@ public sealed class SessionTabContextMenuFactory
                     }
                     catch (Exception ex)
                     {
-                        FileLogger.Warn($"Macro edit failed: {ex.Message}");
+                        FileLogger.Warn("Macro edit failed", ex);
                     }
                 };
                 editMenu.Items.Add(editItem);

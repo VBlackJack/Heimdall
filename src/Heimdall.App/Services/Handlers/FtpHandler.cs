@@ -115,7 +115,7 @@ internal sealed class FtpHandler : IProtocolHandler
         catch (FtpsCertificateRejectedException ex)
         {
             browser.Dispose();
-            Core.Logging.FileLogger.Warn($"FTPS certificate rejected: {ex.Message}");
+            Core.Logging.FileLogger.Warn("FTPS certificate rejected", ex);
             var userMsg = BuildCertificateRejectedMessage(ex);
             _connectionSm.SetError(server.Id, userMsg);
             return new ConnectionResult(false, userMsg, null);
@@ -124,7 +124,7 @@ internal sealed class FtpHandler : IProtocolHandler
         {
             browser.Dispose();
             FtpConnectFailureKind failureKind = FtpConnectFailureClassifier.Classify(ex);
-            Core.Logging.FileLogger.Warn($"FTP connect failed ({failureKind}): {ex.GetType().Name}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"FTP connect failed ({failureKind})", ex);
             var userMsg = _localizer[FtpConnectFailureClassifier.MessageKey(failureKind)];
             _connectionSm.SetError(server.Id, userMsg);
             return new ConnectionResult(false, userMsg, null);

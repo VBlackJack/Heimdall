@@ -156,7 +156,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Debug($"[AsciinemaPlayerDialog] session-ended marker suppressed: {ex.Message}");
+                    FileLogger.Debug("[AsciinemaPlayerDialog] session-ended marker suppressed", ex);
                 }
 
                 if (_recording is not null)
@@ -176,7 +176,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
                 return;
             }
 
-            FileLogger.Warn($"[AsciinemaPlayerDialog] WebView2 init failed: {ex.Message}");
+            FileLogger.Warn("[AsciinemaPlayerDialog] WebView2 init failed", ex);
             TxtMeta.Text = _localizer.Format("CastPlayerLoadFailed", ex.Message);
         }
     }
@@ -656,7 +656,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[AsciinemaPlayerDialog] PostTerminalResize failed: {ex.Message}");
+            FileLogger.Warn("[AsciinemaPlayerDialog] PostTerminalResize failed", ex);
         }
     }
 
@@ -697,7 +697,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         }
         catch (Exception ex) when (ex is FormatException or System.Runtime.InteropServices.ExternalException)
         {
-            FileLogger.Debug($"[AsciinemaPlayerDialog] clipboard-write skipped: {ex.Message}");
+            FileLogger.Debug("[AsciinemaPlayerDialog] clipboard-write skipped", ex);
         }
     }
 
@@ -715,7 +715,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[AsciinemaPlayerDialog] PostWebMessage failed: {ex.Message}");
+            FileLogger.Warn("[AsciinemaPlayerDialog] PostWebMessage failed", ex);
         }
     }
 

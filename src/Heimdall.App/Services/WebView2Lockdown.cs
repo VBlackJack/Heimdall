@@ -75,7 +75,7 @@ public static class WebView2Lockdown
         catch (Exception ex) when (IsRuntimeTooOld(ex))
         {
             Core.Logging.FileLogger.Warn(
-                $"WebView2 runtime too old to block external protocol launches: {ex.Message}");
+                "WebView2 runtime too old to block external protocol launches", ex);
         }
 
         return new Subscription(unsubscribe);
@@ -93,7 +93,7 @@ public static class WebView2Lockdown
         }
         catch (Exception ex) when (IsRuntimeTooOld(ex))
         {
-            Core.Logging.FileLogger.Warn($"WebView2 runtime too old to set {what}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"WebView2 runtime too old to set {what}", ex);
         }
     }
 

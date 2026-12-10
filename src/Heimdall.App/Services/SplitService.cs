@@ -1562,7 +1562,7 @@ public sealed class SplitService : ISplitService
             // Type, HResult and stack, not the message: the message can carry the profile name or host;
             // the stack is kept because this catch is the only record of an RDP teardown fault (f83249fa).
             Core.Logging.FileLogger.Warn(
-                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}: {SshDialogFailureText.LogDetail(ex)}{Environment.NewLine}{ex.StackTrace}");
+                $"DisconnectSession failed for pane '{pane.PaneId}' reason={reason}: {Heimdall.Core.Logging.ExceptionLogText.DescribeWithStack(ex)}");
         }
     }
 

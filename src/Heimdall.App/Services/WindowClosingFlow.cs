@@ -225,7 +225,7 @@ internal static class WindowClosingFlow
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Tree expand-state persistence failed during close: {ex.Message}");
+            FileLogger.Warn("Tree expand-state persistence failed during close", ex);
         }
 
         try
@@ -234,7 +234,7 @@ internal static class WindowClosingFlow
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Window state persistence failed during close: {ex.Message}");
+            FileLogger.Warn("Window state persistence failed during close", ex);
         }
     }
 }

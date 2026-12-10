@@ -113,7 +113,7 @@ public partial class ServerListViewModel
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Reloading the shared session sources failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Reloading the shared session sources failed", ex);
         }
     }
 

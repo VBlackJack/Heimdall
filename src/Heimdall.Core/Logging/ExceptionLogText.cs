@@ -40,7 +40,7 @@ namespace Heimdall.Core.Logging;
 /// codes of the types that have safe ones (the native code of a <see cref="Win32Exception"/>, the
 /// error of a <see cref="SocketException"/>, the error and status of an
 /// <see cref="HttpRequestException"/>, the line and column of a <see cref="JsonException"/>, never
-/// its path) and the top stack frame as the outermost declaring type and the source method (the method
+/// its path) and the top stack frame as the chain of declaring types (compiler-generated ones skipped) and the source method (the method
 /// of an async method, a lambda or a local function, not its generated member), with no file, no
 /// line and no argument. When that frame is not the application's own (a namespace starting with
 /// <c>Heimdall.</c> or <c>TwinShell.</c>) the first frame that is follows, after <c>via</c>. The
@@ -333,14 +333,29 @@ public static class ExceptionLogText
         }
     }
 
-    // The outermost declaring type and the source method: an async method, a lambda and a local
-    // function are generated members of nested types, and their own names say nothing.
+    // The chain of declaring types and the source method. An async method, a lambda and a local
+    // function are generated members of compiler-made nested types, whose own names say nothing:
+    // those are skipped, and every real type around them stays, so a method of a nested class
+    // reads Outer.Nested.Method.
     private static string FrameName(MethodBase method)
     {
         string name = SourceMethodName(method);
-        Type? outer = OutermostType(method);
-        return outer is null ? name : outer.Name + "." + name;
+        List<string> types = [];
+        for (Type? type = method.DeclaringType; type is not null; type = type.DeclaringType)
+        {
+            if (!IsCompilerGenerated(type))
+            {
+                types.Insert(0, type.Name);
+            }
+        }
+
+        types.Add(name);
+        return string.Join('.', types);
     }
+
+    private static bool IsCompilerGenerated(Type type) =>
+        type.Name.StartsWith('<')
+        || type.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute), inherit: false);
 
     private static Type? OutermostType(MethodBase method)
     {

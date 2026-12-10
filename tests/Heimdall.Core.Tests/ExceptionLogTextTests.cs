@@ -219,6 +219,63 @@ public sealed class ExceptionLogTextTests
     }
 
     [Fact]
+    public void AMethodOfANestedClass_IsNamedByTheWholeChainOfTypes()
+    {
+        string text = ExceptionLogText.Describe(CaptureNested(() => new NestedThrower().Throw()));
+
+        Assert.Contains(
+            $"at {nameof(ExceptionLogTextTests)}.{nameof(NestedThrower)}.{nameof(NestedThrower.Throw)}",
+            text);
+    }
+
+    [Fact]
+    public async Task AnAsyncMethodOfANestedClass_ShowsTheNestedClass()
+    {
+        Exception ex = await Assert.ThrowsAnyAsync<Exception>(() => new NestedThrower().ThrowAsync());
+
+        string text = ExceptionLogText.Describe(ex);
+
+        Assert.Contains(
+            $"at {nameof(ExceptionLogTextTests)}.{nameof(NestedThrower)}.{nameof(NestedThrower.ThrowAsync)}",
+            text);
+        Assert.DoesNotContain("<", text);
+        Assert.DoesNotContain("MoveNext", text);
+    }
+
+    [Fact]
+    public void ALambdaInANestedClass_ShowsTheNestedClassAndTheMethodThatHoldsIt()
+    {
+        Exception ex = Assert.ThrowsAny<Exception>(() => new NestedThrower().ThrowFromLambda());
+
+        string text = ExceptionLogText.Describe(ex);
+
+        Assert.Contains(
+            $"at {nameof(ExceptionLogTextTests)}.{nameof(NestedThrower)}.{nameof(NestedThrower.ThrowFromLambda)}",
+            text);
+        Assert.DoesNotContain("<", text);
+        Assert.DoesNotContain("DisplayClass", text);
+    }
+
+    private static Exception CaptureNested(Action action) => Assert.ThrowsAny<Exception>(action);
+
+    private sealed class NestedThrower
+    {
+        public void Throw() => throw new InvalidOperationException(SecretMessage);
+
+        public async Task ThrowAsync()
+        {
+            await Task.Yield();
+            throw new InvalidOperationException(SecretMessage);
+        }
+
+        public void ThrowFromLambda()
+        {
+            Action thrower = () => throw new InvalidOperationException(SecretMessage);
+            thrower();
+        }
+    }
+
+    [Fact]
     public void ALocalFunction_IsNamedByTheMethodThatHoldsIt()
     {
         string text = ExceptionLogText.Describe(CaptureFromLocalFunction());

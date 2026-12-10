@@ -165,7 +165,7 @@ public sealed class VariantDetector : IVariantDetector
             }
             catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
             {
-                Logging.FileLogger.Warn($"Update install registration unreadable under {hive.Name}: {ex.Message}");
+                Logging.FileLogger.Warn($"Update install registration unreadable under {hive.Name}", ex);
             }
         }
 

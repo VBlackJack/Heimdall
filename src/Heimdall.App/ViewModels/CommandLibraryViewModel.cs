@@ -200,7 +200,7 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Reload after a language switch failed: {ex.Message}");
+                "[CommandLibrary] Reload after a language switch failed", ex);
         }
     }
 
@@ -962,7 +962,7 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
                 ? string.Format(fmt, ex.Message)
                 : ex.Message;
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Failed to load actions: {ex.Message}");
+                "[CommandLibrary] Failed to load actions", ex);
             return;
         }
 
@@ -1414,7 +1414,7 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Generate failed: {ex.Message}");
+                "[CommandLibrary] Generate failed", ex);
             GeneratedCommand = _activeTemplate.CommandPattern;
             ValidationError = string.Format(LocalizeKey("ToolCmdLibGenerateError"), ex.Message);
             IsCommandValid = false;

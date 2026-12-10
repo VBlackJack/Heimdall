@@ -787,7 +787,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[GitSync] Test connection failed: {ex.Message}");
+            FileLogger.Warn("[GitSync] Test connection failed", ex);
             GitSyncTestStatusText = _localizer.Format(
                 "SettingsCmdLibSyncTestFailedReason",
                 _localizer["SettingsCmdLibSyncTestReasonOther"]);
@@ -2276,7 +2276,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[Settings] Git identity prefill failed: {ex.Message}");
+            FileLogger.Warn("[Settings] Git identity prefill failed", ex);
             return;
         }
 
@@ -3082,7 +3082,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"Settings import refused: {ex.Message}");
+            FileLogger.Warn("Settings import refused", ex);
             _dialogService.ShowError(_localizer["SettingsImportTitle"], _localizer["SettingsImportInvalid"]);
             return;
         }
@@ -3793,7 +3793,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         }
         catch (Exception ex) when (!failureIsFatal)
         {
-            FileLogger.Warn($"[Import] Folder order and empty folders were not saved: {ex.Message}");
+            FileLogger.Warn("[Import] Folder order and empty folders were not saved", ex);
             return null;
         }
     }

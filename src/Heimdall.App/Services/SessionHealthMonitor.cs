@@ -318,7 +318,7 @@ public sealed class SessionHealthMonitor : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"SessionHealthMonitor cycle failed: {ex.Message}");
+                FileLogger.Warn("SessionHealthMonitor cycle failed", ex);
             }
 
             if (ct.IsCancellationRequested)
@@ -339,7 +339,7 @@ public sealed class SessionHealthMonitor : IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"SessionHealthMonitor scheduler failed: {ex.Message}");
+                FileLogger.Warn("SessionHealthMonitor scheduler failed", ex);
                 return;
             }
         }

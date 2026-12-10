@@ -18,9 +18,11 @@ using System.IO;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 
 namespace Heimdall.App.Tests;
 
+[Collection("ExternalToolLaunchFileLogger")]
 public sealed class SharedSessionProviderTests : IDisposable
 {
     private const string SourceId = "teamfile1";
@@ -197,6 +199,67 @@ public sealed class SharedSessionProviderTests : IDisposable
         Assert.Contains(path, state.ErrorMessage, StringComparison.Ordinal);
         Assert.NotEqual(localizer.Format("SharedSessionSourceErrorMissing", path), state.ErrorMessage);
         Assert.Empty(provider.Profiles);
+    }
+
+    [Fact]
+    public async Task LoadAsync_UnreadableFile_LogsTheTypeAndNotTheSystemText()
+    {
+        LocalizationManager localizer = await LocalizerAsync();
+        string path = WriteSource("locked-log.mxtsessions");
+        SharedSessionProvider provider = new(localizer);
+        string systemText = string.Empty;
+
+        string log = await WithLogAsync(async () =>
+        {
+            await using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                try
+                {
+                    File.ReadAllBytes(path);
+                }
+                catch (IOException ex)
+                {
+                    systemText = ex.Message;
+                }
+
+                await provider.LoadAsync(Settings(Source(SourceId, path)));
+            }
+        });
+
+        Assert.NotEmpty(systemText);
+        Assert.Contains("not loaded", log, StringComparison.Ordinal);
+        Assert.Contains("IOException", log, StringComparison.Ordinal);
+        Assert.DoesNotContain(systemText, log, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> WithLogAsync(Func<Task> action)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heimdall-provider-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        bool wasEnabled = FileLogger.IsEnabled;
+        try
+        {
+            FileLogger.SetEnabled(true);
+            FileLogger.Initialize(directory, flushIntervalMs: 60000);
+            await action();
+            FileLogger.Flush();
+            string? file = Directory.GetFiles(directory, "heimdall_*.log").FirstOrDefault();
+            return file is null ? string.Empty : File.ReadAllText(file);
+        }
+        finally
+        {
+            FileLogger.SetEnabled(wasEnabled);
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     [Fact]

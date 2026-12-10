@@ -257,7 +257,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
                 return;
             }
 
-            FileLogger.Error($"Web console init failed for {_session?.ServerId}: {ex.Message}");
+            FileLogger.Error($"Web console init failed for {_session?.ServerId}", ex);
             ReportFailure(ex.Message);
         }
     }
@@ -389,7 +389,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            FileLogger.Warn($"Web console certificate check failed: {ex.Message}");
+            FileLogger.Warn("Web console certificate check failed", ex);
         }
 
         // The tab may have closed while the user was answering: the browser behind the event is
@@ -405,7 +405,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            FileLogger.Info($"Web console certificate answer arrived after the tab closed: {ex.Message}");
+            FileLogger.Info($"Web console certificate answer arrived after the tab closed: {ExceptionLogText.Describe(ex)}");
         }
     }
 
@@ -507,7 +507,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
             {
-                FileLogger.Info($"Web console could not clear its accepted certificates: {ex.Message}");
+                FileLogger.Info($"Web console could not clear its accepted certificates: {ExceptionLogText.Describe(ex)}");
             }
         });
     }
@@ -660,7 +660,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.FileNotFoundException)
         {
-            FileLogger.Warn($"Web console external open failed: {ex.Message}");
+            FileLogger.Warn("Web console external open failed", ex);
             StatusTextBlock.Text = _localizer?.Format("ErrorWebExternalLaunchFailed", ex.Message) ?? ex.Message;
             Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
         }

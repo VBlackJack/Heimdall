@@ -163,7 +163,7 @@ public sealed partial class TrustedWebCertificatesSettingsViewModel : Observable
         catch (Exception ex)
         {
             // A confirmation that could not be shown is not a yes.
-            FileLogger.Warn($"Trusted web certificates: the confirmation could not be shown, so {row.Endpoint} was kept: {ex.Message}");
+            FileLogger.Warn($"Trusted web certificates: the confirmation could not be shown, so {row.Endpoint} was kept", ex);
             StatusMessage = _localizer.Format("ToastTrustedWebCertificateForgetFailed", ex.Message);
             return;
         }
@@ -181,7 +181,7 @@ public sealed partial class TrustedWebCertificatesSettingsViewModel : Observable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Web certificate revocation was not saved: {ex.Message}");
+            FileLogger.Warn("Web certificate revocation was not saved", ex);
             StatusMessage = _localizer.Format("ToastTrustedWebCertificateSaveFailed", ex.Message);
         }
     }

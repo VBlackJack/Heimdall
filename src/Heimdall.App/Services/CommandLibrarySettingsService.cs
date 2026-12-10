@@ -75,7 +75,7 @@ public sealed class CommandLibrarySettingsService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Failed to persist Command Library Git token: {ex.Message}");
+            FileLogger.Warn("Failed to persist Command Library Git token", ex);
             return false;
         }
     }
@@ -94,7 +94,7 @@ public sealed class CommandLibrarySettingsService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Failed to clear Command Library Git token: {ex.Message}");
+            FileLogger.Warn("Failed to clear Command Library Git token", ex);
             return false;
         }
     }

@@ -56,7 +56,7 @@ public static class ToolPackMigration
         }
         catch (ConfigurationSchemaVersionException ex)
         {
-            Logging.FileLogger.Warn($"Tool pack migration skipped: {ex.Message}");
+            Logging.FileLogger.Warn("Tool pack migration skipped", ex);
             return false;
         }
     }
