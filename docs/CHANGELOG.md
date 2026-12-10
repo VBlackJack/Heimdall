@@ -14,6 +14,8 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Command library: when the library reloaded twice at once (for example the interface language changed twice quickly, or changed while a sync, import or edit was finishing), the selected action and the search text could be lost. Both are now kept, and a search you type or clear, or an action you pick, while it reloads is the one that stays. An action your search hides is not kept selected.
+
 ## 2026-12-10: Passwords held back without NLA, Credential Guard for every RDP session, a toolbox that keeps paths and host names to itself (v2026.121001)
 
 - Embedded VNC: closing a VNC tab during a live session could freeze the application. Closing cancelled the pending read of the page's WebSocket, which aborted the WebSocket on the closing thread while the session was closing it from another one, and each waited on a lock the other held (read from a memory dump of a blocked test host). The session's own shutdown is now the only code that ends the WebSocket: an abort when the tab closes or a relay fails, a close frame when the server ends the session or the page closes, and a close the page does not answer within 5 seconds is aborted. The proxy's log lines no longer name the target host and port.

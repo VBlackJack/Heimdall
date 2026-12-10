@@ -36,6 +36,14 @@ public sealed partial class CommandLibraryViewModel
     private const int SearchDebounceMs = 200;
 
     /// <summary>
+    /// Waits out the search debounce. A test seam: the default is the real delay, and a test
+    /// replaces it to know when a search is waiting and to end that wait itself, so an
+    /// interleaving does not depend on elapsed time.
+    /// </summary>
+    internal Func<TimeSpan, CancellationToken, Task> SearchDebounceDelay { get; set; } =
+        static (delay, token) => Task.Delay(delay, token);
+
+    /// <summary>
     /// Debounces and runs a relevance search for <paramref name="term"/>. The
     /// VM owns the cancellation token source so rapid typing collapses into a
     /// single executed query. After this returns the view should refresh its
@@ -58,7 +66,7 @@ public sealed partial class CommandLibraryViewModel
 
         try
         {
-            await Task.Delay(SearchDebounceMs, token).ConfigureAwait(true);
+            await SearchDebounceDelay(TimeSpan.FromMilliseconds(SearchDebounceMs), token).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {

@@ -101,8 +101,22 @@ internal sealed class FakeActionService(IEnumerable<ActionModel> actions) : IAct
 {
     private readonly List<ActionModel> _actions = [.. actions];
 
-    public Task<IEnumerable<ActionModel>> GetAllActionsAsync() =>
-        Task.FromResult<IEnumerable<ActionModel>>(_actions);
+    /// <summary>
+    /// When set, every <see cref="GetAllActionsAsync"/> call waits for the task this returns
+    /// before answering, so a test decides when a load finishes. Left null, the call completes
+    /// at once.
+    /// </summary>
+    public Func<Task>? GetAllActionsGate { get; set; }
+
+    public async Task<IEnumerable<ActionModel>> GetAllActionsAsync()
+    {
+        if (GetAllActionsGate is { } gate)
+        {
+            await gate();
+        }
+
+        return _actions;
+    }
 
     public Task<ActionModel?> GetActionByIdAsync(string id) =>
         Task.FromResult(_actions.FirstOrDefault(action => string.Equals(action.Id, id, StringComparison.Ordinal)));
