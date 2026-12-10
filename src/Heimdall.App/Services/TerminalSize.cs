@@ -32,6 +32,12 @@ internal sealed record TerminalSize
     /// <summary>The height a PTY gets when the terminal has not reported one yet.</summary>
     public const int DefaultRows = 24;
 
+    /// <summary>The widest grid the host accepts for a session, and the page accepts to hold.</summary>
+    public const int MaxColumns = 999;
+
+    /// <summary>The tallest grid the host accepts for a session, and the page accepts to hold.</summary>
+    public const int MaxRows = 999;
+
     /// <summary>The size used when the terminal has not reported one yet.</summary>
     public static TerminalSize Default { get; } = new(DefaultColumns, DefaultRows);
 
