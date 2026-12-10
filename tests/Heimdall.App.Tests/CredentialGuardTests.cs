@@ -21,11 +21,16 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.StateMachine;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Heimdall.App.Tests;
 
 public sealed class CredentialGuardTests
 {
+    // The production wait, on a clock that only moves when a test advances it, and none of these
+    // tests does: a starved thread pool cannot turn an answering detection into a timeout.
+    private static readonly TimeSpan DetectionTimeout = TimeSpan.FromSeconds(10);
+
     [Fact]
     public void MapSecurityServicesRunning_CredentialGuardServiceIdIsActive()
     {
@@ -62,11 +67,14 @@ public sealed class CredentialGuardTests
     public async Task GetStatusAsync_DefinitiveResultIsCached()
     {
         var queryCount = 0;
-        var service = new CredentialGuardService(() =>
-        {
-            Interlocked.Increment(ref queryCount);
-            return new uint[] { 1 };
-        });
+        var service = new CredentialGuardService(
+            () =>
+            {
+                Interlocked.Increment(ref queryCount);
+                return new uint[] { 1 };
+            },
+            DetectionTimeout,
+            new FakeTimeProvider());
 
         CredentialGuardStatus first = await service.GetStatusAsync();
         CredentialGuardStatus second = await service.GetStatusAsync();
@@ -80,11 +88,14 @@ public sealed class CredentialGuardTests
     public async Task GetStatusAsync_IndeterminateResultIsNotCached()
     {
         var queryCount = 0;
-        var service = new CredentialGuardService(() =>
-        {
-            Interlocked.Increment(ref queryCount);
-            throw new InvalidOperationException("temporary WMI failure");
-        });
+        var service = new CredentialGuardService(
+            () =>
+            {
+                Interlocked.Increment(ref queryCount);
+                throw new InvalidOperationException("temporary WMI failure");
+            },
+            DetectionTimeout,
+            new FakeTimeProvider());
 
         CredentialGuardStatus first = await service.GetStatusAsync();
         CredentialGuardStatus second = await service.GetStatusAsync();

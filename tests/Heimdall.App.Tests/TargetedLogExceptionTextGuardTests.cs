@@ -468,7 +468,7 @@ public sealed class TargetedLogExceptionTextGuardTests
 
     private static string Compact(string call) => Regex.Replace(call, @"\s+", " ");
 
-    private static LexedSource Lex(string source)
+    internal static LexedSource Lex(string source)
     {
         SourceLexer lexer = new(source);
         return lexer.Run();
@@ -493,15 +493,15 @@ public sealed class TargetedLogExceptionTextGuardTests
 
     private sealed record LogCall(string File, string Raw, string Code, IReadOnlyList<string> Holes);
 
-    private sealed record LexedHole(int Offset, string Text);
+    internal sealed record LexedHole(int Offset, string Text);
 
-    private sealed record LexedSource(string Code, IReadOnlyList<LexedHole> Holes);
+    internal sealed record LexedSource(string Code, IReadOnlyList<LexedHole> Holes);
 
     /// <summary>
     /// One pass over a C# source: comments and literal text are blanked to spaces (offsets and line
     /// breaks are kept), interpolation holes stay as code, and each hole's text is recorded.
     /// </summary>
-    private sealed class SourceLexer
+    internal sealed class SourceLexer
     {
         private readonly string _text;
         private readonly char[] _code;
