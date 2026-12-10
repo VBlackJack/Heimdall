@@ -90,7 +90,7 @@ internal static class PlinkSizeSession
         catch (Exception ex)
         {
             warn(
-                $"[{nameof(PlinkSizeSession)}] Could not create the Plink size session, launching at the default size: {ex.Message}");
+                $"[{nameof(PlinkSizeSession)}] Could not create the Plink size session, launching at the default size: {ExceptionLogText.Describe(ex)}");
             // A write that failed halfway may have left the key behind. Removing it now is best
             // effort; the startup janitor is the backstop when this fails too.
             Delete(registry, sessionName, warn);
@@ -113,7 +113,7 @@ internal static class PlinkSizeSession
         }
         catch (Exception ex)
         {
-            warn($"[{nameof(PlinkSizeSession)}] Could not delete the Plink size session {sessionName}: {ex.Message}");
+            warn($"[{nameof(PlinkSizeSession)}] Could not delete the Plink size session {sessionName}: {ExceptionLogText.Describe(ex)}");
         }
     }
 

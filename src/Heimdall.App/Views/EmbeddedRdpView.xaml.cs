@@ -936,7 +936,7 @@ public partial class EmbeddedRdpView
     }
 
     string IRdpDisconnectTeardownTarget.TeardownTargetName =>
-        $"EmbeddedRdpView serverId={_server?.Id ?? "<unknown>"}";
+        $"EmbeddedRdpView {Heimdall.Core.Logging.LogIdentity.Identifier(_server?.Id)}";
 
     void IRdpDisconnectTeardownTarget.CollapseHost()
     {

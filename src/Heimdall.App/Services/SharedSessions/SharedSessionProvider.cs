@@ -269,12 +269,12 @@ public sealed class SharedSessionProvider : ISharedSessionProvider, IDisposable
 
         if (!SharedSessionIds.IsValidSourceId(source.Id))
         {
-            return Failed(source, name, path, _localizer.Format("SharedSessionSourceErrorInvalidId", source.Id ?? string.Empty));
+            return Failed(source, name, path, _localizer.Format("SharedSessionSourceErrorInvalidId", source.Id ?? string.Empty), "the source id is not valid");
         }
 
         if (!seenSourceIds.Add(source.Id))
         {
-            return Failed(source, name, path, _localizer.Format("SharedSessionSourceErrorDuplicateId", source.Id));
+            return Failed(source, name, path, _localizer.Format("SharedSessionSourceErrorDuplicateId", source.Id), "the source id is used by another source");
         }
 
         if (!source.Enabled)

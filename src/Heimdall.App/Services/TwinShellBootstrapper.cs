@@ -420,7 +420,7 @@ internal static class TwinShellBootstrapper
             }
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[TwinShell] Startup Git sync failed ({result.ErrorCode}): {result.Message}");
+                $"[TwinShell] Startup Git sync failed ({result.ErrorCode})");
             return result.ErrorCode != GitSyncErrorCode.Cancelled;
         }
         catch (OperationCanceledException)

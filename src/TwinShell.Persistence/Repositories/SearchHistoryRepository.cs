@@ -74,7 +74,7 @@ public sealed class SearchHistoryRepository : ISearchHistoryRepository
         }
         catch (DbUpdateException ex)
         {
-            _logger.LogError(ex, "Database error while adding/updating search history: {SearchTerm}", searchHistory.SearchTerm);
+            _logger.LogError(ex, "Database error while adding/updating search history");
             throw;
         }
     }
