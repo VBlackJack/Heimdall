@@ -169,7 +169,7 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
-            Core.Logging.FileLogger.Warn($"Standard error destination not resolved: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Standard error destination not resolved", ex);
             return null;
         }
     }

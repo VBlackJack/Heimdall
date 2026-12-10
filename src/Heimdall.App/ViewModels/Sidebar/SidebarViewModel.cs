@@ -342,7 +342,7 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[Sidebar] settings save failed: {ex.Message}");
+            FileLogger.Warn("[Sidebar] settings save failed", ex);
             if (!_saveFailureNoticeShown)
             {
                 _saveFailureNoticeShown = true;

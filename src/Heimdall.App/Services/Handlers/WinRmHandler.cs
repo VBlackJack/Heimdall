@@ -141,7 +141,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
             if (server.WinRmUseSsl && server.WinRmSkipCertificateCheck)
             {
                 Core.Logging.FileLogger.Warn(
-                    $"WinRM TLS certificate validation is being skipped for host '{server.RemoteServer}' protocol=WINRM");
+                    $"WinRM TLS certificate validation is being skipped for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} protocol=WINRM");
             }
 
             if (usesTunnel)
@@ -149,7 +149,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
                 // The probe would reach only the local forwarder, which accepts whether or not
                 // the target answers, so a pass would claim a reachability nobody measured.
                 Core.Logging.FileLogger.Info(
-                    $"WinRM reachability preflight skipped for host '{server.RemoteServer}': "
+                    $"WinRM reachability preflight skipped for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}: "
                     + "through a gateway it would only reach the local forwarder");
             }
             else
@@ -175,7 +175,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
                     StringComparer.OrdinalIgnoreCase);
             }
 
-            Core.Logging.FileLogger.Info($"Launching WinRM session for host '{server.RemoteServer}'");
+            Core.Logging.FileLogger.Info($"Launching WinRM session for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}");
             _connectionSm.TryTransition(server.Id, ConnectionState.LaunchingWinRm);
 
             await session.StartAsync(
@@ -186,7 +186,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
                 .ConfigureAwait(false);
 
             Core.Logging.FileLogger.Info(
-                $"WinRM terminal started for host '{server.RemoteServer}'");
+                $"WinRM terminal started for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}");
 
             _connectionSm.TryTransition(server.Id, ConnectionState.RemoteSessionHandedOff);
             session = WrapTerminalSessionWithBootstrapCleanup(session, bootstrap, bootstrapScriptPath);
@@ -218,7 +218,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
             ReleaseTunnelIfNeeded(usesTunnel, tunnelLocalPort, tunnelLeaseId);
             string message = _localizer.Format(ex.LocalizationKey, ex.LocalizationArguments);
             Core.Logging.FileLogger.Warn(
-                $"WinRM preflight failed for host '{server.RemoteServer}' protocol=WINRM");
+                $"WinRM preflight failed for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} protocol=WINRM");
             _connectionSm.SetError(server.Id, message);
             return new ConnectionResult(false, message, null);
         }
@@ -230,7 +230,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
 
             string message = _localizer.Format(ex.LocalizationKey, ex.LocalizationArguments);
             Core.Logging.FileLogger.Warn(
-                $"WinRM configuration failed for host '{server.RemoteServer}': {ex.Message}");
+                $"WinRM configuration failed for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} key={ex.LocalizationKey}", ex);
             _connectionSm.SetError(server.Id, message);
             return new ConnectionResult(false, message, null);
         }
@@ -262,8 +262,8 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error(
-                $"WinRM launch failed for host '{server.RemoteServer}': {ex}");
+            Core.Logging.FileLogger.ErrorDetailed(
+                $"WinRM launch failed for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}", ex);
             return BuildFailureResult(
                 server,
                 session,
@@ -299,7 +299,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
         string message = _localizer.Format(localizationKey, cause);
 
         Core.Logging.FileLogger.Warn(
-            $"WinRM connection failed for host '{server.RemoteServer}': {exception.Message}");
+            $"WinRM connection failed for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)}", exception);
         ReleaseTunnelIfNeeded(usesTunnel, tunnelLocalPort, tunnelLeaseId);
         _connectionSm.SetError(server.Id, message);
         return new ConnectionResult(false, message, null);

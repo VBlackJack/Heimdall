@@ -72,7 +72,8 @@ public sealed class ExitStepTests
         Assert.False(completed);
         string warning = Assert.Single(warnings);
         Assert.Contains("throwing step", warning, StringComparison.Ordinal);
-        Assert.Contains("dispatcher gone", warning, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("dispatcher gone", warning, StringComparison.Ordinal);
     }
 
     [Fact]

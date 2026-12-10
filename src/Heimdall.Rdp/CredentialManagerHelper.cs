@@ -218,10 +218,10 @@ public static class CredentialManagerHelper
                 }
                 else if (result.ErrorCode != ErrorNotFound)
                 {
-                    // The target is a host name, which is not a secret; the comment and the blob
-                    // are never logged.
+                    // The target (TERMSRV/ and a host), the comment and the blob are never logged:
+                    // the operation and the error code say what failed.
                     warn?.Invoke(
-                        $"Stale RDP credential sweep: could not delete '{credential.TargetName}': WIN32_ERROR_{result.ErrorCode}");
+                        $"Stale RDP credential sweep: could not delete one entry: WIN32_ERROR_{result.ErrorCode}");
                 }
             }
 

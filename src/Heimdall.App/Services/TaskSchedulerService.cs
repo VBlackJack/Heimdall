@@ -130,7 +130,7 @@ public sealed class TaskSchedulerService : IDisposable
 
                 if (now >= task.NextRun)
                 {
-                    FileLogger.Info($"Scheduled task '{task.ServerName}' (id={task.Id}) is due at {task.NextRun:yyyy-MM-dd HH:mm}.");
+                    FileLogger.Info($"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} is due at {task.NextRun:yyyy-MM-dd HH:mm}.");
 
                     task.LastRun = now;
                     ComputeNextRun(task, now);
@@ -148,14 +148,14 @@ public sealed class TaskSchedulerService : IDisposable
                                 }
                                 catch (Exception ex)
                                 {
-                                    FileLogger.Error($"Scheduled task callback failed for '{task.ServerName}': {ex.Message}");
+                                    FileLogger.Error($"Scheduled task callback failed for {LogIdentity.ScheduledTask(task.Id, task.ServerId)}", ex);
                                 }
                             });
                         }
                     }
                     catch (Exception ex)
                     {
-                        FileLogger.Error($"Scheduled task dispatch failed for '{task.ServerName}': {ex.Message}");
+                        FileLogger.Error($"Scheduled task dispatch failed for {LogIdentity.ScheduledTask(task.Id, task.ServerId)}", ex);
                     }
 
                     // Persist updated LastRun/NextRun (fully await before releasing tick guard)
@@ -172,14 +172,14 @@ public sealed class TaskSchedulerService : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        FileLogger.Error($"Failed to persist scheduled task state: {ex.Message}");
+                        FileLogger.Error("Failed to persist scheduled task state", ex);
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"TaskSchedulerService tick error: {ex.Message}");
+            FileLogger.Error("TaskSchedulerService tick error", ex);
         }
         finally
         {
@@ -217,7 +217,7 @@ public sealed class TaskSchedulerService : IDisposable
             {
                 // Fallback: schedule for next day at 08:00
                 task.NextRun = fromTime.Date.AddDays(1).AddHours(8);
-                FileLogger.Warn($"Invalid TimeOfDay '{task.TimeOfDay}' for task '{task.ServerName}', defaulting to {DefaultTimeOfDay}.");
+                FileLogger.Warn($"Invalid TimeOfDay '{task.TimeOfDay}' for {LogIdentity.ScheduledTask(task.Id, task.ServerId)}, defaulting to {DefaultTimeOfDay}.");
             }
         }
     }

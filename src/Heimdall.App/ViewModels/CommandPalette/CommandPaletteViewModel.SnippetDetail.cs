@@ -243,7 +243,7 @@ public sealed partial class CommandPaletteViewModel
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CommandPalette] Snippet generate failed: {ex.Message}");
+            FileLogger.Warn("[CommandPalette] Snippet generate failed", ex);
             SnippetGeneratedCommand = _snippetTemplate.CommandPattern;
             SnippetValidationError = string.Format(_localizer["ToolCmdLibGenerateError"], ex.Message);
             IsSnippetCommandValid = false;

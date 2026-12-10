@@ -111,13 +111,78 @@ refuses a log call of the SSH, SFTP and RDP libraries, of the application's SSH,
 Plink, gateway and host-key files, and of the shared connect path that interpolates a display name,
 a remote server, an RD Gateway, a host or a `.Host` member. Accepted exceptions: the loopback bind
 address and local port of a tunnel name nothing (P3-9), and file and remote paths go through the
-path masker below (P3-10). Not covered yet: the WinRM, web, Citrix and network discovery lines, and
-some server list lines.
+path masker below (P3-10).
+
+**The same rule now covers every `FileLogger` call of `src`, not only the files above.** The checked calls
+write no profile display name, a scheduled task's server name, a remote server or endpoint, a host
+member, the title of a window, a tab or a pane, or a raw server, session, profile or shared source
+id, whether it is interpolated, passed as a bare argument or handed to `string.Format` or a localizer
+format, and also through a local variable assigned straight from one of them in the same method. The WinRM, web and Citrix
+handlers, the server list (single and bulk connect, execution trust, credential provider), the
+session coordinator, the split service, the embedded session manager, the session window service,
+the tunnels view model, the shared sessions code (provider, source cache, source watcher, import
+report), the task scheduler and its view model, the macro player and service, the RDP autofill (it
+keeps the window class and the process name, never a foreign window's title, which can carry a
+host), the RDP certificate prompt and the working-area clamp follow it. Besides `Profile` and
+`Gateway`, `LogIdentity` writes `Session` (a key minted from a GUID profile id reads as the profile
+and its 8 hex digit discriminator, so the lines of one tab can be matched, and a companion SFTP
+pane's key reads as its SSH tab followed by `sftp=` and its own token; any other key, such as an
+imported id that only looks like a minted one, is never decoded and is written as `session=` and
+its short form, which cannot be matched with a `profile=` line; a tool tab is `tool tab`, never a
+profile or a quick connect; a blank key is `no session`; where the value is a profile id the line
+uses `Profile`), `Scope` (`scope=1a2b3c4d`, for the random scope of a prompt), `Identifier`, `ScheduledTask` (`task=1a2b3c4d`, with the profile
+only when the task has one: a task without a profile id is not a quick connect), `Source` (one
+short form per shared source, `source=1a2b3c4d`) and `Macro` (`macro=1a2b3c4d`). The short form of an id that is not a GUID is the first 8 hex digits
+of its unsalted SHA-256: it hides the text, but someone who can guess the id (a host name, a
+customer name) can confirm the guess against the log. No line
+writes any more the name of a server tree folder, a macro's name, the name, the
+path or the watched folder of a shared source, a published Citrix application or the StoreFront
+address, the alias of an imported OpenSSH entry, the key of a trusted host key or certificate
+entry or the endpoint of a trusted web certificate. `ConnectionIdentityLogGuardTests` enforces the
+names and the raw ids listed in the first paragraph over all of `src`; it does not check the
+folder, macro, Citrix and OpenSSH names of this paragraph, which the edits above removed and
+review keeps out (named exceptions, each with its reason, are listed in the test; there is none
+today). The TFTP server of the file server tool still writes the address of the client that asks for a
+file (`EphemeralFileServer.cs`, two lines), because that address is the only thing the line is
+for. The same file server writes the URL of a refused HTTP request (with its token masked), and
+the file share service writes the shared folder and the local address it is published at
+(`FileShareService.cs`): both are addresses of the machine's own sharing, written on purpose. The remote side of a VNC session and the `sudo` error output are no longer
+written: the embedded VNC view keeps, for a console line of the page, its level (one of a known few,
+otherwise `other`) and the length of its text, and, when the line is one of the bundled noVNC
+library's failure lines (it starts with "Failed when connecting" or "Failed while connected"), the
+phase (`connecting` or `connected`), whatever the failure. The close code, at most five digits, is
+added only when the line is "Connection closed (code: ...)": the library writes it only while
+connecting, so a close in the middle of a session logs no code. The server's reason after the code
+is never read. For a disconnect detail
+(the library rarely sends one: it reports the close code in its console line, above), it keeps the
+close code and the clean flag when they are numbers or booleans, and how many members were left
+out (a payload that is not a JSON object gives a fixed line with its length); for an error, the
+short id of the session and the length; for a refused sign-in, the message key, never the server's
+reason or the desktop name. The key can itself differ with the failure (a refusal after a sent
+password has its own key), so the log does not hide that a password was sent, only the server's
+words. The SFTP view model keeps, for a refused `sudo` script, the operation label, the exit
+status, the reason when the code recognised one (an entry or path refusal) and the length of the
+output, never the output. Its other lines can still name a remote or local path or file name
+(deletion, chmod, upload, the start folder restore, the listing fallback): the log's path masker
+replaces only the account segment of a path (a remote `/home/<name>`, `/Users/<name>` or
+`~<name>` becomes `~`, the current profile folder becomes `%USERPROFILE%` and the account segment of another local
+account's `Users` folder becomes `<user>`), and the folders and file
+names after it stay. `LogSinkExceptionTextGuardTests` refuses, inside a log call,
+`stderr`, `stdout`, the standard streams of a process, `errorText`-like locals, the `Error`,
+`StandardError`, `StandardOutput` and `Result` members of `cmd`, `command`, `result`, `response`
+and `process`, `failure.Reason`, and the text of a page message. Its limit: a text built into a
+local variable of another name and logged through it is not followed, and is reviewed by hand. Not covered
+yet: text that reaches the log through a method
+parameter, a result, a logging delegate or an `ILogger` argument, which the guard on names does
+not follow (the guard on exception text, below, covers the delegates and `ILogger` calls it
+lists); file paths of the Citrix launcher and ICA file, and a host held in a local variable of
+another name than the guard lists (`host`, `target`, `address`), which is reviewed by hand, as are
+the network tools' own targets.
 
 Log lines of the SSH and SFTP libraries, of the SSH host-key probe and resolver, and of the SSH
 agent preflight and SFTP connect paths never write the host, the remote port, the user name, a
 key fingerprint or the text of an exception: a failure is logged as fixed text with the exception
-type and HResult. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
+type, its codes and the method it was thrown from, inner exceptions included. The legacy credential mapping line names the profile by its short id. The application's own SSH, SFTP, tunnel, Plink and known_hosts files (terminal view, SFTP
 browser, key and audit tools, known_hosts import: every file of `src/Heimdall.App` whose name says
 so) no longer write exception text either, checked by `SshAppLogExceptionTextGuardTests`, and
 name a connection only by the rule above. The files where an exception text could carry a
@@ -127,14 +192,15 @@ credential lookup, the ephemeral file server, the VNC view and proxy, the Citrix
 credential tool, the SSH host key prompt and persistence, and the toolbox (Notes, the diagram
 editor, the hosts file editor, the network map, the scanners, the audits and the other tools),
 whose lines no longer name a note, a file, a host or an address either, checked by
-`TargetedLogExceptionTextGuardTests`. Log lines of the server list may still write exception text. A static guard over these files checks the
+`TargetedLogExceptionTextGuardTests`. A static guard over these files checks the
 names interpolated into each log line; the only ones it lets through are the local loopback bind
 address and port of a tunnel. Values passed through a local variable were reviewed by hand.
 
 Log lines of the RDP library (`src/Heimdall.Rdp`) and of the application's RDP files (handler,
 embedded view, certificate trust, profile resolver, keyboard hook) never write the text of an
-exception either: a failure is logged with the exception type and HResult only, including the
-credential broker diagnostic, which records the type and HResult instead of the message. A static
+exception either: a failure is logged with the exception type, its codes and the method it was thrown from (inner
+exceptions included), never its text, including the credential broker diagnostic, which records
+these instead of the message. A static
 guard (`RdpLogExceptionTextGuardTests`) checks every log call of these files for `.Message`, a whole
 exception, its `ToString` or inner exception, and the logger overloads that append one. RDP connect,
 launch, autofill and certificate lines follow the same rule as SSH: the short profile id, never the
@@ -143,7 +209,9 @@ exception text either: they show a fixed sentence chosen by the kind of failure
 (`RdpFailureDetail`: a control error with its HResult, a timeout, an access refusal, the failed
 gateway attestation step, or the type and HResult of anything else).
 
-Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and exception messages and stack traces are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
+**What the log keeps of an exception.** The text of an exception is written by whoever threw it (a library, the operating system, a remote server) and can name a host, a path, an account or a value. The file logger therefore never writes it from an exception it is given for a handled failure. `Error`, `Warn` and `Debug` with an exception write, for each exception of the chain (inner exceptions and the members of an `AggregateException` included, at most 5 levels and 10 exceptions, with the number left out), its short type name, its HResult, the codes that name no one (`win32=` native error, `socket=` error name, `http=` error and `status=`, `line=` and `col=` of a JSON error, never its path) and the method it was thrown from (declaring type and method name, no file, no line, no argument). When that method is framework code, the first application method that called it follows. `ErrorDetailed` and `WarnDetailed` add the stack of each exception, rebuilt from its frames (type, method, file name without folder, line), never copied as text. An unobserved task exception, which is not a crash, is written with `ErrorDetailed`. `ExceptionLogText` in `src/Heimdall.Core/Logging` does this and never reads `Message`, `Data`, `Source`, `HelpLink` or a file name. The one exception is `FileLogger.Fatal`, used only by the process-level crash handlers (dispatcher, application domain), the startup failure and the last-resort error box: a crash cannot be diagnosed without the text, so that entry keeps the full `ToString()` of the exception, with the account segment of paths masked below. It can still name a host or a value, so a crash entry is to be read before a log is sent. `LogSinkExceptionTextGuardTests` lists the callers of `Fatal` and refuses, in every file of `src`, a log call that reads an exception's text itself (its message, a whole exception in a string, its `ToString`): the exception is passed to the overload instead. The same rule covers the logging delegates of the application (`logWarn`, `logInfo`, `warn`, `logger` and the like, listed by name in the test), the diagnostic helpers of the session log and the NDJSON log, and every `ILogger` call, where the exception may only be the first argument. No per-file ceiling remains: a count must equal its ceiling, so a new site fails the guard. The guard does not follow text that reaches the logger through a field, a parameter of another method or a result returned by another method; a second test refuses the standard streams of a remote command and the page message text inside a log call. Hosts, display names and values that a call site writes itself are covered by the rules above, not by this one.
+
+Log lines also mask the account segment of paths, because a home directory names its owner. Every line passes through one masker in the file logger: the current profile becomes `%USERPROFILE%\...`, the account segment of another `X:\Users\name` (drive, administrative share or UNC form) becomes `<user>`, a path segment equal to the current user name becomes `%USERNAME%`, and a remote `/home/name`, `/Users/name` or `~name` becomes `~`. The rest of the path is kept, and the stack traces and the text of a crash entry are masked the same way. The masker never drops or fails a line. Residuals: URLs such as `sftp://host/home/bob`, custom roots such as `/u01/jdoe`, a OneDrive root outside the profile that carries no user name, and `/root` (not a personal name) are not masked; the operations journal is not covered.
 
 `CredentialAutofill.cs` is the canonical RDP example. Since `1d7c78c`, broker
 enumeration diagnostics are emitted as one Debug entry per autofill attempt,

@@ -296,7 +296,7 @@ public sealed class HeimdallThemeService
             catch (Exception ex)
             {
                 FileLogger.Warn(
-                    $"[HeimdallThemeService] Failed to persist theme: {ex.Message}");
+                    "[HeimdallThemeService] Failed to persist theme", ex);
             }
         });
     }
@@ -314,7 +314,7 @@ public sealed class HeimdallThemeService
             catch (Exception ex)
             {
                 FileLogger.Warn(
-                    $"[HeimdallThemeService] Failed to persist accent tint: {ex.Message}");
+                    "[HeimdallThemeService] Failed to persist accent tint", ex);
             }
         });
     }

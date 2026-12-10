@@ -268,7 +268,7 @@ internal static class TwinShellBootstrapper
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[TwinShell] Seed error ({Path.GetFileName(file)}): {ex.Message}");
+                    $"[TwinShell] Seed error ({Path.GetFileName(file)})", ex);
             }
         }
 
@@ -367,7 +367,7 @@ internal static class TwinShellBootstrapper
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[TwinShell] Settings bridge refresh failed: {ex.Message}");
+                    "[TwinShell] Settings bridge refresh failed", ex);
             }
         }
     }
@@ -420,7 +420,7 @@ internal static class TwinShellBootstrapper
             }
 
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[TwinShell] Startup Git sync failed ({result.ErrorCode}): {result.Message}");
+                $"[TwinShell] Startup Git sync failed ({result.ErrorCode})");
             return result.ErrorCode != GitSyncErrorCode.Cancelled;
         }
         catch (OperationCanceledException)
@@ -429,7 +429,7 @@ internal static class TwinShellBootstrapper
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TwinShell] Startup Git sync failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[TwinShell] Startup Git sync failed", ex);
             return true;
         }
     }
@@ -462,7 +462,7 @@ internal static class TwinShellBootstrapper
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[TwinShell] Could not prune command history: {ex.Message}");
+                "[TwinShell] Could not prune command history", ex);
         }
     }
 

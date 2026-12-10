@@ -38,8 +38,7 @@ public sealed class CommandLibraryLocalizedCatalogueTests
 {
     private const string PivotTitle = "Restart a service";
     private const string FrenchTitle = "Redémarrer un service";
-    private static readonly TimeSpan ReloadWait = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
+    private static readonly TimeSpan ReloadBound = TimeSpan.FromSeconds(30);
 
     [Fact]
     public void TheLibrary_ShowsTheOperatorsLanguage_AndFollowsASwitch_KeepingTheSelection()
@@ -53,15 +52,25 @@ public sealed class CommandLibraryLocalizedCatalogueTests
             Assert.Equal(PivotTitle, viewModel.AllEntries.Single(e => e.Source.Id == "svc").Title);
             viewModel.SelectActionById("svc");
 
+            // The switch reloads the library in the background and nothing hands the test that
+            // task, but the last step of the reload is the selection landing on the reloaded row.
+            // The subscription is taken before the switch, so the signal cannot be raised before
+            // the test listens, and the entry the selection held before the switch (the old
+            // language) cannot satisfy it.
+            var selectionRestored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            viewModel.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(CommandLibraryViewModel.SelectedEntry)
+                    && viewModel.SelectedEntry?.Title == FrenchTitle)
+                {
+                    selectionRestored.TrySetResult();
+                }
+            };
+
             await localizer.SwitchLocaleAsync("fr");
 
-            // The switch reloads the library, and the reload re-applies the search through its
-            // debounce before restoring the selection: wait for the selection, bounded.
-            var deadline = DateTime.UtcNow + ReloadWait;
-            while (viewModel.SelectedEntry?.Title != FrenchTitle && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(PollInterval);
-            }
+            // The bound only turns a hang into a failure; the wait ends on the signal.
+            await selectionRestored.Task.WaitAsync(ReloadBound);
 
             Assert.Equal(FrenchTitle, viewModel.AllEntries.Single(e => e.Source.Id == "svc").Title);
             Assert.NotNull(viewModel.SelectedEntry);

@@ -36,7 +36,7 @@ public sealed class WindowsHelloService : IWindowsHelloService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WindowsHelloService: availability check failed: {ex.Message}");
+            FileLogger.Warn("WindowsHelloService: availability check failed", ex);
             return false;
         }
     }
@@ -61,7 +61,7 @@ public sealed class WindowsHelloService : IWindowsHelloService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WindowsHelloService: verification failed: {ex.Message}");
+            FileLogger.Warn("WindowsHelloService: verification failed", ex);
             return false;
         }
     }

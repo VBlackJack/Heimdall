@@ -121,14 +121,86 @@ un appel de journal des bibliothèques SSH, SFTP et RDP, des fichiers SSH, SFTP,
 passerelle et clé d'hôte de l'application, et du chemin de connexion commun, qui interpole un nom
 affiché, un serveur distant, une passerelle RD, un hôte ou un membre `.Host`. Exceptions acceptées :
 l'adresse de liaison en boucle locale et le port local d'un tunnel ne nomment rien (P3-9), et les
-chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10). Pas encore
-couverts : les lignes WinRM, web, Citrix et de découverte réseau, et certaines lignes de la liste des
-serveurs.
+chemins de fichiers et distants passent par le masqueur de chemins ci-dessous (P3-10).
+
+**La même règle couvre maintenant tous les appels `FileLogger` de `src`, pas seulement les fichiers
+ci-dessus.** Les appels contrôlés n'écrivent ni le nom affiché d'un profil, le nom de serveur d'une
+tâche planifiée, un serveur ou un point de terminaison distant, un membre hôte, le titre d'une
+fenêtre, d'un onglet ou d'un volet, ni un id brut de serveur, de session, de profil ou de source de
+sessions partagées, qu'il soit interpolé, passé en argument nu ou confié à `string.Format` ou à un
+format de localisation, y compris par une variable locale affectée directement depuis l'un d'eux dans
+la même méthode. Les
+gestionnaires WinRM, web et Citrix, la liste des serveurs (connexion simple et en lot, confiance
+d'exécution, fournisseur d'identifiants), le coordinateur de sessions, le service de division, le
+gestionnaire de sessions embarquées, le service de fenêtres de session, le modèle de vue des
+tunnels, le code des sessions partagées (fournisseur, cache de source, surveillance de source,
+rapport d'import), le planificateur de tâches et son modèle de vue, le lecteur et le service de
+macros, la saisie automatique RDP (elle garde la classe de la fenêtre et le nom du processus, jamais
+le titre d'une fenêtre étrangère, qui peut porter un hôte), l'invite de certificat RDP et le
+recadrage de la zone de travail la suivent. En plus de `Profile` et `Gateway`, `LogIdentity` écrit
+`Session` (une clé forgée depuis un id de profil GUID s'écrit le profil et son discriminant à 8
+chiffres hexadécimaux, pour rapprocher les lignes d'un même onglet, et la clé d'un volet SFTP
+compagnon s'écrit comme son onglet SSH suivi de `sftp=` et de son propre jeton ; toute autre clé,
+comme un id importé qui ressemble seulement à une clé forgée, n'est jamais décodée et s'écrit
+`session=` et sa forme courte, qu'on ne peut pas rapprocher d'une ligne `profile=` ; un onglet
+d'outil s'écrit `tool tab`, jamais un profil ni une connexion rapide ; une clé vide s'écrit
+`no session` ; quand la valeur est un id de profil, la ligne utilise `Profile`), `Scope`
+(`scope=1a2b3c4d`, pour la portée aléatoire d'une invite), `Identifier`, `ScheduledTask` (`task=1a2b3c4d`, avec
+le profil seulement si la tâche en a un : une tâche sans id de profil n'est pas une connexion
+rapide), `Source` (une seule forme courte par source partagée, `source=1a2b3c4d`) et `Macro`
+(`macro=1a2b3c4d`). La forme courte d'un id qui n'est pas un GUID est constituée des 8 premiers
+chiffres hexadécimaux de son SHA-256 sans sel : elle cache le texte, mais quelqu'un qui peut deviner
+l'id (un nom d'hôte, un nom de client) peut confirmer sa supposition dans le journal. Aucune ligne n'écrit plus le nom d'un dossier de l'arbre
+des serveurs, le nom d'une macro, le nom, le chemin ou le dossier surveillé d'une source
+partagée, une application Citrix publiée ou l'adresse StoreFront, l'alias d'une entrée OpenSSH
+importée, la clé d'une entrée de clé d'hôte ou de certificat de confiance ou le point de
+terminaison d'un certificat web de confiance. `ConnectionIdentityLogGuardTests` fait respecter sur tout `src` les noms et les
+id bruts du premier paragraphe ; il ne contrôle pas les noms de dossier, de macro, Citrix et
+OpenSSH de ce paragraphe, que les modifications ci-dessus ont retirés et que la relecture
+maintient hors du journal (les exceptions nommées, chacune avec sa raison, sont listées dans le test ; il n'y en a aucune
+aujourd'hui). Le serveur TFTP de l'outil de serveur de fichiers écrit encore l'adresse du client qui demande un
+fichier (`EphemeralFileServer.cs`, deux lignes), car cette adresse est la seule raison d'être de la
+ligne. Le même serveur de fichiers écrit l'URL d'une requête HTTP refusée (jeton masqué), et le
+service de partage de fichiers écrit le dossier partagé et l'adresse locale où il est publié
+(`FileShareService.cs`) : ce sont des adresses du partage de la machine elle-même, écrites exprès. Le côté distant d'une session VNC et la sortie d'erreur de `sudo` ne sont plus
+écrits : la vue VNC embarquée garde, pour une ligne de console de la page, son niveau (l'un de
+quelques niveaux connus, sinon `other`) et la longueur de son texte, et, quand la ligne est une
+ligne d'échec de la bibliothèque noVNC fournie (elle commence par "Failed when connecting" ou
+"Failed while connected"), la phase (`connecting` ou `connected`), quel que soit l'échec. Le code
+de fermeture, cinq chiffres au plus, n'est ajouté que si la ligne est "Connection closed (code:
+...)" : la bibliothèque ne l'écrit que pendant la connexion, donc une fermeture en cours de session
+n'enregistre aucun code. La raison du serveur après le code n'est jamais lue. Pour un détail de déconnexion (la bibliothèque en envoie rarement : elle
+donne le code de fermeture dans sa ligne de console, ci-dessus), elle garde le code de fermeture et
+l'indicateur de fermeture propre quand ce sont des nombres ou des booléens, et le nombre de
+membres écartés (une charge qui n'est pas un objet JSON donne une ligne fixe avec sa longueur) ;
+pour une erreur, l'identifiant court de la session et la longueur ; pour une connexion refusée, la
+clé du message, jamais la raison du serveur ni le nom du bureau. La clé peut elle-même varier selon
+l'échec (un refus après l'envoi d'un mot de passe a sa propre clé) : le journal ne cache donc pas
+qu'un mot de passe a été envoyé, seulement les mots du serveur. Le modèle de vue SFTP garde, pour un
+script `sudo` refusé, l'étiquette de l'opération, le code de sortie, la raison quand le code en a
+reconnu une (un refus d'entrée ou de chemin) et la longueur de la sortie, jamais la sortie. Ses
+autres lignes peuvent encore nommer un chemin ou un nom de fichier, distant ou local
+(suppression, chmod, téléversement, restauration du dossier de départ, repli du listage) : le
+masqueur de chemins du journal ne remplace que le segment de compte d'un chemin (un chemin distant
+`/home/<nom>`, `/Users/<nom>` ou `~<nom>` devient `~`, le dossier du profil courant devient
+`%USERPROFILE%` et le segment de compte du dossier `Users` d'un autre compte local devient
+`<user>`), et les dossiers et noms de fichier qui suivent restent. `LogSinkExceptionTextGuardTests` refuse, dans un appel de
+journal, `stderr`, `stdout`, les flux standard d'un processus, les variables du genre `errorText`,
+les membres `Error`, `StandardError`, `StandardOutput` et `Result` de `cmd`, `command`, `result`,
+`response` et `process`, `failure.Reason`, et le texte d'un message de page. Sa limite : un texte
+construit dans une variable locale d'un autre nom puis journalisé par elle n'est pas suivi, et se
+relit à la main. Pas encore couverts : le texte qui atteint le
+journal par un paramètre de méthode, un résultat, un délégué de journalisation ou un argument
+`ILogger`, que la garde sur les noms ne suit pas (la garde sur le texte d'exception, plus bas,
+couvre les délégués et les appels `ILogger` qu'elle liste) ; les
+chemins de fichier du lanceur Citrix et du fichier ICA, et un hôte tenu dans une variable locale
+d'un autre nom que ceux de la garde (`host`, `target`, `address`), relu à la main, comme les cibles
+propres des outils réseau.
 
 Les lignes de journal des bibliothèques SSH et SFTP, de la sonde et du résolveur de clé d'hôte
 SSH, et des chemins de vérification préalable de l'agent SSH et de connexion SFTP n'écrivent jamais
 l'hôte, le port distant, le nom d'utilisateur, l'empreinte d'une clé ni le texte d'une exception :
-un échec est journalisé en texte fixe avec le type de l'exception et son HResult. La ligne de
+un échec est journalisé en texte fixe avec le type de l'exception, ses codes et la méthode qui l'a levée, exceptions internes comprises. La ligne de
 mappage d'identifiant hérité nomme le profil par son id court. Les
 fichiers SSH, SFTP, tunnel, Plink et known_hosts de l'application elle-même (vue terminal, navigateur
 SFTP, outils de clés et d'audit, import known_hosts : chaque fichier de `src/Heimdall.App` dont le nom
@@ -140,8 +212,7 @@ d'identifiant par commande, recherche d'identifiant de la liste des serveurs, se
 éphémère, vue et proxy VNC, vue Citrix, outil d'identifiants par défaut, invite et persistance des
 clés d'hôte SSH, et la boîte à outils (Notes, l'éditeur de diagrammes, l'éditeur du fichier hosts,
 la carte réseau, les scanners, les audits et les autres outils), dont les lignes ne nomment plus
-non plus une note, un fichier, un hôte ou une adresse, vérifié par `TargetedLogExceptionTextGuardTests`. Les lignes de
-journal de la liste des serveurs peuvent encore écrire le texte d'une exception. Une garde statique sur
+non plus une note, un fichier, un hôte ou une adresse, vérifié par `TargetedLogExceptionTextGuardTests`. Une garde statique sur
 ces fichiers vérifie les noms interpolés dans chaque ligne de journal ; les seuls qu'elle laisse
 passer sont l'adresse de liaison et le port locaux (boucle locale) d'un tunnel. Les valeurs passées
 par une variable locale ont été relues à la main.
@@ -149,8 +220,8 @@ par une variable locale ont été relues à la main.
 Les lignes de journal de la bibliothèque RDP (`src/Heimdall.Rdp`) et des fichiers RDP de
 l'application (gestionnaire, vue intégrée, confiance des certificats, résolveur de profil, crochet
 clavier) n'écrivent pas non plus le texte d'une exception : un échec est journalisé avec le type de
-l'exception et son HResult seulement, y compris le diagnostic du courtier d'identifiants, qui garde le
-type et le HResult au lieu du message. Une garde statique (`RdpLogExceptionTextGuardTests`) vérifie
+l'exception, ses codes et la méthode qui l'a levée (exceptions internes comprises), jamais son texte,
+y compris le diagnostic du courtier d'identifiants, qui garde ces éléments au lieu du message. Une garde statique (`RdpLogExceptionTextGuardTests`) vérifie
 chaque appel de journal de ces fichiers : `.Message`, une exception entière, son `ToString` ou son
 exception interne, et les surcharges du journaliseur qui en ajoutent une. Les lignes RDP de
 connexion, de lancement, de remplissage automatique et de certificat suivent la même règle que SSH :
@@ -160,7 +231,9 @@ n'affichent plus non plus le texte de l'exception : elles affichent une phrase f
 type d'échec (`RdpFailureDetail` : une erreur du contrôle avec son HResult, un délai dépassé, un accès
 refusé, l'étape d'attestation de passerelle en échec, ou le type et le HResult de tout autre échec).
 
-Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les messages d'exception et les traces de pile sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
+**Ce que le journal garde d'une exception.** Le texte d'une exception est écrit par celui qui l'a levée (une bibliothèque, le système d'exploitation, un serveur distant) et peut nommer un hôte, un chemin, un compte ou une valeur. Le journaliseur de fichier ne l'écrit donc jamais à partir d'une exception reçue pour un échec géré. `Error`, `Warn` et `Debug` avec une exception écrivent, pour chaque exception de la chaîne (exceptions internes et membres d'une `AggregateException` compris, 5 niveaux et 10 exceptions au plus, avec le nombre de celles laissées de côté), son nom de type court, son HResult, les codes qui ne nomment personne (`win32=` erreur native, `socket=` nom de l'erreur, `http=` erreur et `status=`, `line=` et `col=` d'une erreur JSON, jamais son chemin) et la méthode qui l'a levée (type déclarant et nom de méthode, ni fichier, ni ligne, ni argument). Quand cette méthode est du code du framework, la première méthode de l'application qui l'a appelée suit. `ErrorDetailed` et `WarnDetailed` ajoutent la pile de chaque exception, reconstruite à partir de ses cadres (type, méthode, nom de fichier sans dossier, ligne), jamais copiée comme texte. Une exception de tâche non observée, qui n'est pas un plantage, s'écrit avec `ErrorDetailed`. `ExceptionLogText` dans `src/Heimdall.Core/Logging` s'en charge et ne lit jamais `Message`, `Data`, `Source`, `HelpLink` ni un nom de fichier. La seule exception est `FileLogger.Fatal`, utilisé uniquement par les gestionnaires de plantage du processus (dispatcher, domaine d'application), l'échec au démarrage et la boîte d'erreur de dernier recours : un plantage ne se diagnostique pas sans le texte, donc cette entrée garde le `ToString()` complet de l'exception, avec le segment de compte des chemins masqué ci-dessous. Elle peut encore nommer un hôte ou une valeur : une entrée de plantage se relit avant d'envoyer un journal. `LogSinkExceptionTextGuardTests` liste les appelants de `Fatal` et refuse, dans chaque fichier de `src`, un appel de journal qui lit lui-même le texte d'une exception (son message, une exception entière dans une chaîne, son `ToString`) : l'exception se passe à la surcharge. La même règle couvre les délégués de journal de l'application (`logWarn`, `logInfo`, `warn`, `logger` et similaires, listés par nom dans le test), les aides de diagnostic du journal de session et du journal NDJSON, et tout appel `ILogger`, où l'exception ne peut être que le premier argument. Aucun plafond par fichier ne subsiste : un compte doit égaler son plafond, donc un nouveau site fait échouer la garde. La garde ne suit pas un texte qui arrive au journaliseur par un champ, un paramètre d'une autre méthode ou un résultat renvoyé par une autre méthode ; un second test refuse les flux standard d'une commande distante et le texte d'un message de page dans un appel de journal. Les hôtes, noms d'affichage et valeurs qu'un site d'appel écrit lui-même relèvent des règles ci-dessus, pas de celle-ci.
+
+Les lignes de journal masquent aussi le segment de compte des chemins, car un répertoire personnel nomme son propriétaire. Chaque ligne passe par un masqueur unique dans le journaliseur de fichier : le profil courant devient `%USERPROFILE%\...`, le segment de compte d'un autre `X:\Users\nom` (lecteur, partage administratif ou forme UNC) devient `<user>`, un segment de chemin égal au nom d'utilisateur courant devient `%USERNAME%`, et un `/home/nom`, `/Users/nom` ou `~nom` distant devient `~`. Le reste du chemin est conservé, et les traces de pile et le texte d'une entrée de plantage sont masqués de la même façon. Le masqueur ne supprime ni ne fait échouer jamais une ligne. Résidus : les URL comme `sftp://hôte/home/bob`, les racines personnalisées comme `/u01/jdoe`, une racine OneDrive hors du profil sans nom d'utilisateur et `/root` (pas un nom personnel) ne sont pas masqués ; le journal des opérations n'est pas couvert.
 
 `CredentialAutofill.cs` est l'exemple RDP canonique. Depuis `1d7c78c`, les
 diagnostics d'énumération des brokers sont émis sous la forme d'une entrée

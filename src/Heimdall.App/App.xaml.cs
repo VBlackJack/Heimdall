@@ -215,8 +215,10 @@ public partial class App : System.Windows.Application
 
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
-            Heimdall.Core.Logging.FileLogger.Error(
-                "Unobserved task exception", args.Exception.InnerException ?? args.Exception);
+            // Not a crash: the exception is marked observed below and the process goes on. The whole
+            // aggregate is described, so every inner exception is in the line and not only the first.
+            Heimdall.Core.Logging.FileLogger.ErrorDetailed("Unobserved task exception", args.Exception);
+            Heimdall.Core.Logging.FileLogger.Flush();
             args.SetObserved();
         };
 
@@ -703,7 +705,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Error("Startup failure", ex);
+            Heimdall.Core.Logging.FileLogger.Fatal("Startup failure", ex);
 
             try
             {
@@ -740,7 +742,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[TwinShell] Startup Git sync report failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[TwinShell] Startup Git sync report failed", ex);
         }
     }
 
@@ -813,7 +815,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Info(
-                $"MsTscAx.MsTscAx registration lookup threw {ex.GetType().FullName}: {ex.Message} HRESULT=0x{unchecked((uint)ex.HResult):X8}");
+                $"MsTscAx.MsTscAx registration lookup threw {Heimdall.Core.Logging.ExceptionLogText.Describe(ex)}");
         }
     }
 
@@ -1384,7 +1386,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key for {key}: {ex.Message}");
+                $"Failed to persist a host key", ex);
         }
     }
 
@@ -1404,7 +1406,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key metadata for {key}: {ex.Message}");
+                $"Failed to persist host key metadata", ex);
         }
     }
 
@@ -1479,7 +1481,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist host key removal for {key}: {ex.Message}");
+                $"Failed to persist a host key removal", ex);
         }
     }
 
@@ -1498,7 +1500,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist FTPS certificate metadata for {key}: {ex.Message}");
+                $"Failed to persist FTPS certificate metadata", ex);
         }
     }
 
@@ -1524,7 +1526,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist the web console zoom for {profileId}: {ex.Message}");
+                $"Failed to persist the web console zoom for {Heimdall.Core.Logging.LogIdentity.Profile(profileId)}", ex);
         }
     }
 
@@ -1543,7 +1545,7 @@ public partial class App : System.Windows.Application
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"Failed to persist web certificate metadata for {key}: {ex.Message}");
+                $"Failed to persist web certificate metadata", ex);
         }
     }
 
@@ -1610,7 +1612,7 @@ public partial class App : System.Windows.Application
             {
                 sw.Stop();
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"RDP COM pre-warm failed after {sw.ElapsedMilliseconds}ms: {ex.Message}");
+                    $"RDP COM pre-warm failed after {sw.ElapsedMilliseconds}ms", ex);
             }
         });
         thread.SetApartmentState(System.Threading.ApartmentState.STA);
@@ -1845,7 +1847,7 @@ public partial class App : System.Windows.Application
         {
             // A failure to surface must not take down the instance that is working.
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[SingleInstance] could not surface the existing window: {ex.Message}");
+                "[SingleInstance] could not surface the existing window", ex);
         }
     }
 
@@ -1857,7 +1859,7 @@ public partial class App : System.Windows.Application
     /// </summary>
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs args)
     {
-        Heimdall.Core.Logging.FileLogger.Error("Unhandled exception", args.Exception);
+        Heimdall.Core.Logging.FileLogger.Fatal("Unhandled exception", args.Exception);
         if (ShutdownDecisions.ShouldShowUnhandledExceptionDialog(IsShuttingDown))
         {
             ShowUnhandledException(args.Exception);
@@ -1883,7 +1885,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        Core.Logging.FileLogger.Error("AppDomain unhandled exception", exception);
+        Core.Logging.FileLogger.Fatal("AppDomain unhandled exception", exception);
         Core.Logging.FileLogger.Flush();
         UnhandledExceptionRoute route = ShutdownDecisions.RouteAppDomainUnhandledException(IsShuttingDown, Dispatcher.HasShutdownStarted, Dispatcher.CheckAccess());
         switch (route)
@@ -1954,7 +1956,7 @@ public partial class App : System.Windows.Application
         // unhandled failure passes through. Flushed immediately because the queue is
         // drained on a timer and on OnExit, neither of which is guaranteed to run when
         // the process is on its way down.
-        Core.Logging.FileLogger.ErrorDetailed("Unhandled exception", exception);
+        Core.Logging.FileLogger.Fatal("Unhandled exception", exception);
         Core.Logging.FileLogger.Flush();
 
         // Hardcoded last-resort copy for the case where localization itself is broken.
@@ -1976,7 +1978,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[App] localization lookup: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[App] localization lookup", ex);
         }
 
         try
@@ -1991,7 +1993,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[App] themed error dialog failed: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[App] themed error dialog failed", ex);
         }
 
         // Last-resort fallback: the themed path is unreachable (DI broken, dispatcher
@@ -2123,7 +2125,7 @@ public partial class App : System.Windows.Application
                 rdpHandler.FlushPendingCleanups();
             }
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] RDP artifact cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] RDP artifact cleanup", ex); }
     }
 
     /// <summary>Closes every active tunnel (Plink tunnel processes).</summary>
@@ -2143,7 +2145,7 @@ public partial class App : System.Windows.Application
         {
             _mainViewModel?.StopScheduler();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] scheduler cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] scheduler cleanup", ex); }
     }
 
     /// <summary>Stops the managed X11 server.</summary>
@@ -2153,7 +2155,7 @@ public partial class App : System.Windows.Application
         {
             _serviceProvider?.GetService<X11ServerManager>()?.Stop();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] X11 cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] X11 cleanup", ex); }
     }
 
     /// <summary>Releases sleep prevention.</summary>
@@ -2163,7 +2165,7 @@ public partial class App : System.Windows.Application
         {
             SleepPrevention.ForceRelease();
         }
-        catch (Exception ex) { Core.Logging.FileLogger.Warn($"[App] sleep prevention cleanup: {ex.Message}"); }
+        catch (Exception ex) { Core.Logging.FileLogger.Warn("[App] sleep prevention cleanup", ex); }
     }
 
     /// <summary>

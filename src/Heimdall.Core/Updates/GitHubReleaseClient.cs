@@ -137,18 +137,18 @@ public sealed class GitHubReleaseClient : IGitHubReleaseClient
         }
         catch (RedirectRefusedException ex)
         {
-            FileLogger.Warn($"GitHub release check refused a redirect for {owner}/{repo}: {ex.Message}");
+            FileLogger.Warn($"GitHub release check refused a redirect for {owner}/{repo}", ex);
             return GitHubReleaseResult.Failed(UpdateCheckFailure.SourceUnavailable);
         }
         catch (JsonException ex)
         {
-            FileLogger.Warn($"GitHub release check could not read the answer for {owner}/{repo}: {ex.Message}");
+            FileLogger.Warn($"GitHub release check could not read the answer for {owner}/{repo}", ex);
             return GitHubReleaseResult.Failed(UpdateCheckFailure.MalformedResponse);
         }
         catch (HttpRequestException ex)
         {
             var failure = ClassifyTransportFailure(ex);
-            FileLogger.Warn($"GitHub release check error for {owner}/{repo}: {ex.Message}, read as {failure}.");
+            FileLogger.Warn($"GitHub release check error for {owner}/{repo}, read as {failure}: {ExceptionLogText.Describe(ex)}");
             return GitHubReleaseResult.Failed(failure);
         }
         catch (HttpIOException ex)
@@ -160,7 +160,7 @@ public sealed class GitHubReleaseClient : IGitHubReleaseClient
             var failure = ex.HttpRequestError == HttpRequestError.InvalidResponse
                 ? UpdateCheckFailure.MalformedResponse
                 : UpdateCheckFailure.NetworkUnreachable;
-            FileLogger.Warn($"GitHub release check was cut off for {owner}/{repo}: {ex.Message}, read as {failure}.");
+            FileLogger.Warn($"GitHub release check was cut off for {owner}/{repo}, read as {failure}: {ExceptionLogText.Describe(ex)}");
             return GitHubReleaseResult.Failed(failure);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -353,12 +353,12 @@ public sealed class GitHubReleaseClient : IGitHubReleaseClient
         }
         catch (RedirectRefusedException ex)
         {
-            FileLogger.Warn($"Fetching update asset text refused a redirect for {url}: {ex.Message}");
+            FileLogger.Warn($"Fetching update asset text refused a redirect for {url}", ex);
             return null;
         }
         catch (HttpRequestException ex)
         {
-            FileLogger.Warn($"Fetching update asset text error for {url}: {ex.Message}");
+            FileLogger.Warn($"Fetching update asset text error for {url}", ex);
             return null;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

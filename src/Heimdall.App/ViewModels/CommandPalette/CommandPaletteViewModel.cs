@@ -223,7 +223,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Palette snippet cache refresh failed: {ex.Message}");
+            FileLogger.Warn("Palette snippet cache refresh failed", ex);
         }
     }
 

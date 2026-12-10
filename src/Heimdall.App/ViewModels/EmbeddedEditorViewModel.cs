@@ -223,7 +223,7 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
                 NoticeText = string.Format(L("EditorLoadErrorBody"), ex.Message);
             }
 
-            Heimdall.Core.Logging.FileLogger.Warn($"EmbeddedEditor failed to open: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("EmbeddedEditor failed to open", ex);
             return null;
         }
     }

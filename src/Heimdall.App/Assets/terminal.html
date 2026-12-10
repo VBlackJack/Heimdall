@@ -149,6 +149,29 @@
             padding: 4px;
         }
 
+        /* A held grid is as tall as its rows, not as the pane: the area below stays the terminal
+           background, and the scrollbar stays against the grid (its width is set from the page). */
+        #terminal.held-grid .xterm {
+            height: auto;
+        }
+
+        /* The pane scrolls when a held grid does not fit at the smallest font: same look as the viewport. */
+        #terminal.held-grid::-webkit-scrollbar {
+            width: 10px;
+            height: 10px;
+        }
+        #terminal.held-grid::-webkit-scrollbar-track,
+        #terminal.held-grid::-webkit-scrollbar-corner {
+            background: var(--scrollbar-track);
+        }
+        #terminal.held-grid::-webkit-scrollbar-thumb {
+            background: var(--scrollbar-thumb);
+            border-radius: 5px;
+        }
+        #terminal.held-grid::-webkit-scrollbar-thumb:hover {
+            background: var(--scrollbar-thumb-hover);
+        }
+
         /* Scrollbar for xterm viewport, coloured from the active scheme */
         .xterm .xterm-viewport::-webkit-scrollbar {
             width: 10px;
@@ -221,7 +244,32 @@
             var fontSizeMin = /*{{TERMINAL_FONT_MIN}}*/;
             var fontSizeMax = /*{{TERMINAL_FONT_MAX}}*/;
             var currentFontSize = baseFontSize;
+            // While the session cannot follow a resize (Plink), the grid is held at the launch size:
+            // {cols, rows}, or null. The pane capacity at the user's font size is kept apart: it is
+            // what every "resize:" report carries, never the held grid.
+            var heldGrid = null;
+            var heldCapacity = null;
+            // A zoom the user applied while held: it wins over the shrink that fits the grid.
+            var userZoomPinned = false;
+            // True while the held grid does not fit the pane even at the smallest font.
+            var heldGridOverflowing = false;
+            var heldGridMessagePattern = /^(\d{1,3}),(\d{1,3})$/;
+            // The limits the host accepts for a session grid (TerminalSize.MaxColumns and MaxRows).
+            var heldGridMaxColumns = 999;
+            var heldGridMaxRows = 999;
+            var heldGridFontStep = 1;
+            // After the font size estimated from the capacity ratio, at most this many steps correct it.
+            var heldGridMaxCorrections = 4;
+            // What the last held fit was computed for: nothing is measured again while it is unchanged.
+            var lastHeldFitKey = '';
+            // The scrollbar width the stylesheet gives the viewport, used when it cannot be measured.
+            var heldGridScrollbarFallbackPixels = 10;
             var resizeDebounceMilliseconds = 60;
+            // While a size report is owed because the cell metrics could not be measured, the
+            // page tries again on a timer: the metrics can appear with no resize, font, visibility
+            // or zoom event. A timer rather than requestAnimationFrame, which stops when hidden.
+            var owedReportRetryMilliseconds = 250;
+            var owedReportMaxRetries = 40;
             var scrollbackLines = /*{{TERMINAL_SCROLLBACK}}*/;
             var highlightsEnabled = /*{{TERMINAL_HIGHLIGHTS}}*/;
             var highlightUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -398,18 +446,266 @@
                 }
             }
 
+            // Returns whether the cell metrics could be measured. When they cannot, the fit does
+            // nothing and the grid is still xterm's built-in default, which is not a measurement.
             function fitTerminal() {
                 if (!fitAddon || !term) {
-                    return;
+                    return false;
+                }
+                if (heldGrid) {
+                    // Resizing needs no cell metrics: the held size is applied even when they
+                    // cannot be measured yet.
+                    applyHeldGridSize();
+                }
+                var proposed = fitAddon.proposeDimensions();
+                if (!proposed || !isFinite(proposed.cols) || !isFinite(proposed.rows)) {
+                    return false;
+                }
+                if (heldGrid) {
+                    // The grid does not follow the pane: the capacity is measured and kept for
+                    // the report, and the terminal is put back at the held size.
+                    return fitHeldGrid();
                 }
                 // The new size reaches the host through term.onResize; posting it here as
                 // well would send two messages for every change of size.
                 fitAddon.fit();
+                return true;
             }
 
-            // Sends the grid to the host, once per distinct size unless forced.
+            // Proposed grid of the pane at the given font size, or null when it cannot be measured.
+            function proposeAtFontSize(size) {
+                if (term.options.fontSize !== size) {
+                    term.options.fontSize = size;
+                }
+                var proposed = fitAddon.proposeDimensions();
+                if (!proposed || !isFinite(proposed.cols) || !isFinite(proposed.rows)) {
+                    return null;
+                }
+                return { cols: proposed.cols, rows: proposed.rows };
+            }
+
+            function heldGridFits(capacity) {
+                return capacity.cols >= heldGrid.cols && capacity.rows >= heldGrid.rows;
+            }
+
+            // The terminal is always at the held size, whatever the pane or the font.
+            function applyHeldGridSize() {
+                if (term.cols !== heldGrid.cols || term.rows !== heldGrid.rows) {
+                    term.resize(heldGrid.cols, heldGrid.rows);
+                }
+            }
+
+            // What the held fit depends on: the pane, the pixel ratio, the held grid, the user's
+            // font size and whether a zoom of the user pins it.
+            function heldFitKey() {
+                return [terminalElement.offsetWidth, terminalElement.offsetHeight, window.devicePixelRatio,
+                    heldGrid.cols, heldGrid.rows, currentFontSize, userZoomPinned].join(',');
+            }
+
+            // Steps the font from an estimate to the largest size, at most the user's, at which the
+            // grid fits, within a few corrections. Null when the metrics are lost.
+            function settleHeldFontSize(startSize, startFit) {
+                var size = startSize;
+                var fitting = startFit;
+                for (var correction = 0; correction < heldGridMaxCorrections; correction++) {
+                    if (!heldGridFits(fitting)) {
+                        if (size <= fontSizeMin) {
+                            break;
+                        }
+                        var smaller = proposeAtFontSize(size - heldGridFontStep);
+                        if (!smaller) {
+                            return null;
+                        }
+                        size -= heldGridFontStep;
+                        fitting = smaller;
+                    } else if (size < currentFontSize) {
+                        var larger = proposeAtFontSize(size + heldGridFontStep);
+                        if (!larger) {
+                            return null;
+                        }
+                        if (!heldGridFits(larger)) {
+                            proposeAtFontSize(size);
+                            break;
+                        }
+                        size += heldGridFontStep;
+                        fitting = larger;
+                    } else {
+                        break;
+                    }
+                }
+                return { size: size, fitting: fitting };
+            }
+
+            // Holds the grid at the launch size. The capacity is measured at the user's font size,
+            // then the font shrinks (never below fontSizeMin, never saved) until the grid fits.
+            function fitHeldGrid() {
+                var key = heldFitKey();
+                if (heldCapacity && key === lastHeldFitKey) {
+                    return true;
+                }
+                // Cleared before measuring: a fit that fails half way must never leave a key that
+                // makes a later fit skip.
+                lastHeldFitKey = '';
+                var capacity = proposeAtFontSize(currentFontSize);
+                if (!capacity) {
+                    return false;
+                }
+                heldCapacity = { cols: capacity.cols, rows: capacity.rows };
+                var fitting = capacity;
+                if (!userZoomPinned && currentFontSize > fontSizeMin && !heldGridFits(capacity)) {
+                    // The estimate comes from the capacity ratio, the steps only correct it.
+                    var ratio = Math.min(capacity.cols / heldGrid.cols, capacity.rows / heldGrid.rows);
+                    var estimate = Math.max(fontSizeMin, Math.min(currentFontSize, Math.floor(currentFontSize * ratio)));
+                    var estimated = proposeAtFontSize(estimate);
+                    var settled = estimated ? settleHeldFontSize(estimate, estimated) : null;
+                    if (!settled) {
+                        proposeAtFontSize(currentFontSize);
+                        return false;
+                    }
+                    fitting = settled.fitting;
+                }
+                lastHeldFitKey = key;
+                layoutHeldGrid(heldGridFits(fitting));
+                return true;
+            }
+
+            // Blank area right and below when the pane is larger; a scrolling pane when it is not.
+            function layoutHeldGrid(fits) {
+                heldGridOverflowing = !fits;
+                terminalElement.classList.add('held-grid');
+                terminalElement.style.overflow = fits ? 'hidden' : 'auto';
+                var screenElement = term.element.querySelector('.xterm-screen');
+                var viewportElement = term.element.querySelector('.xterm-viewport');
+                if (screenElement && viewportElement) {
+                    var scrollbarWidth = viewportElement.offsetWidth - viewportElement.clientWidth;
+                    if (scrollbarWidth <= 0) {
+                        scrollbarWidth = heldGridScrollbarFallbackPixels;
+                    }
+                    var style = window.getComputedStyle(term.element);
+                    var padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+                    term.element.style.width = (screenElement.offsetWidth + scrollbarWidth + padding) + 'px';
+                }
+                if (heldGridOverflowing) {
+                    keepCursorInView();
+                }
+            }
+
+            // Scrolls the pane so that the cursor cell is visible.
+            function keepCursorInView() {
+                var screenElement = term.element.querySelector('.xterm-screen');
+                if (!screenElement || !term.cols || !term.rows) {
+                    return;
+                }
+                var cellWidth = screenElement.offsetWidth / term.cols;
+                var cellHeight = screenElement.offsetHeight / term.rows;
+                var cursor = term.buffer.active;
+                var left = screenElement.offsetLeft + cursor.cursorX * cellWidth;
+                var top = screenElement.offsetTop + cursor.cursorY * cellHeight;
+                var right = left + cellWidth;
+                var bottom = top + cellHeight;
+                if (left < terminalElement.scrollLeft) {
+                    terminalElement.scrollLeft = left;
+                } else if (right > terminalElement.scrollLeft + terminalElement.clientWidth) {
+                    terminalElement.scrollLeft = right - terminalElement.clientWidth;
+                }
+                if (top < terminalElement.scrollTop) {
+                    terminalElement.scrollTop = top;
+                } else if (bottom > terminalElement.scrollTop + terminalElement.clientHeight) {
+                    terminalElement.scrollTop = bottom - terminalElement.clientHeight;
+                }
+            }
+
+            // Gives the pane back to the fit: the session cannot be held any more.
+            function releaseHeldGrid() {
+                if (!heldGrid) {
+                    return;
+                }
+                heldGrid = null;
+                heldCapacity = null;
+                lastHeldFitKey = '';
+                userZoomPinned = false;
+                heldGridOverflowing = false;
+                terminalElement.classList.remove('held-grid');
+                terminalElement.style.overflow = '';
+                term.element.style.width = '';
+                if (term.options.fontSize !== currentFontSize) {
+                    term.options.fontSize = currentFontSize;
+                }
+                refitTerminal();
+            }
+
+            // A report that could not be made because the cell metrics were not measurable yet:
+            // null when none is owed, else whether it is the forced one.
+            var unmeasuredReportForce = null;
+            var owedReportRetryHandle = 0;
+            var owedReportRetries = 0;
+
+            // The owed report was delivered (or is no longer owed): stop retrying.
+            function clearOwedReport() {
+                unmeasuredReportForce = null;
+                owedReportRetries = 0;
+                if (owedReportRetryHandle) {
+                    window.clearTimeout(owedReportRetryHandle);
+                    owedReportRetryHandle = 0;
+                }
+            }
+
+            function armOwedReportRetry() {
+                if (owedReportRetryHandle || unmeasuredReportForce === null) {
+                    return;
+                }
+                owedReportRetryHandle = window.setTimeout(function () {
+                    owedReportRetryHandle = 0;
+                    owedReportRetries++;
+                    refitTerminal();
+                    if (owedReportRetries < owedReportMaxRetries) {
+                        armOwedReportRetry();
+                    }
+                }, owedReportRetryMilliseconds);
+            }
+
+            // Refits, and makes the report that was owed once the metrics can be measured.
+            function refitTerminal() {
+                if (unmeasuredReportForce === null) {
+                    if (fitTerminal() && heldGrid) {
+                        // A held grid fires no resize: the capacity is reported from here.
+                        postHeldCapacity();
+                    }
+                    return;
+                }
+                // The owed report is made from here, once and with its own marker: the resize
+                // event of this fit must not post an unmarked copy of the same size first.
+                var measured;
+                suppressResizePost = true;
+                try {
+                    measured = fitTerminal();
+                } finally {
+                    suppressResizePost = false;
+                }
+                if (measured) {
+                    var force = unmeasuredReportForce;
+                    clearOwedReport();
+                    postTerminalSize(force);
+                }
+            }
+
+            // Reports the pane capacity of a held grid when it changed, once the host has spoken
+            // about the surface (the same gate as onResize) and the page has its real box: the
+            // creation box is never reported.
+            function postHeldCapacity() {
+                if (awaitingRealBounds || (!hostViewport && !surfaceShown)) {
+                    return;
+                }
+                postTerminalSize(false);
+            }
+
+            // Sends the size to the host, once per distinct size unless forced. While the grid is
+            // held the size is the capacity of the pane, never the held grid: a reconnection and the
+            // other tabs launch from it.
             function postTerminalSize(force) {
-                var size = term.cols + ',' + term.rows;
+                var size = heldGrid && heldCapacity
+                    ? heldCapacity.cols + ',' + heldCapacity.rows
+                    : term.cols + ',' + term.rows;
                 if (!force && size === lastPostedSize) {
                     return;
                 }
@@ -422,12 +718,25 @@
             // Fits without letting onResize report, then reports from here. The report is made by
             // this function rather than by fitTerminal, which leaves every report to onResize.
             function fitAndReportOnce(force) {
+                var measured;
                 suppressResizePost = true;
                 try {
-                    fitTerminal();
+                    measured = fitTerminal();
                 } finally {
                     suppressResizePost = false;
                 }
+                if (!measured) {
+                    // Never post a size that was not measured: remember it is owed, and the next
+                    // successful refit makes the report.
+                    if (unmeasuredReportForce === null) {
+                        // A new report is owed: it gets the whole number of tries.
+                        owedReportRetries = 0;
+                    }
+                    unmeasuredReportForce = force || unmeasuredReportForce === true;
+                    armOwedReportRetry();
+                    return;
+                }
+                clearOwedReport();
                 postTerminalSize(force);
             }
 
@@ -531,11 +840,23 @@
                 }
             });
 
-            function setFontSize(size) {
+            // A zoom step starts from the size on screen: while the font is shrunk to fit a held
+            // grid, zoom-out never enlarges and zoom-in never shrinks.
+            function zoomFontSize(delta) {
+                setFontSize((heldGrid ? term.options.fontSize : currentFontSize) + delta, true);
+            }
+
+            // A deliberate zoom pins the user's size over the shrink; resetting to the default
+            // size gives the fit back.
+            function setFontSize(size, deliberate) {
                 size = Math.max(fontSizeMin, Math.min(fontSizeMax, size));
                 currentFontSize = size;
+                if (heldGrid) {
+                    userZoomPinned = deliberate === true;
+                    lastHeldFitKey = '';
+                }
                 term.options.fontSize = size;
-                fitTerminal();
+                refitTerminal();
             }
 
             // ── Search ──────────────────────────────────────────────
@@ -805,6 +1126,23 @@
                     return;
                 }
 
+                if (message.indexOf('hold-grid:') === 0) {
+                    var heldMatch = heldGridMessagePattern.exec(message.substring('hold-grid:'.length));
+                    if (!heldMatch) {
+                        return;
+                    }
+                    var heldCols = parseInt(heldMatch[1], 10);
+                    var heldRows = parseInt(heldMatch[2], 10);
+                    if (heldCols < 1 || heldCols > heldGridMaxColumns || heldRows < 1 || heldRows > heldGridMaxRows) {
+                        return;
+                    }
+                    heldGrid = { cols: heldCols, rows: heldRows };
+                    lastHeldFitKey = '';
+                    userZoomPinned = false;
+                    refitTerminal();
+                    return;
+                }
+
                 if (message.indexOf('set-highlights:') === 0) {
                     highlightsEnabled = message.substring('set-highlights:'.length) === 'true';
                     return;
@@ -844,6 +1182,11 @@
                         term.write('\r\n' + sessionEndedColor + sessionEndedText + '\x1b[0m\r\n');
                     }
                     term.options.disableStdin = true;
+                    // After the output already queued is parsed: the grid it was written to is the
+                    // held one, and the release refits.
+                    term.write('', function () {
+                        releaseHeldGrid();
+                    });
                     return;
                 }
 
@@ -926,12 +1269,20 @@
 
                 term.onResize(function (size) {
                     // Nothing is reported before the host has spoken about the surface.
-                    if (suppressResizePost || (!hostViewport && !surfaceShown)) {
+                    if (heldGrid || suppressResizePost || (!hostViewport && !surfaceShown)) {
                         return;
                     }
                     lastPostedSize = size.cols + ',' + size.rows;
                     postMessage('resize:' + lastPostedSize);
                 });
+
+                if (typeof term.onCursorMove === 'function') {
+                    term.onCursorMove(function () {
+                        if (heldGrid && heldGridOverflowing) {
+                            keepCursorInView();
+                        }
+                    });
+                }
 
                 if (typeof term.onBell === 'function') {
                     term.onBell(function () {
@@ -1213,11 +1564,11 @@
 
                     // Ctrl++ / Ctrl+-: font zoom
                     if (event.ctrlKey && !event.shiftKey && (event.key === '+' || event.key === '=')) {
-                        setFontSize(currentFontSize + 1);
+                        zoomFontSize(1);
                         return false;
                     }
                     if (event.ctrlKey && !event.shiftKey && event.key === '-') {
-                        setFontSize(currentFontSize - 1);
+                        zoomFontSize(-1);
                         return false;
                     }
                     if (event.ctrlKey && event.key === '0') {
@@ -1233,9 +1584,9 @@
                     if (event.ctrlKey) {
                         event.preventDefault();
                         if (event.deltaY < 0) {
-                            setFontSize(currentFontSize + 1);
+                            zoomFontSize(1);
                         } else {
-                            setFontSize(currentFontSize - 1);
+                            zoomFontSize(-1);
                         }
                     }
                 }, { passive: false });
@@ -1385,18 +1736,22 @@
                         window.clearTimeout(pendingResizeHandle);
                     }
                     pendingResizeHandle = window.setTimeout(function () {
-                        fitTerminal();
+                        refitTerminal();
                     }, resizeDebounceMilliseconds);
                 }).observe(terminalElement);
 
                 // Cell metrics that were not measurable at ready: refit once they are, when the web
                 // fonts have loaded and when a page that was hidden at load becomes visible.
                 if (document.fonts && document.fonts.ready) {
-                    document.fonts.ready.then(fitTerminal);
+                    document.fonts.ready.then(function () {
+                        lastHeldFitKey = '';
+                        refitTerminal();
+                    });
                 }
                 document.addEventListener('visibilitychange', function () {
                     if (document.visibilityState === 'visible') {
-                        fitTerminal();
+                        lastHeldFitKey = '';
+                        refitTerminal();
                     }
                 });
             }

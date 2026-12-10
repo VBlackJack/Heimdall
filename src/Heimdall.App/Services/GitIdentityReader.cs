@@ -74,7 +74,7 @@ public sealed class GitConfigIdentityReader : IGitIdentityReader
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[CommandLibrary] Reading the Git identity failed: {ex.Message}");
+            FileLogger.Warn("[CommandLibrary] Reading the Git identity failed", ex);
             return null;
         }
     }

@@ -40,7 +40,7 @@ public sealed class WinFormsMonitorEnumerator : IMonitorEnumerator
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WinForms monitor enumeration fallback: {ex.Message}");
+            FileLogger.Warn("WinForms monitor enumeration fallback", ex);
             return [];
         }
     }

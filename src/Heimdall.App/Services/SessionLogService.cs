@@ -135,7 +135,7 @@ public sealed class SessionLogService : ISessionLogService
             }
             catch (Exception ex)
             {
-                WarnDiagnostic("LogSessionLogWriteError", context.SessionKey, ex.Message);
+                WarnDiagnostic("LogSessionLogWriteError", Core.Logging.LogIdentity.Session(context.SessionKey), Core.Logging.ExceptionLogText.Describe(ex));
                 return null;
             }
         }
@@ -256,14 +256,15 @@ public sealed class SessionLogService : ISessionLogService
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // Held or protected: it stays for the next pass.
-                        _logger.LogWarning("Session transcript retention could not delete {Path}: {Reason}", path, ex.Message);
+                        // The folder only: a transcript's file name holds the host.
+                        _logger.LogWarning("Session transcript retention could not delete a transcript in {Root}: {Reason}", _rootDirectory, Core.Logging.ExceptionLogText.Describe(ex));
                     }
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning("Session transcript retention could not list {Root}: {Reason}", _rootDirectory, ex.Message);
+            _logger.LogWarning("Session transcript retention could not list {Root}: {Reason}", _rootDirectory, Core.Logging.ExceptionLogText.Describe(ex));
         }
 
         if (deleted > 0)
@@ -681,7 +682,7 @@ public sealed class SessionLogService : ISessionLogService
                     }
 
                     DropBrokenStream();
-                    LogWriteErrorOnce(ex.Message);
+                    LogWriteErrorOnce(Core.Logging.ExceptionLogText.Describe(ex));
                     return;
                 }
                 catch
@@ -789,7 +790,7 @@ public sealed class SessionLogService : ISessionLogService
             string message = string.Format(
                 CultureInfo.InvariantCulture,
                 _localize("LogSessionLogRollover"),
-                continuationPath);
+                Path.GetDirectoryName(continuationPath) ?? string.Empty);
             _logger.LogWarning("{SessionLogDiagnostic}", message);
         }
 
@@ -804,7 +805,7 @@ public sealed class SessionLogService : ISessionLogService
             string message = string.Format(
                 CultureInfo.InvariantCulture,
                 _localize("LogSessionLogWriteError"),
-                _currentPath,
+                Path.GetDirectoryName(_currentPath) ?? string.Empty,
                 detail);
             _logger.LogWarning("{SessionLogDiagnostic}", message);
         }

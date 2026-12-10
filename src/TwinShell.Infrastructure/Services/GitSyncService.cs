@@ -491,8 +491,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
             RaiseStatusChanged(L(MessageKeys.GitSyncCloneSuccess), SyncPhase.Completed, 100);
             _logger.LogInformation(
-                "Repository cloned successfully from {RemoteUrl} to {LocalPath}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl),
+                "Repository cloned successfully to {LocalPath}",
                 localPath);
             var successResult = GitOperationResult.Ok(L(MessageKeys.GitSyncResultCloned));
             await LogSyncOperationAsync(successResult, SyncOperationType.Initialize, startedAt);
@@ -510,10 +509,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             var errorCode = MapExceptionToErrorCode(ex);
             RaiseStatusChanged(L(MessageKeys.GitSyncCloneFailed), SyncPhase.Failed);
-            _logger.LogError(
-                ex,
-                "Failed to clone repository from {RemoteUrl}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl));
+            _logger.LogError(ex, "Failed to clone repository");
             var failResult = GitOperationResult.Fail(L(MessageKeys.GitSyncResultCloneFailed), errorCode, ex.Message);
             await LogSyncOperationAsync(failResult, SyncOperationType.Initialize, startedAt);
             return failResult;
@@ -648,8 +644,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                                 .Distinct()
                                 .ToList();
 
-                            _logger.LogWarning("Merge conflicts detected in {Count} files: {Files}",
-                                conflictedFiles.Count, string.Join(", ", conflictedFiles));
+                            _logger.LogWarning("Merge conflicts detected in {Count} files", conflictedFiles.Count);
 
                             // Left half-done, the next push staged the conflict markers and
                             // committed a merge that reverted the remote side.
@@ -741,7 +736,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             else
             {
                 RaiseStatusChanged(L(MessageKeys.GitSyncImportFailed), SyncPhase.Failed);
-                _logger.LogWarning("Pull succeeded but import failed: {Errors}", string.Join(", ", importResult.Errors));
+                _logger.LogWarning("Pull succeeded but import failed: {ErrorCount} error(s)", importResult.Errors.Count);
                 var failResult = GitOperationResult.Fail(
                     L(MessageKeys.GitSyncResultImportFailed),
                     GitSyncErrorCode.ValidationError,
@@ -842,7 +837,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             if (!exportResult.Success)
             {
                 RaiseStatusChanged(L(MessageKeys.GitSyncExportFailed), SyncPhase.Failed);
-                _logger.LogWarning("Failed to export data: {Errors}", string.Join(", ", exportResult.Errors));
+                _logger.LogWarning("Failed to export data: {ErrorCount} error(s)", exportResult.Errors.Count);
                 var failResult = GitOperationResult.Fail(
                     L(MessageKeys.GitSyncResultExportFailed),
                     GitSyncErrorCode.FileSystemError,
@@ -987,8 +982,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         var pullResult = await PullAndImportInternalAsync(cancellationToken);
         if (!pullResult.Success)
         {
-            _logger.LogWarning("Full sync aborted - pull failed with error code {ErrorCode}: {Message}",
-                pullResult.ErrorCode, pullResult.Message);
+            _logger.LogWarning("Full sync aborted - pull failed with error code {ErrorCode}", pullResult.ErrorCode);
             return pullResult;
         }
 
@@ -1076,9 +1070,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             RaiseStatusChanged(L(MessageKeys.GitSyncTestingConnection), SyncPhase.Validating, 50);
-            _logger.LogDebug(
-                "Testing connection to {RemoteUrl}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl));
+            _logger.LogDebug("Testing connection to the remote repository");
 
             // Test connection with retry logic. Listing the remote references proves the URL and
             // the credentials; the branch is then looked for among them.
@@ -1105,9 +1097,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             }
 
             RaiseStatusChanged(L(MessageKeys.GitSyncConnectionSuccess), SyncPhase.Completed, 100);
-            _logger.LogInformation(
-                "Connection test successful for {RemoteUrl}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl));
+            _logger.LogInformation("Connection test successful");
             var successResult = GitOperationResult.Ok(L(MessageKeys.GitSyncResultConnected));
             await LogSyncOperationAsync(successResult, SyncOperationType.TestConnection, startedAt);
             return successResult;
@@ -1120,10 +1110,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             var errorCode = MapExceptionToErrorCode(ex);
             RaiseStatusChanged(L(MessageKeys.GitSyncConnectionFailed), SyncPhase.Failed);
-            _logger.LogWarning(
-                ex,
-                "Failed to connect to remote repository {RemoteUrl}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl));
+            _logger.LogWarning(ex, "Failed to connect to the remote repository");
             var failResult = GitOperationResult.Fail(L(MessageKeys.GitSyncResultConnectFailed), errorCode, ex.Message);
             await LogSyncOperationAsync(failResult, SyncOperationType.TestConnection, startedAt);
             return failResult;
@@ -1132,10 +1119,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             var errorCode = MapExceptionToErrorCode(ex);
             RaiseStatusChanged(L(MessageKeys.GitSyncConnectionFailed), SyncPhase.Failed);
-            _logger.LogError(
-                ex,
-                "Connection test failed for {RemoteUrl}",
-                GitUrlSanitizer.SanitizeForLogging(remoteUrl));
+            _logger.LogError(ex, "Connection test failed");
             var failResult = GitOperationResult.Fail(L(MessageKeys.GitSyncResultConnectionTestFailed), errorCode, ex.Message);
             await LogSyncOperationAsync(failResult, SyncOperationType.TestConnection, startedAt);
             return failResult;

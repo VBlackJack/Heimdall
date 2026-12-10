@@ -118,17 +118,26 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
             // enforces that order - the reverse is CS0160 - so what needs guarding is not
             // the order but the arm's existence: delete it and a republished release goes
             // back to being reported as a failed integrity check.
-            FileLogger.Warn($"Update install refused: {ex.Message}");
+            FileLogger.Warn(
+                $"Update install refused: release '{LogValueText.ForLog(ex.TagName)}' was replaced after it was checked, "
+                + $"published SHA-256 '{ex.PublishedSha256}', checked SHA-256 '{ex.AuthorisedSha256}'",
+                ex);
             return UpdateInstallOutcome.ReleaseSuperseded;
         }
         catch (InvalidOperationException ex)
         {
-            FileLogger.Warn($"Update verification failed: {ex.Message}");
+            string reason = UpdateVerificationFailures.ReasonOf(ex) switch
+            {
+                UpdateVerificationFailures.ChecksumMissing => ": the release publishes no SHA-256 checksum",
+                UpdateVerificationFailures.ChecksumMismatch => ": the downloaded file does not match the published SHA-256",
+                _ => string.Empty,
+            };
+            FileLogger.Warn("Update verification failed" + reason, ex);
             return UpdateInstallOutcome.VerificationFailed;
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Update download failed: {ex.Message}");
+            FileLogger.Warn("Update download failed", ex);
             return UpdateInstallOutcome.DownloadFailed;
         }
     }

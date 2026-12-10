@@ -144,7 +144,7 @@ public partial class FtpsCertificatePromptDialogViewModel(
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"[FtpsCertificatePrompt] clipboard copy failed: {ex.Message}");
+            FileLogger.Warn("[FtpsCertificatePrompt] clipboard copy failed", ex);
         }
     }
 }

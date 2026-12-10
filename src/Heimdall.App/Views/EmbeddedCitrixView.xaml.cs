@@ -467,7 +467,10 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
                     if (t.IsFaulted)
                     {
                         Core.Logging.FileLogger.Error(
-                            "Citrix: auth-watch task faulted: " + t.Exception?.GetBaseException());
+                            "Citrix: auth-watch task faulted: "
+                                + (t.Exception?.GetBaseException() is { } failure
+                                    ? Core.Logging.ExceptionLogText.DescribeWithStack(failure)
+                                    : "no exception"));
                     }
                 },
                 CancellationToken.None,

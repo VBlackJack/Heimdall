@@ -124,7 +124,7 @@ public sealed class FileLogger : IDisposable
         _logPath = Path.Combine(logDirectory, $"{LogFilePrefix}{DateTime.Now.ToString(LogFileDateFormat, System.Globalization.CultureInfo.InvariantCulture)}{LogFileExtension}");
         PurgeExpiredLogs(logDirectory, retentionDays, DateTime.UtcNow, _logPath);
         var interval = TimeSpan.FromMilliseconds(flushIntervalMs);
-        _flushTimer = new Timer(_ => FlushInternal(), null, TimeSpan.FromMilliseconds(initialFlushDelayMs), interval);
+        _flushTimer = new Timer(_ => OnTimerTick(), null, TimeSpan.FromMilliseconds(initialFlushDelayMs), interval);
     }
 
     /// <summary>
@@ -267,40 +267,103 @@ public sealed class FileLogger : IDisposable
     }
 
     public static void Debug(string message) => Log("DEBUG", message);
-    public static void Debug(string message, Exception ex) => Log("DEBUG", $"{message}: {ex.Message}");
+
+    /// <summary>Records a debug line followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Debug(string message, Exception ex) => Log("DEBUG", $"{message}: {ExceptionLogText.Describe(ex)}");
+
     public static void Info(string message) => Log("INFO", message);
     public static void Warn(string message) => Log("WARN", message);
+
+    /// <summary>Records a warning followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Warn(string message, Exception ex) => Log("WARN", $"{message}: {ExceptionLogText.Describe(ex)}");
+
     public static void Error(string message) => Log("ERROR", message);
-    public static void Error(string message, Exception ex) => Log("ERROR", $"{message}: {ex.Message}");
+
+    /// <summary>Records an error followed by the exception's types and codes, never its text.</summary>
+    /// <remarks>See <see cref="ExceptionLogText"/> for what is kept and why.</remarks>
+    public static void Error(string message, Exception ex) => Log("ERROR", $"{message}: {ExceptionLogText.Describe(ex)}");
 
     /// <summary>
-    /// Records an exception with everything a reader needs to diagnose it: its type,
-    /// its stack, and the whole inner-exception chain.
+    /// Records an exception with its types, its codes, its stack and the whole inner-exception
+    /// chain, but not the text any of them carries.
     /// </summary>
     /// <remarks>
-    /// <see cref="Error(string, Exception)"/> keeps only <see cref="Exception.Message"/>,
-    /// which on a crash path is the same sentence the user just read in the dialog. The
-    /// log is the one artefact they can send when reporting the failure, so it has to
-    /// hold more than the dialog did. Reserved for that case: it is far more verbose
-    /// than the ordinary error line and would drown a routine log.
+    /// <see cref="Error(string, Exception)"/> keeps the types and the top frame on one line. This
+    /// adds each exception's stack, which says where a failure came from when the type alone
+    /// does not. It is far more verbose than the ordinary error line and would drown a routine
+    /// log. The text of an exception is written by the library, the system or the server that
+    /// threw it and can name a host, a path or an account: only <see cref="Fatal"/> keeps it.
     /// </remarks>
-    public static void ErrorDetailed(string message, Exception ex) => Log("ERROR", $"{message}: {ex}");
+    public static void ErrorDetailed(string message, Exception ex) => Log("ERROR", $"{message}: {ExceptionLogText.DescribeWithStack(ex)}");
 
     /// <summary>
-    /// Records a contained fault with the exception's type, its stack, and the inner chain.
+    /// Records a contained fault with the exception's types, codes, stack and inner chain, but not
+    /// the text any of them carries.
     /// </summary>
     /// <remarks>
     /// The counterpart of <see cref="ErrorDetailed"/> for a fault that was caught and worked
-    /// around rather than fatal. The session teardown at exit logged only
-    /// <see cref="Exception.Message"/>, and a NullReferenceException's message names no
-    /// reference: a whole shutdown's worth of that line could not say which one was null.
-    /// Reserved, like its counterpart, for a catch whose message alone has already proven
-    /// insufficient.
+    /// around rather than fatal. A NullReferenceException's message names no reference anyway:
+    /// the stack is what says which one was null. Reserved, like its counterpart, for a catch
+    /// whose types and top frame have already proven insufficient.
     /// </remarks>
-    public static void WarnDetailed(string message, Exception ex) => Log("WARN", $"{message}: {ex}");
+    public static void WarnDetailed(string message, Exception ex) => Log("WARN", $"{message}: {ExceptionLogText.DescribeWithStack(ex)}");
+
+    /// <summary>
+    /// Records the failure that ends the process or the startup: the whole text of the exception,
+    /// its stack and its inner chain, as an error line.
+    /// </summary>
+    /// <remarks>
+    /// The one place where the text of an exception is written. A crash cannot be diagnosed from
+    /// its types alone, and it is rare, so the cost of a longer entry and of a message the library
+    /// wrote is accepted here. <see cref="Log"/> still masks the account segment of every path in
+    /// it, but the text can still name a host or a value: a crash entry is to be read before the
+    /// log is sent. Every other failure goes through <see cref="Error(string, Exception)"/>,
+    /// <see cref="Warn(string, Exception)"/>, <see cref="ErrorDetailed"/> or
+    /// <see cref="WarnDetailed"/>; a guard holds the list of the callers of this one.
+    /// </remarks>
+    public static void Fatal(string message, Exception ex) => Log("ERROR", $"{message}: {ex}");
 
     /// <summary>Flushes all queued log entries to disk immediately.</summary>
     public static void Flush() => _instance?.FlushInternal();
+
+    /// <summary>
+    /// What the periodic timer runs. A tick that finds a flush already running returns at once,
+    /// where an explicit <see cref="Flush"/> or the final flush waits for it.
+    /// </summary>
+    /// <remarks>
+    /// A tick that waited would hold a pool thread for as long as the running flush takes, and a
+    /// write that keeps failing holds the lock for its whole retry, so one thread per tick piled
+    /// up behind it. Nothing is lost by skipping: the entries stay in the queue, and the flush that
+    /// is running takes those queued before its drain ends, a failed one puts its batch back, and
+    /// the next tick (or an explicit flush) takes the rest.
+    /// </remarks>
+    /// <returns><c>true</c> when the tick found a flush running and skipped.</returns>
+    internal bool OnTimerTick()
+    {
+        if (_disposed || _queue.IsEmpty) return false;
+
+        if (!Monitor.TryEnter(_writeLock))
+        {
+            return true;
+        }
+
+        try
+        {
+            WriteQueuedBatch();
+        }
+        finally
+        {
+            Monitor.Exit(_writeLock);
+        }
+
+        return false;
+    }
+
+    /// <summary>Runs one timer tick of the global logger; for tests.</summary>
+    /// <returns><c>true</c> when the tick skipped because a flush was running.</returns>
+    internal static bool TimerTickForTest() => _instance?.OnTimerTick() ?? false;
 
     private void FlushInternal()
     {
@@ -308,61 +371,67 @@ public sealed class FileLogger : IDisposable
 
         lock (_writeLock)
         {
-            if (_disposed || _queue.IsEmpty) return;
+            WriteQueuedBatch();
+        }
+    }
 
-            List<string> entries = [];
-            var sb = new StringBuilder();
-            while (_queue.TryDequeue(out var entry))
+    /// <summary>Writes what is queued. The caller holds <c>_writeLock</c>.</summary>
+    private void WriteQueuedBatch()
+    {
+        if (_disposed || _queue.IsEmpty) return;
+
+        List<string> entries = [];
+        var sb = new StringBuilder();
+        while (_queue.TryDequeue(out var entry))
+        {
+            Interlocked.Decrement(ref _queuedCount);
+            entries.Add(entry);
+            sb.AppendLine(entry);
+        }
+
+        if (sb.Length == 0) return;
+
+        var dropped = Interlocked.Exchange(ref _dropped, 0);
+        if (dropped > 0)
+        {
+            sb.Insert(0, string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                DroppedSummaryFormat,
+                DateTime.Now,
+                dropped) + Environment.NewLine);
+        }
+
+        var text = sb.ToString();
+        int[] retryDelaysMs = [10, 50, 200];
+        string? writtenPath = null;
+        for (var attempt = 0; attempt <= retryDelaysMs.Length && writtenPath is null; attempt++)
+        {
+            try
             {
-                Interlocked.Decrement(ref _queuedCount);
-                entries.Add(entry);
-                sb.AppendLine(entry);
+                var path = ResolveWritablePath(Encoding.UTF8.GetByteCount(text));
+                File.AppendAllText(path, text, Encoding.UTF8);
+                writtenPath = path;
             }
-
-            if (sb.Length == 0) return;
-
-            var dropped = Interlocked.Exchange(ref _dropped, 0);
-            if (dropped > 0)
+            catch (IOException) when (attempt < retryDelaysMs.Length)
             {
-                sb.Insert(0, string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    DroppedSummaryFormat,
-                    DateTime.Now,
-                    dropped) + Environment.NewLine);
+                Thread.Sleep(retryDelaysMs[attempt]);
             }
-
-            var text = sb.ToString();
-            int[] retryDelaysMs = [10, 50, 200];
-            string? writtenPath = null;
-            for (var attempt = 0; attempt <= retryDelaysMs.Length && writtenPath is null; attempt++)
+            catch (IOException)
             {
-                try
-                {
-                    var path = ResolveWritablePath(Encoding.UTF8.GetByteCount(text));
-                    File.AppendAllText(path, text, Encoding.UTF8);
-                    writtenPath = path;
-                }
-                catch (IOException) when (attempt < retryDelaysMs.Length)
-                {
-                    Thread.Sleep(retryDelaysMs[attempt]);
-                }
-                catch (IOException)
-                {
-                    WriteFailedForTest?.Invoke();
-                    RequeueNewest(entries, dropped);
-                    return;
-                }
-                catch
-                {
-                    Interlocked.Add(ref _dropped, dropped + entries.Count);
-                    return;
-                }
+                WriteFailedForTest?.Invoke();
+                RequeueNewest(entries, dropped);
+                return;
             }
-
-            if (writtenPath is not null)
+            catch
             {
-                ApplyAclOnce(writtenPath);
+                Interlocked.Add(ref _dropped, dropped + entries.Count);
+                return;
             }
+        }
+
+        if (writtenPath is not null)
+        {
+            ApplyAclOnce(writtenPath);
         }
     }
 

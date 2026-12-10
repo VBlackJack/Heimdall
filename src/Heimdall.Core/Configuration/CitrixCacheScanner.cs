@@ -265,7 +265,7 @@ public static class CitrixCacheScanner
                     var uri = new Uri(icaUrl);
                     storeUrl = $"{uri.Scheme}://{uri.Host}";
                 }
-                catch (Exception ex) { FileLogger.Warn($"[CitrixCacheScanner] malformed URL: {ex.Message}"); }
+                catch (Exception ex) { FileLogger.Warn("[CitrixCacheScanner] malformed URL", ex); }
             }
 
             result.Resources.Add(new CitrixResource

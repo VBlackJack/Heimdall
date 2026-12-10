@@ -481,13 +481,9 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
         if (message.StartsWith("console:", StringComparison.Ordinal))
         {
-            var payload = message["console:".Length..];
-            var separator = payload.IndexOf(':', StringComparison.Ordinal);
-            var level = separator > 0 ? payload[..separator] : string.Empty;
-            var text = separator >= 0 ? payload[(separator + 1)..] : payload;
-
-            // noVNC logs the URL it connects to, and the token is in it.
-            var line = $"VNC console [{level}]: {WebSocketVncProxy.RedactToken(text, _proxy?.Token)}";
+            // The page relays noVNC's console, which logs the URL it connects to (token included)
+            // and what the server says: only the level and the length of the text are written.
+            var line = VncPageLogText.ConsoleLine(message["console:".Length..], out string level);
             switch (level)
             {
                 case "error":
@@ -505,8 +501,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
         if (message.StartsWith("disconnect-detail:", StringComparison.Ordinal))
         {
-            Core.Logging.FileLogger.Warn(
-                $"VNC disconnect detail: {WebSocketVncProxy.RedactToken(message["disconnect-detail:".Length..], _proxy?.Token)}");
+            Core.Logging.FileLogger.Warn(VncPageLogText.DisconnectDetailLine(message["disconnect-detail:".Length..]));
             return;
         }
 
@@ -532,7 +527,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         if (message.StartsWith("error:", StringComparison.Ordinal))
         {
             var errorMsg = message["error:".Length..];
-            Core.Logging.FileLogger.Error($"VNC error: {errorMsg}");
+            Core.Logging.FileLogger.Error(VncPageLogText.ErrorLine(Core.Logging.LogIdentity.Session(_session?.ServerId), errorMsg));
             _passwordFlow?.OnAttemptEnded();
 
             // Mid-session error ends the session; the latch makes this a no-op pre-connect.
@@ -628,8 +623,9 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         bool canAsk = _passwordFlow?.CanAsk == true;
         string key = VncCredentialsPolicy.MessageKeyForSecurityFailure(failure, canAsk);
 
-        // The server's reason is logged and shown, never the password or whether one was remembered.
-        Core.Logging.FileLogger.Warn($"VNC server refused the sign-in ({key}): {failure.Reason}");
+        // The server's reason is shown to the user and never logged; the log keeps the message key
+        // alone, and never the password or whether one was remembered.
+        Core.Logging.FileLogger.Warn(VncPageLogText.SecurityFailureLine(key));
         if (_passwordFlow is { } flow)
         {
             ObservePasswordTask(flow.OnSecurityFailureAsync(failure.AfterPassword));

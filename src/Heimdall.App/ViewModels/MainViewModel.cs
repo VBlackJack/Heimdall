@@ -928,7 +928,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Failed to save the tab grouping preference: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Failed to save the tab grouping preference", ex);
         }
     }
 
@@ -952,7 +952,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"Failed to save the tab group row preference: {ex.Message}");
+            Core.Logging.FileLogger.Warn("Failed to save the tab group row preference", ex);
         }
     }
 
@@ -1051,7 +1051,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 catch (Exception ex)
                 {
                     // One broken wording must not stop the other panes or the rest of the refresh.
-                    Core.Logging.FileLogger.Warn($"Failed to reword a tool pane after a language change: {ex.Message}");
+                    Core.Logging.FileLogger.Warn("Failed to reword a tool pane after a language change", ex);
                 }
             }
         }

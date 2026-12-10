@@ -263,7 +263,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         // Wire the PTY-size relay: the SSH handler asks, just before it creates the PTY, what
         // size the connecting view's page has reported, waiting for it on the Plink path.
-        _main.ServerList.ConnectionService.ResolveInitialTerminalSize = ResolveConnectingTerminalSizeAsync;
+        _main.ServerList.ConnectionService.ResolveInitialTerminalSize =
+            (sessionId, wait, token) => ResolveConnectingTerminalSizeAsync(sessionId, wait, token, extend: false);
+        _main.ServerList.ConnectionService.ResolveInitialTerminalSizeExtended =
+            (sessionId, wait, token) => ResolveConnectingTerminalSizeAsync(sessionId, wait, token, extend: true);
 
         // The embedded client could not authenticate and Plink takes over: the pending file panel
         // can never connect, so the terminal gets its full width back before Plink launches.
@@ -869,7 +872,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             t => string.Equals(t.ServerId, sessionId, StringComparison.Ordinal));
         if (existingTab is not null)
         {
-            FileLogger.Warn($"SessionStarting ignored duplicate SSH tab for sessionId={sessionId}.");
+            FileLogger.Warn($"SessionStarting ignored duplicate SSH tab for {LogIdentity.Session(sessionId)}.");
             return;
         }
 
@@ -1168,7 +1171,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 // The placeholder mounted for this attempt was closed (or its Cancel pressed): the
                 // user walked away from it, so the late session is closed instead of reopening a
                 // tab. A placeholder that only moved to a floating window is not cancelled.
-                FileLogger.Info($"SessionReady for SSH sessionId={sessionId} arrived after its tab was closed; discarding it.");
+                FileLogger.Info($"SessionReady for SSH {LogIdentity.Session(sessionId)} arrived after its tab was closed; discarding it.");
                 _companionPlaceholders.TryRemove(sessionId, out _);
                 _companionProfiles.TryRemove(sessionId, out _);
                 PurgePlinkRetryState(sessionId);
@@ -1177,7 +1180,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
 
             FileLogger.Warn(
-                $"SessionReady for SSH sessionId={sessionId} had no pre-mounted tab; falling back to legacy materialization.");
+                $"SessionReady for SSH {LogIdentity.Session(sessionId)} had no pre-mounted tab; falling back to legacy materialization.");
         }
 
         int maxEmbeddedSessions = _main.CurrentSettings?.MaxEmbeddedSessions
@@ -1754,8 +1757,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
     private async Task OnCloseRequestedAsync(SessionTabViewModel tab)
     {
-        var title = tab.Title;
-        FileLogger.Info($"Overlay close requested: title='{title}'");
+        FileLogger.Info($"Overlay close requested: {LogIdentity.Session(tab.ServerId)}");
 
         PaneCloseResult result = await _main.Connection.CloseSessionAsync(
             tab, DisconnectReason.UserAction, confirm: false);
@@ -1772,7 +1774,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (result.IsClosed && _main.Connection.ActiveSessions.Contains(tab))
         {
             FileLogger.Warn(
-                $"Overlay close: forcing removal of orphan tab title='{title}' " +
+                $"Overlay close: forcing removal of orphan tab {LogIdentity.Session(tab.ServerId)} " +
                 $"(CloseSessionAsync did not remove it)");
             _main.Connection.RemoveFromStrip(tab);
 
@@ -1815,7 +1817,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Open server profile failed for {serverId}", ex);
+            FileLogger.Error($"Open server profile failed for {LogIdentity.Session(serverId)}", ex);
             _main.StatusText = _localizer["ErrorServerNotFound"];
         }
     }
@@ -1861,7 +1863,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
             FileLogger.Info(
                 $"Auto-reconnect chain {reconnectChain.LineageId} started: " +
-                $"title='{reconnectChain.SourceTab.Title}' type={reconnectChain.ConnectionType} " +
+                $"{LogIdentity.Session(reconnectChain.SourceTab.ServerId)} type={reconnectChain.ConnectionType} " +
                 $"attempt={reconnectChain.Attempt}/{reconnectChain.MaxAttempts}.");
         }
 
@@ -1870,7 +1872,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             int oldTabCountBefore = _main.Connection.ActiveSessions.Count;
             bool oldTabWasPresent = _main.Connection.ActiveSessions.Contains(tab);
             FileLogger.Info(
-                $"Reconnect requested: serverId={serverId} connectionType={connectionType} " +
+                $"Reconnect requested: {LogIdentity.Session(serverId)} connectionType={connectionType} " +
                 $"oldTabPresent={oldTabWasPresent} activeTabs={oldTabCountBefore}");
 
             // The terminal being replaced is the best guess for the size of the one that takes its
@@ -1908,7 +1910,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (closeResult.IsClosed && stillPresentAfterClose)
             {
                 FileLogger.Warn(
-                    $"Reconnect: forcing removal of orphan tab serverId={serverId} " +
+                    $"Reconnect: forcing removal of orphan tab {LogIdentity.Session(serverId)} " +
                     $"(CloseSessionAsync did not remove it)");
                 _main.Connection.RemoveFromStrip(tab);
 
@@ -1948,7 +1950,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex)
         {
             // Never the exception text: it can carry a host name, a path or a server message.
-            FileLogger.Warn($"Reconnect failed for {serverId}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            FileLogger.Warn($"Reconnect failed for {LogIdentity.Session(serverId)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _main.StatusText = _localizer[ReconnectFailureKey(ex)];
             if (reconnectChain is not null)
             {
@@ -2003,7 +2005,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         {
             // Never the exception text: it can carry a host name, a path or a server message.
             FileLogger.Warn(
-                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {reconnectChain.ServerId}: " +
+                $"Auto-reconnect attempt {reconnectChain.Attempt} failed for {LogIdentity.Session(reconnectChain.ServerId)}: " +
                 $"{ex.GetType().Name} 0x{ex.HResult:X8}");
             reconnectChain.FailureObserved = true;
             restored = false;
@@ -2080,7 +2082,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex)
         {
             FileLogger.Warn(
-                $"Auto-reconnect could not check the post-connect approval of {LogIdentity.Profile(reconnectChain.ServerId)} ({ex.GetType().Name}).");
+                $"Auto-reconnect could not check the post-connect approval of {LogIdentity.Session(reconnectChain.ServerId)} ({ex.GetType().Name}).");
         }
     }
 
@@ -2165,7 +2167,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         catch (Exception ex)
         {
             // Never the exception text: it can carry a host name, a path or a server message.
-            FileLogger.Warn($"Ad-hoc reconnect failed for {snapshot.Id}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            FileLogger.Warn($"Ad-hoc reconnect failed for {LogIdentity.Profile(snapshot.Id)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _main.StatusText = _localizer[ReconnectFailureKey(ex)];
         }
     }
@@ -2181,7 +2183,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Error($"Ad-hoc duplicate failed for {snapshot.Id}", ex);
+            FileLogger.Error($"Ad-hoc duplicate failed for {LogIdentity.Profile(snapshot.Id)}", ex);
             _main.StatusText = _localizer["ErrorConnectionFailed"];
         }
     }
@@ -2309,7 +2311,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         if (exited is null)
         {
-            FileLogger.Info($"External client end is not observable for sessionId={tab.ServerId}; its tab keeps the launched status.");
+            FileLogger.Info($"External client end is not observable for {LogIdentity.Session(tab.ServerId)}; its tab keeps the launched status.");
             return;
         }
 
@@ -2357,7 +2359,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         (SessionTabViewModel tab, _) = ResolveHostOwner(_main.Connection.AllOpenSessions, createdFor, pane);
         if (SplitTreeHelper.FindPane(tab.RootContent, pane.PaneId) is null)
         {
-            FileLogger.Warn($"Disconnect request for pane '{pane.Title}' found no tab holding it.");
+            FileLogger.Warn($"Disconnect request for pane {LogIdentity.Session(pane.ServerId)} found no tab holding it.");
             return;
         }
 
@@ -2404,7 +2406,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (placeholder is not null
                 && SplitTreeHelper.FindPane(tab.RootContent, placeholder.PaneId) is null)
             {
-                FileLogger.Info($"SFTP auto-open skipped for {serverId}: its pane is gone.");
+                FileLogger.Info($"SFTP auto-open skipped for {LogIdentity.Session(serverId)}: its pane is gone.");
                 return;
             }
 
@@ -2414,7 +2416,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (server is null || string.IsNullOrEmpty(server.SshUsername))
             {
                 FileLogger.Info(
-                    $"SFTP auto-open skipped for {serverId}: server not found or no SSH username.");
+                    $"SFTP auto-open skipped for {LogIdentity.Session(serverId)}: server not found or no SSH username.");
                 return;
             }
 
@@ -2442,7 +2444,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             if (!sftpResult.Success || sftpResult.Session is null)
             {
                 FileLogger.Warn(
-                    $"SFTP auto-open failed for {serverId}: {sftpResult.Failure?.Stage.ToString() ?? "unknown"} {sftpResult.Failure?.MessageKey ?? "no-diagnostic"}");
+                    $"SFTP auto-open failed for {LogIdentity.Session(serverId)}: {sftpResult.Failure?.Stage.ToString() ?? "unknown"} {sftpResult.Failure?.MessageKey ?? "no-diagnostic"}");
                 if (companionPrompts is not null
                     && BackgroundPrompts.DescribeNeed(
                         companionPrompts,
@@ -2541,11 +2543,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 return;
             }
 
-            FileLogger.Info($"SFTP auto-open succeeded for {serverId}.");
+            FileLogger.Info($"SFTP auto-open succeeded for {LogIdentity.Session(serverId)}.");
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"SFTP auto-open error for {serverId}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
+            FileLogger.Warn($"SFTP auto-open error for {LogIdentity.Session(serverId)}: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
         }
         finally
         {
@@ -2721,7 +2723,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         bool automaticReconnect = false)
     {
         // Log lines name the session by its profile's short id, never by its display name or host.
-        string logTag = LogIdentity.Profile(serverId);
+        string logTag = LogIdentity.Session(serverId);
         try
         {
             var server = await _main.ServerList.ProfileLookup.FindAsync(serverId).ConfigureAwait(false);
@@ -2996,7 +2998,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private async Task<TerminalSizeLookup> ResolveConnectingTerminalSizeAsync(
         string sessionId,
         TimeSpan wait,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool extend = false)
     {
         // Only a lookup that may wait takes the relayout: the zero-wait lookup of the embedded dial
         // comes first and must leave it for the Plink launch.
@@ -3010,17 +3013,23 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             {
                 FileLogger.Info(
                     $"Terminal page did not report a wider size within {wait.TotalMilliseconds:0} ms after the " +
-                    $"companion pane was withdrawn for sessionId={sessionId}; launching at the size it holds.");
+                    $"companion pane was withdrawn for {LogIdentity.Session(sessionId)}; launching at the size it holds.");
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 // The wait was replaced by a newer one: the report holds whatever the page sent last.
-                FileLogger.Info($"The wider-size wait for sessionId={sessionId} was replaced; using the latest size.");
+                FileLogger.Info($"The wider-size wait for {LogIdentity.Session(sessionId)} was replaced; using the latest size.");
             }
         }
 
         return await TerminalSizeReport
-            .ResolveAsync(ConnectingReportOf(sessionId), wait, cancellationToken, _sizeHints, sessionId)
+            .ResolveAsync(
+                ConnectingReportOf(sessionId),
+                wait,
+                cancellationToken,
+                _sizeHints,
+                sessionId,
+                extendWhileSurfaceStarts: extend)
             .ConfigureAwait(false);
     }
 

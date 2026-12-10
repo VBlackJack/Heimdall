@@ -108,7 +108,8 @@ public sealed class EmbeddedSftpViewTaskObservationTests
 
         string warning = Assert.Single(warnings);
         Assert.Contains("test prologue", warning, StringComparison.Ordinal);
-        Assert.Contains(fault.Message, warning, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(fault.Message, warning, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -157,7 +158,8 @@ public sealed class EmbeddedSftpViewTaskObservationTests
         Assert.True(browser.DisposeCalled);
         string warning = Assert.Single(warnings);
         Assert.Contains("browser teardown", warning, StringComparison.Ordinal);
-        Assert.Contains("disconnect failed", warning, StringComparison.Ordinal);
+        Assert.Contains(nameof(InvalidOperationException), warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("disconnect failed", warning, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -101,8 +101,10 @@ public partial class EmbeddedSshView
 
         if (_castRecorder is null)
         {
-            int cols = LastKnownTerminalSize?.Columns ?? 120;
-            int rows = LastKnownTerminalSize?.Rows ?? 40;
+            // A held grid is the size the remote sees; the last report is the pane capacity.
+            TerminalSize? recordedSize = _heldGrid ?? LastKnownTerminalSize;
+            int cols = recordedSize?.Columns ?? 120;
+            int rows = recordedSize?.Rows ?? 40;
             _castRecorder = new AsciinemaCastRecorder(cols, rows, _sessionLogDisplayName);
             UpdateCastRecordVisual();
             UpdateStatus(
@@ -299,7 +301,7 @@ public partial class EmbeddedSshView
     {
         ArgumentNullException.ThrowIfNull(macro);
 
-        Core.Logging.FileLogger.Info($"Macro playback started: {macro.Name} ({macro.Entries.Count} entries)");
+        Core.Logging.FileLogger.Info($"Macro playback started: {Core.Logging.LogIdentity.Macro(macro.Id)} ({macro.Entries.Count} entries)");
 
         var result = await MacroPlaybackExecutor.RunAsync(
             macro.Entries,
@@ -312,11 +314,11 @@ public partial class EmbeddedSshView
         if (result.WasStoppedByExpectTimeout)
         {
             Core.Logging.FileLogger.Warn(
-                $"Macro playback stopped after expect timeout ({result.ExpectTimeoutMs ?? 0} ms): {macro.Name}");
+                $"Macro playback stopped after expect timeout ({result.ExpectTimeoutMs ?? 0} ms): {Core.Logging.LogIdentity.Macro(macro.Id)}");
             return;
         }
 
-        Core.Logging.FileLogger.Info($"Macro playback completed: {macro.Name}");
+        Core.Logging.FileLogger.Info($"Macro playback completed: {Core.Logging.LogIdentity.Macro(macro.Id)}");
     }
 
     private async Task<MacroExpectWaitResult> WaitForMacroExpectAsync(MacroEntry entry, CancellationToken ct)

@@ -49,7 +49,7 @@ internal static class WindowWorkingAreaProvider
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Window working-area enumeration failed: {ex.Message}");
+            FileLogger.Warn("Window working-area enumeration failed", ex);
             return [];
         }
     }
@@ -98,7 +98,7 @@ internal static class WindowWorkingAreaProvider
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Primary working-area lookup failed: {ex.Message}");
+            FileLogger.Warn("Primary working-area lookup failed", ex);
             return DrawingSize.Empty;
         }
     }

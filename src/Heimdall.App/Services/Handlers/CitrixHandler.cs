@@ -131,7 +131,7 @@ internal sealed class CitrixHandler : IProtocolHandler
         _connectionSm.TryTransition(server.Id, ConnectionState.ValidatingConfig);
 
         string? validatedStoreFrontUrl = null;
-        string safeStoreFrontLogValue = "none";
+        bool hasStoreFront = false;
         if (!string.IsNullOrWhiteSpace(server.CitrixStoreFrontUrl))
         {
             Uri? storeFrontUri;
@@ -151,11 +151,11 @@ internal sealed class CitrixHandler : IProtocolHandler
             }
 
             validatedStoreFrontUrl = storeFrontUri.AbsoluteUri;
-            safeStoreFrontLogValue = CitrixStoreFrontUrlSanitizer.Sanitize(storeFrontUri);
+            hasStoreFront = true;
         }
 
         _logInfo(
-            $"ConnectCitrixAsync: {server.DisplayName} hasLaunchCmd={!string.IsNullOrWhiteSpace(server.CitrixLaunchCommandLine)} storeFront={safeStoreFrontLogValue} icaFile={server.CitrixIcaFilePath ?? "none"}");
+            $"ConnectCitrixAsync: {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} hasLaunchCmd={!string.IsNullOrWhiteSpace(server.CitrixLaunchCommandLine)} hasStoreFront={hasStoreFront} icaFile={server.CitrixIcaFilePath ?? "none"}");
 
         _connectionSm.TryTransition(server.Id, ConnectionState.LaunchingCitrix);
 
@@ -295,7 +295,7 @@ internal sealed class CitrixHandler : IProtocolHandler
                 }
 
                 _logInfo(
-                    $"Citrix launch (StoreFront): launcher={launcher} app={server.CitrixAppName} store={safeStoreFrontLogValue} sso={server.CitrixUseSso}");
+                    $"Citrix launch (StoreFront): {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} launcher={launcher} sso={server.CitrixUseSso}");
 
                 process = _startProcess(startInfo);
             }

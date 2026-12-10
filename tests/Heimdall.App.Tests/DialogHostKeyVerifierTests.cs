@@ -25,6 +25,9 @@ namespace Heimdall.App.Tests;
 [Collection(DialogVerifierFileLoggerCollection.Name)]
 public sealed class DialogHostKeyVerifierTests : IDisposable
 {
+    /// <summary>The idle interval of the other log tests: the test flushes explicitly before it reads.</summary>
+    private const int IdleFlushIntervalMs = 60000;
+
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
 
     public DialogHostKeyVerifierTests()
@@ -46,7 +49,7 @@ public sealed class DialogHostKeyVerifierTests : IDisposable
             "heimdall-dialog-hostkey-tests",
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(logDirectory);
-        FileLogger.Initialize(logDirectory, flushIntervalMs: 10);
+        FileLogger.Initialize(logDirectory, flushIntervalMs: IdleFlushIntervalMs);
 
         var verifier = new DialogHostKeyVerifier(
             localizer,

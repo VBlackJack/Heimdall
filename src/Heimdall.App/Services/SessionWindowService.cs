@@ -228,7 +228,7 @@ public sealed class SessionWindowService : ISessionWindowService
             return true;
         }
 
-        FileLogger.Warn($"Split ignored for '{session.Title}': the session is not in the main window.");
+        FileLogger.Warn($"Split ignored for {LogIdentity.Session(session.ServerId)}: the session is not in the main window.");
         return false;
     }
 
@@ -281,7 +281,7 @@ public sealed class SessionWindowService : ISessionWindowService
         HoldNewWindowsWhileLocked();
 
         FileLogger.Info(
-            string.Format(localizer["LogSessionDetached"], session.Title));
+            string.Format(localizer["LogSessionDetached"], LogIdentity.Session(session.ServerId)));
     }
 
     private static void ShowFloatingWindow(
@@ -455,7 +455,7 @@ public sealed class SessionWindowService : ISessionWindowService
         if (hostControl is null)
         {
             vm.CleanupOrphanedPane(serverId);
-            FileLogger.Info($"Detach cancelled connecting pane '{title}'.");
+            FileLogger.Info($"Detach cancelled connecting pane {LogIdentity.Session(serverId)}.");
             return;
         }
 
@@ -475,7 +475,7 @@ public sealed class SessionWindowService : ISessionWindowService
                 }
             }
 
-            FileLogger.Warn($"Detached pane '{title}' had no server id; its host was disposed.");
+            FileLogger.Warn($"Detached pane {LogIdentity.Session(serverId)} had no server id; its host was disposed.");
             return;
         }
 

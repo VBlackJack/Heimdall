@@ -237,7 +237,7 @@ public partial class RdpCertificatePromptDialogViewModel : ObservableObject
 
         Answer = answer;
         FileLogger.Info(
-            $"[RdpCertPrompt] {RemoteEndpoint} thumbprint={Context.Thumbprint} answer={answer}");
+            $"[RdpCertPrompt] {PaneRdpCertificateTrustPrompt.LogTag(Context)} thumbprint={Context.Thumbprint} answer={answer}");
         Answered?.Invoke(answer);
     }
 }

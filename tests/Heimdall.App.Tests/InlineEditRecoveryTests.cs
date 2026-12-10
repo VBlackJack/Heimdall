@@ -44,6 +44,9 @@ public sealed class InlineEditRecoveryTests : IDisposable
         "heimdall-inline-recovery-" + Guid.NewGuid().ToString("N"));
 
     private readonly string _editorFolder;
+    /// <summary>The idle interval of the other log tests: the test flushes explicitly before it reads.</summary>
+    private const int IdleFlushIntervalMs = 60000;
+
     private readonly bool _previousLoggingEnabled = FileLogger.IsEnabled;
 
     public InlineEditRecoveryTests()
@@ -512,7 +515,7 @@ public sealed class InlineEditRecoveryTests : IDisposable
     {
         string directory = Path.Combine(_root, "log-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        FileLogger.Initialize(directory, flushIntervalMs: 10);
+        FileLogger.Initialize(directory, flushIntervalMs: IdleFlushIntervalMs);
         return directory;
     }
 

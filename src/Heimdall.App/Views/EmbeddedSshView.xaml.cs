@@ -101,8 +101,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     internal const int MaxPendingTerminalMessageBytes = 4 * 1024 * 1024;
     internal const int MaxInboundWebMessageDecodedBytes = 1 * 1024 * 1024;
     internal const int MaxInboundWebMessageBase64Length = ((MaxInboundWebMessageDecodedBytes + 2) / 3) * 4;
-    private const int MaxResizeColumns = 999;
-    private const int MaxResizeRows = 999;
+    private const int MaxResizeColumns = TerminalSize.MaxColumns;
+    private const int MaxResizeRows = TerminalSize.MaxRows;
 
     /// <summary>Bounds of the terminal font zoom, shared with the page through placeholders.</summary>
     internal const int TerminalFontSizeMin = 8;
@@ -355,6 +355,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private bool _disposed;
     private IDisposable? _lockdown;
     private bool _webViewInitializationStarted;
+
+    /// <summary>The timestamp at which the terminal surface initialisation started; 0 before it did.</summary>
+    private long _surfaceInitializationStartedAt;
     private bool _webViewInitialized;
     private bool _terminalPageNavigationPending;
     private bool _terminalPageLoaded;
@@ -417,6 +420,13 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// terminal has moved away from it. <see langword="null"/> for a session that resizes.
     /// </summary>
     private PipeSessionSizeNotice? _pipeSizeNotice;
+
+    /// <summary>
+    /// The launch size the page holds its grid at while the session cannot follow a resize, or
+    /// <see langword="null"/>. Read by the cast recorder, which must record the grid the remote
+    /// sees and not the pane capacity the page reports.
+    /// </summary>
+    private TerminalSize? _heldGrid;
 
     /// <summary>The terminal width the size badge states; meaningful while the badge is shown.</summary>
     private int _pipeNoticeColumns;
@@ -767,6 +777,13 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Cleared before the replay below: a tracker left by an earlier session of this view
         // describes another launch size.
         _pipeSizeNotice = null;
+
+        // Before the output subscription below, so the page knows its grid is held before the first
+        // byte of the session reaches it. Local shell and WinRM sessions also run through a
+        // pipe-mode session and are not held.
+        _heldGrid = PipeHeldGridPolicy.Resolve(terminalSession, _sessionTab.ConnectionType);
+        PostHeldGridMessage();
+
         _autoReconnectOnProcessExit = autoReconnectOnProcessExit;
         _credentialFreeLaunch = credentialFreeLaunch;
         _lastKnownCwd = null;
@@ -816,6 +833,23 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         TryAutoStartSessionLog();
     }
 
+    /// <summary>Tells the page to hold its grid at the launch size, when this session is held.</summary>
+    private void PostHeldGridMessage()
+    {
+        if (_heldGrid is { } heldGrid)
+        {
+            PostTerminalMessage(PipeHeldGridPolicy.BuildMessage(heldGrid));
+
+            // A recording started while connecting holds the pane capacity it was created with: it
+            // gets the held size once, and no resize after it while the grid is held.
+            Volatile.Read(ref _castRecorder)?.WriteResize(heldGrid.Columns, heldGrid.Rows);
+        }
+        else if (PipeHeldGridPolicy.HasUnusableLaunchSize(_terminalSession, _sessionTab?.ConnectionType))
+        {
+            Core.Logging.FileLogger.Warn("[EmbeddedSshView] SSH pipe session launch size unusable, the grid is not held");
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -824,6 +858,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         _disposed = true;
+
+        // Ends a launch that is still waiting for the first size.
+        TerminalSizeReport.MarkSurfaceFailed();
 
         StopHealthMonitor();
         StopTranscript();
@@ -1094,14 +1131,20 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             }
 
             Core.Logging.FileLogger.Info("EmbeddedSSH initializing WebView2 terminal surface");
+            _surfaceInitializationStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            TerminalSizeReport.MarkSurfaceStarted();
 
             Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 environment creation started");
             CoreWebView2Environment env = await Services.WebView2Helper.CreateEnvironmentAsync("SSH");
             Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 environment creation ended");
+            long ensureStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             await TerminalWebView.EnsureCoreWebView2Async(env);
-            Core.Logging.FileLogger.Info("EmbeddedSSH WebView2 EnsureCoreWebView2Async returned");
+            Core.Logging.FileLogger.Info(
+                $"EmbeddedSSH WebView2 EnsureCoreWebView2Async returned after "
+                + $"{(long)System.Diagnostics.Stopwatch.GetElapsedTime(ensureStartedAt).TotalMilliseconds} ms");
             if (_disposed || !TryGetCoreWebView2(out CoreWebView2? core))
             {
+                TerminalSizeReport.MarkSurfaceFailed();
                 return;
             }
 
@@ -1168,6 +1211,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (!navArgs.IsSuccess)
         {
+            // The page will never speak: a launch that is waiting for its size must not wait on.
+            TerminalSizeReport.MarkSurfaceFailed();
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSSH terminal page navigation completed with status: {navArgs.WebErrorStatus}");
             return;
@@ -1545,7 +1590,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         Core.Logging.FileLogger.Warn(
-            $"EmbeddedSSH dropped unknown WebView2 terminal message: {DescribeWebViewText(message)}");
+            $"EmbeddedSSH dropped unknown WebView2 terminal message: length={message.Length}");
     }
 
     private void HandleLibraryRequest(TerminalLibraryRequest request, string selection)
@@ -1994,6 +2039,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 ? "session-ended:" + SessionEndedMarkedArgument
                 : "session-ended:");
 
+            // The page releases its held grid at the same message.
+            _heldGrid = null;
+
             string? securityDisconnectMessage = _pendingSecurityDisconnectMessage;
             _pendingSecurityDisconnectMessage = null;
 
@@ -2261,7 +2309,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// </summary>
     private void RememberTerminalSize(int columns, int rows)
     {
+        bool first = TerminalSizeReport.Latest is null;
         TerminalSizeReport.Remember(columns, rows);
+        if (first && _surfaceInitializationStartedAt != 0)
+        {
+            Core.Logging.FileLogger.Info(
+                $"EmbeddedSSH terminal reported its first size {columns}x{rows} "
+                + $"{(long)System.Diagnostics.Stopwatch.GetElapsedTime(_surfaceInitializationStartedAt).TotalMilliseconds} ms "
+                + "after the surface initialisation started");
+        }
     }
 
     /// <summary>
@@ -2286,7 +2342,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         int clampedRows = Math.Clamp(rows, 1, MaxResizeRows);
 
         ObservePipeSessionSize(new TerminalSize(clampedColumns, clampedRows));
-        Volatile.Read(ref _castRecorder)?.WriteResize(clampedColumns, clampedRows);
+        if (_heldGrid is null)
+        {
+            // A held grid does not change with the pane: there is no resize to record.
+            Volatile.Read(ref _castRecorder)?.WriteResize(clampedColumns, clampedRows);
+        }
 
         try
         {

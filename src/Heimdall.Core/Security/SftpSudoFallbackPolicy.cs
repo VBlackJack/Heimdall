@@ -79,7 +79,7 @@ public sealed class SftpSudoFallbackPolicy
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
         {
-            Logging.FileLogger.Warn($"SFTP sudo policy unreadable: {ex.Message}");
+            Logging.FileLogger.Warn("SFTP sudo policy unreadable", ex);
             return null;
         }
     }

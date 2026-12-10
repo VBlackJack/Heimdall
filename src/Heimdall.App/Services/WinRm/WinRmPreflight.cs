@@ -85,15 +85,15 @@ internal sealed class WinRmPreflight
         }
         catch (SocketException ex) when (IsDnsFailure(ex.SocketErrorCode))
         {
-            throw BuildException("TCP", host, port, "ErrorWinRmPreflightDnsFailure", [host], ex);
+            throw BuildException("TCP", "ErrorWinRmPreflightDnsFailure", [host], ex);
         }
         catch (SocketException ex)
         {
-            throw BuildException("TCP", host, port, "ErrorWinRmPreflightUnreachable", [host, port], ex);
+            throw BuildException("TCP", "ErrorWinRmPreflightUnreachable", [host, port], ex);
         }
         catch (TimeoutException ex)
         {
-            throw BuildException("TCP", host, port, "ErrorWinRmPreflightUnreachable", [host, port], ex);
+            throw BuildException("TCP", "ErrorWinRmPreflightUnreachable", [host, port], ex);
         }
     }
 
@@ -114,19 +114,19 @@ internal sealed class WinRmPreflight
         }
         catch (AuthenticationException ex)
         {
-            throw BuildException("TLS", host, port, TlsFailureKey(skipCertValidation), [host, port], ex);
+            throw BuildException("TLS", TlsFailureKey(skipCertValidation), [host, port], ex);
         }
         catch (IOException ex)
         {
-            throw BuildException("TLS", host, port, TlsFailureKey(skipCertValidation), [host, port], ex);
+            throw BuildException("TLS", TlsFailureKey(skipCertValidation), [host, port], ex);
         }
         catch (SocketException ex)
         {
-            throw BuildException("TLS", host, port, "ErrorWinRmPreflightUnreachable", [host, port], ex);
+            throw BuildException("TLS", "ErrorWinRmPreflightUnreachable", [host, port], ex);
         }
         catch (TimeoutException ex)
         {
-            throw BuildException("TLS", host, port, "ErrorWinRmPreflightUnreachable", [host, port], ex);
+            throw BuildException("TLS", "ErrorWinRmPreflightUnreachable", [host, port], ex);
         }
     }
 
@@ -144,13 +144,13 @@ internal sealed class WinRmPreflight
 
     private static WinRmPreflightException BuildException(
         string protocol,
-        string host,
-        int port,
         string localizationKey,
         object[] localizationArguments,
         Exception exception)
     {
-        string detail = $"WinRM {protocol} preflight failed for {host}:{port}: {exception.Message}";
+        // Neither the host, the port nor the message of the probe failure is kept: the detail is
+        // written to the log and rides on the exception; the user reads the localized text.
+        string detail = $"WinRM {protocol} preflight failed: {Core.Logging.ExceptionLogText.Describe(exception)}";
         Core.Logging.FileLogger.Warn(detail);
         return new WinRmPreflightException(localizationKey, localizationArguments, detail, exception);
     }

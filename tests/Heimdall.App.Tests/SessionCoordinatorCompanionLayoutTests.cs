@@ -707,6 +707,36 @@ public sealed partial class SessionCoordinatorPreMountTests
     private static void RelayPlinkRetry(TestHarness harness) =>
         harness.Main.ServerList.ConnectionService.PlinkRetryStarting!(CompanionSessionId);
 
+    /// <summary>
+    /// The coordinator wires two relays over the same report: the plain one keeps the base wait,
+    /// the extended one (the Plink launch) keeps waiting while the surface is starting.
+    /// </summary>
+    [Fact]
+    public async Task TheExtendedRelayWaitsWhileTheSurfaceStartsAndThePlainOneDoesNot()
+    {
+        using TestHarness harness = TestHarness.Create();
+        TerminalSizeReport report = new();
+        report.MarkSurfaceStarted();
+        harness.Main.Session.ConnectingSizeReportSource = _ => report;
+        ConnectionService connection = harness.Main.ServerList.ConnectionService;
+
+        TerminalSizeLookup plain = await connection.ResolveInitialTerminalSize!(
+            CompanionSessionId, HintWait, CancellationToken.None).WaitAsync(LongWait);
+        Task<TerminalSizeLookup> extended = connection.ResolveInitialTerminalSizeExtended!(
+            CompanionSessionId, HintWait, CancellationToken.None);
+
+        Assert.Equal(TerminalSizeSource.TimedOut, plain.Source);
+
+        // Well past the base wait, only the extended relay is still waiting.
+        Task finished = await Task.WhenAny(extended, Task.Delay(HintWait * 5));
+        Assert.NotSame(extended, finished);
+
+        report.Remember(FullColumns, TerminalRows);
+        TerminalSizeLookup late = await extended.WaitAsync(LongWait);
+        Assert.Equal(TerminalSizeSource.Reported, late.Source);
+        Assert.Equal(new TerminalSize(FullColumns, TerminalRows), late.Size);
+    }
+
     [Fact]
     public async Task PlinkRetry_WithdrawsThePendingCompanion()
     {

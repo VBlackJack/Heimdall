@@ -128,7 +128,7 @@ public sealed class UpdateOutcomeStore : IUpdateOutcomeStore
             // Losing the record costs a report, never the update itself. This runs
             // moments before the application exits to be replaced; throwing here would
             // turn a missing explanation into a failed update.
-            Logging.FileLogger.Warn($"Update attempt record not written: {ex.Message}");
+            Logging.FileLogger.Warn("Update attempt record not written", ex);
         }
     }
 
@@ -141,7 +141,7 @@ public sealed class UpdateOutcomeStore : IUpdateOutcomeStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Logging.FileLogger.Warn($"Update attempt record not cleared: {ex.Message}");
+            Logging.FileLogger.Warn("Update attempt record not cleared", ex);
         }
     }
 

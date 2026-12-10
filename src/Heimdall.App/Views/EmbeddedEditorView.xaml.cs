@@ -246,7 +246,7 @@ public partial class EmbeddedEditorView : UserControl, ICloseGuard
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"EmbeddedEditor save handler failed: {ex.Message}");
+                "EmbeddedEditor save handler failed", ex);
         }
     }
 
@@ -259,7 +259,7 @@ public partial class EmbeddedEditorView : UserControl, ICloseGuard
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"EmbeddedEditor close handler failed: {ex.Message}");
+                "EmbeddedEditor close handler failed", ex);
         }
     }
 

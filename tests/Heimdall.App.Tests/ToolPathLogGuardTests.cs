@@ -61,17 +61,17 @@ public sealed class ToolPathLogGuardTests
         @"(?i)\b\w*(path|filename|exe|executable|launcher)\b|\bcandidate\b",
         RegexOptions.Compiled);
 
-    // An exception message can carry a path, a host or a user name. These calls still write one and
-    // are parked for an owner decision: each entry is a file plus a fragment of the call's literal
-    // text, never a line number. An entry that matches no call fails the guard, so the list only
-    // shrinks.
-    private static readonly (string File, string Fragment)[] ParkedMessageCalls =
-    {
-        ("LocalShellHandler.cs", "] gsudo PATH lookup"),
-        ("LocalShellHandler.cs", "] sudo PATH lookup"),
-        ("LocalShellHandler.cs", "] Shell PATH lookup"),
-        ("X11ServerManager.cs", "Failed to stop X11 server"),
-    };
+    // An exception message can carry a path, a host or a user name. No call writes one now: the
+    // exception goes to the log overload, which writes its types and codes. The list stays so that
+    // a call parked for an owner decision has a place; each entry is a file plus a fragment of the
+    // call's literal text, never a line number, and an entry that matches no call fails the guard.
+    private static readonly (string File, string Fragment)[] ParkedMessageCalls = Array.Empty<(string File, string Fragment)>();
+
+    // The one second argument that is allowed: the exception, as a plain variable, which the overload
+    // reduces to its types and codes.
+    private static readonly Regex BareVariable = new(@"^\s*@?\w+\s*$", RegexOptions.Compiled);
+
+    private static readonly Regex RawLogCall = new(@"FileLogger\s*\.\s*Log\s*\(", RegexOptions.Compiled);
 
     private static readonly Regex ExceptionMessage = new(@"(?i)\.Message\b", RegexOptions.Compiled);
 
@@ -172,15 +172,42 @@ public sealed class ToolPathLogGuardTests
     }
 
     [Fact]
-    public void NoFileLoggerCallPassesAnExceptionAsASecondArgument()
+    public void NoFileLoggerCallPassesAnythingButAnExceptionVariableAsASecondArgument()
     {
         List<string> offenders = SecondArgumentOffenders(AllCalls());
 
         Assert.True(
             offenders.Count == 0,
-            "A FileLogger call passes a second argument, the overload that appends the exception message:"
+            "A FileLogger call passes a second argument that is not a bare exception variable (the overload writes the types and codes, never the text):"
                 + Environment.NewLine
                 + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void NoSourceFileCallsTheRawLogMethodByName()
+    {
+        string root = FindRepoRoot();
+        List<string> offenders = Directory
+            .EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                && !path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Where(path => RawLogCall.IsMatch(Lex(File.ReadAllText(path)).Code))
+            .Select(path => Path.GetRelativePath(root, path))
+            .ToList();
+
+        Assert.True(
+            offenders.Count == 0,
+            "FileLogger.Log takes a ready-made line and bypasses the exception overloads; call Debug, Info, Warn or Error:"
+                + Environment.NewLine
+                + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void TheRawLogMethodIsRecognisedInCodeAndNotInTextOrComments()
+    {
+        Assert.Matches(RawLogCall, Lex("""Core.Logging.FileLogger . Log("WARN", text);""").Code);
+        Assert.DoesNotMatch(RawLogCall, Lex("""Show("FileLogger.Log(x)"); // FileLogger.Log(y)""").Code);
+        Assert.DoesNotMatch(RawLogCall, Lex("""FileLogger.Warn("x", ex);""").Code);
     }
 
     [Fact]
@@ -238,11 +265,31 @@ public sealed class ToolPathLogGuardTests
     }
 
     [Fact]
-    public void ATwoArgumentLoggerCallIsCaught()
+    public void ASecondArgumentThatIsNotABareExceptionVariableIsCaught()
+    {
+        string[] fixtures =
+        {
+            """FileLogger.Error("Launch failed", ex.Message);""",
+            """FileLogger.Error("Launch failed", ex.ToString());""",
+            """FileLogger.Error("Launch failed", $"{ex}");""",
+            """FileLogger.Error("Launch failed", ex, extra);""",
+        };
+
+        List<string> missed = fixtures
+            .Where(fixture => SecondArgumentOffenders(CallsIn("fixture.cs", fixture)).Count == 0)
+            .ToList();
+
+        Assert.True(missed.Count == 0, "A second argument went unnoticed in: " + string.Join(" | ", missed));
+    }
+
+    [Fact]
+    public void AnExceptionVariablePassedToAnOverloadIsAllowed()
     {
         List<LogCall> calls = CallsIn("fixture.cs", """FileLogger.Error("Launch failed", ex);""");
 
-        Assert.True(SecondArgumentOffenders(calls).Count > 0, "A second argument went unnoticed.");
+        Assert.True(
+            calls.Count == 1 && SecondArgumentOffenders(calls).Count == 0 && MessageOffenders(calls, ParkedMessageCalls).Count == 0,
+            "The exception overload was refused.");
     }
 
     [Fact]
@@ -330,7 +377,7 @@ public sealed class ToolPathLogGuardTests
     private static List<string> SecondArgumentOffenders(IEnumerable<LogCall> calls) =>
         calls
             .Where(call => call.Code.StartsWith("FileLogger", StringComparison.Ordinal))
-            .Where(call => HasTopLevelComma(call.Code))
+            .Where(call => SecondArgumentOf(call.Code) is { } second && !BareVariable.IsMatch(second))
             .Select(call => $"{call.File}: {Compact(call.Raw)}")
             .ToList();
 
@@ -378,7 +425,9 @@ public sealed class ToolPathLogGuardTests
     // A comma at the first nesting level of the call, outside any literal and any hole, separates
     // arguments. Literal text is already blank and a hole's alignment or format is blank too;
     // brackets and braces nest like parentheses, so a comma inside a hole never counts.
-    private static bool HasTopLevelComma(string code)
+    // Everything after the first top-level comma of the call (up to its closing parenthesis), or null
+    // when the call has a single argument.
+    private static string? SecondArgumentOf(string code)
     {
         int open = code.IndexOf('(', StringComparison.Ordinal);
         int depth = 0;
@@ -395,11 +444,12 @@ public sealed class ToolPathLogGuardTests
             }
             else if (depth == 1 && c == ',')
             {
-                return true;
+                int close = code.LastIndexOf(')');
+                return close > index ? code[(index + 1)..close] : code[(index + 1)..];
             }
         }
 
-        return false;
+        return null;
     }
 
     private static string Compact(string call) => Regex.Replace(call, @"\s+", " ");

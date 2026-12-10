@@ -57,7 +57,7 @@ internal static class ExitStep
         }
         catch (Exception ex)
         {
-            logWarn($"[App] {name} failed at exit: {ex}");
+            logWarn($"[App] {name} failed at exit: {Core.Logging.ExceptionLogText.DescribeWithStack(ex)}");
             return false;
         }
     }

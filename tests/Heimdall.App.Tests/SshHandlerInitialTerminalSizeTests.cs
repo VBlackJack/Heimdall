@@ -168,6 +168,74 @@ public sealed class SshHandlerInitialTerminalSizeTests
     }
 
     /// <summary>
+    /// The extension of the wait is an opt-in of the Plink caller, which can never resize after
+    /// launch: it asks the extended relay, and never the plain one.
+    /// </summary>
+    [Fact]
+    public async Task ThePlinkLaunchAsksTheExtendedRelayAndNotThePlainOne()
+    {
+        int plainCalls = 0;
+        int extendedCalls = 0;
+        TerminalSizeLookup answer = TerminalSizeLookup.Reported(new TerminalSize(ReportedColumns, ReportedRows));
+
+        ConnectionResult result = await ConnectViaPlinkAsync(
+            new InMemoryPuttySessionRegistry(),
+            static (_, _, _, _, _, _) => Task.CompletedTask,
+            resolve: (_, _, _) =>
+            {
+                Interlocked.Increment(ref plainCalls);
+                return Task.FromResult(answer);
+            },
+            resolveExtended: (_, _, _) =>
+            {
+                Interlocked.Increment(ref extendedCalls);
+                return Task.FromResult(answer);
+            });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        extendedCalls.Should().Be(1);
+        plainCalls.Should().Be(0);
+    }
+
+    /// <summary>
+    /// Without an extended relay wired, the Plink launch still gets its size from the plain one.
+    /// </summary>
+    [Fact]
+    public async Task ThePlinkLaunchFallsBackToThePlainRelayWhenNoExtendedOneIsWired()
+    {
+        int plainCalls = 0;
+
+        ConnectionResult result = await ConnectViaPlinkAsync(
+            new InMemoryPuttySessionRegistry(),
+            static (_, _, _, _, _, _) => Task.CompletedTask,
+            resolve: (_, _, _) =>
+            {
+                Interlocked.Increment(ref plainCalls);
+                return Task.FromResult(TerminalSizeLookup.Reported(new TerminalSize(ReportedColumns, ReportedRows)));
+            });
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        plainCalls.Should().Be(1);
+    }
+
+    /// <summary>
+    /// The native OpenSSH launch resizes after start and holds a known_hosts file on disk while it
+    /// waits: it never opts in to the extended wait. Read from source, as the launch needs a console.
+    /// </summary>
+    [Fact]
+    public void OnlyThePlinkCallerOptsInToTheExtendedWait()
+    {
+        string logic = SourceStatements.SshHandlerLogic();
+        string plink = SourceStatements.Method(logic, "internal async Task<ConnectionResult> ConnectSshViaPlinkAsync(");
+        string openSsh = SourceStatements.Method(logic, "private async Task<ConnectionResult> ConnectSshOpenSshAsync(");
+
+        plink.Should().Contain("ResolveInitialTerminalSizeForAsync(");
+        plink.Should().Contain("extendWhileSurfaceStarts: true");
+        openSsh.Should().Contain("ResolveInitialTerminalSizeForAsync(");
+        openSsh.Should().NotContain("extendWhileSurfaceStarts");
+    }
+
+    /// <summary>
     /// Plink ignores the size it is started with, so the size travels in a temporary saved session
     /// that the arguments load. It must exist, with the reported size, at the moment of the launch.
     /// </summary>
@@ -530,7 +598,8 @@ public sealed class SshHandlerInitialTerminalSizeTests
         Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolve = null,
         int? waitMs = null,
         List<string>? sizeLog = null,
-        bool disposeSession = true)
+        bool disposeSession = true,
+        Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolveExtended = null)
     {
         string plinkPath = Path.GetTempFileName();
         string keyPath = sharedKeyPath ?? Path.GetTempFileName();
@@ -545,6 +614,7 @@ public sealed class SshHandlerInitialTerminalSizeTests
                 puttySessionRegistry: registry);
             handler.ResolveInitialTerminalSize = resolve ?? (static (_, _, _) =>
                 Task.FromResult(TerminalSizeLookup.Reported(new TerminalSize(ReportedColumns, ReportedRows))));
+            handler.ResolveInitialTerminalSizeExtended = resolveExtended;
             if (sizeLog is not null)
             {
                 handler.TerminalSizeLog = line =>

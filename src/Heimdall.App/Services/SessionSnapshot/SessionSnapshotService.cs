@@ -123,7 +123,7 @@ public sealed class SessionSnapshotService(IConfigManager configManager) : ISess
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            FileLogger.Warn($"Session snapshot load failed: {ex.Message}");
+            FileLogger.Warn("Session snapshot load failed", ex);
             return null;
         }
     }
@@ -141,7 +141,7 @@ public sealed class SessionSnapshotService(IConfigManager configManager) : ISess
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"Session snapshot delete failed: {ex.Message}");
+            FileLogger.Warn("Session snapshot delete failed", ex);
         }
 
         return Task.CompletedTask;

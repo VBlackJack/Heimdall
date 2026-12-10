@@ -93,7 +93,7 @@ public static class RdpDisconnectTeardownSequence
             // NullReferenceException of 2026-09-03 was never located because every
             // catch it could have crossed threw the stack away.
             logWarn(
-                $"RdpDisconnectTeardownSequence step={step} failed reason={reason} target={target.TeardownTargetName}: {ex}");
+                $"RdpDisconnectTeardownSequence step={step} failed reason={reason} target={target.TeardownTargetName}: {Core.Logging.ExceptionLogText.DescribeWithStack(ex)}");
         }
     }
 }

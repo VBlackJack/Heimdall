@@ -2051,7 +2051,8 @@ public partial class MainWindow
             return;
         }
 
-        _ = WarmDnsAsync(server.RemoteServer, cancellationToken);
+        string profileTag = Heimdall.Core.Logging.LogIdentity.Profile(server.Id);
+        _ = WarmDnsAsync(server.RemoteServer, profileTag, cancellationToken);
     }
 
     /// <summary>
@@ -2092,11 +2093,11 @@ public partial class MainWindow
     /// <summary>
     /// Best-effort DNS cache pre-warm so a later connect resolves faster.
     /// </summary>
-    private static Task WarmDnsAsync(string host, CancellationToken cancellationToken)
+    private static Task WarmDnsAsync(string host, string profileTag, CancellationToken cancellationToken)
         => WarmDnsAsync(
             host,
             System.Net.Dns.GetHostEntryAsync,
-            Heimdall.Core.Logging.FileLogger.Debug,
+            message => Heimdall.Core.Logging.FileLogger.Debug($"{profileTag}: {message}"),
             cancellationToken);
 
     /// <summary>
@@ -2133,7 +2134,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            log($"WarmDns: '{host}' did not resolve ({ex.GetType().Name}).");
+            log($"WarmDns: a host did not resolve ({ex.GetType().Name}).");
         }
     }
 

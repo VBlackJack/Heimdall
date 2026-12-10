@@ -78,7 +78,7 @@ public sealed class SharedPostConnectTrust
 
         await _configManager.MergeSettingAsync(current => current.SharedPostConnectApprovals[profileId] = fingerprint)
             .ConfigureAwait(false);
-        FileLogger.Info($"Post-connect commands of shared session {profileId} approved ({fingerprint}).");
+        FileLogger.Info($"Post-connect commands of shared session {LogIdentity.Profile(profileId)} approved ({fingerprint}).");
         return true;
     }
 

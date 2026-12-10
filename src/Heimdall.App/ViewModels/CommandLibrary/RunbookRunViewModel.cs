@@ -275,7 +275,7 @@ public sealed partial class RunbookRunViewModel : ObservableObject
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Runbook step {step.Number} could not be sent: {ex.Message}");
+                $"[CommandLibrary] Runbook step {step.Number} could not be sent", ex);
             step.Status = RunbookStepStatus.FailedToSend;
             return;
         }
@@ -301,7 +301,7 @@ public sealed partial class RunbookRunViewModel : ObservableObject
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Runbook step {step.Number} could not be inserted: {ex.Message}");
+                $"[CommandLibrary] Runbook step {step.Number} could not be inserted", ex);
             step.Status = RunbookStepStatus.FailedToSend;
             return;
         }

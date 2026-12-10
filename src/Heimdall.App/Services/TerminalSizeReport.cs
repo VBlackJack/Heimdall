@@ -37,7 +37,12 @@ internal sealed class TerminalSizeReport
 
     private readonly object _widerGate = new();
 
+    private readonly TaskCompletionSource _surfaceFailedSignal =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private TerminalSize? _latest;
+
+    private int _surfaceStarted;
 
     private TaskCompletionSource<TerminalSize>? _widerWaiter;
 
@@ -54,6 +59,37 @@ internal sealed class TerminalSizeReport
 
     /// <summary>Completes with the first size reported, and never faults.</summary>
     public Task<TerminalSize> FirstReported => _firstReport.Task;
+
+    /// <summary>
+    /// The longest a lookup may wait in total for the first report once the surface has started
+    /// loading and the configured wait is spent with no size and no hint to fall back on. Without
+    /// it, a slow WebView2 start sends Plink off at 80x24 for good: the pipe transport cannot
+    /// resize after start.
+    /// </summary>
+    internal static readonly TimeSpan SurfaceStartedCeiling = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long, in total, a starting surface is given to report before the window's last size is
+    /// used instead, so the real size wins when it comes a little late.
+    /// </summary>
+    internal static readonly TimeSpan WindowHintHoldCeiling = TimeSpan.FromSeconds(10);
+
+    /// <summary>How often the window hint is read again once its hold has passed.</summary>
+    internal static readonly TimeSpan WindowHintPollInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>Whether the terminal surface has begun its initialisation.</summary>
+    internal bool SurfaceStarted => Volatile.Read(ref _surfaceStarted) != 0;
+
+    /// <summary>Whether the terminal surface failed, or went away, and will never report.</summary>
+    internal bool SurfaceFailed => _surfaceFailedSignal.Task.IsCompleted;
+
+    /// <summary>Notes that the terminal surface has begun its initialisation.</summary>
+    internal void MarkSurfaceStarted() => Volatile.Write(ref _surfaceStarted, 1);
+
+    /// <summary>
+    /// Notes that the terminal surface failed or was disposed, which ends any extended wait at once.
+    /// </summary>
+    internal void MarkSurfaceFailed() => _surfaceFailedSignal.TrySetResult();
 
     /// <summary>Records a size reported by the page. Both dimensions must be positive.</summary>
     public void Remember(int columns, int rows)
@@ -177,13 +213,24 @@ internal sealed class TerminalSizeReport
     /// consulted for a zero wait: that is the transport that resizes after it attaches, and it
     /// keeps the lookup it always had.</param>
     /// <param name="sessionKey">The key the previous view of this pane or tab was remembered under.</param>
+    /// <param name="timeProvider">The clock the waits run on; the system clock when omitted.</param>
+    /// <param name="extendWhileSurfaceStarts">An opt-in for a transport that can never resize after
+    /// launch (Plink). One that can resize, or that holds a resource while waiting, keeps the base wait.</param>
+    /// <remarks>
+    /// When opted in, and <paramref name="wait"/> expires with no size and no previous-view hint,
+    /// and the surface has started and not failed, the wait goes on up to <see cref="SurfaceStartedCeiling"/> in total, ending
+    /// at once on the first report, on failure, or on cancellation.
+    /// </remarks>
     public static async Task<TerminalSizeLookup> ResolveAsync(
         TerminalSizeReport? report,
         TimeSpan wait,
         CancellationToken cancellationToken,
         TerminalSizeHints? hints = null,
-        string? sessionKey = null)
+        string? sessionKey = null,
+        TimeProvider? timeProvider = null,
+        bool extendWhileSurfaceStarts = false)
     {
+        TimeProvider clock = timeProvider ?? TimeProvider.System;
         if (report is null)
         {
             return FromHints(TerminalSizeLookup.NoView, wait, hints, sessionKey);
@@ -199,18 +246,104 @@ internal sealed class TerminalSizeReport
             return TerminalSizeLookup.NotReportedYet;
         }
 
+        long startedAt = clock.GetTimestamp();
         try
         {
-            await report.FirstReported.WaitAsync(wait, cancellationToken).ConfigureAwait(false);
+            await report.FirstReported.WaitAsync(wait, clock, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            return FromHints(TerminalSizeLookup.TimedOut(wait), wait, hints, sessionKey);
+            // A size that landed between the expiry and this line is a size.
+            if (report.Latest is { } landed)
+            {
+                return TerminalSizeLookup.Reported(landed);
+            }
+
+            TerminalSizeLookup fallback = FromHints(TerminalSizeLookup.TimedOut(wait), wait, hints, sessionKey);
+            bool mayExtend = extendWhileSurfaceStarts
+                && report.SurfaceStarted
+                && !report.SurfaceFailed
+                && wait < SurfaceStartedCeiling;
+            if (!mayExtend)
+            {
+                return fallback;
+            }
+
+            // The previous view of the same pane is the same size by construction: immediate.
+            if (fallback.Source == TerminalSizeSource.PreviousView)
+            {
+                return fallback;
+            }
+
+            return await WaitBeyondTheBaseAsync(report, startedAt, clock, hints, sessionKey, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         // The latest rather than the first: a resize can land between the report and this line.
         return TerminalSizeLookup.Reported(report.Latest ?? report.FirstReported.Result);
     }
+
+    /// <summary>
+    /// Keeps waiting for the first report after the configured wait, up to the ceiling in total.
+    /// </summary>
+    /// <remarks>
+    /// The hints are read again on every turn and once more before giving up: tabs started cold
+    /// together have no hint at the base expiry, and the visible one fills the window hint later.
+    /// The previous view of the pane is used at once. The window hint, while the surface is
+    /// starting, only after <see cref="WindowHintHoldCeiling"/> in total, so a real size that
+    /// comes a second late still wins; a failed surface takes it at once.
+    /// </remarks>
+    private static async Task<TerminalSizeLookup> WaitBeyondTheBaseAsync(
+        TerminalSizeReport report,
+        long startedAt,
+        TimeProvider clock,
+        TerminalSizeHints? hints,
+        string? sessionKey,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            TimeSpan elapsed = clock.GetElapsedTime(startedAt);
+            if (report.Latest is { } size)
+            {
+                return new TerminalSizeLookup(size, TerminalSizeSource.Reported, elapsed);
+            }
+
+            if (PreviousHint(hints, sessionKey) is { } previous)
+            {
+                return new TerminalSizeLookup(previous, TerminalSizeSource.PreviousView, elapsed);
+            }
+
+            bool ended = report.SurfaceFailed || elapsed >= SurfaceStartedCeiling;
+            if (hints?.Window is { } window && (ended || elapsed >= WindowHintHoldCeiling))
+            {
+                return new TerminalSizeLookup(window, TerminalSizeSource.Window, elapsed);
+            }
+
+            if (ended)
+            {
+                return TerminalSizeLookup.TimedOut(elapsed);
+            }
+
+            TimeSpan slice = elapsed < WindowHintHoldCeiling
+                ? WindowHintHoldCeiling - elapsed
+                : WindowHintPollInterval;
+            slice = TimeSpan.FromTicks(Math.Min(slice.Ticks, (SurfaceStartedCeiling - elapsed).Ticks));
+            try
+            {
+                await Task.WhenAny(report.FirstReported, report._surfaceFailedSignal.Task)
+                    .WaitAsync(slice, clock, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // The slice is over: the next turn reads the report and the hints again.
+            }
+        }
+    }
+
+    private static TerminalSize? PreviousHint(TerminalSizeHints? hints, string? sessionKey) =>
+        hints is not null && sessionKey is not null ? hints.TakePrevious(sessionKey) : null;
 
     /// <summary>
     /// The best size known without a report: the one the terminal that previously held this pane or

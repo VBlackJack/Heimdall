@@ -109,7 +109,7 @@ public partial class SettingsViewModel
         {
             // The panel keeps the last saved settings it knew, and the dirty flag falls back to
             // "any edit is pending" while it knows none.
-            FileLogger.Warn($"[Settings] The saved settings could not be read: {ex.Message}");
+            FileLogger.Warn("[Settings] The saved settings could not be read", ex);
         }
     }
 

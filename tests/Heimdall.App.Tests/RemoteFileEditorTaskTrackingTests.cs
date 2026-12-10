@@ -25,6 +25,13 @@ public sealed class RemoteFileEditorTaskTrackingTests
 {
     private const int TestTimeoutMs = 30000;
 
+    /// <summary>
+    /// How long a close or a dispose is watched for returning while its upload is still running.
+    /// It only gives a close that does not wait the time to show it; a close that waits never
+    /// comes near it, so a longer window cannot make a passing run fail.
+    /// </summary>
+    private static readonly TimeSpan EarlyReturnWindow = TimeSpan.FromMilliseconds(100);
+
     [Fact]
     public async Task OnFileChanged_Tracks_CurrentUpload_OnSession()
     {
@@ -57,11 +64,30 @@ public sealed class RemoteFileEditorTaskTrackingTests
         editor.TriggerOnFileChangedForTesting(session);
         await WaitUntilAsync(() => browser.UploadCallCount == 1 && session.CurrentUpload is not null);
 
+        Task upload = session.CurrentUpload!;
+
         editor.CloseEdit(session.RemotePath);
 
+        // The drain waits for the upload for at most two seconds, which a stalled machine can
+        // outlast: what is certain on return is the cancellation and the removal, and the upload
+        // is then awaited under a bound that only turns a hang into a failure.
         Assert.True(uploadToken.IsCancellationRequested);
         Assert.DoesNotContain(session.RemotePath, editor.ActiveSessionsForTesting.Keys);
-        Assert.True(session.CurrentUpload!.IsCompletedSuccessfully);
+        await WaitForTaskAsync(upload);
+        Assert.True(upload.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task CloseEdit_ReturnsOnlyOnceTheUploadHasEnded()
+    {
+        await AssertReturnsOnlyOnceTheUploadHasEndedAsync(
+            static (editor, session) => editor.CloseEdit(session.RemotePath));
+    }
+
+    [Fact]
+    public async Task Dispose_ReturnsOnlyOnceTheUploadsHaveEnded()
+    {
+        await AssertReturnsOnlyOnceTheUploadHasEndedAsync(static (editor, _) => editor.Dispose());
     }
 
     [Fact]
@@ -83,13 +109,21 @@ public sealed class RemoteFileEditorTaskTrackingTests
             && first.CurrentUpload is not null
             && second.CurrentUpload is not null);
 
+        Task firstUpload = first.CurrentUpload!;
+        Task secondUpload = second.CurrentUpload!;
+
         editor.Dispose();
 
+        // Dispose drains each upload for at most two seconds, which a stalled machine can
+        // outlast: the cancellation and the empty registry are certain on return, the end of
+        // both uploads is awaited under a bound that only turns a hang into a failure.
         Assert.True(firstToken.IsCancellationRequested);
         Assert.True(secondToken.IsCancellationRequested);
         Assert.Empty(editor.ActiveSessionsForTesting);
-        Assert.True(first.CurrentUpload!.IsCompletedSuccessfully);
-        Assert.True(second.CurrentUpload!.IsCompletedSuccessfully);
+        await WaitForTaskAsync(firstUpload);
+        await WaitForTaskAsync(secondUpload);
+        Assert.True(firstUpload.IsCompletedSuccessfully);
+        Assert.True(secondUpload.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -442,6 +476,81 @@ public sealed class RemoteFileEditorTaskTrackingTests
 
         gate.SetResult();
         await WaitForTaskAsync(inFlightUpload);
+    }
+
+    /// <summary>
+    /// A close that does not wait for the upload returns while it is still running; one that waits
+    /// cannot return before the test lets the upload end, which it does only on an explicit signal.
+    /// </summary>
+    /// <remarks>
+    /// The upload ends when the test says so, after the close has cancelled it and been watched for
+    /// <see cref="EarlyReturnWindow"/>. No assertion can fail because a run was slow: the close is
+    /// held by the upload, and only a close that returns on its own is caught.
+    /// </remarks>
+    private static async Task AssertReturnsOnlyOnceTheUploadHasEndedAsync(
+        Action<RemoteFileEditor, EditSession> close)
+    {
+        var upload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancelObserved = new ManualResetEventSlim(false);
+        var browser = new FakeRemoteBrowser((_, _, ct) =>
+        {
+            ct.Register(cancelObserved.Set);
+            return upload.Task;
+        });
+        using var editor = CreateEditor(browser);
+        var session = CreateSession();
+        Assert.True(editor.AddSessionForTesting(session));
+
+        editor.TriggerOnFileChangedForTesting(session);
+        await WaitUntilAsync(() => browser.UploadCallCount == 1 && session.CurrentUpload is not null);
+        Task uploadTask = session.CurrentUpload!;
+
+        int closed = 0;
+        Exception? closeFailure = null;
+        var closer = new Thread(() =>
+        {
+            try
+            {
+                close(editor, session);
+            }
+            catch (Exception ex)
+            {
+                // Reported by an assertion below: an exception on a raw thread would end the
+                // test host.
+                closeFailure = ex;
+            }
+            finally
+            {
+                Volatile.Write(ref closed, 1);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "close-under-test",
+        };
+        closer.Start();
+
+        bool returnedEarly;
+        try
+        {
+            Assert.True(cancelObserved.Wait(TestTimeoutMs), "the close never cancelled the upload");
+            SpinWait.SpinUntil(() => Volatile.Read(ref closed) == 1, EarlyReturnWindow);
+            returnedEarly = Volatile.Read(ref closed) == 1;
+        }
+        finally
+        {
+            upload.TrySetResult();
+        }
+
+        Assert.True(closer.Join(TestTimeoutMs), "the close never returned once the upload had ended");
+
+        Assert.True(closeFailure is null, $"the close threw: {closeFailure}");
+        Assert.False(returnedEarly, "the close returned while its upload was still running");
+
+        // The upload's continuation needs a pool thread, and the drain's own wait is bounded, so
+        // the end of the upload is awaited here under the generous bound.
+        await WaitForTaskAsync(uploadTask);
+        Assert.True(uploadTask.IsCompletedSuccessfully);
     }
 
     private static RemoteFileEditor CreateEditor(FakeRemoteBrowser browser)

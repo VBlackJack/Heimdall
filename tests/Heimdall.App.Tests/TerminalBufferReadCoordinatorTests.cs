@@ -432,9 +432,10 @@ public sealed class TerminalBufferReadCoordinatorTests
     // ---- logging ----
 
     /// <summary>
-    /// Producer: <c>EmbeddedSshView.OnWebMessageReceived</c> logs <c>DescribeWebViewText(message)</c>
-    /// for a message it drops; a <c>buffer:</c> message is terminal text, unmasked, and must only
-    /// ever be described by its length.
+    /// Producer: <c>EmbeddedSshView.DescribeWebViewText</c>, which describes the text of a WebView
+    /// message for the log (the line for a message the view drops now writes its length alone);
+    /// a <c>buffer:</c> message is terminal text, unmasked, and must only ever be described by its
+    /// length.
     /// </summary>
     [Fact]
     public void DescribeWebViewText_NeverIncludesTerminalTextFromABufferMessage()

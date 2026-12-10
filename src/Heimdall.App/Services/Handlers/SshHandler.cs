@@ -104,6 +104,13 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     internal Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? ResolveInitialTerminalSize { get; set; }
 
     /// <summary>
+    /// The same lookup, for a transport that can never resize after launch (Plink): it may wait
+    /// past the configured time while the terminal surface is still starting. When not wired,
+    /// <see cref="ResolveInitialTerminalSize"/> is used.
+    /// </summary>
+    internal Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? ResolveInitialTerminalSizeExtended { get; set; }
+
+    /// <summary>
     /// Called with the server id the moment the embedded client's authentication failure is about
     /// to be retried through Plink, before the terminal size is asked for. Wired by the shell so
     /// it can drop the pending file panel, which could never connect in that case. Invoked
@@ -764,9 +771,12 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     private async Task<TerminalSize> ResolveInitialTerminalSizeForAsync(
         ServerProfileDto server,
         TimeSpan wait,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool extendWhileSurfaceStarts = false)
     {
-        Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolve = ResolveInitialTerminalSize;
+        Func<string, TimeSpan, CancellationToken, Task<TerminalSizeLookup>>? resolve = extendWhileSurfaceStarts
+            ? ResolveInitialTerminalSizeExtended ?? ResolveInitialTerminalSize
+            : ResolveInitialTerminalSize;
         if (resolve is null)
         {
             LogDefaultTerminalSize("no size resolver is wired");
@@ -792,6 +802,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
 
         if (lookup.Size is { } size)
         {
+            if (lookup.Source == TerminalSizeSource.Reported && lookup.Waited > TimeSpan.Zero)
+            {
+                Core.Logging.FileLogger.Info(DescribeExtendedWait(lookup));
+            }
+
             TerminalSizeLog(
                 $"SSH opening the PTY at the {DescribeSizeSource(lookup.Source)} "
                 + $"{size.Columns}x{size.Rows}");
@@ -809,6 +824,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         TerminalSizeSource.Window => "window",
         _ => "reported",
     };
+
+    /// <summary>The log line of a first report that came after the configured wait.</summary>
+    internal static string DescribeExtendedWait(TerminalSizeLookup lookup) =>
+        $"SSH waited {(int)lookup.Waited.TotalMilliseconds} ms for the terminal page's first size "
+        + "because its surface was still starting";
 
     internal static string DescribeMissingSize(TerminalSizeLookup lookup) => lookup.Source switch
     {
@@ -1355,7 +1375,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             TerminalSize initialSize = await ResolveInitialTerminalSizeForAsync(
                     server,
                     TimeSpan.FromMilliseconds(Math.Max(0, settings.PlinkInitialSizeWaitMs)),
-                    ct)
+                    ct,
+                    extendWhileSurfaceStarts: true)
                 .ConfigureAwait(false);
 
             Heimdall.Terminal.PipeModeSession terminalSession = new Heimdall.Terminal.PipeModeSession { KillWithHeimdall = true };
