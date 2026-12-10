@@ -185,7 +185,7 @@ public sealed class ConPtySession : ITerminalSession
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] IsAvailable check: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] IsAvailable check", ex);
                 return false;
             }
         }
@@ -400,7 +400,7 @@ public sealed class ConPtySession : ITerminalSession
             }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] Disposed subscriber: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] Disposed subscriber", ex);
             }
         }
     }
@@ -661,7 +661,7 @@ public sealed class ConPtySession : ITerminalSession
             catch (ObjectDisposedException) { /* Expected when disposing during the wait */ }
             catch (Exception ex)
             {
-                Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] Exit watch: {ex.Message}");
+                Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] Exit watch", ex);
             }
         });
     }
@@ -701,7 +701,7 @@ public sealed class ConPtySession : ITerminalSession
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] Dispose {what} join: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] Dispose {what} join", ex);
         }
     }
 
@@ -779,7 +779,7 @@ public sealed class ConPtySession : ITerminalSession
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] ProcessExited subscriber: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] ProcessExited subscriber", ex);
         }
     }
 
@@ -806,7 +806,7 @@ public sealed class ConPtySession : ITerminalSession
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] TerminateIfRunning: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] TerminateIfRunning", ex);
         }
     }
 
@@ -826,7 +826,7 @@ public sealed class ConPtySession : ITerminalSession
             return;
 
         try { stream.Dispose(); }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[ConPtySession] DisposeStream: {ex.Message}"); }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] DisposeStream", ex); }
         stream = null;
     }
 }

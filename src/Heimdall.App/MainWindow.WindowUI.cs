@@ -341,7 +341,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"LowLevelKeyboardHook install failed: {ex.Message}");
+                "LowLevelKeyboardHook install failed", ex);
         }
     }
 
@@ -359,7 +359,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"LowLevelKeyboardHook dispose failed: {ex.Message}");
+                "LowLevelKeyboardHook dispose failed", ex);
         }
         finally
         {

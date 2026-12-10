@@ -123,7 +123,7 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                FileLogger.Error($"Failed to start HTTP server: {ex.Message}");
+                FileLogger.Error("Failed to start HTTP server", ex);
             }
 
             if (enableTftp)
@@ -134,7 +134,7 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
                 }
                 catch (Exception ex)
                 {
-                    FileLogger.Error($"Failed to start TFTP server: {ex.Message}");
+                    FileLogger.Error("Failed to start TFTP server", ex);
                 }
             }
 

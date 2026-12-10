@@ -99,7 +99,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}", ex);
             }
         }
 
@@ -129,7 +129,7 @@ public static class MacroService
             }
             catch (Exception ex)
             {
-                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"Failed to load macro from {Path.GetFileName(file)}", ex);
             }
         }
 

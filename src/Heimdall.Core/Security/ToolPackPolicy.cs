@@ -109,7 +109,7 @@ public sealed class ToolPackPolicy
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
         {
-            Logging.FileLogger.Warn($"Tool pack policy unreadable: {ex.Message}");
+            Logging.FileLogger.Warn("Tool pack policy unreadable", ex);
             return null;
         }
     }

@@ -133,7 +133,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] Failed to load runbooks: {ex.Message}");
+                "[CommandLibrary] Failed to load runbooks", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibErrorTitle"), ex.Message);
         }
     }
@@ -356,7 +356,7 @@ public sealed partial class CommandLibraryViewModel
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
-                $"[CommandLibrary] {logLabel} failed: {ex.Message}");
+                $"[CommandLibrary] {logLabel} failed", ex);
             _dialogService.ShowError(LocalizeKey("ToolCmdLibErrorTitle"), ex.Message);
             return false;
         }

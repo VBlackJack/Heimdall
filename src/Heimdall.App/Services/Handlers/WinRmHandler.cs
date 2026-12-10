@@ -230,7 +230,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
 
             string message = _localizer.Format(ex.LocalizationKey, ex.LocalizationArguments);
             Core.Logging.FileLogger.Warn(
-                $"WinRM configuration failed for host '{server.RemoteServer}': {ex.Message}");
+                $"WinRM configuration failed for host '{server.RemoteServer}' key={ex.LocalizationKey}", ex);
             _connectionSm.SetError(server.Id, message);
             return new ConnectionResult(false, message, null);
         }
@@ -262,8 +262,8 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error(
-                $"WinRM launch failed for host '{server.RemoteServer}': {ex}");
+            Core.Logging.FileLogger.ErrorDetailed(
+                $"WinRM launch failed for host '{server.RemoteServer}'", ex);
             return BuildFailureResult(
                 server,
                 session,
@@ -299,7 +299,7 @@ internal sealed class WinRmHandler : IProtocolHandler, IDisposable
         string message = _localizer.Format(localizationKey, cause);
 
         Core.Logging.FileLogger.Warn(
-            $"WinRM connection failed for host '{server.RemoteServer}': {exception.Message}");
+            $"WinRM connection failed for host '{server.RemoteServer}'", exception);
         ReleaseTunnelIfNeeded(usesTunnel, tunnelLocalPort, tunnelLeaseId);
         _connectionSm.SetError(server.Id, message);
         return new ConnectionResult(false, message, null);

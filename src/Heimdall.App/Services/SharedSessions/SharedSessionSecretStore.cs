@@ -318,7 +318,7 @@ public sealed class SharedSessionSecretStore
             {
                 // The secrets stay as they were in memory too: what is on screen must be what the
                 // next start finds.
-                FileLogger.Warn($"Shared sessions: the remembered passwords could not be saved: {ex.Message}");
+                FileLogger.Warn("Shared sessions: the remembered passwords could not be saved", ex);
                 return;
             }
 
@@ -357,7 +357,7 @@ public sealed class SharedSessionSecretStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            FileLogger.Warn($"Shared sessions: the remembered passwords could not be read: {ex.Message}");
+            FileLogger.Warn("Shared sessions: the remembered passwords could not be read", ex);
         }
 
         return _entries;

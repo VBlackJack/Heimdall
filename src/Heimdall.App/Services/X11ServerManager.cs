@@ -140,7 +140,7 @@ public sealed class X11ServerManager : IX11ServerManager, IDisposable
             }
             catch (Exception ex)
             {
-                FileLogger.Warn($"Failed to stop X11 server: {ex.Message}");
+                FileLogger.Warn("Failed to stop X11 server", ex);
             }
             finally
             {

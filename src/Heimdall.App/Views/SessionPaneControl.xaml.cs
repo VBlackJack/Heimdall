@@ -395,7 +395,7 @@ public partial class SessionPaneControl : UserControl
         catch (System.Runtime.InteropServices.ExternalException ex)
         {
             // Another process owns the clipboard. Not worth a dialog over a copy button.
-            Heimdall.Core.Logging.FileLogger.Warn($"[SessionPane] copy error failed: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[SessionPane] copy error failed", ex);
         }
     }
 

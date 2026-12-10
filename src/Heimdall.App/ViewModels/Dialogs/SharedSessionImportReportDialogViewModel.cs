@@ -135,7 +135,7 @@ public sealed partial class SharedSessionImportReportDialogViewModel : Observabl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            FileLogger.Warn($"Shared sessions: the import report of {Report.SourceId} could not be exported: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: the import report of {Report.SourceId} could not be exported", ex);
             StatusText = _localizer.Format("SharedReportExportFailed", ex.Message);
         }
     }

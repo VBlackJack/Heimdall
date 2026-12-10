@@ -258,7 +258,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] Write: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] Write", ex);
         }
     }
 
@@ -318,7 +318,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
                 }
                 catch (Exception ex)
                 {
-                    Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] Disposed subscriber: {ex.Message}");
+                    Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] Disposed subscriber", ex);
                 }
             }
         }
@@ -329,7 +329,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
         {
             _process.Exited -= OnProcessExited;
         }
-        try { _process?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] Dispose process: {ex.Message}"); }
+        try { _process?.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] Dispose process", ex); }
         _process = null;
         _cts?.Dispose();
         _cts = null;
@@ -347,7 +347,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
                 KillProcess();
             }
 
-            try { _process.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] CleanupFailedStart process: {ex.Message}"); }
+            try { _process.Dispose(); } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] CleanupFailedStart process", ex); }
             _process = null;
         }
 
@@ -367,7 +367,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
                 _process.WaitForExit(3000);
             }
         }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] Kill: {ex.Message}"); }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] Kill", ex); }
     }
 
     private async Task ReadStreamLoop(System.IO.Stream stream, bool isStandardError, CancellationToken ct)
@@ -391,7 +391,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
             }
         }
         catch (OperationCanceledException) { /* Expected when session is disposed or cancelled */ }
-        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] ReadStreamLoop: {ex.Message}"); }
+        catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] ReadStreamLoop", ex); }
     }
 
     /// <summary>
@@ -506,14 +506,14 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] FirstOutputReceived subscriber: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] FirstOutputReceived subscriber", ex);
         }
     }
 
     private void OnProcessExited(object? sender, EventArgs e)
     {
         int exitCode = 0;
-        try { exitCode = _process?.ExitCode ?? -1; } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] OnProcessExited: {ex.Message}"); }
+        try { exitCode = _process?.ExitCode ?? -1; } catch (Exception ex) { Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] OnProcessExited", ex); }
         SafeInvokeProcessExitedOnce(exitCode);
     }
 
@@ -551,7 +551,7 @@ public sealed class PipeModeSession : ITerminalSession, IFirstOutputSignal, IRem
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Warn($"[PipeModeSession] ProcessExited subscriber: {ex.Message}");
+            Heimdall.Core.Logging.FileLogger.Warn("[PipeModeSession] ProcessExited subscriber", ex);
         }
     }
 }

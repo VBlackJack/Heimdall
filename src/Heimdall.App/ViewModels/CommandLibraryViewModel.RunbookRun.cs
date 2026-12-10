@@ -122,7 +122,7 @@ public sealed partial class CommandLibraryViewModel
             catch (Exception ex)
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[CommandLibrary] Failed to record the runbook's last run: {ex.Message}");
+                    "[CommandLibrary] Failed to record the runbook's last run", ex);
             }
         });
 }

@@ -480,6 +480,34 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadVerifiedAsync_HashMismatch_CarriesTheMismatchReason()
+    {
+        var payload = Encoding.ASCII.GetBytes("payload");
+        var client = new StubReleaseClient { StreamFactory = () => new MemoryStream(payload) };
+        var service = CreateService(client, BuildVariant.Standard);
+        var update = UpdateWithSha(new string('0', 64), payload.Length, "v2026.061580");
+
+        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+            () => service.DownloadVerifiedAsync(update, null, CancellationToken.None));
+
+        Assert.Equal(UpdateVerificationFailures.ChecksumMismatch, UpdateVerificationFailures.ReasonOf(failure));
+    }
+
+    [Fact]
+    public async Task DownloadVerifiedAsync_NullSha256_CarriesTheMissingChecksumReason()
+    {
+        var payload = Encoding.ASCII.GetBytes("payload");
+        var client = new StubReleaseClient { StreamFactory = () => new MemoryStream(payload) };
+        var service = CreateService(client, BuildVariant.Standard);
+        var update = UpdateWithSha(null, payload.Length, "v2026.061581");
+
+        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+            () => service.DownloadVerifiedAsync(update, null, CancellationToken.None));
+
+        Assert.Equal(UpdateVerificationFailures.ChecksumMissing, UpdateVerificationFailures.ReasonOf(failure));
+    }
+
+    [Fact]
     public async Task DownloadVerifiedAsync_NullSha256_ThrowsAndDeletesStagingDirectory()
     {
         var payload = Encoding.ASCII.GetBytes("payload");

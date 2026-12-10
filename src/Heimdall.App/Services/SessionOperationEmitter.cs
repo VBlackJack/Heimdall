@@ -220,7 +220,7 @@ public sealed class SessionOperationEmitter
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"SessionOperationEmitter: failed to record {_protocol} operation: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"SessionOperationEmitter: failed to record {_protocol} operation", ex);
         }
     }
 }

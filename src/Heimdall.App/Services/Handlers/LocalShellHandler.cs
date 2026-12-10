@@ -280,7 +280,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[LocalShellHandler] gsudo PATH lookup: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[LocalShellHandler] gsudo PATH lookup", ex);
         }
 
         try
@@ -293,7 +293,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[LocalShellHandler] sudo PATH lookup: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[LocalShellHandler] sudo PATH lookup", ex);
         }
 
         return null;
@@ -347,7 +347,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Warn($"[LocalShellHandler] Shell PATH lookup: {ex.Message}");
+            Core.Logging.FileLogger.Warn("[LocalShellHandler] Shell PATH lookup", ex);
             return candidate;
         }
     }

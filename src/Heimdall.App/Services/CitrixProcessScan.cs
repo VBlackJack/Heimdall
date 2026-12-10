@@ -73,14 +73,14 @@ internal static class CitrixCaptureGuard
         }
         catch (Exception ex)
         {
-            Core.Logging.FileLogger.Error($"Citrix: window capture failed, using external mode: {ex}");
+            Core.Logging.FileLogger.ErrorDetailed("Citrix: window capture failed, using external mode", ex);
             try
             {
                 await fallBack().ConfigureAwait(true);
             }
             catch (Exception fallbackEx)
             {
-                Core.Logging.FileLogger.Warn($"Citrix: external-mode fallback failed: {fallbackEx.Message}");
+                Core.Logging.FileLogger.Warn("Citrix: external-mode fallback failed", fallbackEx);
             }
         }
     }
@@ -130,7 +130,7 @@ internal static class CitrixProcessScan
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
             {
-                Core.Logging.FileLogger.Warn($"Citrix: process lookup for '{name}' failed: {ex.Message}");
+                Core.Logging.FileLogger.Warn($"Citrix: process lookup for '{name}' failed", ex);
                 continue;
             }
 

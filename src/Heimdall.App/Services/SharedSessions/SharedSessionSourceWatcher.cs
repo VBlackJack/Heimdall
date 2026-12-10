@@ -199,7 +199,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
         {
-            FileLogger.Warn($"Shared sessions: source {sourceId} is not watched, its path is not usable: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: source {sourceId} is not watched, its path is not usable", ex);
             return null;
         }
 
@@ -259,13 +259,13 @@ public sealed class SharedSessionSourceWatcher : IDisposable
             fileWatcher.Renamed += (_, _) => NotifyChanged(sourceId);
             fileWatcher.Deleted += (_, _) => NotifyChanged(sourceId);
             FileSystemWatcher raising = fileWatcher;
-            fileWatcher.Error += (_, e) => OnWatchFailed(sourceId, raising, e.GetException().Message);
+            fileWatcher.Error += (_, e) => OnWatchFailed(sourceId, raising, ExceptionLogText.Describe(e.GetException()));
             fileWatcher.EnableRaisingEvents = true;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or PlatformNotSupportedException or UnauthorizedAccessException)
         {
             fileWatcher?.Dispose();
-            FileLogger.Warn($"Shared sessions: source {sourceId} could not be watched: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: source {sourceId} could not be watched", ex);
             return false;
         }
 
@@ -345,7 +345,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Shared sessions: reloading source {sourceId} after a change failed: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: reloading source {sourceId} after a change failed", ex);
         }
     }
 

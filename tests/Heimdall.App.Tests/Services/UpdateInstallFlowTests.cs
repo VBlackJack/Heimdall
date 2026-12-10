@@ -17,10 +17,12 @@
 using System.IO;
 using FluentAssertions;
 using Heimdall.App.Services;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Updates;
 
 namespace Heimdall.App.Tests;
 
+[Collection("ExternalToolLaunchFileLogger")]
 public sealed class UpdateInstallFlowTests
 {
     private static readonly string InstallerSha256 = new('a', 64);
@@ -277,6 +279,72 @@ public sealed class UpdateInstallFlowTests
         outcome.Should().Be(UpdateInstallOutcome.VerificationFailed);
         installer.BeginInstallCallCount.Should().Be(0);
         lifecycle.RequestShutdownCallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RunAsync_Superseded_LogsTheTagAndTheHashesAndNotTheExceptionText()
+    {
+        Exception failure = new UpdateSupersededException("v2026.061590", new string('a', 64), new string('b', 64));
+
+        string log = await RunAndReadLogAsync(failure);
+
+        Assert.Contains("v2026.061590", log, StringComparison.Ordinal);
+        Assert.Contains(new string('a', 64), log, StringComparison.Ordinal);
+        Assert.Contains(new string('b', 64), log, StringComparison.Ordinal);
+        Assert.Contains("UpdateSupersededException", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("Refusing to install", log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RunAsync_MissingChecksumAndMismatch_LogDifferentFixedReasons()
+    {
+        string missing = await RunAndReadLogAsync(
+            UpdateVerificationFailures.Tagged("secret-detail-missing-7Q", UpdateVerificationFailures.ChecksumMissing));
+        string mismatch = await RunAndReadLogAsync(
+            UpdateVerificationFailures.Tagged("secret-detail-mismatch-7Q", UpdateVerificationFailures.ChecksumMismatch));
+
+        Assert.Contains("publishes no SHA-256 checksum", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not match", missing, StringComparison.Ordinal);
+        Assert.Contains("does not match the published SHA-256", mismatch, StringComparison.Ordinal);
+        Assert.DoesNotContain("publishes no", mismatch, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-detail", missing + mismatch, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RunAndReadLogAsync(Exception failure)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "heimdall-update-flow-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        bool wasEnabled = FileLogger.IsEnabled;
+        try
+        {
+            FileLogger.SetEnabled(true);
+            FileLogger.Initialize(directory, flushIntervalMs: 60000);
+            var flow = new UpdateInstallFlow(
+                new FakeUpdateService { DownloadException = failure },
+                new FakeUpdateInstaller(),
+                new FakeApplicationLifecycle(),
+                new FakeUpdateOutcomeStore());
+
+            await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+            FileLogger.Flush();
+            string? file = Directory.GetFiles(directory, "heimdall_*.log").FirstOrDefault();
+            return file is null ? string.Empty : File.ReadAllText(file);
+        }
+        finally
+        {
+            FileLogger.SetEnabled(wasEnabled);
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     [Fact]

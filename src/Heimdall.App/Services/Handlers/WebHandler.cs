@@ -180,7 +180,7 @@ internal sealed class WebHandler : IProtocolHandler
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or FileNotFoundException)
         {
-            Core.Logging.FileLogger.Warn($"Web external launch failed for {server.DisplayName}: {ex.Message}");
+            Core.Logging.FileLogger.Warn($"Web external launch failed for {server.DisplayName}", ex);
             return Fail(server.Id, _localizer.Format("ErrorWebExternalLaunchFailed", ex.Message));
         }
 

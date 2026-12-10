@@ -343,7 +343,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         catch (Exception ex)
         {
             FileLogger.Error(
-                $"Scheduled task '{task.ServerName}' connection failed: {ex.Message}");
+                $"Scheduled task '{task.ServerName}' connection failed", ex);
             _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed", ex.Message);
         }
 

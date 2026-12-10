@@ -841,7 +841,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"Failed to persist execution-trust for '{profile.DisplayName}': {ex.Message}");
+                $"Failed to persist execution-trust for '{profile.DisplayName}'", ex);
         }
     }
 
@@ -2258,7 +2258,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"External credential provider failed for {serverDto.DisplayName}: {ex.Message}");
+                $"External credential provider failed for {serverDto.DisplayName}", ex);
             if (passwordOptional)
             {
                 return false;
@@ -3306,7 +3306,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Error(
-                $"Previous tree expand-state persistence failed: {ex.Message}");
+                "Previous tree expand-state persistence failed", ex);
         }
 
         try
@@ -3316,7 +3316,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Error(
-                $"Queued tree expand-state persistence failed: {ex.Message}");
+                "Queued tree expand-state persistence failed", ex);
         }
     }
 

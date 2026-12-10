@@ -130,7 +130,7 @@ public partial class SettingsViewModel
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"Reloading the shared session sources failed: {ex.Message}");
+            FileLogger.Warn("Reloading the shared session sources failed", ex);
         }
         finally
         {

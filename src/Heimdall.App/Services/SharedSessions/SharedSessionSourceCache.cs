@@ -108,7 +108,7 @@ public sealed class SharedSessionSourceCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be written: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be written", ex);
         }
     }
 
@@ -156,7 +156,7 @@ public sealed class SharedSessionSourceCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException)
         {
-            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be read: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be read", ex);
             return null;
         }
     }
@@ -170,7 +170,7 @@ public sealed class SharedSessionSourceCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be deleted: {ex.Message}");
+            FileLogger.Warn($"Shared sessions: the offline copy of source {sourceId} could not be deleted", ex);
         }
     }
 

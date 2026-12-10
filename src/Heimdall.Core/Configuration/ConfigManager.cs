@@ -215,7 +215,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             }
             catch (Exception ex)
             {
-                Logging.FileLogger.Warn($"Failed to set ACL on config directory: {ex.Message}");
+                Logging.FileLogger.Warn("Failed to set ACL on config directory", ex);
             }
 
             try
@@ -224,7 +224,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             }
             catch (Exception ex)
             {
-                Logging.FileLogger.Warn($"Failed to set ACL on logs directory: {ex.Message}");
+                Logging.FileLogger.Warn("Failed to set ACL on logs directory", ex);
             }
         }
 
@@ -1672,7 +1672,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The write itself still goes ahead: a missing backup must not cost the user a save.
-            Logging.FileLogger.Warn($"Could not keep a backup of {path}: {ex.Message}");
+            Logging.FileLogger.Warn($"Could not keep a backup of {path}", ex);
         }
     }
 
@@ -1872,7 +1872,7 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Warn($"ACL application skipped (non-NTFS or restricted): {ex.Message}");
+            Logging.FileLogger.Warn("ACL application skipped (non-NTFS or restricted)", ex);
         }
     }
 }

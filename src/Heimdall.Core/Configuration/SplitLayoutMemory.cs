@@ -169,7 +169,7 @@ public sealed class SplitLayoutMemory
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Warn($"Failed to load split layout memory: {ex.Message}");
+            Logging.FileLogger.Warn("Failed to load split layout memory", ex);
             _entries = [];
         }
     }
@@ -200,7 +200,7 @@ public sealed class SplitLayoutMemory
         }
         catch (Exception ex)
         {
-            Logging.FileLogger.Warn($"Failed to save split layout memory: {ex.Message}");
+            Logging.FileLogger.Warn("Failed to save split layout memory", ex);
         }
         finally
         {

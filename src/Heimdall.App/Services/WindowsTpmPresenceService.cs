@@ -77,7 +77,7 @@ public sealed class WindowsTpmPresenceService : ITpmPresenceService
         }
         catch (Exception ex)
         {
-            FileLogger.Warn($"WindowsTpmPresenceService: TPM presence check failed: {ex.Message}");
+            FileLogger.Warn("WindowsTpmPresenceService: TPM presence check failed", ex);
             return false;
         }
     }
