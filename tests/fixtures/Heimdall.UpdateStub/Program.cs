@@ -51,10 +51,13 @@ internal static class Program
 
     /// <summary>How long a marker write may keep retrying against a competing handle.</summary>
     /// <remarks>
-    /// Generous next to the harness's 25 ms poll and far below its 20 second deadline: the
-    /// contended window is one read of a file of a few dozen bytes.
+    /// The contended window is one read of a file of a few dozen bytes, but the party that ends
+    /// it may itself be delayed: a loaded suite has stalled for up to about eight seconds, so
+    /// the budget has to outlast that. It stays below the harness's 20 second deadline and the
+    /// 30 second bound of the collision test, so a stand-in that can never write still reports
+    /// exit code 65 before either gives up.
     /// </remarks>
-    private static readonly TimeSpan MarkerWriteBudget = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MarkerWriteBudget = TimeSpan.FromSeconds(15);
 
     private const int MarkerWriteRetryDelayMilliseconds = 20;
 

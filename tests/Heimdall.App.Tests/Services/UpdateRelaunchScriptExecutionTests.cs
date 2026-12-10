@@ -1058,33 +1058,47 @@ public sealed class UpdateRelaunchScriptExecutionTests
             $"heimdall-bl0067-{Guid.NewGuid():N}.txt");
         await File.WriteAllTextAsync(marker, $"installer|0{Environment.NewLine}");
 
-        using CancellationTokenSource release = new();
-        TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task holder = Task.Run(
-            async () =>
+        using ManualResetEventSlim release = new(false);
+        using ManualResetEventSlim held = new(false);
+
+        // A dedicated thread, not a pool work item: releasing the file must not wait for a
+        // pool thread, because the stand-in's retry budget runs while the pool may be starved.
+        Exception? holderFailure = null;
+        Thread holder = new(() =>
+        {
+            try
             {
                 // Exactly the share mode the old poll used.
                 using FileStream denyingWriters = new(
                     marker, FileMode.Open, FileAccess.Read, FileShare.Read);
-                held.SetResult();
-                try
-                {
-                    await Task.Delay(Timeout.Infinite, release.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Released on purpose.
-                }
-            },
-            CancellationToken.None);
-
-        // The handle has to be open before the stand-in starts. Start them in the other
-        // order and the stand-in can win the race, writing its marker without ever meeting
-        // the collision this test exists to reproduce.
-        await held.Task;
+                held.Set();
+                release.Wait();
+            }
+            catch (Exception ex)
+            {
+                // Reported by the test's own assertion: an exception on a raw thread would end
+                // the test host.
+                holderFailure = ex;
+            }
+            finally
+            {
+                held.Set();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "marker-holder",
+        };
+        holder.Start();
 
         try
         {
+            // The handle has to be open before the stand-in starts. Start them in the other
+            // order and the stand-in can win the race, writing its marker without ever meeting
+            // the collision this test exists to reproduce.
+            Assert.True(held.Wait(CollisionDeadline), "the competing handle was never opened");
+            Assert.True(holderFailure is null, $"the competing handle could not be opened: {holderFailure}");
+
             using Process stub = Process.Start(new ProcessStartInfo(StubPath())
             {
                 ArgumentList = { "--marker", marker, "--role", RelaunchRole, "--exit-code", "0" },
@@ -1100,8 +1114,8 @@ public sealed class UpdateRelaunchScriptExecutionTests
             string announcement = await ReadUntilAsync(
                 stub.StandardError, StandInMarkerBusyNotice, CollisionDeadline);
 
-            await release.CancelAsync();
-            await holder;
+            release.Set();
+            Assert.True(holder.Join(CollisionDeadline), "the holder thread did not end");
 
             string stderr = announcement + await stub.StandardError.ReadToEndAsync();
             await stub.WaitForExitAsync();
@@ -1116,7 +1130,8 @@ public sealed class UpdateRelaunchScriptExecutionTests
         }
         finally
         {
-            await release.CancelAsync();
+            release.Set();
+            holder.Join(CollisionDeadline);
             File.Delete(marker);
         }
     }
