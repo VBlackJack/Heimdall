@@ -706,7 +706,7 @@ Before troubleshooting connectivity, ensure TFTP is enabled in Settings > Securi
 <a id="sftp-sudo-fallback-auth-failure"></a>
 ## 36. SFTP - Sudo Fallback Permission Denied (Auth Failure)
 
-**Symptom**: SFTP operations on root-owned files show "Permission denied" even though sudo fallback should trigger. Log shows `SshAuthenticationException: Permission denied (publickey,password)`.
+**Symptom**: SFTP operations on root-owned files show "Permission denied" even though sudo fallback should trigger. Log shows `SshAuthenticationException` with its HResult (the log keeps the exception type and codes, not the server's "Permission denied (publickey,password)" text).
 
 **Root cause**: The sudo helper methods (`DownloadViaSudoAsync`, `UploadViaSudoAsync`) were creating a raw `new SshClient(connInfo)` without Pageant/SSH agent integration or TOFU host key verification. The SSH connection itself failed before the sudo command could execute.
 
@@ -743,7 +743,7 @@ The parser used `Split(null, 9)` and checked `parts.Length < 9`, which skipped A
 <a id="sftp-typed-permission-denied-only"></a>
 ## 38. SFTP - Sudo Fallback Uses Typed Permission Denied Only
 
-**Symptom**: Uploading/downloading a root-owned file shows a generic transfer error instead of triggering sudo fallback. The log may show `SshException: Failure`.
+**Symptom**: Uploading/downloading a root-owned file shows a generic transfer error instead of triggering sudo fallback. The log may show `SshException` (the log keeps the exception type and codes, not its "Failure" text).
 
 **Root cause**: Heimdall intentionally no longer treats generic `Failure` strings as permission denied. That heuristic could trigger privileged sudo operations on non-permission failures such as channel errors, network drops, or server-side policy failures.
 

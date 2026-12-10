@@ -215,8 +215,10 @@ public partial class App : System.Windows.Application
 
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
-            Heimdall.Core.Logging.FileLogger.Error(
-                "Unobserved task exception", args.Exception.InnerException ?? args.Exception);
+            // Not a crash: the exception is marked observed below and the process goes on. The whole
+            // aggregate is described, so every inner exception is in the line and not only the first.
+            Heimdall.Core.Logging.FileLogger.ErrorDetailed("Unobserved task exception", args.Exception);
+            Heimdall.Core.Logging.FileLogger.Flush();
             args.SetObserved();
         };
 
@@ -703,7 +705,7 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
-            Heimdall.Core.Logging.FileLogger.Error("Startup failure", ex);
+            Heimdall.Core.Logging.FileLogger.Fatal("Startup failure", ex);
 
             try
             {
@@ -1857,7 +1859,7 @@ public partial class App : System.Windows.Application
     /// </summary>
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs args)
     {
-        Heimdall.Core.Logging.FileLogger.Error("Unhandled exception", args.Exception);
+        Heimdall.Core.Logging.FileLogger.Fatal("Unhandled exception", args.Exception);
         if (ShutdownDecisions.ShouldShowUnhandledExceptionDialog(IsShuttingDown))
         {
             ShowUnhandledException(args.Exception);
@@ -1883,7 +1885,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        Core.Logging.FileLogger.Error("AppDomain unhandled exception", exception);
+        Core.Logging.FileLogger.Fatal("AppDomain unhandled exception", exception);
         Core.Logging.FileLogger.Flush();
         UnhandledExceptionRoute route = ShutdownDecisions.RouteAppDomainUnhandledException(IsShuttingDown, Dispatcher.HasShutdownStarted, Dispatcher.CheckAccess());
         switch (route)
@@ -1954,7 +1956,7 @@ public partial class App : System.Windows.Application
         // unhandled failure passes through. Flushed immediately because the queue is
         // drained on a timer and on OnExit, neither of which is guaranteed to run when
         // the process is on its way down.
-        Core.Logging.FileLogger.ErrorDetailed("Unhandled exception", exception);
+        Core.Logging.FileLogger.Fatal("Unhandled exception", exception);
         Core.Logging.FileLogger.Flush();
 
         // Hardcoded last-resort copy for the case where localization itself is broken.

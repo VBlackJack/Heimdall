@@ -543,6 +543,13 @@ l'Explorateur de fichiers.
 écrit jamais dans le journal, mais les noms d'hôtes et d'utilisateurs sont le genre de chose que
 vous ne souhaitez peut-être pas publier.
 
+Pour la plupart des erreurs, le journal garde le genre d'erreur et son code, pas le texte d'erreur
+qu'une bibliothèque, Windows ou un serveur a écrit, car ce texte peut nommer un hôte, un dossier ou
+un compte. Une entrée pour une erreur inattendue que Heimdall n'a pas pu gérer fait
+exception : elle garde le texte d'erreur complet et son origine, avec la partie compte des chemins de
+fichiers masquée. Une telle entrée peut exister sans que vous ayez vu Heimdall s'arrêter ni afficher
+une erreur. Relisez le journal avant de l'envoyer.
+
 ---
 
 ## Mettre à jour

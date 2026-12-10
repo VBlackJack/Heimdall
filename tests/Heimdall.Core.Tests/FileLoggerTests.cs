@@ -97,7 +97,7 @@ public class FileLoggerTests : IDisposable
     }
 
     [Fact]
-    public void Error_RecordsOnlyTheMessage()
+    public void Error_RecordsTheTypesInOneLine_NeverTheMessages()
     {
         FileLogger.Initialize(_tempDir);
         FileLogger.Error("Startup failure", BuildNestedException());
@@ -105,16 +105,18 @@ public class FileLoggerTests : IDisposable
 
         var content = ReadLogContent();
 
-        // This is the whole reason ErrorDetailed exists: on a crash path the ordinary
-        // error line is the same sentence the user just read in the dialog, so a log
-        // built from it tells the author nothing new.
-        Assert.Contains("outer failure", content);
+        // The ordinary error line says less than ErrorDetailed: the types of the chain on one
+        // line, no stack, and no exception text of any kind.
+        Assert.Contains("Startup failure", content);
+        Assert.Contains("ApplicationException", content);
+        Assert.Contains("InvalidOperationException", content);
+        Assert.DoesNotContain("outer failure", content);
         Assert.DoesNotContain("inner failure", content);
-        Assert.DoesNotContain("BuildNestedException", content);
+        Assert.Single(content.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
 
     [Fact]
-    public void ErrorDetailed_RecordsTheStackAndTheInnerChain()
+    public void ErrorDetailed_RecordsTheStackAndTheInnerChain_NeverTheMessages()
     {
         FileLogger.Initialize(_tempDir);
         FileLogger.ErrorDetailed("Unhandled exception", BuildNestedException());
@@ -123,14 +125,16 @@ public class FileLoggerTests : IDisposable
         var content = ReadLogContent();
 
         Assert.Contains("[ERROR]", content);
-        Assert.Contains("outer failure", content);
-        Assert.Contains("inner failure", content);
+        Assert.DoesNotContain("outer failure", content);
+        Assert.DoesNotContain("inner failure", content);
         Assert.Contains("InvalidOperationException", content);
+        Assert.Contains("ApplicationException", content);
         Assert.Contains("BuildNestedException", content);
+        Assert.Contains(StackFrameMarker, content);
     }
 
     [Fact]
-    public void WarnDetailed_RecordsTheStackAndTheInnerChain_AsAWarning()
+    public void WarnDetailed_RecordsTheStackAndTheInnerChain_AsAWarning_NeverTheMessages()
     {
         FileLogger.Initialize(_tempDir);
         FileLogger.WarnDetailed("Silent close failed", BuildNestedException());
@@ -140,11 +144,16 @@ public class FileLoggerTests : IDisposable
 
         Assert.Contains("[WARN]", content);
         Assert.DoesNotContain("[ERROR]", content);
-        Assert.Contains("outer failure", content);
-        Assert.Contains("inner failure", content);
+        Assert.DoesNotContain("outer failure", content);
+        Assert.DoesNotContain("inner failure", content);
         Assert.Contains("InvalidOperationException", content);
+        Assert.Contains("ApplicationException", content);
         Assert.Contains("BuildNestedException", content);
+        Assert.Contains(StackFrameMarker, content);
     }
+
+    /// <summary>The start of a line of a stack trace, which only the detailed overloads write.</summary>
+    private const string StackFrameMarker = "   at ";
 
     /// <summary>
     /// Thrown and caught for real, because an exception that was never thrown carries
@@ -194,7 +203,7 @@ public class FileLoggerTests : IDisposable
     }
 
     [Fact]
-    public void Error_WithException_IncludesExceptionMessage()
+    public void Error_WithException_RecordsTheTypeAndNeverTheMessage()
     {
         FileLogger.Initialize(_tempDir);
         var ex = new InvalidOperationException("port already in use");
@@ -204,7 +213,55 @@ public class FileLoggerTests : IDisposable
         var content = ReadLogContent();
         Assert.Contains("[ERROR]", content);
         Assert.Contains("Tunnel setup failed", content);
-        Assert.Contains("port already in use", content);
+        Assert.Contains("InvalidOperationException", content);
+        Assert.DoesNotContain("port already in use", content);
+    }
+
+    [Fact]
+    public void Warn_WithException_RecordsTheTypeAsAWarning_NeverTheMessage()
+    {
+        FileLogger.Initialize(_tempDir);
+        FileLogger.Warn("Cleanup failed", new InvalidOperationException("port already in use"));
+        FileLogger.Flush();
+
+        var content = ReadLogContent();
+        Assert.Contains("[WARN]", content);
+        Assert.Contains("Cleanup failed", content);
+        Assert.Contains("InvalidOperationException", content);
+        Assert.DoesNotContain("port already in use", content);
+    }
+
+    [Fact]
+    public void Debug_WithException_RecordsTheTypeAsADebugLine_NeverTheMessage()
+    {
+        FileLogger.Initialize(_tempDir);
+        FileLogger.Debug("Probe failed", new InvalidOperationException("port already in use"));
+        FileLogger.Flush();
+
+        var content = ReadLogContent();
+        Assert.Contains("[DEBUG]", content);
+        Assert.Contains("Probe failed", content);
+        Assert.Contains("InvalidOperationException", content);
+        Assert.DoesNotContain("port already in use", content);
+    }
+
+    [Fact]
+    public void Fatal_RecordsTheFullTextOfTheWholeChain_AsAnError()
+    {
+        FileLogger.Initialize(_tempDir);
+        FileLogger.Fatal("Unhandled exception", BuildNestedException());
+        FileLogger.Flush();
+
+        var content = ReadLogContent();
+
+        // A crash cannot be diagnosed without the text, and it is rare: the one entry point
+        // that keeps it.
+        Assert.Contains("[ERROR]", content);
+        Assert.Contains("Unhandled exception", content);
+        Assert.Contains("outer failure", content);
+        Assert.Contains("inner failure", content);
+        Assert.Contains("BuildNestedException", content);
+        Assert.Contains(StackFrameMarker, content);
     }
 
     // ── Timestamp ─────────────────────────────────────────────────────

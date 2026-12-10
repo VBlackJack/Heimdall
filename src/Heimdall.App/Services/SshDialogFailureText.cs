@@ -15,6 +15,7 @@
  */
 
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Ssh;
 
 namespace Heimdall.App.Services;
@@ -83,11 +84,13 @@ public static class SshDialogFailureText
         return localizer[connectionFailed ? SshDialogLocaleKeys.ConnectionFailed : SshDialogLocaleKeys.OperationFailed];
     }
 
-    /// <summary>The log line detail for a caught exception: type and HResult, nothing else.</summary>
+    /// <summary>
+    /// The log line detail for a caught exception: its types, codes and top frame, never its text.
+    /// </summary>
     public static string LogDetail(Exception ex)
     {
         ArgumentNullException.ThrowIfNull(ex);
-        return $"{ex.GetType().Name} HResult=0x{ex.HResult:X8}";
+        return ExceptionLogText.Describe(ex);
     }
 }
 

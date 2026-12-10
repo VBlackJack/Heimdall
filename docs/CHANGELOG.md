@@ -14,6 +14,7 @@ All notable changes to Heimdall are documented in this file.
 
 ## Unreleased
 
+- Log: a failure Heimdall handled is now logged as the type of each exception in its chain, its HResult, a few codes that name no one (the native error of a Win32 failure, the socket error name, the HTTP error and status, the line and column of a JSON error) and the method it was thrown from, not as the text the library, the system or the server wrote, which can name a host, a path or an account. The detailed variants add the stack. A crash (an unhandled error on the interface thread or on any other thread, or a failure while starting) keeps the full error text and stack, with the account segment of paths masked: read it before sending a log. Some log lines still write an error text themselves; a guard counts them per file so the list can only shrink.
 - Command library: when the library reloaded twice at once (for example the interface language changed twice quickly, or changed while a sync, import or edit was finishing), the selected action and the search text could be lost. Both are now kept, and a search you type or clear, or an action you pick, while it reloads is the one that stays. An action your search hides is not kept selected.
 
 ## 2026-12-10: Passwords held back without NLA, Credential Guard for every RDP session, a toolbox that keeps paths and host names to itself (v2026.121001)

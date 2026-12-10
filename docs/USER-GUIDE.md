@@ -495,6 +495,12 @@ address bar instead.
 errors you hit. It does not contain your passwords - Heimdall never writes those to the log -
 but hostnames and usernames are the kind of thing you may not want to post publicly.
 
+For most errors the log keeps the kind of error and its code, not the error text that a library,
+Windows or a server wrote, because that text can name a host, a folder or an account. An entry
+for an unexpected error that Heimdall could not handle is the exception: it keeps the full error
+text and where it came from, with the account part of file paths hidden. Such an entry can exist
+even if you never saw Heimdall stop or show an error. Read the log before you send it.
+
 ---
 
 ## Updating
