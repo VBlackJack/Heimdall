@@ -1355,7 +1355,7 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
    Get-FileHash "$HOME\Downloads\Heimdall_2026.121101_Standard_Setup.exe" -Algorithm SHA256
    ```
 
-   Si l'antivirus bloque ou supprime le fichier, ne désactivez pas l'antivirus : passez à l'étape 5 et dites-le-nous dans l'issue.
+   Si l'antivirus bloque ou supprime le fichier, ne désactivez pas l'antivirus et n'installez pas ce fichier : il n'a pas été vérifié. Dites-le-nous dans une [issue](https://github.com/VBlackJack/Heimdall/issues), avec les informations listées à l'étape 5, et arrêtez-vous là.
 3. Comparez le résultat avec la ligne portant exactement le même nom de fichier dans `SHA256SUMS.txt`, publié avec chaque version. Les majuscules et les minuscules ne comptent pas.
 4. Si les deux valeurs diffèrent, ne lancez pas le fichier. Supprimez-le et téléchargez-le à nouveau depuis la page Releases : un téléchargement incomplet est une cause possible. Si elles diffèrent encore, utilisez le signalement privé décrit dans [SECURITY.md](SECURITY.md).
 
