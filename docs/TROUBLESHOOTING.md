@@ -1344,22 +1344,25 @@ After a failure of the embedded client, the retry through Plink is simply skippe
 
 **Symptom**: Windows Defender or another antivirus reports a Heimdall file, puts it in quarantine, and Heimdall no longer starts or disappears.
 
-**Root cause**: Heimdall releases are not code-signed yet (see [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)). A new, unsigned program that few machines have seen can be judged suspicious by reputation or machine learning alone; with Defender, a detection name that ends in `!ml` is such a verdict. It is often a false positive, but the name alone does not prove it: check the file first.
+**Root cause**: not established. We have not been able to reproduce such a detection. A likely explanation is that Heimdall releases are not code-signed yet (see [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)) and that few machines have seen a new version, which can make an antivirus suspicious. With Microsoft Defender, a detection name that ends in `!ml` is generally understood to come from machine learning rather than from a known signature. It can be a false positive, but the name does not prove it: check the file first.
 
 **Solution**:
 
-1. Note the detection name and the file it names. In Windows: `Windows Security > Virus & threat protection > Protection history`.
-2. Check that your download is the published one. Take the installer, zip or MSI you downloaded, or download it again from the [Releases](https://github.com/VBlackJack/Heimdall/releases) page, then run this in PowerShell with your file's name:
+1. Leave the reported file in quarantine. Note the detection name and the name of that file. In Windows: `Windows Security > Virus & threat protection > Protection history`.
+2. Check that your download is the published one. Take the installer, zip or MSI you installed from. If you no longer have it, download the same version again from the [Releases](https://github.com/VBlackJack/Heimdall/releases) page: this checks the new file, not the one you installed. Then run this in PowerShell, replacing the file name with yours (and the folder, if the file is not in Downloads):
 
    ```powershell
-   Get-FileHash .\Heimdall_<version>_Standard_Setup.exe -Algorithm SHA256
+   Get-FileHash "$HOME\Downloads\Heimdall_2026.121101_Standard_Setup.exe" -Algorithm SHA256
    ```
 
-3. Compare the result with the line for the same file in `SHA256SUMS.txt`, published with each release. Upper or lower case does not matter.
-4. If the two values differ, do not run the file. Delete it and download it again from the Releases page. If they still differ, use the private report described in [SECURITY.md](SECURITY.md).
-5. If they match, the file is the one we published. Tell us in an [issue](https://github.com/VBlackJack/Heimdall/issues) the Heimdall version, the edition, the antivirus, the detection name and the file it names. You can also send the file to Microsoft as a false positive: [submit a file for analysis](https://www.microsoft.com/en-us/wdsi/filesubmission).
-6. Update the antivirus definitions and scan again: such a verdict can clear on its own. On a managed machine, ask your administrator before you restore anything.
+   If the antivirus blocks or removes the file, do not turn the antivirus off: go to step 5 and tell us so in the issue.
+3. Compare the result with the line for exactly the same file name in `SHA256SUMS.txt`, published with each release. Upper or lower case does not matter.
+4. If the two values differ, do not run the file. Delete it and download it again from the Releases page: an incomplete download is one possible cause. If they still differ, use the private report described in [SECURITY.md](SECURITY.md).
 
-**What to avoid**: do not add an antivirus exclusion for the Heimdall folder. The per-user installer puts Heimdall in a folder that any program running under your account can write to, so the exclusion would also cover whatever else is put there.
+   If you had already run or installed a file that does not match, treat the machine as possibly compromised, even if a new download matches. Stop using Heimdall on it, run a full antivirus scan, change from another machine the passwords and keys you had saved in Heimdall, and send us the private report. On a managed machine, tell your administrator at once.
+5. If they match, the file you checked is the one we published. This says nothing about the copy already on your machine: do not restore that copy from quarantine. Tell us in an [issue](https://github.com/VBlackJack/Heimdall/issues) the Heimdall version, the edition, the antivirus, the detection name and the name of the reported file. Leave out the full path: it can contain your Windows account name. You can also report a false positive to Microsoft: [submit a file for analysis](https://www.microsoft.com/en-us/wdsi/filesubmission). Microsoft asks for the reported file itself, not the installer; if you do not have it, the issue is enough.
+6. To use Heimdall again, update the antivirus definitions, scan the file you checked, then install again from it (or unzip it again). Your sessions and settings are kept outside the program folder. If the antivirus still reports it, stop there, do not force it, and tell us in the issue. On a managed machine, ask your administrator first.
 
-**Limits**: the checksums cover the files of the Releases page, not each file inside them, so they cannot be compared with `Heimdall.dll` or `Heimdall.exe` once installed. A match proves that the download is the published file; it is not a scan.
+**What to avoid**: do not add an antivirus exclusion for the Heimdall folder, however you installed it. By default, the installer puts Heimdall in a folder that any program running under your account can write to, so the exclusion would also cover whatever else is put there.
+
+**Limits**: the checksums cover the files of the Releases page, not each file inside them, so they cannot be used to check `Heimdall.dll` or `Heimdall.exe` once installed. A match proves that the download is the published file. It is not an antivirus scan, and because `SHA256SUMS.txt` is on the same page as the files, it would not reveal a problem with the release itself.
