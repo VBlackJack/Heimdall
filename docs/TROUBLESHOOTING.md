@@ -1355,7 +1355,7 @@ After a failure of the embedded client, the retry through Plink is simply skippe
    Get-FileHash "$HOME\Downloads\Heimdall_2026.121101_Standard_Setup.exe" -Algorithm SHA256
    ```
 
-   If the antivirus blocks or removes the file, do not turn the antivirus off: go to step 5 and tell us so in the issue.
+   If the antivirus blocks or removes the file, do not turn the antivirus off and do not install that file: it has not been checked. Tell us in an [issue](https://github.com/VBlackJack/Heimdall/issues), with the details listed in step 5, and stop there.
 3. Compare the result with the line for exactly the same file name in `SHA256SUMS.txt`, published with each release. Upper or lower case does not matter.
 4. If the two values differ, do not run the file. Delete it and download it again from the Releases page: an incomplete download is one possible cause. If they still differ, use the private report described in [SECURITY.md](SECURITY.md).
 
