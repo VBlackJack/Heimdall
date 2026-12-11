@@ -159,6 +159,33 @@ public sealed class ConfigManagerSchemaResilienceTests : IDisposable
         Assert.Contains("is not a known", ReadLogContent(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""{ "sessionTabGroupNaming": "Everywhere" }""")]
+    [InlineData("""{ "sessionTabGroupNaming": 42 }""")]
+    [InlineData("""{ "sessionTabGroupNaming": true }""")]
+    public async Task LoadSettingsAsync_UnknownSessionTabGroupNaming_ShowsTheFolderNameInsteadOfFailingTheFile(string json)
+    {
+        await WriteUtf8Async(_manager.SettingsPath, json);
+
+        AppSettings settings = await _manager.LoadSettingsAsync();
+
+        Assert.Equal(SessionTabGroupNaming.FolderName, settings.SessionTabGroupNaming);
+        Assert.Contains("is not a known SessionTabGroupNaming", ReadLogContent(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoadSettingsAsync_KnownSessionTabGroupNaming_RoundTripsByName()
+    {
+        await WriteUtf8Async(_manager.SettingsPath, """{ "sessionTabGroupNaming": "ParentsWhenAmbiguous" }""");
+
+        AppSettings settings = await _manager.LoadSettingsAsync();
+        await _manager.MergeSettingAsync(_ => { });
+        string written = await File.ReadAllTextAsync(_manager.SettingsPath);
+
+        Assert.Equal(SessionTabGroupNaming.ParentsWhenAmbiguous, settings.SessionTabGroupNaming);
+        Assert.Contains("\"ParentsWhenAmbiguous\"", written, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task LoadSettingsAsync_KnownEnumNames_StillRoundTrip()
     {

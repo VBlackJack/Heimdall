@@ -375,6 +375,43 @@ public sealed class MainViewModelSettingsNavigationTests : IDisposable
         Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
     }
 
+    [Fact]
+    public async Task SessionTabGroupNaming_ChosenFromTheTabStrip_IsSaved()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+
+        harness.Main.Connection.SessionTabGroupNaming = SessionTabGroupNaming.ParentsWhenAmbiguous;
+
+        await harness.Config.MergeStarted.Task.WaitAsync(TestTimeout);
+        Assert.Equal(
+            SessionTabGroupNaming.ParentsWhenAmbiguous,
+            (await harness.Config.LoadSettingsAsync()).SessionTabGroupNaming);
+    }
+
+    [Fact]
+    public async Task SessionTabGroupNaming_TakenFromTheSettings_IsAppliedBeforeTheGroupingAndNotWrittenBack()
+    {
+        using TestHarness harness = await TestHarness.CreateAsync(MergeBehavior.ImmediateSuccess);
+        List<string> order = [];
+        harness.Main.Connection.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(ConnectionViewModel.SessionTabGroupNaming)
+                or nameof(ConnectionViewModel.GroupTabsByFolder))
+            {
+                order.Add(args.PropertyName);
+            }
+        };
+
+        await harness.Config.SaveSettingsAsync(
+            new AppSettings { GroupSessionTabsByFolder = true, SessionTabGroupNaming = SessionTabGroupNaming.FullPath });
+
+        Assert.Equal(SessionTabGroupNaming.FullPath, harness.Main.Connection.SessionTabGroupNaming);
+        Assert.Equal(
+            [nameof(ConnectionViewModel.SessionTabGroupNaming), nameof(ConnectionViewModel.GroupTabsByFolder)],
+            order);
+        Assert.False(harness.Config.MergeStarted.Task.IsCompleted);
+    }
+
     /// <summary>
     /// The echo of an earlier save lands after a newer one has been published: what is applied is
     /// the published snapshot, not the stale argument, so the tabs never regroup in between.

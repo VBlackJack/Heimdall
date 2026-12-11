@@ -150,7 +150,23 @@ public partial class SessionTabViewModel : ObservableObject
 
     /// <summary>The folder name drawn on the group chip.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TabGroupDisplayText))]
     private string _tabGroupLabel = string.Empty;
+
+    /// <summary>
+    /// The parent folders drawn before <see cref="TabGroupLabel"/> to tell two folders of the same
+    /// name apart, or empty when the label stands alone.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTabGroupPrefix))]
+    [NotifyPropertyChangedFor(nameof(TabGroupDisplayText))]
+    private string _tabGroupPrefix = string.Empty;
+
+    /// <summary>The label the folder resolver gave, before the naming mode and the other groups changed it.</summary>
+    internal string TabGroupBaseLabel { get; set; } = string.Empty;
+
+    /// <summary>The folder as the announced names of its chip and header read it.</summary>
+    internal string TabGroupFolderText { get; set; } = string.Empty;
 
     /// <summary>The folder colour as a palette hex string, or empty for the themed default.</summary>
     [ObservableProperty]
@@ -185,6 +201,12 @@ public partial class SessionTabViewModel : ObservableObject
 
     /// <summary>True when the tab belongs to a folder group.</summary>
     public bool HasTabGroup => TabGroupKey is not null;
+
+    /// <summary>True when parent folders are drawn before the folder name.</summary>
+    public bool HasTabGroupPrefix => TabGroupPrefix.Length > 0;
+
+    /// <summary>The folder as one text: its parents, when drawn, then its name.</summary>
+    public string TabGroupDisplayText => SessionTabGroupLabels.Join(TabGroupPrefix, TabGroupLabel);
 
     /// <summary>True when the group chip takes the folder's colour rather than the theme's.</summary>
     public bool HasTabGroupColor => !string.IsNullOrWhiteSpace(TabGroupColor);

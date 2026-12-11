@@ -108,3 +108,7 @@ public sealed class VaultMigrationStateJsonConverter()
 /// <summary>Tolerant converter for <see cref="SftpSudoFallbackMode"/>; an unknown value asks.</summary>
 public sealed class SftpSudoFallbackModeJsonConverter()
     : TolerantEnumConverter<SftpSudoFallbackMode>(SftpSudoFallbackMode.Ask);
+
+/// <summary>Tolerant converter for <see cref="SessionTabGroupNaming"/>; an unknown value shows the folder name.</summary>
+public sealed class SessionTabGroupNamingJsonConverter()
+    : TolerantEnumConverter<SessionTabGroupNaming>(SessionTabGroupNaming.FolderName);

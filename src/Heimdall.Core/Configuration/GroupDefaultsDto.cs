@@ -51,6 +51,16 @@ public sealed class GroupDefaultsDto
     public string? Color { get; set; }
 
     /// <summary>
+    /// The name the folder carries on the session tab strip instead of its own, so two folders
+    /// that share a name can be told apart.
+    /// </summary>
+    /// <remarks>
+    /// A folder property like <see cref="Color"/>: never resolved onto a server, never applied to
+    /// a profile, and not inherited by sub-folders.
+    /// </remarks>
+    public string? TabGroupName { get; set; }
+
+    /// <summary>
     /// Resolves inherited defaults for a server by walking up the group hierarchy.
     /// For group "PROD/Linux/Web", checks "PROD/Linux/Web" → "PROD/Linux" → "PROD".
     /// </summary>

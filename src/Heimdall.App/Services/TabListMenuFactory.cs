@@ -45,7 +45,7 @@ internal static class TabListMenuFactory
             // checkable, so IsChecked alone left it unmarked on screen. IsChecked stays for UIA.
             var item = new MenuItem
             {
-                InputGestureText = session.TabGroupLabel,
+                InputGestureText = session.TabGroupDisplayText,
                 IsChecked = isActive,
                 FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
             };

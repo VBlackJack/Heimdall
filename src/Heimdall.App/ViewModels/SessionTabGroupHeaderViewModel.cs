@@ -52,6 +52,26 @@ public sealed partial class SessionTabGroupHeaderViewModel : ObservableObject
     [ObservableProperty]
     private string _label = string.Empty;
 
+    /// <summary>The parent folders drawn before <see cref="Label"/>, or empty when the label stands alone.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPrefix))]
+    private string _prefix = string.Empty;
+
+    /// <summary>True when parent folders are drawn before the folder name.</summary>
+    public bool HasPrefix => Prefix.Length > 0;
+
+    private string _folderAccessibleName = string.Empty;
+
+    /// <summary>
+    /// The folder as the announced name reads it: its path, or its name for the tabs followed by
+    /// its path. Held here so that a change of state rewords the name without going back to the key.
+    /// </summary>
+    internal string FolderAccessibleName
+    {
+        get => _folderAccessibleName.Length == 0 ? Key : _folderAccessibleName;
+        set => _folderAccessibleName = value ?? string.Empty;
+    }
+
     /// <summary>The folder colour as a palette hex string, or empty for the themed default.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasColor))]
