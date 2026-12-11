@@ -225,8 +225,25 @@ line under each of them. The choice is remembered.
 - Opening a session, or switching to a tab, of a collapsed folder unfolds its tabs.
 - The tabs follow the folder: move the session to another folder, or rename or recolour the
   folder, and the tab follows. A workspace restored at startup comes back arranged the same way.
-- Pinned tabs stay at the front of the strip, outside any folder's tabs. Tool tabs, quick
-  connections and sessions outside any folder are never arranged.
+- Pinned tabs stay at the front of the strip, outside any folder's tabs. Tool tabs that belong to
+  no folder are gathered behind one chip named **Tools**. Quick connections and
+  sessions outside any folder are never arranged.
+
+Two folders can share a name, such as a `VDM` folder in two projects, and then their chips read
+the same. Two settings tell them apart:
+
+- Right-click a folder in the session tree and choose **Name on the tabs...** (offered while the
+  tabs are arranged by folder, not on shared folders) to give it a name of its own on the tab
+  strip. Leave the name empty to go back to the folder's name. The name is only a label: it does
+  not rename the folder, it is not inherited by the folders inside it, and two folders may be
+  given the same name and still keep their tabs apart.
+- In a tab's menu, **Name shown for a folder** picks what a folder without such a name shows:
+  **Folder name** (the default), **Parents when names match** (the parent folders are added in
+  front, only to the folders whose names would otherwise read the same, as in `Acme / VDM`), or
+  **Full path**. A name you gave a folder always wins and is shown without parents. The choice is
+  remembered. For a folder given a name of its own, a screen reader and the tooltip of its chip read
+  the folder's path after that name, such as `Remote desktop (Acme/VDM)`; every other folder reads its
+  path alone, as before, and the path of a shared folder is marked as shared.
 
 To keep the strip short, tick **Show folders on their own row** just under it (available while
 the tabs are arranged by folder). The folders then sit on a row of their own above the strip, one

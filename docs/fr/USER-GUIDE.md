@@ -244,8 +244,27 @@ est conservé.
   recolorez le dossier, et l'onglet suit. Un espace de travail restauré au démarrage revient rangé
   de la même façon.
 - Les onglets épinglés restent en tête de la barre, hors des onglets de tout dossier. Les onglets
-  d'outils, les connexions rapides et les sessions rangées hors de tout dossier ne sont jamais
-  rangés ainsi.
+  d'outils qui n'appartiennent à aucun dossier sont réunis derrière une seule pastille nommée
+  **Outils**. Les connexions rapides et les sessions rangées hors de tout dossier ne
+  sont jamais rangées ainsi.
+
+Deux dossiers peuvent porter le même nom, par exemple un dossier `VDM` dans deux projets, et leurs
+pastilles se lisent alors de la même façon. Deux réglages permettent de les distinguer :
+
+- Faites un clic droit sur un dossier de l'arborescence des sessions et choisissez **Nom dans les
+  onglets...** (proposé tant que les onglets sont groupés par dossier, et pas sur les dossiers
+  partagés) pour lui donner un nom propre dans la barre d'onglets. Laissez le nom vide pour revenir
+  au nom du dossier. Ce nom n'est qu'une étiquette : il ne renomme pas le dossier, les dossiers qu'il
+  contient ne l'héritent pas, et deux dossiers peuvent recevoir le même nom en gardant leurs onglets
+  séparés.
+- Dans le menu d'un onglet, **Nom affiché pour un dossier** choisit ce que montre un dossier qui n'a
+  pas un tel nom : **Nom du dossier** (par défaut), **Parents si doublon** (les dossiers parents sont
+  ajoutés devant, seulement pour les dossiers dont les noms se liraient sinon de la même façon,
+  comme dans `Acme / VDM`) ou **Chemin complet**. Un nom que vous avez donné à un dossier l'emporte
+  toujours et s'affiche sans parents. Le choix est conservé. Pour un dossier qui a reçu un nom propre, un lecteur
+  d'écran et l'info-bulle de sa pastille lisent le chemin du dossier après ce nom, par exemple
+  `Bureau distant (Acme/VDM)` ; tous les autres dossiers lisent leur chemin seul, comme avant, et le
+  chemin d'un dossier partagé est marqué comme partagé.
 
 Pour garder la barre courte, cochez **Afficher les dossiers sur leur propre ligne**, juste en
 dessous (disponible tant que les onglets sont groupés par dossier). Les dossiers se placent alors

@@ -248,6 +248,10 @@
     <!-- Widths a tab title and a folder chip label are cut at, with an ellipsis. -->
     <sys:Double x:Key="SessionTabTitleMaxWidth">160</sys:Double>
     <sys:Double x:Key="SessionTabGroupLabelMaxWidth">120</sys:Double>
+    <!-- The parent folders drawn before a folder chip's label: cut at their own width, so the folder
+         name after them keeps its own. The separator sits between the two. -->
+    <sys:Double x:Key="SessionTabGroupPrefixMaxWidth">140</sys:Double>
+    <sys:String x:Key="SessionTabGroupPrefixSeparator" xml:space="preserve"> / </sys:String>
     <!-- The row of folder headers above the session tab strip (folders on their own row): the row's
          padding, a header's margin and padding, the gap after its colour dot, and the gap before
          its tab count. -->

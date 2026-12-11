@@ -566,6 +566,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
         // Session tabs grouped by folder read their group from the tree, and follow it.
         Connection.TabGroupResolver = ServerList.ResolveTabGroup;
+        Connection.TabGroupNameResolver = ServerList.ResolveTabGroupName;
         _onFolderLayoutChanged = () =>
         {
             if (_uiDispatcher.CheckAccess())
@@ -592,6 +593,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             else if (string.Equals(e.PropertyName, nameof(ConnectionViewModel.TabGroupsOnOwnRow), StringComparison.Ordinal))
             {
                 PersistTabGroupsOnOwnRowPreference(Connection.TabGroupsOnOwnRow);
+            }
+            else if (string.Equals(e.PropertyName, nameof(ConnectionViewModel.SessionTabGroupNaming), StringComparison.Ordinal))
+            {
+                PersistSessionTabGroupNamingPreference(Connection.SessionTabGroupNaming);
             }
         };
         Connection.PropertyChanged += _connectionPropertyChangedHandler;
@@ -899,6 +904,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         _applyingTabGroupingPreference = true;
         try
         {
+            Connection.SessionTabGroupNaming = settings.SessionTabGroupNaming;
             Connection.GroupTabsByFolder = settings.GroupSessionTabsByFolder;
             Connection.TabGroupsOnOwnRow = settings.SessionTabGroupsOnOwnRow;
         }
@@ -953,6 +959,30 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn("Failed to save the tab group row preference", ex);
+        }
+    }
+
+    /// <summary>Saves the choice, made from the tab strip, of what a folder shows on its tabs.</summary>
+    private void PersistSessionTabGroupNamingPreference(SessionTabGroupNaming value)
+    {
+        if (_applyingTabGroupingPreference)
+        {
+            return;
+        }
+
+        PersistSessionTabGroupNamingPreferenceAsync(value).SafeFireAndForget();
+    }
+
+    private async Task PersistSessionTabGroupNamingPreferenceAsync(SessionTabGroupNaming value)
+    {
+        try
+        {
+            await _configManager.MergeSettingAsync(
+                settings => settings.SessionTabGroupNaming = value).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn("Failed to save the tab group naming preference", ex);
         }
     }
 

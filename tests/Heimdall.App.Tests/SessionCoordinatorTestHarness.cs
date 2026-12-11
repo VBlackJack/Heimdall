@@ -839,8 +839,12 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         /// <summary>Answers an input prompt instead of echoing its default, when set.</summary>
         public Func<string?>? InputAnswer { get; set; }
 
+        /// <summary>The default value the last input prompt offered.</summary>
+        public string? LastInputDefault { get; private set; }
+
         public Task<string?> ShowInputAsync(string title, string prompt, string? defaultValue = null)
         {
+            LastInputDefault = defaultValue;
             return Task.FromResult(InputAnswer is null ? defaultValue : InputAnswer());
         }
 
@@ -961,8 +965,12 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         {
         }
 
+        /// <summary>The warnings shown, in order.</summary>
+        public List<(string Title, string Message)> Warnings { get; } = [];
+
         public void ShowWarning(string title, string message)
         {
+            Warnings.Add((title, message));
         }
     }
 

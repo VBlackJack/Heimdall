@@ -345,6 +345,45 @@ public sealed partial class SharedSessionConnectTests
     }
 
     [Fact]
+    public async Task FolderTabName_OnASharedFolder_IsRefusedAndWritesNothing()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync(LoadedTeamProvider);
+        await LoadTreeAsync(fixture);
+        List<string> statuses = [];
+        fixture.ViewModel.StatusMessageRequested += statuses.Add;
+        string key = ServerListViewModel.SharedFolderKey(SharedSessionTestData.SourceId, SharedSessionTestData.SharedFolder);
+
+        FolderTabGroupNameStatus status = await fixture.ViewModel.SetFolderTabGroupNameAsync(key, "Mine");
+
+        Assert.Equal(FolderTabGroupNameStatus.SharedFolder, status);
+        Assert.Equal(fixture.Localizer["StatusSharedFolderReadOnly"], Assert.Single(statuses));
+        Assert.False((await fixture.ConfigManager.LoadSettingsAsync()).GroupDefaults.ContainsKey(key));
+    }
+
+    [Fact]
+    public async Task TabGroupName_OfASharedFolder_IsItsSourceNameAndPathWithTheSharedMark()
+    {
+        await using Fixture fixture = await Fixture.CreateAsync(LoadedTeamProvider);
+        await LoadTreeAsync(fixture, LocalProfile(LocalInSharedFolderId, SharedSessionTestData.SharedFolder));
+        string sharedKey = fixture.ViewModel.ResolveTabGroup(fixture.Shared.Profile.Id)!.Key;
+
+        SessionTabGroupNameInfo shared = fixture.ViewModel.ResolveTabGroupName(sharedKey)!;
+        SessionTabGroupNameInfo local = fixture.ViewModel.ResolveTabGroupName(SharedSessionTestData.SharedFolder)!;
+
+        Assert.Null(shared.CustomName);
+        Assert.Equal([TeamSourceName, SharedSessionTestData.SharedFolder], shared.Segments);
+        Assert.Equal(
+            fixture.Localizer.Format("SessionTabGroupSharedPathA11y", TeamSourceName + "/" + SharedSessionTestData.SharedFolder),
+            shared.DisplayPath);
+        Assert.DoesNotContain(ServerListViewModel.SharedFolderKeyPrefix, shared.DisplayPath, StringComparison.Ordinal);
+        Assert.DoesNotContain(SharedSessionTestData.SourceId, shared.DisplayPath, StringComparison.Ordinal);
+
+        // A local folder spelled like the shared one stays distinguishable from it.
+        Assert.Equal(SharedSessionTestData.SharedFolder, local.DisplayPath);
+        Assert.NotEqual(local.DisplayPath, shared.DisplayPath);
+    }
+
+    [Fact]
     public async Task SchedulerRules_ReachSharedRows_ByIdentifierAndByName()
     {
         await using Fixture fixture = await Fixture.CreateAsync(LoadedTeamProvider);

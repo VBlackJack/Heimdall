@@ -1751,6 +1751,39 @@
                                                     </Style>
                                                 </Ellipse.Style>
                                             </Ellipse>
+                                            <!-- The parent folders that tell this folder from another of the same name,
+                                                 in the label's brush in every state; both blocks fold away when there are none. -->
+                                            <TextBlock Text="{Binding Prefix}"
+                                                       FontSize="{StaticResource FontSizeSmallCaption}"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" MaxWidth="{StaticResource SessionTabGroupPrefixMaxWidth}"
+                                                       Visibility="{Binding HasPrefix, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsShown}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{StaticResource SessionTabGroupPrefixSeparator}"
+                                                       FontSize="{StaticResource FontSizeSmallCaption}"
+                                                       VerticalAlignment="Center"
+                                                       Visibility="{Binding HasPrefix, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsShown}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                             <TextBlock Text="{Binding Label}"
                                                        FontSize="{StaticResource FontSizeSmallCaption}"
                                                        VerticalAlignment="Center"
@@ -1912,6 +1945,17 @@
                                                                 </Style>
                                                             </Ellipse.Style>
                                                         </Ellipse>
+                                                        <TextBlock Text="{Binding TabGroupPrefix}"
+                                                                   FontSize="{StaticResource FontSizeSmallCaption}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis" MaxWidth="{StaticResource SessionTabGroupPrefixMaxWidth}"
+                                                                   Visibility="{Binding HasTabGroupPrefix, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                        <TextBlock Text="{StaticResource SessionTabGroupPrefixSeparator}"
+                                                                   FontSize="{StaticResource FontSizeSmallCaption}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding HasTabGroupPrefix, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                                         <TextBlock Text="{Binding TabGroupLabel}"
                                                                    FontSize="{StaticResource FontSizeSmallCaption}" FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource TextPrimaryBrush}"

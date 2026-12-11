@@ -54,6 +54,9 @@ public partial class ConnectionViewModel
 
     private const string ToolsTabGroupLabelKey = "SessionTabGroupTools";
 
+    // A folder with a name of its own on the tabs reads "name (path)" in the announced names.
+    private const string TabGroupFolderNamedKey = "SessionTabGroupFolderNamedA11y";
+
     // The tools group is not a folder: it is announced with wording of its own.
     private const string ToolsChipExpandedKey = "SessionTabGroupToolsChipExpandedA11y";
     private const string ToolsChipCollapsedKey = "SessionTabGroupToolsChipCollapsedA11y";
@@ -89,6 +92,8 @@ public partial class ConnectionViewModel
 
     private Func<string, SessionTabGroupInfo?>? _tabGroupResolver;
 
+    private Func<string, SessionTabGroupNameInfo?>? _tabGroupNameResolver;
+
     /// <summary>
     /// True when the session tabs are grouped by the folder of their profile.
     /// </summary>
@@ -103,6 +108,13 @@ public partial class ConnectionViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTabGroupRowActive))]
     private bool _tabGroupsOnOwnRow;
+
+    /// <summary>
+    /// What a folder shows on the strip when it has no name of its own for the tabs. Only takes
+    /// effect while <see cref="GroupTabsByFolder"/> is on.
+    /// </summary>
+    [ObservableProperty]
+    private SessionTabGroupNaming _sessionTabGroupNaming;
 
     /// <summary>True when the folders are on their own row: grouping on and the option chosen.</summary>
     public bool IsTabGroupRowActive => GroupTabsByFolder && TabGroupsOnOwnRow;
@@ -130,6 +142,21 @@ public partial class ConnectionViewModel
         }
     }
 
+    /// <summary>
+    /// Answers what names a folder group on the strip: the name it was given for the tabs, the
+    /// names of the folders above it and its path. Null for the tools group and for a folder the
+    /// tree does not hold, whose label is then left as the resolver gave it. Supplied by the shell.
+    /// </summary>
+    internal Func<string, SessionTabGroupNameInfo?>? TabGroupNameResolver
+    {
+        get => _tabGroupNameResolver;
+        set
+        {
+            _tabGroupNameResolver = value;
+            RefreshTabGroups();
+        }
+    }
+
     /// <summary>The folder groups currently collapsed. Exposed for tests.</summary>
     internal IReadOnlyCollection<string> CollapsedTabGroups => _collapsedTabGroups;
 
@@ -137,6 +164,11 @@ public partial class ConnectionViewModel
     {
         LeaveTabGroupRowModeIfEnded();
         RefreshTabGroups();
+    }
+
+    partial void OnSessionTabGroupNamingChanged(SessionTabGroupNaming value)
+    {
+        RefreshTabGroupFlags();
     }
 
     partial void OnTabGroupsOnOwnRowChanged(bool value)
@@ -522,9 +554,57 @@ public partial class ConnectionViewModel
         }
 
         session.TabGroupKey = group?.Key;
-        session.TabGroupLabel = group?.Label ?? string.Empty;
+        session.TabGroupBaseLabel = group?.Label ?? string.Empty;
+        session.TabGroupLabel = session.TabGroupBaseLabel;
+        session.TabGroupPrefix = string.Empty;
         session.TabGroupColor = group?.Color ?? string.Empty;
     }
+
+    /// <summary>
+    /// Gives every group present in the strip the text it shows and the folder text its announced
+    /// names read. A group's label depends on the other groups present, so it is worked out for
+    /// all of them together, every time the strip changes.
+    /// </summary>
+    private void ApplyTabGroupLabels()
+    {
+        var groups = new List<SessionTabGroupLabelInput>();
+        var infos = new Dictionary<string, SessionTabGroupNameInfo?>(StringComparer.OrdinalIgnoreCase);
+        foreach (SessionTabViewModel session in ActiveSessions)
+        {
+            if (session.TabGroupKey is not { } key || infos.ContainsKey(key))
+            {
+                continue;
+            }
+
+            SessionTabGroupNameInfo? info = _tabGroupNameResolver is not null && !IsToolsTabGroup(key)
+                ? _tabGroupNameResolver(key)
+                : null;
+            infos[key] = info;
+            groups.Add(new SessionTabGroupLabelInput(key, session.TabGroupBaseLabel, info));
+        }
+
+        Dictionary<string, SessionTabGroupLabel> labels = SessionTabGroupLabels.Compute(groups, SessionTabGroupNaming);
+        foreach (SessionTabViewModel session in ActiveSessions)
+        {
+            if (session.TabGroupKey is not { } key || !labels.TryGetValue(key, out SessionTabGroupLabel label))
+            {
+                session.TabGroupPrefix = string.Empty;
+                session.TabGroupFolderText = string.Empty;
+                continue;
+            }
+
+            session.TabGroupPrefix = label.Prefix;
+            session.TabGroupLabel = label.Label;
+            session.TabGroupFolderText = FolderTextOf(key, infos[key]);
+        }
+    }
+
+    private string FolderTextOf(string key, SessionTabGroupNameInfo? info)
+        => info is null
+            ? key
+            : info.CustomName is { } name
+                ? _localizer.Format(TabGroupFolderNamedKey, name, info.DisplayPath)
+                : info.DisplayPath;
 
     /// <summary>
     /// Recomputes which tab heads each group, which are folded away, and what the chip announces.
@@ -535,6 +615,7 @@ public partial class ConnectionViewModel
     {
         bool ownRow = IsTabGroupRowActive;
         _wasTabGroupRowActive = ownRow;
+        ApplyTabGroupLabels();
 
         var present = new List<string>();
         var presentSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -579,7 +660,7 @@ public partial class ConnectionViewModel
                 : NearestTabOutsideGroup(ActiveSessions, key) is null
                     ? tools ? ToolsChipLoneKey : TabGroupChipLoneKey
                     : tools ? ToolsChipExpandedKey : TabGroupChipExpandedKey;
-            session.TabGroupAccessibleName = _localizer.Format(chipKey, key);
+            session.TabGroupAccessibleName = _localizer.Format(chipKey, session.TabGroupFolderText);
         }
 
         // A group that no longer has a tab forgets it was collapsed: the next tab of that folder
@@ -640,6 +721,7 @@ public partial class ConnectionViewModel
         header.Attention = attention;
 
         string key = header.Key;
+        string folder = header.FolderAccessibleName;
         bool tools = IsToolsTabGroup(key);
         header.AccessibleName = attention switch
         {
@@ -647,25 +729,25 @@ public partial class ConnectionViewModel
                 count,
                 tools ? ToolsHeaderShownOneKey : TabGroupHeaderShownOneKey,
                 tools ? ToolsHeaderShownKey : TabGroupHeaderShownKey,
-                key,
+                folder,
                 count),
             SessionTabGroupAttention.Failed => _localizer.FormatCount(
                 count,
                 tools ? ToolsHeaderHiddenFailedOneKey : TabGroupHeaderHiddenFailedOneKey,
                 tools ? ToolsHeaderHiddenFailedKey : TabGroupHeaderHiddenFailedKey,
-                key,
+                folder,
                 count),
             SessionTabGroupAttention.Disconnected => _localizer.FormatCount(
                 count,
                 tools ? ToolsHeaderHiddenDisconnectedOneKey : TabGroupHeaderHiddenDisconnectedOneKey,
                 tools ? ToolsHeaderHiddenDisconnectedKey : TabGroupHeaderHiddenDisconnectedKey,
-                key,
+                folder,
                 count),
             _ => _localizer.FormatCount(
                 count,
                 tools ? ToolsHeaderHiddenOneKey : TabGroupHeaderHiddenOneKey,
                 tools ? ToolsHeaderHiddenKey : TabGroupHeaderHiddenKey,
-                key,
+                folder,
                 count),
         };
     }
@@ -780,6 +862,8 @@ public partial class ConnectionViewModel
 
             bool shown = !_collapsedTabGroups.Contains(key);
             header.Label = head.TabGroupLabel;
+            header.Prefix = head.TabGroupPrefix;
+            header.FolderAccessibleName = head.TabGroupFolderText;
             header.Color = head.TabGroupColor;
             header.TabCount = count;
             header.IsShown = shown;

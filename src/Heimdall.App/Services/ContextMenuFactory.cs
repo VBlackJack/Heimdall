@@ -715,6 +715,13 @@ public sealed class ContextMenuFactory
             renameItem.Click += (_, _) => callbacks.BeginInlineRename(folder);
             menu.Items.Add(renameItem);
             menu.Items.Add(CreateFolderColorMenu(vm, folder));
+
+            // The name only matters on the tab strip, and only while the tabs are arranged by folder.
+            if (vm.Connection.GroupTabsByFolder)
+            {
+                menu.Items.Add(CreateFolderTabNameItem(vm, folder));
+            }
+
             menu.Items.Add(CreateMoveFolderMenu(vm, folder, callbacks));
             AddMoveStepItems(
                 menu.Items,
@@ -1138,6 +1145,65 @@ public sealed class ContextMenuFactory
         menu.Items.Add(CreateAddToolMenuItem(vm, callbacks));
 
         return menu;
+    }
+
+    private static MenuItem CreateFolderTabNameItem(MainViewModel vm, FolderViewModel folder)
+    {
+        MenuItem item = new() { Header = vm.Localize("TreeCtxFolderTabName") };
+        item.Click += async (_, _) => await SetFolderTabNameFromMenuAsync(vm, folder.FullPath);
+        return item;
+    }
+
+    /// <summary>
+    /// Asks for the name a folder carries on the session tab strip and saves it. Cancelling leaves
+    /// the folder as it was; an empty answer takes the name away.
+    /// </summary>
+    /// <remarks>
+    /// A failure is caught and reported on the status line, for the same reason as in
+    /// <see cref="CreateFolderFromMenuAsync"/>: the click handler that awaits this is async void.
+    /// </remarks>
+    internal static async Task SetFolderTabNameFromMenuAsync(MainViewModel vm, string folderPath)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+
+        try
+        {
+            string title = vm.Localize("FolderTabNameDialogTitle");
+            string? requested = await vm.DialogService.ShowInputAsync(
+                title,
+                vm.Localize("FolderTabNameDialogPrompt"),
+                vm.ServerList.TabGroupNamePrefill(folderPath));
+            if (requested is null)
+            {
+                return;
+            }
+
+            switch (await vm.ServerList.SetFolderTabGroupNameAsync(folderPath, requested))
+            {
+                case FolderTabGroupNameStatus.InvalidName:
+                    vm.DialogService.ShowWarning(title, vm.Localize("FolderTabNameInvalid"));
+                    break;
+
+                case FolderTabGroupNameStatus.NameTooLong:
+                    vm.DialogService.ShowWarning(
+                        title,
+                        vm.GetLocalizer().Format("FolderTabNameTooLong", FolderTabGroupName.MaxLength));
+                    break;
+
+                case FolderTabGroupNameStatus.SaveFailed:
+                    vm.StatusText = vm.Localize("StatusFolderTabNameSaveFailed");
+                    break;
+
+                case FolderTabGroupNameStatus.Saved:
+                case FolderTabGroupNameStatus.SharedFolder:
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Error("Naming a folder for the tabs from the tree menu failed", ex);
+            vm.StatusText = vm.Localize("StatusFolderTabNameSaveFailed");
+        }
     }
 
     /// <summary>

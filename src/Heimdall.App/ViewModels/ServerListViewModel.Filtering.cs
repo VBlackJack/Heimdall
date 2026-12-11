@@ -25,6 +25,9 @@ public partial class ServerListViewModel
 {
     private const string NoGroupProjectionKey = "::projection:nogroup";
 
+    // A shared folder is announced under its source's name, marked as shared.
+    private const string SharedPathKey = "SessionTabGroupSharedPathA11y";
+
     private StableFolderNode _stableTreeRoot = StableFolderNode.CreateRoot();
     private readonly Dictionary<string, StableFolderNode> _stableFoldersByPath =
         new(StringComparer.OrdinalIgnoreCase);
@@ -636,6 +639,138 @@ public partial class ServerListViewModel
 
         FolderViewModel folder = node.ViewModel!;
         return new SessionTabGroupInfo(folder.FullPath, folder.Name, folder.Color);
+    }
+
+    /// <summary>
+    /// What names a folder group on the tab strip: the name it was given for the tabs, the names
+    /// of the folders above it, and the path to show someone who cannot see the strip. Null when
+    /// the tree holds no folder under <paramref name="key"/>.
+    /// </summary>
+    /// <remarks>
+    /// The segments are the names the tree's nodes carry, found by walking the tree down to the
+    /// folder rather than by cutting the key: the tree is the one place that knows where a folder
+    /// name ends. The name for the tabs is filed under the node's own path, which is spelled as the
+    /// settings spell it, while the tree compares paths ignoring case.
+    /// </remarks>
+    internal SessionTabGroupNameInfo? ResolveTabGroupName(string key)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            return null;
+        }
+
+        var chain = new List<FolderViewModel>();
+        if (!TryFindFolderChain(_stableTreeRoot, key, chain))
+        {
+            return null;
+        }
+
+        FolderViewModel folder = chain[^1];
+        IReadOnlyList<string> segments = [.. chain.Select(node => node.Name)];
+        if (folder.IsShared)
+        {
+            // Under its source's name and marked as shared, so a source named like a local folder
+            // is still told apart from it.
+            string sourcePath = string.IsNullOrEmpty(folder.SharedPath)
+                ? folder.SharedSourceName
+                : folder.SharedSourceName + SharedFolderSeparator + folder.SharedPath;
+            return new SessionTabGroupNameInfo(null, segments, _localizer.Format(SharedPathKey, sourcePath));
+        }
+
+        string? custom = _currentSettings?.GroupDefaults is { } defaults
+            && defaults.TryGetValue(folder.FullPath, out GroupDefaultsDto? entry)
+                ? FolderTabGroupName.Clean(entry.TabGroupName)
+                : null;
+        return new SessionTabGroupNameInfo(custom, segments, folder.FullPath);
+    }
+
+    /// <summary>
+    /// The text to offer when a local folder's tab name is edited: its stored name when that would
+    /// be accepted as typed, otherwise empty.
+    /// </summary>
+    internal string TabGroupNamePrefill(string folderPath)
+        => _currentSettings?.GroupDefaults is { } defaults
+            && defaults.TryGetValue(folderPath, out GroupDefaultsDto? entry)
+                ? FolderTabGroupName.Prefill(entry.TabGroupName)
+                : string.Empty;
+
+    private static bool TryFindFolderChain(StableFolderNode parent, string key, List<FolderViewModel> chain)
+    {
+        foreach (StableFolderNode child in parent.Children)
+        {
+            if (child.IsNoGroup || child.ViewModel is not { } folder)
+            {
+                continue;
+            }
+
+            bool isTarget = string.Equals(folder.FullPath, key, StringComparison.OrdinalIgnoreCase);
+            if (!isTarget
+                && !key.StartsWith(folder.FullPath + '/', StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            chain.Add(folder);
+            if (isTarget || TryFindFolderChain(child, key, chain))
+            {
+                return true;
+            }
+
+            chain.RemoveAt(chain.Count - 1);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Gives a folder a name of its own on the session tab strip, or takes it away.
+    /// </summary>
+    /// <param name="folderPath">The folder's full path.</param>
+    /// <param name="name">The name to show; null or blank to go back to the folder's own name.</param>
+    /// <remarks>
+    /// Clearing a name the folder never had writes nothing: it would otherwise leave an empty
+    /// entry in the folder defaults. The settings change the write raises moves the tabs.
+    /// </remarks>
+    public async Task<FolderTabGroupNameStatus> SetFolderTabGroupNameAsync(string folderPath, string? name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
+        if (IsSharedFolderKey(folderPath))
+        {
+            ReportSharedFolderReadOnly();
+            return FolderTabGroupNameStatus.SharedFolder;
+        }
+
+        FolderTabGroupNameStatus status = FolderTabGroupName.Validate(name, out string? normalized);
+        if (status != FolderTabGroupNameStatus.Saved)
+        {
+            return status;
+        }
+
+        try
+        {
+            await _configManager.MergeSettingAsync(settings =>
+            {
+                if (!settings.GroupDefaults.TryGetValue(folderPath, out GroupDefaultsDto? entry))
+                {
+                    if (normalized is null)
+                    {
+                        return;
+                    }
+
+                    entry = new GroupDefaultsDto();
+                    settings.GroupDefaults[folderPath] = entry;
+                }
+
+                entry.TabGroupName = normalized;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn("Failed to save the tab name of a server folder", ex);
+            return FolderTabGroupNameStatus.SaveFailed;
+        }
+
+        return FolderTabGroupNameStatus.Saved;
     }
 
     /// <summary>
