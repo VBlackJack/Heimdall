@@ -163,6 +163,11 @@ public partial class ConnectionViewModel : ObservableObject
             {
                 ApplyPinnedOrdering();
             }
+            else
+            {
+                // The label was reset to the folder's own name; the strip decides what it shows.
+                RefreshTabGroupFlags();
+            }
         }
 
         if (IsTabGroupRowActive

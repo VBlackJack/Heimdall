@@ -333,6 +333,7 @@ public sealed class SessionTabContextMenuFactory
         ownRowItem.Checked += (_, _) => vm.Connection.TabGroupsOnOwnRow = true;
         ownRowItem.Unchecked += (_, _) => vm.Connection.TabGroupsOnOwnRow = false;
         menu.Items.Add(ownRowItem);
+        menu.Items.Add(CreateTabGroupNamingMenu(vm));
 
         if (vm.Connection.HasRecentlyClosedTab)
         {
@@ -371,6 +372,85 @@ public sealed class SessionTabContextMenuFactory
                 CommandParameter = session
             });
         }
+    }
+
+    private static readonly (SessionTabGroupNaming Naming, string HeaderKey)[] TabGroupNamingChoices =
+    [
+        (SessionTabGroupNaming.FolderName, "SessionTabGroupNamingFolderName"),
+        (SessionTabGroupNaming.ParentsWhenAmbiguous, "SessionTabGroupNamingParentsWhenAmbiguous"),
+        (SessionTabGroupNaming.FullPath, "SessionTabGroupNamingFullPath"),
+    ];
+
+    /// <summary>
+    /// The submenu that picks what a folder shows on its tabs: exactly one choice is ticked, and
+    /// ticking the current one again leaves it so.
+    /// </summary>
+    private static MenuItem CreateTabGroupNamingMenu(MainViewModel vm)
+    {
+        var menu = new MenuItem
+        {
+            Header = vm.Localize("SessionTabGroupNamingMenu"),
+            IsEnabled = vm.Connection.GroupTabsByFolder
+        };
+
+        var items = new List<(SessionTabGroupNaming Naming, MenuItem Item)>();
+        bool settling = false;
+        foreach ((SessionTabGroupNaming naming, string headerKey) in TabGroupNamingChoices)
+        {
+            var item = new MenuItem
+            {
+                Header = vm.Localize(headerKey),
+                IsCheckable = true,
+                IsChecked = vm.Connection.SessionTabGroupNaming == naming
+            };
+
+            // Hung off the checked state, not Click, like the items above it. The group is a radio
+            // set made by hand: choosing one unticks the others, and unticking the chosen one
+            // ticks it back, which writes nothing since the choice has not moved.
+            item.Checked += (_, _) =>
+            {
+                if (settling)
+                {
+                    return;
+                }
+
+                settling = true;
+                try
+                {
+                    vm.Connection.SessionTabGroupNaming = naming;
+                    foreach ((SessionTabGroupNaming other, MenuItem otherItem) in items)
+                    {
+                        otherItem.IsChecked = other == naming;
+                    }
+                }
+                finally
+                {
+                    settling = false;
+                }
+            };
+            item.Unchecked += (_, _) =>
+            {
+                if (settling || vm.Connection.SessionTabGroupNaming != naming)
+                {
+                    return;
+                }
+
+                settling = true;
+                try
+                {
+                    item.IsChecked = true;
+                }
+                finally
+                {
+                    settling = false;
+                }
+            };
+
+            items.Add((naming, item));
+            menu.Items.Add(item);
+        }
+
+        return menu;
     }
 
     // ── Close ────────────────────────────────────────────────────────

@@ -12,6 +12,12 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+- Session tabs arranged by folder: two folders of the same name (a `VDM` folder in two projects) can now be told apart. A folder's menu in the session tree offers **Name on the tabs...** to give it a name of its own on the tab strip (up to 60 characters; not offered on shared folders; stored with the folder's colour, never inherited by its sub-folders), and a tab's menu offers **Name shown for a folder**: the folder name (the default, as before), the folder name behind its parents only where two names would read the same, or the full path. The tooltip and the name a screen reader reads follow, as `name (path)` for a folder with a name of its own; a folder without one reads as before.
+- Session tabs arranged by folder: a shared folder is now announced under its source's name and path, marked as shared, instead of its internal key.
+- Documentation: the user guide no longer says that tool tabs are never arranged by folder; tool tabs that belong to no folder are gathered behind one chip named Tools.
+
 ## 2026-12-11: SSH terminals that keep pasted commands readable, a log that stops repeating what others wrote (v2026.121101)
 
 - SSH through Plink: a long command line no longer redraws over the prompt after the pane is resized. Plink never sends a window change, so the remote shell keeps the launch size while xterm used to refit to the new pane (a 267 character command took 3 rows for the shell and 2 on screen). The terminal now holds its grid at the launched columns and rows for as long as the session cannot follow a resize, for an SSH tab over Plink only (not the local shell, WinRM, the built-in SSH client or ConPTY). A larger pane leaves a blank area to the right and below; a smaller pane shrinks the font down to its minimum, then scrolls and keeps the cursor in view; a zoom you apply yourself wins over the shrink, and the shrink is never saved as your font size. The size the terminal reports stays the capacity of the pane, so a reconnection, the other tabs and the "Width fixed" badge still use the real pane size. A cast recording of a held session records the launch size, and no resize after it (a recording started while connecting gets one resize event with the held size when the hold is applied). A reconnection starts at the size of the pane at the current zoom. The hold ends when the session ends (troubleshooting entry 54).

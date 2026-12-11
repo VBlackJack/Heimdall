@@ -462,6 +462,14 @@ public sealed class AppSettings
     /// <see cref="GroupSessionTabsByFolder"/> is off.
     /// </summary>
     public bool SessionTabGroupsOnOwnRow { get; set; }
+
+    /// <summary>
+    /// What a folder shows on the session tab strip: its own name, its name with the parents that
+    /// tell it apart from another folder, or its whole path. A name given to a folder for the tabs
+    /// always wins. Has no effect while <see cref="GroupSessionTabsByFolder"/> is off.
+    /// </summary>
+    [JsonConverter(typeof(SessionTabGroupNamingJsonConverter))]
+    public SessionTabGroupNaming SessionTabGroupNaming { get; set; } = SessionTabGroupNaming.FolderName;
     public Dictionary<string, bool> SidebarExpandedCategories { get; set; } = new();
     public List<string> FavoriteToolIds { get; set; } = new();
 
