@@ -59,6 +59,9 @@ installé).
 > WebView2, c'est que la machine n'a pas Edge. Installez Microsoft Edge et redémarrez Heimdall, ou
 > réinstallez avec l'édition Self-Contained.
 
+> Si votre antivirus signale Heimdall, ne restaurez pas le fichier depuis la quarantaine et
+> n'ajoutez pas d'exclusion : voir [Antivirus - Heimdall est signalé comme une menace](TROUBLESHOOTING.md#antivirus-flags-heimdall).
+
 ---
 
 ## Votre première connexion
