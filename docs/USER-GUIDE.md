@@ -57,6 +57,9 @@ or a **zip** (unzip it anywhere and run `Heimdall.exe`, nothing is installed).
 > the machine has no Edge. Install Microsoft Edge and restart Heimdall, or reinstall using the
 > Self-Contained edition.
 
+> If your antivirus reports Heimdall, check your download before you restore anything: see
+> [Antivirus - Heimdall Is Reported as a Threat](TROUBLESHOOTING.md#antivirus-flags-heimdall).
+
 ---
 
 ## Your first connection

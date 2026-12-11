@@ -83,6 +83,7 @@ Index de tous les problèmes rencontrés pendant le développement et de leurs s
 66. [SSH - "La clé d'agent choisie pour cette session ... n'est chargée"](#ssh-agent-key-not-loaded)
 67. [SSH - Une session avec une clé d'agent choisie est refusée sur le chemin Plink](#ssh-agent-key-plink-refused)
 68. [SSH - Se connecter avec Kerberos ou une clé Pageant par Plink](#ssh-plink-kerberos-pageant)
+69. [Antivirus - Heimdall est signalé comme une menace](#antivirus-flags-heimdall)
 
 ---
 
@@ -1335,3 +1336,30 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
 - Une session sans nom d'utilisateur est toujours refusée avant la demande : renseignez un nom d'utilisateur dans la session.
 
 **Fichiers** : `Services/Handlers/SshHandler.cs`, `Views/EmbeddedSshView.xaml.cs`, `Services/TerminalReconnectPolicy.cs`
+
+---
+
+<a id="antivirus-flags-heimdall"></a>
+## 69. Antivirus - Heimdall est signalé comme une menace
+
+**Symptôme** : Windows Defender ou un autre antivirus signale un fichier de Heimdall, le met en quarantaine, et Heimdall ne démarre plus ou disparaît.
+
+**Cause racine** : les versions de Heimdall ne sont pas encore signées (voir [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)). Un programme récent, non signé et vu sur peu de machines peut être jugé suspect sur sa seule réputation ou par apprentissage automatique ; avec Defender, un nom de détection qui se termine par `!ml` est un verdict de ce type. C'est souvent un faux positif, mais le nom seul ne le prouve pas : vérifiez d'abord le fichier.
+
+**Solution** :
+
+1. Notez le nom de la détection et le fichier concerné. Dans Windows : `Sécurité Windows > Protection contre les virus et menaces > Historique de protection`.
+2. Vérifiez que votre téléchargement est bien le fichier publié. Prenez l'installeur, le zip ou le MSI téléchargé, ou téléchargez-le à nouveau depuis la page [Releases](https://github.com/VBlackJack/Heimdall/releases), puis lancez ceci dans PowerShell avec le nom de votre fichier :
+
+   ```powershell
+   Get-FileHash .\Heimdall_<version>_Standard_Setup.exe -Algorithm SHA256
+   ```
+
+3. Comparez le résultat avec la ligne du même fichier dans `SHA256SUMS.txt`, publié avec chaque version. Les majuscules et les minuscules ne comptent pas.
+4. Si les deux valeurs diffèrent, ne lancez pas le fichier. Supprimez-le et téléchargez-le à nouveau depuis la page Releases. Si elles diffèrent encore, utilisez le signalement privé décrit dans [SECURITY.md](SECURITY.md).
+5. Si elles sont identiques, le fichier est bien celui que nous avons publié. Indiquez-nous dans une [issue](https://github.com/VBlackJack/Heimdall/issues) la version de Heimdall, l'édition, l'antivirus, le nom de la détection et le fichier concerné. Vous pouvez aussi envoyer le fichier à Microsoft comme faux positif : [envoyer un fichier pour analyse](https://www.microsoft.com/en-us/wdsi/filesubmission).
+6. Mettez à jour les définitions de l'antivirus et relancez une analyse : un tel verdict peut disparaître de lui-même. Sur une machine gérée, demandez à votre administrateur avant de restaurer quoi que ce soit.
+
+**À éviter** : n'ajoutez pas d'exclusion d'antivirus pour le dossier de Heimdall. L'installeur par utilisateur place Heimdall dans un dossier où tout programme lancé sous votre compte peut écrire : l'exclusion couvrirait aussi tout ce qui y serait déposé.
+
+**Limites** : les empreintes couvrent les fichiers de la page Releases, pas chaque fichier qu'ils contiennent. Elles ne se comparent donc pas à `Heimdall.dll` ou `Heimdall.exe` une fois installés. Une empreinte identique prouve que le téléchargement est le fichier publié ; ce n'est pas une analyse.
