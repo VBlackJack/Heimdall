@@ -56,11 +56,11 @@
       },
       "Xunit.StaFact": {
         "type": "Direct",
-        "requested": "[1.1.11, )",
-        "resolved": "1.1.11",
-        "contentHash": "4BQRW9vXjger1WWPZY5TJ1t0MhPdQ8ue/UjGjgh+2QOqgrQKWpIXf++VN4IywUzFfgi8R2hq2hSD80TGKAQc7Q==",
+        "requested": "[1.2.69, )",
+        "resolved": "1.2.69",
+        "contentHash": "DQl0Fzz+6jIoShxBK8jQkoh8Fy6AQ++ldJuFRjiLHVbazisMhHHDTGMPyAmB0Eups9tBCJ9GgFvHmalRR9UfXQ==",
         "dependencies": {
-          "xunit.extensibility.execution": "2.4.1"
+          "xunit.extensibility.execution": "2.4.2"
         }
       },
       "AvalonEdit": {
