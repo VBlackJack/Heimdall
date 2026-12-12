@@ -182,7 +182,7 @@
             <DataGrid x:Name="ResultsGrid" Grid.Row="2"
                       ItemsSource="{Binding OutputView}"
                       Visibility="{Binding ShowGrid, Converter={StaticResource BoolToVisibilityConverter}}"
-                      AutoGenerateColumns="True" IsReadOnly="True"
+                      AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True" CanUserReorderColumns="True"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       SelectionMode="Extended" SelectionUnit="FullRow"

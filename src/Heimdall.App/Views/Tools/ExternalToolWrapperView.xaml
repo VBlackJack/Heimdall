@@ -100,7 +100,7 @@
 
             <!-- CSV DataGrid mode -->
             <DataGrid x:Name="ResultsGrid" Visibility="Collapsed"
-                      AutoGenerateColumns="True" IsReadOnly="True"
+                      AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True" CanUserReorderColumns="True"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       SelectionMode="Extended" SelectionUnit="FullRow"

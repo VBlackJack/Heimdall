@@ -132,6 +132,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         _viewState.Begin();
         TxtOutput.Text = string.Empty;
         ResultsGrid.ItemsSource = null;
+        ResultsGrid.Columns.Clear();
 
         try
         {
@@ -293,6 +294,12 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         {
             DisplayTextOutput(output.Text);
             return;
+        }
+
+        ResultsGrid.Columns.Clear();
+        foreach (DataGridColumn column in RecipeToolView.BuildResultColumns(table))
+        {
+            ResultsGrid.Columns.Add(column);
         }
 
         ResultsGrid.ItemsSource = table.DefaultView;
