@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.ComponentModel;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -57,6 +58,16 @@ public enum CipherStrength
 }
 
 /// <summary>
+/// Outcome of probing a TLS protocol version or cipher suite.
+/// </summary>
+public enum TlsProbeStatus
+{
+    NotSupported,
+    Supported,
+    NotTested
+}
+
+/// <summary>
 /// Severity level for a TLS audit finding.
 /// </summary>
 public enum TlsFindingSeverity
@@ -82,8 +93,22 @@ public sealed class TlsProtocolDefinition
 /// </summary>
 public sealed class TlsProtocolTestResult
 {
+    private TlsProbeStatus? _status;
+
     public required string Name { get; init; }
-    public required bool Supported { get; init; }
+
+    public bool Supported
+    {
+        get => Status == TlsProbeStatus.Supported;
+        init => _status = value ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported;
+    }
+
+    public TlsProbeStatus Status
+    {
+        get => _status ?? TlsProbeStatus.NotSupported;
+        init => _status = value;
+    }
+
     public required TlsProtocolRating Rating { get; init; }
 }
 
@@ -129,6 +154,7 @@ public static class TlsAuditEngine
 {
     public static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(10);
     public const int DefaultTlsPort = 443;
+    private const int SecEUnsupportedFunction = unchecked((int)0x80090302);
 
 #pragma warning disable CA5397, CS0618, SYSLIB0039
     /// <summary>Protocol versions to test, from weakest to strongest.</summary>
@@ -235,10 +261,12 @@ public static class TlsAuditEngine
 
     /// <summary>
     /// Calculates the overall TLS grade based on protocol support and cipher analysis.
+    /// When cipher suites could not be tested, the grade is capped at A.
     /// </summary>
     public static TlsGrade CalculateGrade(
         IReadOnlyList<TlsProtocolTestResult> protocols,
-        IReadOnlyList<TlsCipherInfo> ciphers)
+        IReadOnlyList<TlsCipherInfo> ciphers,
+        bool ciphersTested = true)
     {
         var ssl3 = protocols.Any(p => p is { Name: "SSL 3.0", Supported: true });
         var tls10 = protocols.Any(p => p is { Name: "TLS 1.0", Supported: true });
@@ -247,7 +275,8 @@ public static class TlsAuditEngine
         var tls13 = protocols.Any(p => p is { Name: "TLS 1.3", Supported: true });
 
         var hasWeakCiphers = ciphers.Any(c =>
-            c.SuiteName.Contains("3DES", StringComparison.Ordinal)
+            c.Strength == CipherStrength.Weak
+            || c.SuiteName.Contains("3DES", StringComparison.Ordinal)
             || c.SuiteName.Contains("RC4", StringComparison.Ordinal));
 
         var hasCbcCiphers = ciphers.Any(c => c.SuiteName.Contains("CBC", StringComparison.Ordinal));
@@ -260,7 +289,7 @@ public static class TlsAuditEngine
         if (hasWeakCiphers) return TlsGrade.D;
         if (tls10 || tls11) return TlsGrade.C;
         if (hasCbcCiphers) return TlsGrade.B;
-        if (tls12 && tls13 && !hasNonPfs) return TlsGrade.APlus;
+        if (tls12 && tls13 && !hasNonPfs) return ciphersTested ? TlsGrade.APlus : TlsGrade.A;
         if (tls12 || tls13) return TlsGrade.A;
         return TlsGrade.T;
     }
@@ -271,7 +300,8 @@ public static class TlsAuditEngine
     public static List<TlsAuditFinding> BuildFindings(
         IReadOnlyList<TlsProtocolTestResult> protocols,
         IReadOnlyList<TlsCipherInfo> ciphers,
-        Func<string, string>? localize = null)
+        Func<string, string>? localize = null,
+        bool ciphersTested = true)
     {
         var findings = new List<TlsAuditFinding>();
 
@@ -302,7 +332,16 @@ public static class TlsAuditEngine
             });
         }
 
-        if (protocols.All(p => p.Name != "TLS 1.3" || !p.Supported))
+        var tls13Result = protocols.FirstOrDefault(p => p.Name == "TLS 1.3");
+        if (tls13Result is { Status: TlsProbeStatus.NotTested })
+        {
+            findings.Add(new TlsAuditFinding
+            {
+                Severity = TlsFindingSeverity.Warning,
+                Message = L(localize, "ToolTlsAuditFindingTls13NotTested")
+            });
+        }
+        else if (tls13Result is not { Supported: true })
         {
             findings.Add(new TlsAuditFinding
             {
@@ -311,8 +350,18 @@ public static class TlsAuditEngine
             });
         }
 
+        if (!ciphersTested)
+        {
+            findings.Add(new TlsAuditFinding
+            {
+                Severity = TlsFindingSeverity.Warning,
+                Message = L(localize, "ToolTlsAuditFindingCiphersNotTested")
+            });
+        }
+
         var weakCiphers = ciphers.Where(c =>
-            c.SuiteName.Contains("3DES", StringComparison.Ordinal)
+            c.Strength == CipherStrength.Weak
+            || c.SuiteName.Contains("3DES", StringComparison.Ordinal)
             || c.SuiteName.Contains("RC4", StringComparison.Ordinal));
 
         foreach (var weakCipher in weakCiphers)
@@ -370,9 +419,12 @@ public static class TlsAuditEngine
         sb.AppendLine(L(localize, "ToolTlsAuditReportProtocols"));
         foreach (var protocol in protocols)
         {
-            var statusLabel = protocol.Supported
-                ? L(localize, "ToolTlsAuditSupported")
-                : L(localize, "ToolTlsAuditNotSupported");
+            var statusLabel = protocol.Status switch
+            {
+                TlsProbeStatus.Supported => L(localize, "ToolTlsAuditSupported"),
+                TlsProbeStatus.NotTested => L(localize, "ToolTlsAuditNotTested"),
+                _ => L(localize, "ToolTlsAuditNotSupported")
+            };
             sb.AppendLine($"  {protocol.Name}: {statusLabel}");
         }
         sb.AppendLine();
@@ -506,12 +558,36 @@ public static class TlsAuditEngine
     }
 
     /// <summary>
-    /// Tests whether a server supports a specific TLS/SSL protocol version
-    /// via direct SslStream connection.
+    /// Tests whether a server supports a specific TLS/SSL protocol version.
+    /// SSL 3.0, TLS 1.0, and TLS 1.1 are probed with a hand-built ClientHello via
+    /// <see cref="TlsHelloProbe"/> so local OS policy does not hide legacy protocol support.
     /// </summary>
-    public static async Task<bool> TestProtocolAsync(
+    public static async Task<TlsProbeStatus> TestProtocolAsync(
         string host, int port, SslProtocols protocol, CancellationToken ct)
     {
+#pragma warning disable CA5397, CS0618, SYSLIB0039
+        ushort? wireVersion = protocol switch
+        {
+            SslProtocols.Ssl3 => TlsHelloProbe.Ssl30,
+            SslProtocols.Tls => TlsHelloProbe.Tls10,
+            SslProtocols.Tls11 => TlsHelloProbe.Tls11,
+            _ => null
+        };
+#pragma warning restore CA5397, CS0618, SYSLIB0039
+
+        if (wireVersion is { } version)
+        {
+            var probeResult = await TlsHelloProbe.ProbeAsync(
+                host, port, version, TlsHelloProbe.VersionProbeSuites, ConnectionTimeout, ct).ConfigureAwait(false);
+            return probeResult.Verdict switch
+            {
+                TlsHelloVerdict.Accepted => TlsProbeStatus.Supported,
+                TlsHelloVerdict.Refused => TlsProbeStatus.NotSupported,
+                TlsHelloVerdict.Closed => TlsProbeStatus.NotSupported,
+                _ => TlsProbeStatus.NotTested
+            };
+        }
+
         using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(ConnectionTimeout);
         CancellationToken probeCt = timeoutCts.Token;
@@ -519,76 +595,148 @@ public static class TlsAuditEngine
         try
         {
             using var tcp = new TcpClient();
-            await tcp.ConnectAsync(host, port, probeCt);
+            await tcp.ConnectAsync(host, port, probeCt).ConfigureAwait(false);
 #pragma warning disable CA5397, CS0618, SYSLIB0039
             using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = host,
                 EnabledSslProtocols = protocol
-            }, probeCt);
+            }, probeCt).ConfigureAwait(false);
 #pragma warning restore CA5397, CS0618, SYSLIB0039
-            return true;
+            return TlsProbeStatus.Supported;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (NotSupportedException)
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (SocketException)
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (Win32Exception ex) when (IsLocalProtocolUnsupported(ex))
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (AuthenticationException ex) when (ex.InnerException is Win32Exception win32 && IsLocalProtocolUnsupported(win32))
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (AuthenticationException)
+        {
+            return TlsProbeStatus.NotSupported;
+        }
+        catch (IOException ex) when (ex.InnerException is SocketException)
+        {
+            return TlsProbeStatus.NotTested;
+        }
+        catch (IOException)
+        {
+            return TlsProbeStatus.NotSupported;
+        }
         catch
         {
-            return false;
+            return TlsProbeStatus.NotTested;
         }
     }
 
     /// <summary>
-    /// Tests whether a server supports a specific TLS 1.2 cipher suite
-    /// via direct SslStream connection.
+    /// Tests whether a server supports a specific TLS 1.2 cipher suite using
+    /// <see cref="TlsHelloProbe"/> so the offer does not depend on the local OS TLS stack.
     /// </summary>
-    public static async Task<bool> TestCipherSuiteAsync(
+    public static async Task<TlsProbeStatus> TestCipherSuiteAsync(
         string host, int port, TlsCipherSuite suite, CancellationToken ct)
     {
-        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(ConnectionTimeout);
-        CancellationToken probeCt = timeoutCts.Token;
+        var wireSuite = (ushort)suite;
+        var probeResult = await TlsHelloProbe.ProbeAsync(
+            host, port, TlsHelloProbe.Tls12, [wireSuite], ConnectionTimeout, ct).ConfigureAwait(false);
 
-        try
-        {
-            using var tcp = new TcpClient();
-            await tcp.ConnectAsync(host, port, probeCt);
-            using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
+        if (probeResult.CipherSuite == wireSuite)
+            return TlsProbeStatus.Supported;
 
-            var options = new SslClientAuthenticationOptions
-            {
-                TargetHost = host,
-                EnabledSslProtocols = SslProtocols.Tls12
-            };
+        return probeResult.Verdict switch
+        {
+            TlsHelloVerdict.Accepted => TlsProbeStatus.NotSupported,
+            TlsHelloVerdict.Refused => TlsProbeStatus.NotSupported,
+            TlsHelloVerdict.Closed => TlsProbeStatus.NotSupported,
+            _ => TlsProbeStatus.NotTested
+        };
+    }
 
-            try
-            {
-#pragma warning disable CA1416
-                options.CipherSuitesPolicy = new CipherSuitesPolicy([suite]);
-#pragma warning restore CA1416
-            }
-            catch (PlatformNotSupportedException)
-            {
-                return false;
-            }
+    /// <summary>
+    /// Parses the output of <c>openssl s_client</c> for a protocol version probe.
+    /// Unknown options, client-side policy errors, and connection failures map to
+    /// <see cref="TlsProbeStatus.NotTested"/>, never <see cref="TlsProbeStatus.Supported"/>.
+    /// </summary>
+    public static TlsProbeStatus ParseOpenSslProtocolOutput(string output, SslProtocols expectedProtocol)
+    {
+        if (string.IsNullOrWhiteSpace(output) || IsOpenSslClientUnsupported(output))
+            return TlsProbeStatus.NotTested;
 
-            await ssl.AuthenticateAsClientAsync(options, probeCt);
-            return true;
-        }
-        catch (PlatformNotSupportedException)
+        TryParseOpenSslSessionFields(output, out var negotiatedProtocol, out var negotiatedCipher);
+
+        if (IsValidOpenSslSessionValue(negotiatedProtocol) && IsValidOpenSslSessionValue(negotiatedCipher))
         {
-            return false;
+            return OpenSslProtocolMatches(negotiatedProtocol!, expectedProtocol)
+                ? TlsProbeStatus.Supported
+                : TlsProbeStatus.NotSupported;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+        if (HasExplicitNoneSessionValue(negotiatedProtocol) || HasExplicitNoneSessionValue(negotiatedCipher))
+            return TlsProbeStatus.NotSupported;
+
+        if (!HasConnectedLine(output))
+            return TlsProbeStatus.NotTested;
+
+        return HasOpenSslHandshakeRefusal(output)
+            ? TlsProbeStatus.NotSupported
+            : TlsProbeStatus.NotTested;
+    }
+
+    /// <summary>
+    /// Parses the output of <c>openssl s_client</c> for a cipher suite probe.
+    /// Unknown options, client-side policy errors, and connection failures map to
+    /// <see cref="TlsProbeStatus.NotTested"/>, never <see cref="TlsProbeStatus.Supported"/>.
+    /// </summary>
+    public static TlsProbeStatus ParseOpenSslCipherOutput(string output, string expectedCipher)
+    {
+        if (string.IsNullOrWhiteSpace(output)
+            || string.IsNullOrWhiteSpace(expectedCipher)
+            || IsOpenSslClientUnsupported(output))
         {
-            throw;
+            return TlsProbeStatus.NotTested;
         }
-        catch
+
+        TryParseOpenSslSessionFields(output, out var negotiatedProtocol, out var negotiatedCipher);
+
+        if (IsValidOpenSslSessionValue(negotiatedProtocol) && IsValidOpenSslSessionValue(negotiatedCipher))
         {
-            return false;
+            return string.Equals(negotiatedCipher, expectedCipher, StringComparison.OrdinalIgnoreCase)
+                ? TlsProbeStatus.Supported
+                : TlsProbeStatus.NotSupported;
         }
+
+        if (HasExplicitNoneSessionValue(negotiatedProtocol) || HasExplicitNoneSessionValue(negotiatedCipher))
+            return TlsProbeStatus.NotSupported;
+
+        if (!HasConnectedLine(output))
+            return TlsProbeStatus.NotTested;
+
+        return HasOpenSslHandshakeRefusal(output)
+            ? TlsProbeStatus.NotSupported
+            : TlsProbeStatus.NotTested;
     }
 
     /// <summary>
@@ -634,6 +782,90 @@ public static class TlsAuditEngine
         {
             return new X509Certificate2(remoteCert);
         }
+    }
+
+    private static bool IsLocalProtocolUnsupported(Win32Exception ex)
+        => ex.NativeErrorCode == SecEUnsupportedFunction || ex.HResult == SecEUnsupportedFunction;
+
+    private static bool IsOpenSslClientUnsupported(string output)
+        => output.Contains("unknown option", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("unrecognized flag", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("command not found", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("no protocols available", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("no ciphers available", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("ssl_choose_client_version", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("Error with command:", StringComparison.OrdinalIgnoreCase);
+
+    private static void TryParseOpenSslSessionFields(string output, out string? protocol, out string? cipher)
+    {
+        protocol = null;
+        cipher = null;
+
+        foreach (var rawLine in output.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            var colonIndex = line.IndexOf(':');
+            if (colonIndex <= 0)
+                continue;
+
+            var key = line[..colonIndex].Trim();
+            var value = line[(colonIndex + 1)..].Trim();
+
+            if (key.Equals("Protocol", StringComparison.OrdinalIgnoreCase))
+                protocol = value;
+            else if (key.Equals("Cipher", StringComparison.OrdinalIgnoreCase))
+                cipher = value;
+        }
+    }
+
+    private static bool IsValidOpenSslSessionValue(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+            && !value.Equals("0000", StringComparison.OrdinalIgnoreCase)
+            && !value.Equals("NONE", StringComparison.OrdinalIgnoreCase)
+            && !value.Equals("(NONE)", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasExplicitNoneSessionValue(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+            && (value.Equals("0000", StringComparison.OrdinalIgnoreCase)
+                || value.Equals("NONE", StringComparison.OrdinalIgnoreCase)
+                || value.Equals("(NONE)", StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasConnectedLine(string output)
+    {
+        foreach (var rawLine in output.Split('\n'))
+        {
+            if (rawLine.TrimStart().StartsWith("CONNECTED", StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasOpenSslHandshakeRefusal(string output)
+        => output.Contains("Cipher is (NONE)", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("handshake failure", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("wrong version", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("unsupported protocol", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("alert protocol version", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("alert handshake failure", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("SSL alert number", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("no peer certificate available", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("unexpected eof", StringComparison.OrdinalIgnoreCase);
+
+    private static bool OpenSslProtocolMatches(string negotiatedProtocol, SslProtocols expectedProtocol)
+    {
+#pragma warning disable CA5397, CS0618, SYSLIB0039
+        return expectedProtocol switch
+        {
+            SslProtocols.Ssl3 => negotiatedProtocol.Equals("SSLv3", StringComparison.OrdinalIgnoreCase),
+            SslProtocols.Tls => negotiatedProtocol.Equals("TLSv1", StringComparison.OrdinalIgnoreCase)
+                || negotiatedProtocol.Equals("TLSv1.0", StringComparison.OrdinalIgnoreCase),
+            SslProtocols.Tls11 => negotiatedProtocol.Equals("TLSv1.1", StringComparison.OrdinalIgnoreCase),
+            SslProtocols.Tls12 => negotiatedProtocol.Equals("TLSv1.2", StringComparison.OrdinalIgnoreCase),
+            SslProtocols.Tls13 => negotiatedProtocol.Equals("TLSv1.3", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+#pragma warning restore CA5397, CS0618, SYSLIB0039
     }
 
     private static string L(Func<string, string>? localize, string key)

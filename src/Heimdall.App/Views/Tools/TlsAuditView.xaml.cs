@@ -297,9 +297,19 @@ public partial class TlsAuditView : UserControl, IToolView
         ProtocolList.ItemsSource = _vm.Protocols.Select(protocol => new ProtocolDisplayItem
         {
             Name = protocol.Name,
-            RatingBrush = (Brush)FindResource(GetProtocolRatingBrushKey(protocol.Supported, protocol.Rating)),
-            Icon = protocol.Supported ? "\u2714" : "\u2716",
-            StatusText = protocol.Supported ? L("ToolTlsAuditSupported") : L("ToolTlsAuditNotSupported")
+            RatingBrush = (Brush)FindResource(GetProtocolRatingBrushKey(protocol.Status, protocol.Rating)),
+            Icon = protocol.Status switch
+            {
+                TlsProbeStatus.Supported => "\u2714",
+                TlsProbeStatus.NotTested => "?",
+                _ => "\u2716"
+            },
+            StatusText = protocol.Status switch
+            {
+                TlsProbeStatus.Supported => L("ToolTlsAuditSupported"),
+                TlsProbeStatus.NotTested => L("ToolTlsAuditNotTested"),
+                _ => L("ToolTlsAuditNotSupported")
+            }
         }).ToList();
 
         CipherList.ItemsSource = _vm.Ciphers.Select(cipher => new CipherDisplayItem
@@ -372,9 +382,12 @@ public partial class TlsAuditView : UserControl, IToolView
         TxtCertKeySize.Text = string.Empty;
     }
 
-    private static string GetProtocolRatingBrushKey(bool supported, TlsProtocolRating rating)
+    private static string GetProtocolRatingBrushKey(TlsProbeStatus status, TlsProtocolRating rating)
     {
-        if (!supported)
+        if (status == TlsProbeStatus.NotTested)
+            return "WarningTextBrush";
+
+        if (status != TlsProbeStatus.Supported)
             return "TextDisabledBrush";
 
         return rating switch

@@ -33,9 +33,9 @@ namespace Heimdall.App.ViewModels.Tools;
 /// </summary>
 internal interface ITlsProber
 {
-    Task<bool> TestProtocolAsync(string host, int port, SslProtocols protocol, CancellationToken ct);
+    Task<TlsProbeStatus> TestProtocolAsync(string host, int port, SslProtocols protocol, CancellationToken ct);
 
-    Task<bool> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct);
+    Task<TlsProbeStatus> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct);
 
     Task<X509Certificate2?> RetrieveCertificateAsync(string host, int port, CancellationToken ct);
 }
@@ -147,31 +147,40 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
                 ProgressText = string.Format(L("ToolTlsAuditProgress"), definition.Name);
                 ProgressPercent = ++currentStep * 100.0 / totalSteps;
 
-                var supported = await prober.TestProtocolAsync(trimmedHost, parsedPort, definition.Protocol, ct);
+                var status = await prober.TestProtocolAsync(trimmedHost, parsedPort, definition.Protocol, ct);
                 protocolResults.Add(new TlsProtocolTestResult
                 {
                     Name = definition.Name,
-                    Supported = supported,
+                    Status = status,
                     Rating = definition.Rating
                 });
             }
 
             var cipherResults = new List<TlsCipherInfo>();
+            var ciphersTested = true;
             if (protocolResults.Any(p => p is { Name: "TLS 1.2", Supported: true }))
             {
                 ProgressText = L("ToolTlsAuditProgressCiphers");
                 ProgressPercent = ++currentStep * 100.0 / totalSteps;
 
+                var anyCipherNotTested = false;
                 foreach (var suite in TlsAuditEngine.KnownTls12CipherSuites)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (await prober.TestCipherSuiteAsync(trimmedHost, parsedPort, suite, ct))
+                    var suiteStatus = await prober.TestCipherSuiteAsync(trimmedHost, parsedPort, suite, ct);
+                    if (suiteStatus == TlsProbeStatus.Supported)
                         cipherResults.Add(TlsAuditEngine.BuildCipherInfo(suite));
+                    else if (suiteStatus == TlsProbeStatus.NotTested)
+                        anyCipherNotTested = true;
                 }
+
+                ciphersTested = !anyCipherNotTested;
             }
             else
             {
                 currentStep++;
+                if (protocolResults.Any(p => p is { Name: "TLS 1.3", Supported: true }))
+                    ciphersTested = false;
             }
 
             ProgressPercent = ++currentStep * 100.0 / totalSteps;
@@ -187,8 +196,8 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
                 certificate?.Dispose();
             }
 
-            var findings = TlsAuditEngine.BuildFindings(protocolResults, cipherResults, Localize);
-            var grade = TlsAuditEngine.CalculateGrade(protocolResults, cipherResults);
+            var findings = TlsAuditEngine.BuildFindings(protocolResults, cipherResults, Localize, ciphersTested);
+            var grade = TlsAuditEngine.CalculateGrade(protocolResults, cipherResults, ciphersTested);
             var report = TlsAuditEngine.BuildReportText(
                 grade,
                 protocolResults,
@@ -290,7 +299,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             _gateway = gateway;
         }
 
-        public Task<bool> TestProtocolAsync(string host, int port, SslProtocols protocol, CancellationToken ct)
+        public Task<TlsProbeStatus> TestProtocolAsync(string host, int port, SslProtocols protocol, CancellationToken ct)
         {
             if (_gateway is null)
                 return TlsAuditEngine.TestProtocolAsync(host, port, protocol, ct);
@@ -298,7 +307,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             return Task.Run(() => TestProtocolViaTunnel(host, port, protocol, ct), ct);
         }
 
-        public Task<bool> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct)
+        public Task<TlsProbeStatus> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct)
         {
             if (_gateway is null)
                 return TlsAuditEngine.TestCipherSuiteAsync(host, port, suite, ct);
@@ -333,7 +342,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             _sshClient = null;
         }
 
-        private async Task<bool> TestProtocolViaTunnel(string host, int port, SslProtocols protocol, CancellationToken ct)
+        private async Task<TlsProbeStatus> TestProtocolViaTunnel(string host, int port, SslProtocols protocol, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
 
@@ -350,21 +359,18 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             };
 
             if (string.IsNullOrEmpty(flag))
-                return false;
+                return TlsProbeStatus.NotTested;
 
             try
             {
                 var escapedHost = InputValidator.EscapeShellArg(host);
                 using var command = (await EnsureTunnelClientAsync(ct).ConfigureAwait(false)).CreateCommand(
-                    $"echo | openssl s_client -connect {escapedHost}:{port} {flag} 2>&1 | head -5");
+                    $"echo | openssl s_client -connect {escapedHost}:{port} {flag} 2>&1");
                 command.CommandTimeout = TlsAuditEngine.ConnectionTimeout;
                 command.Execute();
                 var output = command.Result ?? string.Empty;
 
-                return output.Contains("CONNECTED", StringComparison.OrdinalIgnoreCase)
-                    && !output.Contains("error", StringComparison.OrdinalIgnoreCase)
-                    && !output.Contains("wrong version", StringComparison.OrdinalIgnoreCase)
-                    && !output.Contains("no protocols available", StringComparison.OrdinalIgnoreCase);
+                return TlsAuditEngine.ParseOpenSslProtocolOutput(output, protocol);
             }
             catch (OperationCanceledException)
             {
@@ -372,29 +378,27 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             }
             catch
             {
-                return false;
+                return TlsProbeStatus.NotTested;
             }
         }
 
-        private async Task<bool> TestCipherSuiteViaTunnel(string host, int port, TlsCipherSuite suite, CancellationToken ct)
+        private async Task<TlsProbeStatus> TestCipherSuiteViaTunnel(string host, int port, TlsCipherSuite suite, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
 
             if (!TlsAuditEngine.OpenSslCipherNames.TryGetValue(suite, out var opensslName))
-                return false;
+                return TlsProbeStatus.NotTested;
 
             try
             {
                 var escapedHost = InputValidator.EscapeShellArg(host);
                 using var command = (await EnsureTunnelClientAsync(ct).ConfigureAwait(false)).CreateCommand(
-                    $"echo | openssl s_client -connect {escapedHost}:{port} -tls1_2 -cipher {opensslName} 2>&1 | head -5");
+                    $"echo | openssl s_client -connect {escapedHost}:{port} -tls1_2 -cipher {opensslName} 2>&1");
                 command.CommandTimeout = TlsAuditEngine.ConnectionTimeout;
                 command.Execute();
                 var output = command.Result ?? string.Empty;
 
-                return output.Contains("CONNECTED", StringComparison.OrdinalIgnoreCase)
-                    && !output.Contains("error", StringComparison.OrdinalIgnoreCase)
-                    && !output.Contains("handshake failure", StringComparison.OrdinalIgnoreCase);
+                return TlsAuditEngine.ParseOpenSslCipherOutput(output, opensslName);
             }
             catch (OperationCanceledException)
             {
@@ -402,7 +406,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             }
             catch
             {
-                return false;
+                return TlsProbeStatus.NotTested;
             }
         }
 
