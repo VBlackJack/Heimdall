@@ -53,6 +53,7 @@ public sealed class FormTabIndexGuardTests
         Path.Combine("Views", "Tools", "CertificateGeneratorView.xaml"),
         Path.Combine("Views", "Tools", "SshKeyGeneratorView.xaml"),
         Path.Combine("Views", "Tools", "SshKeyAuditView.xaml"),
+        Path.Combine("Views", "Tools", "RecipeToolView.xaml"),
         Path.Combine("Views", "Dialogs", "GatewayDialog.xaml"),
         Path.Combine("Views", "Dialogs", "ServerBulkEditGatewayDialog.xaml"),
     };

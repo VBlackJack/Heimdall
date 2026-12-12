@@ -844,6 +844,7 @@
                             <!-- Title, host, sent or copied, and time, as the action rows do it:
                                  the row's TextBlocks give its container no name of their own. -->
                             <Setter Property="behaviors:ItemContainerAccessibilityBehavior.IsEnabled" Value="True"/>
+                            <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue"/>
                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Padding" Value="12,4"/>
                             <Setter Property="Cursor" Value="Hand"/>
@@ -895,7 +896,7 @@
                                         Style="{DynamicResource GhostButtonStyle}"
                                         FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
                                         Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
-                                        Margin="{StaticResource MarginInlineStart}" Focusable="False"/>
+                                        Margin="{StaticResource MarginInlineStart}"/>
                                 <Button DockPanel.Dock="Right"
                                         Content="&#xE8C8;" FontFamily="{StaticResource FontFamilyIcons}"
                                         Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -906,7 +907,7 @@
                                         Style="{DynamicResource GhostButtonStyle}"
                                         FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
                                         Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
-                                        Margin="{StaticResource MarginInlineStart}" Focusable="False"/>
+                                        Margin="{StaticResource MarginInlineStart}"/>
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding Timestamp}"
                                            FontSize="{StaticResource FontSizeSmallCaption}"
