@@ -371,7 +371,7 @@ public sealed partial class CommandPaletteViewModel
     [RelayCommand]
     private async Task SendSnippetAsync()
     {
-        if (string.IsNullOrEmpty(SnippetGeneratedCommand)) return;
+        if (string.IsNullOrEmpty(SnippetGeneratedCommand) || !IsSnippetCommandValid) return;
 
         var active = _main.Connection.ActiveSession;
         if (active is not null)
@@ -454,9 +454,10 @@ public sealed partial class CommandPaletteViewModel
         var active = _main.Connection.ActiveSession;
         if (active is not null)
         {
-            var level = _detailAction?.Level ?? CriticalityLevel.Info;
+            // Example text bypasses parameter validation and escaping, so always require
+            // confirmation regardless of the action's declared criticality level.
             if (!await DangerousCommandGuard.ConfirmIfDangerousAsync(
-                    level, _dialogService, key => _localizer[key], topmost: true))
+                    CriticalityLevel.Dangerous, _dialogService, key => _localizer[key], topmost: true))
             {
                 return;
             }

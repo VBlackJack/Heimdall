@@ -16,6 +16,9 @@
 
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using FluentAssertions;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Handlers;
@@ -77,6 +80,100 @@ public sealed class CommandPaletteDangerousSnippetGuardTests
         harness.EmbeddedSessionManager.SendCallCount.Should().Be(1);
         harness.EmbeddedSessionManager.LastCommand.Should().Be(example.Command);
         harness.Order.Should().Equal("confirm", "send");
+    }
+
+    [Fact]
+    public async Task SendSnippetExampleCommand_InfoLevel_DeclinedConfirmation_DoesNotSend()
+    {
+        using var harness = await PaletteHarness.CreateAsync(confirmResult: false);
+        var (action, example) = CreateInfoSnippetWithExample();
+        harness.Main.Connection.ActiveSession = new SessionTabViewModel { Title = "SSH session" };
+        harness.Main.CommandPalette.OpenSnippetDetail(action);
+
+        await harness.Main.CommandPalette.SendSnippetExampleCommand.ExecuteAsync(example);
+
+        harness.Dialog.ConfirmCallCount.Should().Be(1);
+        harness.EmbeddedSessionManager.SendCallCount.Should().Be(0);
+        harness.Order.Should().Equal("confirm");
+    }
+
+    [Fact]
+    public async Task SendSnippetCommand_RequiredParameterEmpty_DoesNotSend()
+    {
+        using var harness = await PaletteHarness.CreateAsync(confirmResult: true);
+        var action = CommandLibraryTestHelpers.CreateLinuxAction(
+            "info-grep-required",
+            "Grep log",
+            "grep {pattern} /var/log/syslog",
+            CommandLibraryTestHelpers.RequiredParameter("pattern", "Pattern"));
+        harness.Main.Connection.ActiveSession = new SessionTabViewModel { Title = "SSH session" };
+        harness.Main.CommandPalette.OpenSnippetDetail(action);
+
+        harness.Main.CommandPalette.IsSnippetCommandValid.Should().BeFalse();
+
+        await harness.Main.CommandPalette.SendSnippetCommand.ExecuteAsync(null);
+
+        harness.EmbeddedSessionManager.SendCallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void PaletteOwnsEnter_ReturnsFalseForButtonsAndHyperlinks_TrueForInputsAndItems()
+    {
+        RunOnStaThread(() =>
+        {
+            MainWindow.PaletteOwnsEnter(new Button()).Should().BeFalse();
+            MainWindow.PaletteOwnsEnter(new Hyperlink()).Should().BeFalse();
+            MainWindow.PaletteOwnsEnter(new TextBox()).Should().BeTrue();
+            MainWindow.PaletteOwnsEnter(new ListBoxItem()).Should().BeTrue();
+            MainWindow.PaletteOwnsEnter(null).Should().BeTrue();
+        });
+    }
+
+    private static void RunOnStaThread(System.Action action)
+    {
+        Exception? exception = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                exception = ex;
+            }
+        });
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (exception is not null)
+        {
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+    }
+
+    private static (ActionModel Action, CommandExample Example) CreateInfoSnippetWithExample()
+    {
+        var example = new CommandExample
+        {
+            Command = "ls -la /tmp",
+            Description = "List temporary files",
+            Platform = Platform.Linux
+        };
+
+        var action = new ActionModel
+        {
+            Id = "info-list-tmp",
+            Title = "List temporary files",
+            Category = "Filesystem",
+            Platform = Platform.Linux,
+            Level = CriticalityLevel.Info,
+            Examples = { example }
+        };
+
+        return (action, example);
     }
 
     private static (ActionModel Action, CommandExample Example) CreateDangerousSnippet()
