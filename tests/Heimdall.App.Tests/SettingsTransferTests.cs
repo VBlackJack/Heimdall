@@ -264,6 +264,41 @@ public sealed class SettingsTransferTests
     }
 
     [Fact]
+    public async Task TerminalHighlightRules_RoundTripsThroughExportAndImport()
+    {
+        TerminalHighlightRuleDto customRule = new()
+        {
+            Name = "Deploy failures",
+            Pattern = "DEPLOY_ERR",
+            Color = "magenta",
+            Enabled = true,
+        };
+        AppSettings source = new()
+        {
+            TerminalHighlightRules = [customRule],
+        };
+
+        JsonObject exported = SettingsTransfer.Export(source, includeUserPaths: false, Profile, out _);
+        JsonObject carried = exported[SettingsTransfer.SettingsProperty]!.AsObject();
+
+        Assert.True(carried.ContainsKey(nameof(AppSettings.TerminalHighlightRules)));
+
+        (AppSettings merged, IReadOnlyList<SettingsTransferChange> changed) = SettingsTransfer.Import(new AppSettings(), exported);
+
+        TerminalHighlightRuleDto restored = Assert.Single(merged.TerminalHighlightRules);
+        Assert.Equal(customRule.Name, restored.Name);
+        Assert.Equal(customRule.Pattern, restored.Pattern);
+        Assert.Equal(customRule.Color, restored.Color);
+        Assert.Equal(customRule.Enabled, restored.Enabled);
+        SettingsTransferChange change = Assert.Single(changed, item => item.Key == nameof(AppSettings.TerminalHighlightRules));
+
+        LocalizationManager localizer = await LoadLocalizerAsync("en");
+        Assert.Equal(
+            customRule.Name,
+            SettingsImportPreview.DescribeFullValue(localizer, change.After, nameof(AppSettings.TerminalHighlightRules)));
+    }
+
+    [Fact]
     public void AnythingElseIsRefusedAsAFile()
     {
         AppSettings current = new();

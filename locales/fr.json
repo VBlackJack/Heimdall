@@ -3273,6 +3273,7 @@
   "SettingsLabelTerminalFontSize": "Taille de police",
   "SettingsLabelTerminalScrollback": "Historique de d\u00e9filement",
   "SettingsLabelTerminalHighlights": "Surligner les mots-cl\u00e9s de journaux et adresses IP dans le terminal",
+  "SettingsLabelTerminalHighlightRules": "R\u00e8gles de surlignage du terminal",
   "TooltipToggleTerminalHighlights": "Activer/d\u00e9sactiver la coloration temps r\u00e9el des journaux (erreurs, avertissements, IP)",
   "A11yToggleTerminalHighlights": "Activer ou d\u00e9sactiver la coloration des journaux du terminal",
   "SettingsLabelTerminalColorScheme": "Palette de couleurs",

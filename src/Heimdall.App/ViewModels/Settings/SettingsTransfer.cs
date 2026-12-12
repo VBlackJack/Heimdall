@@ -93,6 +93,13 @@ internal static class SettingsTransfer
             }
         }
 
+        // TerminalHighlightRules is edited through a collection rather than PersistedPropertyNames
+        // (which drives reference-compared dirty tracking and default markers), so add it here.
+        if (settingNames.Contains(nameof(AppSettings.TerminalHighlightRules)))
+        {
+            keys.Add(nameof(AppSettings.TerminalHighlightRules));
+        }
+
         return keys;
     }
 

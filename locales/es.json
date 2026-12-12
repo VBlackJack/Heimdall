@@ -3275,6 +3275,7 @@
   "SettingsLabelTerminalFontSize": "Tama\u00f1o de fuente",
   "SettingsLabelTerminalScrollback": "Historial de desplazamiento",
   "SettingsLabelTerminalHighlights": "Resaltar palabras clave de registros y direcciones IP en la terminal",
+  "SettingsLabelTerminalHighlightRules": "Reglas de resaltado de la terminal",
   "TooltipToggleTerminalHighlights": "Alternar el resaltado de registros en tiempo real (errores, advertencias, IP)",
   "A11yToggleTerminalHighlights": "Alternar el resaltado de registros de la terminal",
   "SettingsLabelTerminalColorScheme": "Esquema de color",

@@ -3275,6 +3275,7 @@
   "SettingsLabelTerminalFontSize": "Font size",
   "SettingsLabelTerminalScrollback": "Scrollback buffer",
   "SettingsLabelTerminalHighlights": "Highlight log keywords and IP addresses in terminal",
+  "SettingsLabelTerminalHighlightRules": "Terminal highlight rules",
   "TooltipToggleTerminalHighlights": "Toggle real-time log highlighting (errors, warnings, IPs)",
   "A11yToggleTerminalHighlights": "Toggle terminal log highlighting",
   "SettingsLabelTerminalColorScheme": "Color scheme",

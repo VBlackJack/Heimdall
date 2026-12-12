@@ -112,3 +112,7 @@ public sealed class SftpSudoFallbackModeJsonConverter()
 /// <summary>Tolerant converter for <see cref="SessionTabGroupNaming"/>; an unknown value shows the folder name.</summary>
 public sealed class SessionTabGroupNamingJsonConverter()
     : TolerantEnumConverter<SessionTabGroupNaming>(SessionTabGroupNaming.FolderName);
+
+/// <summary>Tolerant converter for <see cref="SshCryptoPolicy"/>; an unknown value falls back to Standard.</summary>
+public sealed class SshCryptoPolicyJsonConverter()
+    : TolerantEnumConverter<SshCryptoPolicy>(SshCryptoPolicy.Standard);
