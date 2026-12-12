@@ -47,6 +47,10 @@ public sealed record MobaXtermImportMergeResult(IReadOnlyList<ServerProfileDto> 
 /// </remarks>
 public static class MobaXtermImportMerger
 {
+    private const string SshConnectionType = "SSH";
+    private const string TelnetConnectionType = "Telnet";
+    private const string VncConnectionType = "VNC";
+
     /// <summary>
     /// Merges <paramref name="incoming"/> into <paramref name="existing"/>, matching on the profile
     /// identifier (ignoring case, as the inventory does).
@@ -137,14 +141,32 @@ public static class MobaXtermImportMerger
         !string.Equals(stored.RemoteServer?.Trim(), incoming.RemoteServer?.Trim(), StringComparison.OrdinalIgnoreCase)
         || !string.Equals(stored.ConnectionType, incoming.ConnectionType, StringComparison.OrdinalIgnoreCase)
         || stored.RemotePort != incoming.RemotePort
-        || (incoming.HasSshPortField && stored.SshPort != incoming.SshPort)
-        || stored.TelnetPort != incoming.TelnetPort
-        || stored.VncPort != incoming.VncPort
+        || ProtocolPortDiffers(stored, incoming)
         || !string.Equals(stored.SshUsername, incoming.SshUsername, StringComparison.Ordinal)
         || !string.Equals(stored.RdpUsername, incoming.RdpUsername, StringComparison.Ordinal)
         || stored.UseDirectConnection != incoming.UseDirectConnection
         || !string.Equals(stored.SshGatewayId, incoming.SshGatewayId, StringComparison.OrdinalIgnoreCase)
         || !string.Equals(stored.RdpGateway, incoming.RdpGateway, StringComparison.OrdinalIgnoreCase);
+
+    private static bool ProtocolPortDiffers(ServerProfileDto stored, ServerProfileDto incoming)
+    {
+        if (string.Equals(incoming.ConnectionType, SshConnectionType, StringComparison.OrdinalIgnoreCase))
+        {
+            return incoming.HasSshPortField && stored.SshPort != incoming.SshPort;
+        }
+
+        if (string.Equals(incoming.ConnectionType, TelnetConnectionType, StringComparison.OrdinalIgnoreCase))
+        {
+            return stored.TelnetPort != incoming.TelnetPort;
+        }
+
+        if (string.Equals(incoming.ConnectionType, VncConnectionType, StringComparison.OrdinalIgnoreCase))
+        {
+            return stored.VncPort != incoming.VncPort;
+        }
+
+        return false;
+    }
 
     private static void ClearSavedPasswords(ServerProfileDto profile)
     {

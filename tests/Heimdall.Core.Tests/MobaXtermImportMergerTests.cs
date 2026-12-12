@@ -277,6 +277,77 @@ public sealed class MobaXtermImportMergerTests
         Assert.Equal("External", stored.RdpMode);
     }
 
+    [Fact]
+    public void Merge_SshProfileWithDifferentVncOrTelnetPort_KeepsSavedPassword()
+    {
+        ServerProfileDto stored = Stored();
+        ServerProfileDto incoming = FromFile();
+        incoming.VncPort = 5901;
+        incoming.TelnetPort = 2323;
+
+        MobaXtermImportMerger.Merge([stored], [incoming]);
+
+        Assert.Equal("vault:secret", stored.SshPasswordEncrypted);
+        Assert.Equal(5901, stored.VncPort);
+        Assert.Equal(2323, stored.TelnetPort);
+    }
+
+    [Fact]
+    public void Merge_TelnetOrVncProfileWithChangedOwnPort_ClearsSavedPassword()
+    {
+        ServerProfileDto telnet = new()
+        {
+            Id = ProfileId,
+            DisplayName = "tel01",
+            Origin = ProfileOrigin.ImportMobaXterm,
+            RemoteServer = Host,
+            ConnectionType = "Telnet",
+            RemotePort = 23,
+            TelnetPort = 23,
+            TelnetPasswordEncrypted = "vault:telnet",
+        };
+        ServerProfileDto telnetIncoming = new()
+        {
+            Id = ProfileId,
+            DisplayName = "tel01",
+            Origin = ProfileOrigin.ImportMobaXterm,
+            RemoteServer = Host,
+            ConnectionType = "Telnet",
+            RemotePort = 23,
+            TelnetPort = 2323,
+        };
+
+        MobaXtermImportMerger.Merge([telnet], [telnetIncoming]);
+
+        Assert.Null(telnet.TelnetPasswordEncrypted);
+
+        ServerProfileDto vnc = new()
+        {
+            Id = ProfileId,
+            DisplayName = "vnc01",
+            Origin = ProfileOrigin.ImportMobaXterm,
+            RemoteServer = Host,
+            ConnectionType = "VNC",
+            RemotePort = 5900,
+            VncPort = 5900,
+            VncPassword = "vault:vnc",
+        };
+        ServerProfileDto vncIncoming = new()
+        {
+            Id = ProfileId,
+            DisplayName = "vnc01",
+            Origin = ProfileOrigin.ImportMobaXterm,
+            RemoteServer = Host,
+            ConnectionType = "VNC",
+            RemotePort = 5900,
+            VncPort = 5901,
+        };
+
+        MobaXtermImportMerger.Merge([vnc], [vncIncoming]);
+
+        Assert.Null(vnc.VncPassword);
+    }
+
     private static ServerProfileDto Stored() => new()
     {
         Id = ProfileId,
