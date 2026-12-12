@@ -3,7 +3,7 @@ import '@milkdown/crepe/theme/common/style.css';
 import { editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
-import { $prose, replaceAll } from '@milkdown/kit/utils';
+import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils';
 
 import { createChangeNotifier } from './change-notifier.js';
 import { createUserEditTracker } from './user-edit.js';
@@ -47,6 +47,17 @@ const userEditPlugin = $prose(() => {
         return value;
       },
     },
+    // The one debounce in front of the host: a change is scheduled here, and the document is
+    // read when the message leaves, so a flush or a new note cancels the only pending timer.
+    view: () => ({
+      update(view, previousState) {
+        if (isApplyingRemoteContent || view.state.doc.eq(previousState.doc)) {
+          return;
+        }
+
+        changeNotifier.notify();
+      },
+    }),
   });
 });
 
@@ -152,18 +163,23 @@ function postToHost(message) {
   }
 }
 
+function serializeLiveDocument() {
+  if (!editor?.editor) {
+    return lastMarkdown;
+  }
+
+  lastMarkdown = editor.editor.action(getMarkdown());
+  return lastMarkdown;
+}
+
 const changeNotifier = createChangeNotifier({
   post: postToHost,
   isUserEdited: () => userEditTracker.isEdited(),
+  serialize: serializeLiveDocument,
   delayMs: EDITOR_DEBOUNCE_MS,
   setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
   clearTimer: (timer) => window.clearTimeout(timer),
 });
-
-function debounceChange(markdown) {
-  lastMarkdown = markdown;
-  changeNotifier.notify(markdown);
-}
 
 function setTheme(theme) {
   const normalizedTheme = theme === 'dark' ? 'dark' : 'light';
@@ -176,16 +192,22 @@ function setReadOnly(value) {
   editor?.setReadonly(isReadOnly);
 }
 
-async function setContent(markdown) {
+async function setContent(payload) {
   if (!editor?.editor) {
     return;
   }
 
+  const markdown = typeof payload === 'string' ? payload : String(payload?.markdown ?? '');
+  const revision = typeof payload === 'object' && payload !== null ? payload.revision : undefined;
+
+  // A change still pending belongs to the note being replaced: it is dropped, never posted
+  // under the new note's revision.
+  changeNotifier.reset(revision);
   isApplyingRemoteContent = true;
 
   try {
-    editor.editor.action(replaceAll(markdown ?? '', true));
-    lastMarkdown = markdown ?? '';
+    editor.editor.action(replaceAll(markdown, true));
+    lastMarkdown = markdown;
     userEditTracker.reset();
   } finally {
     isApplyingRemoteContent = false;
@@ -365,7 +387,10 @@ function handleHostMessage(event) {
 
   switch (message.type) {
     case 'set-content':
-      void setContent(String(message.payload ?? ''));
+      void setContent(message.payload);
+      break;
+    case 'flush':
+      changeNotifier.flush(message.payload?.requestId ?? message.requestId);
       break;
     case 'set-theme':
       setTheme(message.payload);
@@ -417,14 +442,6 @@ async function createEditor() {
   editor.on((listener) => {
     listener.mounted((ctx) => {
       editorView = ctx.get(editorViewCtx);
-    });
-
-    listener.markdownUpdated((_ctx, markdown) => {
-        if (isApplyingRemoteContent) {
-          return;
-        }
-
-        debounceChange(markdown);
     });
   });
 
