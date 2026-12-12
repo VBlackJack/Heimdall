@@ -6355,6 +6355,8 @@
   "AuditCheckCry03SummaryWarnOne": "{0} certificat expirant prochainement sur {1} au total.",
   "AuditCheckCry03SummaryFail": "{0} certificats expir\u00e9s, {1} expirant prochainement, sur {2} au total.",
   "AuditCheckCry03SummaryFailOne": "{0} certificat expir\u00e9, {1} expirant prochainement, sur {2} au total.",
+  "AuditCheckCry03SummaryWeakSig": "{0} certificats sur {1} utilisent un algorithme de signature faible.",
+  "AuditCheckCry03SummaryWeakSigOne": "{0} certificat sur {1} utilise un algorithme de signature faible.",
   "AuditCheckCry03Error": "\u00c9chec de la v\u00e9rification des certificats : {0}",
   "AuditCheckCry04SummarySkip": "Aucun service SSH trouv\u00e9 \u00e0 v\u00e9rifier.",
   "AuditCheckCry04SummaryPass": "Les {0} serveurs SSH utilisent des algorithmes de cl\u00e9 acceptables.",
