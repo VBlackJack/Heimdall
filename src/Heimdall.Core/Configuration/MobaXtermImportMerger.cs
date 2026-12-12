@@ -47,10 +47,10 @@ public sealed record MobaXtermImportMergeResult(IReadOnlyList<ServerProfileDto> 
 /// </remarks>
 public static class MobaXtermImportMerger
 {
-    private const string SshConnectionType = "SSH";
-    private const string TelnetConnectionType = "Telnet";
-    private const string VncConnectionType = "VNC";
-    private const string SftpConnectionType = "SFTP";
+    private static readonly string SshConnectionType = ConnectionTypeCatalog.Canonicalize("SSH");
+    private static readonly string TelnetConnectionType = ConnectionTypeCatalog.Canonicalize("TELNET");
+    private static readonly string VncConnectionType = ConnectionTypeCatalog.Canonicalize("VNC");
+    private static readonly string SftpConnectionType = ConnectionTypeCatalog.Canonicalize("SFTP");
 
     /// <summary>
     /// Merges <paramref name="incoming"/> into <paramref name="existing"/>, matching on the profile
