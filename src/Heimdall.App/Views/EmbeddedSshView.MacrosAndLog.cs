@@ -183,6 +183,17 @@ public partial class EmbeddedSshView
             return;
         }
 
+        var services = (System.Windows.Application.Current as App)?.Services;
+        var workspaceLock = services?.GetService(typeof(WorkspaceLockService)) as WorkspaceLockService;
+        var mainViewModel =
+            System.Windows.Window.GetWindow(this)?.DataContext as MainViewModel
+            ?? System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel;
+
+        if (workspaceLock?.IsWorkspaceLocked == true || mainViewModel?.IsWorkspaceLocked == true)
+        {
+            return;
+        }
+
         if (string.IsNullOrEmpty(outputText))
         {
             UpdateStatus(
@@ -196,9 +207,14 @@ public partial class EmbeddedSshView
             return;
         }
 
+        if (mainViewModel is not null)
+        {
+            await mainViewModel.MaskedCopy.RunForTextAsync(outputText, truncated).ConfigureAwait(true);
+            return;
+        }
+
         try
         {
-            var services = (System.Windows.Application.Current as App)?.Services;
             var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
             var clipboard = services?.GetService(typeof(IClipboardService)) as IClipboardService
                 ?? new WpfClipboardService();
@@ -206,18 +222,46 @@ public partial class EmbeddedSshView
                 .CreateAsync(outputText, truncated, _localizer, clipboard)
                 .ConfigureAwait(true);
 
-            if (dialogService is not null)
+            void OnLocked()
             {
-                await dialogService.ShowMaskedCopyAsync(vm).ConfigureAwait(true);
-            }
-            else
-            {
-                var dialog = new Dialogs.MaskedCopyDialog
+                if (workspaceLock?.IsWorkspaceLocked == true)
                 {
-                    DataContext = vm,
-                    Owner = System.Windows.Window.GetWindow(this)
-                };
-                dialog.ShowDialog();
+                    _ = Dispatcher.BeginInvoke(vm.NotifyWorkspaceLocked);
+                }
+            }
+
+            if (workspaceLock is not null)
+            {
+                workspaceLock.LockStateChanged += OnLocked;
+            }
+
+            try
+            {
+                if (workspaceLock?.IsWorkspaceLocked == true)
+                {
+                    return;
+                }
+
+                if (dialogService is not null)
+                {
+                    await dialogService.ShowMaskedCopyAsync(vm).ConfigureAwait(true);
+                }
+                else
+                {
+                    var dialog = new Dialogs.MaskedCopyDialog
+                    {
+                        DataContext = vm,
+                        Owner = System.Windows.Window.GetWindow(this)
+                    };
+                    dialog.ShowDialog();
+                }
+            }
+            finally
+            {
+                if (workspaceLock is not null)
+                {
+                    workspaceLock.LockStateChanged -= OnLocked;
+                }
             }
         }
         catch (Exception ex)

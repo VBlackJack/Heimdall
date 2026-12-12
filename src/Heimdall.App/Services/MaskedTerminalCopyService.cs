@@ -133,31 +133,7 @@ public sealed class MaskedTerminalCopyService
                 return;
             }
 
-            MaskedCopyDialogViewModel viewModel = await MaskedCopyDialogViewModel.CreateAsync(
-                read.Text,
-                read.Truncated,
-                _localizer,
-                _clipboard);
-
-            if (_isWorkspaceLocked())
-            {
-                return;
-            }
-
-            _open = viewModel;
-            try
-            {
-                await _dialogService.ShowMaskedCopyAsync(viewModel);
-            }
-            finally
-            {
-                _open = null;
-            }
-
-            if (viewModel.Copied)
-            {
-                _showStatus(_localizer["MaskedCopyCopied"]);
-            }
+            await ShowMaskedTextAsync(read.Text, read.Truncated);
         }
         catch (Exception ex)
         {
@@ -173,6 +149,65 @@ public sealed class MaskedTerminalCopyService
             {
                 RestoreFocus(source);
             }
+        }
+    }
+
+    /// <summary>
+    /// Masks <paramref name="text"/> and opens the review dialog when the workspace is unlocked,
+    /// closing the dialog without copying if the workspace locks while it is open. Used for text
+    /// delivered directly by the terminal page (OSC 133 last command output).
+    /// </summary>
+    /// <param name="text">The unmasked text.</param>
+    /// <param name="truncated">Whether the text was truncated before delivery.</param>
+    public async Task RunForTextAsync(string text, bool truncated)
+    {
+        if (_running || _isWorkspaceLocked() || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _running = true;
+        try
+        {
+            await ShowMaskedTextAsync(text, truncated);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Masked copy failed: {ex.GetType().Name}");
+            _showStatus(_localizer["MaskedCopyStatusFailed"]);
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    private async Task ShowMaskedTextAsync(string text, bool truncated)
+    {
+        MaskedCopyDialogViewModel viewModel = await MaskedCopyDialogViewModel.CreateAsync(
+            text,
+            truncated,
+            _localizer,
+            _clipboard);
+
+        if (_isWorkspaceLocked())
+        {
+            return;
+        }
+
+        _open = viewModel;
+        try
+        {
+            await _dialogService.ShowMaskedCopyAsync(viewModel);
+        }
+        finally
+        {
+            _open = null;
+        }
+
+        if (viewModel.Copied)
+        {
+            _showStatus(_localizer["MaskedCopyCopied"]);
         }
     }
 

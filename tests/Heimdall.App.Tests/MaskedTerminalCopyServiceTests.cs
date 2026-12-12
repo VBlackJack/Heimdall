@@ -269,6 +269,59 @@ public sealed class MaskedTerminalCopyServiceTests
         Assert.Empty(rig.Dialogs.MaskedCopies);
     }
 
+    [Fact]
+    public async Task RunForText_OpensTheDialogWithMaskedText_AndCopies()
+    {
+        var rig = await Rig.CreateAsync();
+        rig.Dialogs.MaskedCopyBehavior = viewModel =>
+        {
+            viewModel.CopyCommand.Execute(null);
+            return Task.CompletedTask;
+        };
+
+        await rig.Service.RunForTextAsync($"token={Secret}", truncated: false);
+
+        var viewModel = Assert.Single(rig.Dialogs.MaskedCopies);
+        Assert.DoesNotContain(Secret, viewModel.MaskedText, StringComparison.Ordinal);
+        Assert.Contains("[masked:", viewModel.MaskedText, StringComparison.Ordinal);
+        Assert.Equal([viewModel.MaskedText], rig.Clipboard.Texts);
+        Assert.Equal([rig.Localizer["MaskedCopyCopied"]], rig.Statuses);
+    }
+
+    [Fact]
+    public async Task RunForText_WhileTheWorkspaceIsLocked_OpensNoDialog()
+    {
+        var rig = await Rig.CreateAsync();
+        rig.Locked = true;
+
+        await rig.Service.RunForTextAsync("last command output", truncated: false);
+
+        Assert.Empty(rig.Dialogs.MaskedCopies);
+        Assert.Empty(rig.Clipboard.Texts);
+    }
+
+    [Fact]
+    public async Task AnOpenLastCommandDialog_ClosesWithoutCopying_WhenTheWorkspaceLocks()
+    {
+        var rig = await Rig.CreateAsync();
+        var closed = new TaskCompletionSource();
+        rig.Dialogs.MaskedCopyBehavior = viewModel =>
+        {
+            viewModel.CloseRequested += () => closed.TrySetResult();
+            return closed.Task;
+        };
+
+        Task run = rig.Service.RunForTextAsync("last command output", truncated: false);
+        await WaitForAsync(() => rig.Dialogs.MaskedCopies.Count == 1);
+
+        rig.Locked = true;
+        rig.Service.OnWorkspaceLocked();
+        await run.WaitAsync(WaitDeadline);
+
+        Assert.False(Assert.Single(rig.Dialogs.MaskedCopies).Copied);
+        Assert.Empty(rig.Clipboard.Texts);
+    }
+
     private static async Task WaitForAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + WaitDeadline;
