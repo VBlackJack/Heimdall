@@ -36,7 +36,10 @@ namespace Heimdall.App.Tests;
 public sealed class ScheduledTaskConnectSourceWiringTests
 {
     private const string Member = "private async Task OnTaskDueAsync(ScheduledTaskDto task)";
-    private const string ForbiddenCall = "ConnectCommand.Execute(";
+    private const string ApplyEnabledMember = "internal static bool ApplyEnabled(ScheduledTaskDto task, bool enabled, DateTime now)";
+    private const string ComputeNextRunCall = "TaskSchedulerService.ComputeNextRun(task, now);";
+    private const string EnabledAssignment = "task.Enabled = enabled;";
+    private const string ForbiddenCall = "ConnectCommand.Execute";
     private const string ScheduledConnectStatement = "_ = RunScheduledConnectAsync(task, server);";
     private const string OldConnectStatement = "_main.ServerList.ConnectCommand.Execute(server);";
 
@@ -46,6 +49,30 @@ public sealed class ScheduledTaskConnectSourceWiringTests
             ForbiddenCall,
             Logic(Source()),
             StringComparison.Ordinal);
+
+    [Fact]
+    public void OnTaskDueAsync_StartsTheGuardedScheduledConnectAsAStatementOfItsBody()
+        => Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(Logic(Source()), ScheduledConnectStatement),
+            $"OnTaskDueAsync no longer runs '{ScheduledConnectStatement}' as a statement of its body.");
+
+    // ApplyEnabled runs on the UI thread while the scheduler tick reads the same task: NextRun
+    // must be settled before Enabled turns true, or a tick sees an enabled task with a stale slot.
+    // The DTO is sealed with plain properties, so the order cannot be observed; it is read.
+    [Fact]
+    public void ApplyEnabled_AssignsNextRunBeforeEnabled()
+    {
+        string body = ViewSource.HandlerBody(
+            ViewSource.WithoutCommentsAndLiterals(Source()),
+            ApplyEnabledMember);
+
+        int nextRunIndex = body.IndexOf(ComputeNextRunCall, StringComparison.Ordinal);
+        int enabledIndex = body.IndexOf(EnabledAssignment, StringComparison.Ordinal);
+
+        Assert.True(nextRunIndex >= 0, "ApplyEnabled no longer recomputes NextRun.");
+        Assert.True(enabledIndex >= 0, "ApplyEnabled no longer assigns Enabled.");
+        Assert.True(nextRunIndex < enabledIndex, "ApplyEnabled must compute NextRun before it sets Enabled.");
+    }
 
     // Positive control: putting the old ConnectCommand.Execute call back in OnTaskDueAsync
     // must break the exact same assertion.

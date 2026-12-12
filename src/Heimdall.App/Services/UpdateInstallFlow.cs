@@ -61,7 +61,21 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
 
             // Ask open editors and tool views before recording the attempt or starting the
             // relauncher: once shutdown begins, OnClosing returns early without prompting.
-            if (!await _lifecycle.ConfirmExitAsync())
+            bool exitConfirmed;
+            try
+            {
+                exitConfirmed = await _lifecycle.ConfirmExitAsync();
+            }
+            catch (Exception ex)
+            {
+                // A throwing prompt is a declined exit, not a download or verification
+                // failure: report it as what it is and revoke any consent already given.
+                FileLogger.WarnDetailed("Update install: the exit confirmation failed", ex);
+                _lifecycle.AbandonExit();
+                return UpdateInstallOutcome.Cancelled;
+            }
+
+            if (!exitConfirmed)
             {
                 return UpdateInstallOutcome.Cancelled;
             }
@@ -112,6 +126,10 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
                 // to install over it if it never exits, and records that; the attempt
                 // record must stay so the next startup can say so.
                 FileLogger.WarnDetailed("Update install: shutdown request failed after the relauncher launched", ex);
+
+                // The process is not going to exit, so the exit consent given above must not
+                // stay armed for an unrelated close later.
+                _lifecycle.AbandonExit();
             }
 
             return UpdateInstallOutcome.Started;

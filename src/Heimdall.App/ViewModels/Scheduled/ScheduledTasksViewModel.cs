@@ -229,13 +229,16 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         ArgumentNullException.ThrowIfNull(task);
 
         bool changed = task.Enabled != enabled;
-        task.Enabled = enabled;
 
+        // NextRun first, Enabled last: a scheduler tick between the two statements must never
+        // see an enabled task that still carries a stale slot.
         if (enabled && (task.NextRun is null || task.NextRun <= now))
         {
             TaskSchedulerService.ComputeNextRun(task, now);
             changed = true;
         }
+
+        task.Enabled = enabled;
 
         return changed;
     }

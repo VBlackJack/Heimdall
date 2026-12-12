@@ -197,6 +197,37 @@ public sealed class UpdateInstallFlowTests
     }
 
     [Fact]
+    public async Task RunAsync_ConfirmExitThrows_AbandonsExitAndReturnsCancelled()
+    {
+        var store = new FakeUpdateOutcomeStore();
+        var installer = new FakeUpdateInstaller { BeginInstallResult = true };
+        var lifecycle = new FakeApplicationLifecycle { ConfirmExitException = new InvalidOperationException("prompt failed") };
+        var flow = new UpdateInstallFlow(new FakeUpdateService(), installer, lifecycle, store);
+
+        var outcome = await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateInstallOutcome.Cancelled);
+        lifecycle.AbandonExitCallCount.Should().Be(1);
+        store.Calls.Should().BeEmpty();
+        installer.BeginInstallCallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RunAsync_PersistStateThrowsAfterLaunch_AbandonsExit()
+    {
+        var store = new FakeUpdateOutcomeStore();
+        var installer = new FakeUpdateInstaller { BeginInstallResult = true };
+        var lifecycle = new FakeApplicationLifecycle { PersistStateException = new IOException("disk full") };
+        var flow = new UpdateInstallFlow(new FakeUpdateService(), installer, lifecycle, store);
+
+        var outcome = await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateInstallOutcome.Started);
+        lifecycle.AbandonExitCallCount.Should().Be(1);
+        lifecycle.RequestShutdownCallCount.Should().Be(0);
+    }
+
+    [Fact]
     public async Task RunAsync_ExitDeclined_ReturnsCancelledWithoutRecordLaunchOrShutdown()
     {
         var updateService = new FakeUpdateService();
@@ -511,6 +542,10 @@ public sealed class UpdateInstallFlowTests
 
         public bool ConfirmExitResult { get; set; } = true;
 
+        public Exception? ConfirmExitException { get; set; }
+
+        public Exception? PersistStateException { get; set; }
+
         public int ConfirmExitCallCount { get; private set; }
 
         public int AbandonExitCallCount { get; private set; }
@@ -523,6 +558,11 @@ public sealed class UpdateInstallFlowTests
         {
             ConfirmExitCallCount++;
             store?.RecordExternalCall(ConfirmExitCall);
+            if (ConfirmExitException is not null)
+            {
+                throw ConfirmExitException;
+            }
+
             return Task.FromResult(ConfirmExitResult);
         }
 
@@ -536,6 +576,11 @@ public sealed class UpdateInstallFlowTests
         {
             Calls.Add(PersistCall);
             store?.RecordExternalCall(PersistCall);
+            if (PersistStateException is not null)
+            {
+                throw PersistStateException;
+            }
+
             return Task.CompletedTask;
         }
 
