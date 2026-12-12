@@ -6355,6 +6355,8 @@
   "AuditCheckCry03SummaryWarnOne": "{0} certificate expiring soon out of {1} total.",
   "AuditCheckCry03SummaryFail": "{0} expired certificates, {1} expiring soon, out of {2} total.",
   "AuditCheckCry03SummaryFailOne": "{0} expired certificate, {1} expiring soon, out of {2} total.",
+  "AuditCheckCry03SummaryWeakSig": "{0} certificates out of {1} use a weak signature algorithm.",
+  "AuditCheckCry03SummaryWeakSigOne": "{0} certificate out of {1} uses a weak signature algorithm.",
   "AuditCheckCry03Error": "Certificate check failed: {0}",
   "AuditCheckCry04SummarySkip": "No SSH services found to check.",
   "AuditCheckCry04SummaryPass": "All {0} SSH servers use acceptable key algorithms.",

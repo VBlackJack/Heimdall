@@ -176,4 +176,20 @@ public sealed class CronScheduleCalculatorTests
     {
         Assert.Empty(CronScheduleCalculator.CalculateNextRuns(schedule.Split(' '), 1, Anchor));
     }
+
+    [Theory]
+    [InlineData("5-2", 0, false)]
+    [InlineData("7", 4, true)]
+    [InlineData("MON-FRI", 4, true)]
+    [InlineData("JAN", 2, false)]
+    [InlineData("60", 0, false)]
+    [InlineData("1,60", 0, false)]
+    [InlineData("1-5,5-2", 0, false)]
+    [InlineData("8", 4, false)]
+    [InlineData("FRI-SUN", 4, true)]
+    [InlineData("JAN-DEC", 3, true)]
+    public void IsValidField_ValidatesRangesNamesAndInvertedRanges(string field, int fieldIndex, bool expected)
+    {
+        Assert.Equal(expected, CronScheduleCalculator.IsValidField(field, fieldIndex));
+    }
 }

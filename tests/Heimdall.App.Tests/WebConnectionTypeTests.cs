@@ -240,6 +240,30 @@ public sealed class WebConnectionTypeTests
     }
 
     [Fact]
+    public void ACertificateTrustedOnce_ReportsChangedWhenADifferentFingerprintArrives()
+    {
+        var trust = new WebCertificateTrust();
+        var persisted = new List<string>();
+        trust.CertificateTrusted += (key, _) => persisted.Add(key);
+
+        trust.Apply("ilo.example.test", 443, Entry("SHA256:AA"), FtpsCertificateDecision.TrustOnce);
+
+        Assert.Equal(WebCertificateVerdict.Changed, trust.Evaluate("ilo.example.test", 443, "SHA256:BB"));
+        Assert.Empty(persisted);
+    }
+
+    [Fact]
+    public void ADurablePin_RemainsTrustedAlongsideADifferentSessionPin()
+    {
+        var trust = new WebCertificateTrust();
+
+        trust.Apply("ilo.example.test", 443, Entry("SHA256:AA"), FtpsCertificateDecision.Accept);
+        trust.Apply("ilo.example.test", 443, Entry("SHA256:BB"), FtpsCertificateDecision.TrustOnce);
+
+        Assert.Equal(WebCertificateVerdict.Trusted, trust.Evaluate("ilo.example.test", 443, "SHA256:AA"));
+    }
+
+    [Fact]
     public void ATrustedCertificate_IsPersistedAndAChangeIsSeen()
     {
         var trust = new WebCertificateTrust();
