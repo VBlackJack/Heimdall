@@ -3430,8 +3430,6 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 ? (0, 0)
                 : await _configManager.MutateServersAsync(existing =>
             {
-                int newCount = 0;
-                int updatedCount = 0;
                 added.Clear();
                 groupsBefore = keepSourceOrder ? existing.Select(candidate => candidate.Group).ToList() : [];
                 foreach (ServerProfileDto server in imported)
@@ -3446,25 +3444,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     {
                         server.Id = Guid.NewGuid().ToString();
                     }
-
-                    int existingIndex = existing.FindIndex(
-                        candidate => string.Equals(
-                            candidate.Id,
-                            server.Id,
-                            StringComparison.OrdinalIgnoreCase));
-
-                    if (existingIndex >= 0)
-                    {
-                        existing[existingIndex] = server;
-                        updatedCount++;
-                    }
-                    else
-                    {
-                        existing.Add(server);
-                        added.Add(server);
-                        newCount++;
-                    }
                 }
+
+                MobaXtermImportMergeResult mergeResult = MobaXtermImportMerger.Merge(existing, imported);
+                added.AddRange(mergeResult.Added);
+                int newCount = mergeResult.Added.Count;
+                int updatedCount = mergeResult.Updated;
 
                 if (keepSourceOrder)
                 {
