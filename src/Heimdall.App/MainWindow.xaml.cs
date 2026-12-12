@@ -4700,6 +4700,34 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     }
 
     /// <summary>
+    /// Confirms with open editors and tool views that an impending shutdown (such as an update
+    /// install) may proceed.
+    /// </summary>
+    internal Task<bool> ConfirmExitForShutdownAsync()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return Task.FromResult(true);
+        }
+
+        return vm.Connection.ConfirmCloseForExitAsync(vm.IsWorkspaceLocked);
+    }
+
+    /// <summary>
+    /// Revokes exit consent recorded by <see cref="ConfirmExitForShutdownAsync"/> when the
+    /// shutdown is aborted before the application exits.
+    /// </summary>
+    internal void AbandonExitForShutdown()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return;
+        }
+
+        vm.Connection.RevokeExitConsent();
+    }
+
+    /// <summary>
     /// Persists what the close gesture persists, without its prompts. For a shutdown
     /// requested elsewhere - an update install - whose shutting-down flag makes
     /// <see cref="OnClosing"/> return before it saves anything.

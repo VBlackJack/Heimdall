@@ -148,6 +148,12 @@ public sealed class UpdateInstallFlowTests
 
     private sealed class ThrowingApplicationLifecycle : IApplicationLifecycle
     {
+        public Task<bool> ConfirmExitAsync() => Task.FromResult(true);
+
+        public void AbandonExit()
+        {
+        }
+
         public Task PersistStateAsync() => Task.CompletedTask;
 
         public void RequestShutdown() => throw new InvalidOperationException("dispatcher gone");
@@ -188,6 +194,70 @@ public sealed class UpdateInstallFlowTests
         await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
 
         lifecycle.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RunAsync_ExitDeclined_ReturnsCancelledWithoutRecordLaunchOrShutdown()
+    {
+        var updateService = new FakeUpdateService();
+        var store = new FakeUpdateOutcomeStore();
+        var installer = new FakeUpdateInstaller { BeginInstallResult = true };
+        var lifecycle = new FakeApplicationLifecycle { ConfirmExitResult = false };
+        var flow = new UpdateInstallFlow(updateService, installer, lifecycle, store);
+
+        var outcome = await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateInstallOutcome.Cancelled);
+        lifecycle.ConfirmExitCallCount.Should().Be(1);
+        lifecycle.AbandonExitCallCount.Should().Be(0);
+        store.Calls.Should().BeEmpty();
+        installer.BeginInstallCallCount.Should().Be(0);
+        lifecycle.Calls.Should().BeEmpty();
+        lifecycle.RequestShutdownCallCount.Should().Be(0);
+        updateService.Package.TransferCallCount.Should().Be(0);
+        updateService.Package.DisposeCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task RunAsync_ConfirmsExitBeforeRecordingTheAttempt()
+    {
+        var store = new FakeUpdateOutcomeStore();
+        var installer = new RecordingUpdateInstaller(store) { BeginInstallResult = true };
+        var lifecycle = new FakeApplicationLifecycle(store);
+        var flow = new UpdateInstallFlow(new FakeUpdateService(), installer, lifecycle, store);
+
+        var outcome = await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateInstallOutcome.Started);
+        store.Calls.Should().Equal(
+            FakeApplicationLifecycle.ConfirmExitCall,
+            FakeUpdateOutcomeStore.WriteAttemptCall,
+            RecordingUpdateInstaller.BeginInstallCall,
+            FakeApplicationLifecycle.PersistCall,
+            FakeApplicationLifecycle.ShutdownCall);
+    }
+
+    [Fact]
+    public async Task RunAsync_LaunchFailedAfterConfirm_AbandonsExit()
+    {
+        var store = new FakeUpdateOutcomeStore();
+        var lifecycle = new FakeApplicationLifecycle(store);
+        var flow = new UpdateInstallFlow(
+            new FakeUpdateService(),
+            new FakeUpdateInstaller { BeginInstallResult = false },
+            lifecycle,
+            store);
+
+        var outcome = await flow.RunAsync(SampleUpdate(), null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateInstallOutcome.InstallLaunchFailed);
+        lifecycle.ConfirmExitCallCount.Should().Be(1);
+        lifecycle.AbandonExitCallCount.Should().Be(1);
+        store.Calls.Should().Equal(
+            FakeApplicationLifecycle.ConfirmExitCall,
+            FakeUpdateOutcomeStore.WriteAttemptCall,
+            FakeUpdateOutcomeStore.ClearCall,
+            FakeApplicationLifecycle.AbandonExitCall);
     }
 
     /// <summary>An installer that records itself into the same sequence as the store.</summary>
@@ -429,19 +499,43 @@ public sealed class UpdateInstallFlowTests
         public void Dispose() => DisposeCallCount++;
     }
 
-    private sealed class FakeApplicationLifecycle : IApplicationLifecycle
+    private sealed class FakeApplicationLifecycle(FakeUpdateOutcomeStore? store = null) : IApplicationLifecycle
     {
+        public const string ConfirmExitCall = "ConfirmExit";
+
+        public const string AbandonExitCall = "AbandonExit";
+
         public const string PersistCall = "Persist";
 
         public const string ShutdownCall = "Shutdown";
+
+        public bool ConfirmExitResult { get; set; } = true;
+
+        public int ConfirmExitCallCount { get; private set; }
+
+        public int AbandonExitCallCount { get; private set; }
 
         public int RequestShutdownCallCount { get; private set; }
 
         public List<string> Calls { get; } = [];
 
+        public Task<bool> ConfirmExitAsync()
+        {
+            ConfirmExitCallCount++;
+            store?.RecordExternalCall(ConfirmExitCall);
+            return Task.FromResult(ConfirmExitResult);
+        }
+
+        public void AbandonExit()
+        {
+            AbandonExitCallCount++;
+            store?.RecordExternalCall(AbandonExitCall);
+        }
+
         public Task PersistStateAsync()
         {
             Calls.Add(PersistCall);
+            store?.RecordExternalCall(PersistCall);
             return Task.CompletedTask;
         }
 
@@ -449,6 +543,7 @@ public sealed class UpdateInstallFlowTests
         {
             RequestShutdownCallCount++;
             Calls.Add(ShutdownCall);
+            store?.RecordExternalCall(ShutdownCall);
         }
     }
 }

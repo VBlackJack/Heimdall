@@ -59,6 +59,13 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
             using IVerifiedUpdatePackage package = await _updateService
                 .DownloadVerifiedAsync(update, progress, cancellationToken);
 
+            // Ask open editors and tool views before recording the attempt or starting the
+            // relauncher: once shutdown begins, OnClosing returns early without prompting.
+            if (!await _lifecycle.ConfirmExitAsync())
+            {
+                return UpdateInstallOutcome.Cancelled;
+            }
+
             // Written BEFORE the relauncher is launched, not after, and that ordering is
             // a specification. The relauncher can be killed the instant it starts, and
             // this process is about to exit; a record written afterwards might never be
@@ -85,6 +92,7 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
                 // the record would make the next ordinary startup announce a failure that
                 // never happened.
                 _outcomeStore.Clear();
+                _lifecycle.AbandonExit();
                 return UpdateInstallOutcome.InstallLaunchFailed;
             }
 
