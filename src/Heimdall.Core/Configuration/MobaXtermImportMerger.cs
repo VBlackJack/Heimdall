@@ -34,8 +34,8 @@ public sealed record MobaXtermImportMergeResult(IReadOnlyList<ServerProfileDto> 
 /// same file again finds the same profiles. Replacing them whole erased the saved passwords, the
 /// key paths, the favourites, the sort order, the post-connect steps and the folder the user moved
 /// them to.</para>
-/// <para>The file owns the destination: name, host, ports, logins, modes and route. The user owns
-/// everything else, which includes every field the importer never sets.</para>
+/// <para>The file owns the destination: name, host, ports, logins and route. The user owns
+/// everything else, including connection modes and every field the importer never sets.</para>
 /// <para>A saved password belongs to a host, a port, a login and a route (per-user credentials are
 /// keyed on host, port and login), so it is cleared when any of them changed: it would otherwise be
 /// sent to a destination it was never given for.</para>
@@ -107,8 +107,6 @@ public static class MobaXtermImportMerger
         target.RdpGateway = incoming.RdpGateway;
         target.SshUsername = incoming.SshUsername;
         target.RdpUsername = incoming.RdpUsername;
-        target.SshMode = incoming.SshMode;
-        target.RdpMode = incoming.RdpMode;
         target.TelnetPort = incoming.TelnetPort;
         target.VncPort = incoming.VncPort;
 

@@ -264,6 +264,19 @@ public sealed class MobaXtermImportMergerTests
         Assert.True(stored.CredentialLookupConfirmed);
     }
 
+    [Fact]
+    public void Merge_ExistingProfileWithExternalMode_KeepsModeAfterReImport()
+    {
+        ServerProfileDto stored = Stored();
+        stored.SshMode = "External";
+        stored.RdpMode = "External";
+
+        MobaXtermImportMerger.Merge([stored], [FromFile()]);
+
+        Assert.Equal("External", stored.SshMode);
+        Assert.Equal("External", stored.RdpMode);
+    }
+
     private static ServerProfileDto Stored() => new()
     {
         Id = ProfileId,
