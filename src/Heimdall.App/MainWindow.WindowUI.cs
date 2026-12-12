@@ -169,7 +169,8 @@ public partial class MainWindow
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (IsWorkspaceLockedNow()
+        bool locked = IsWorkspaceLockedNow();
+        if (locked
             && ShouldSwallowKeyWhileLocked(e.Key, e.SystemKey, IsInsideLockOverlay(e.OriginalSource)))
         {
             // Focus can stay behind the overlay (an idle lock fired while the window was inactive),
@@ -177,6 +178,13 @@ public partial class MainWindow
             // shortcut service: the key is taken here, and focus goes back to the overlay.
             e.Handled = true;
             Mw_LockOverlayPasswordBox.Focus();
+            return;
+        }
+
+        if (!ShouldRouteWindowPreviewKey(locked))
+        {
+            // Keys from the overlay and Alt+F4 keep reaching their target and must not fall through
+            // to window-level context menu or fullscreen handlers while the workspace is locked.
             return;
         }
 
@@ -200,7 +208,7 @@ public partial class MainWindow
             return;
         }
 
-        var action = FullscreenShortcutRouter.Resolve(e.Key, modifiers, _uiState.IsFullscreen);
+        var action = ResolveWindowFullscreenShortcut(e.Key, modifiers, _uiState.IsFullscreen, locked);
         if (action == FullscreenShortcutAction.None)
         {
             return;
@@ -209,6 +217,24 @@ public partial class MainWindow
         e.Handled = true;
         ApplyFullscreenShortcutAction(action);
     }
+
+    /// <summary>
+    /// Whether window-level preview handlers (context menu keys and fullscreen shortcuts) may run.
+    /// </summary>
+    internal static bool ShouldRouteWindowPreviewKey(bool isWorkspaceLocked) => !isWorkspaceLocked;
+
+    /// <summary>
+    /// Resolves fullscreen shortcuts for window preview key down, returning none while locked so
+    /// overlay keys such as F11 and Escape never toggle fullscreen behind or through the overlay.
+    /// </summary>
+    internal static FullscreenShortcutAction ResolveWindowFullscreenShortcut(
+        Key key,
+        ModifierKeys modifiers,
+        bool isFullscreen,
+        bool isWorkspaceLocked)
+        => ShouldRouteWindowPreviewKey(isWorkspaceLocked)
+            ? FullscreenShortcutRouter.Resolve(key, modifiers, isFullscreen)
+            : FullscreenShortcutAction.None;
 
     /// <summary>
     /// Whether a key pressed while the workspace is locked is taken away from its target.

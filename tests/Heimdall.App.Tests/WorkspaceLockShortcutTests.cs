@@ -90,4 +90,60 @@ public sealed class WorkspaceLockShortcutTests
     {
         Assert.False(MainWindow.ShouldSwallowKeyWhileLocked(Key.System, Key.F4, sourceInsideOverlay: false));
     }
+
+    [Fact]
+    public void WindowPreviewHandlers_AreNotRouted_WhileLocked()
+    {
+        Assert.False(MainWindow.ShouldRouteWindowPreviewKey(isWorkspaceLocked: true));
+        Assert.True(MainWindow.ShouldRouteWindowPreviewKey(isWorkspaceLocked: false));
+    }
+
+    [Fact]
+    public void F11_AndEscape_DoNotToggleFullscreen_WhileLocked()
+    {
+        Assert.Equal(
+            FullscreenShortcutAction.None,
+            MainWindow.ResolveWindowFullscreenShortcut(
+                Key.F11,
+                ModifierKeys.None,
+                isFullscreen: false,
+                isWorkspaceLocked: true));
+        Assert.Equal(
+            FullscreenShortcutAction.None,
+            MainWindow.ResolveWindowFullscreenShortcut(
+                Key.F11,
+                ModifierKeys.None,
+                isFullscreen: true,
+                isWorkspaceLocked: true));
+        Assert.Equal(
+            FullscreenShortcutAction.None,
+            MainWindow.ResolveWindowFullscreenShortcut(
+                Key.Escape,
+                ModifierKeys.None,
+                isFullscreen: true,
+                isWorkspaceLocked: true));
+
+        Assert.Equal(
+            FullscreenShortcutAction.EnterFullscreen,
+            MainWindow.ResolveWindowFullscreenShortcut(
+                Key.F11,
+                ModifierKeys.None,
+                isFullscreen: false,
+                isWorkspaceLocked: false));
+        Assert.Equal(
+            FullscreenShortcutAction.ExitFullscreen,
+            MainWindow.ResolveWindowFullscreenShortcut(
+                Key.Escape,
+                ModifierKeys.None,
+                isFullscreen: true,
+                isWorkspaceLocked: false));
+    }
+
+    [Theory]
+    [InlineData(Key.Escape)]
+    [InlineData(Key.F11)]
+    public void Escape_AndF11_FromTheOverlay_AreNotSwallowed_SoOverlayControlsKeepThem(Key key)
+    {
+        Assert.False(MainWindow.ShouldSwallowKeyWhileLocked(key, Key.None, sourceInsideOverlay: true));
+    }
 }
