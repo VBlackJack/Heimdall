@@ -108,8 +108,14 @@ public sealed class SessionSnapshotService(IConfigManager configManager) : ISess
 
             var sessions = snapshot.Sessions ?? [];
             var originalCount = sessions.Count;
+            HashSet<string>? localProfileIds = null;
+            if (sessions.Any(NeedsLocalProfileLookup))
+            {
+                localProfileIds = await LoadLocalProfileIdsAsync().ConfigureAwait(false);
+            }
+
             snapshot.Sessions = sessions
-                .Where(IsValidEntry)
+                .Where(entry => IsValidEntry(entry, localProfileIds))
                 .OrderBy(session => session.Order)
                 .ToList();
 
@@ -160,17 +166,45 @@ public sealed class SessionSnapshotService(IConfigManager configManager) : ISess
         };
     }
 
-    private static bool IsValidEntry(SessionSnapshotEntry entry)
+    private async Task<HashSet<string>?> LoadLocalProfileIdsAsync()
+    {
+        try
+        {
+            List<ServerProfileDto> profiles = await _configManager.LoadServersAsync().ConfigureAwait(false);
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ServerProfileDto profile in profiles)
+            {
+                if (!string.IsNullOrWhiteSpace(profile.Id))
+                {
+                    ids.Add(profile.Id);
+                }
+            }
+
+            return ids;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn("Session snapshot could not load local profiles for identifier validation", ex);
+            return null;
+        }
+    }
+
+    private static bool NeedsLocalProfileLookup(SessionSnapshotEntry? entry)
+    {
+        return entry is not null
+            && !string.IsNullOrWhiteSpace(entry.ServerId)
+            && !IsStandardIdentifier(entry.ServerId)
+            && !string.IsNullOrWhiteSpace(entry.ConnectionType)
+            && !ConnectionTypeCatalog.IsToolConnectionType(entry.ConnectionType);
+    }
+
+    private static bool IsStandardIdentifier(string? serverId) =>
+        Guid.TryParse(serverId, out _)
+        || SharedSessionIds.SourceIdOf(serverId) is not null;
+
+    private static bool IsValidEntry(SessionSnapshotEntry entry, HashSet<string>? localProfileIds)
     {
         if (entry is null)
-        {
-            return false;
-        }
-
-        // A local profile is identified by a GUID; a profile read from a shared source by a
-        // well-formed identifier of the shared namespace. Anything else is refused.
-        if (!Guid.TryParse(entry.ServerId, out _)
-            && SharedSessionIds.SourceIdOf(entry.ServerId) is null)
         {
             return false;
         }
@@ -180,7 +214,22 @@ public sealed class SessionSnapshotService(IConfigManager configManager) : ISess
             return false;
         }
 
-        return !ConnectionTypeCatalog.IsToolConnectionType(entry.ConnectionType);
+        if (ConnectionTypeCatalog.IsToolConnectionType(entry.ConnectionType))
+        {
+            return false;
+        }
+
+        // A local profile is usually identified by a GUID and a shared profile by a well-formed
+        // identifier of the shared namespace. Non-GUID local profiles (for example imports) are
+        // accepted only when their identifier matches a saved local profile.
+        if (IsStandardIdentifier(entry.ServerId))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(entry.ServerId)
+            && localProfileIds is not null
+            && localProfileIds.Contains(entry.ServerId);
     }
 
     private static void TryDeleteTempFile(string tempPath)
