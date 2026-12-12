@@ -3724,7 +3724,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// </summary>
     private List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
     {
-        var warnings = new List<string>(result.Warnings);
+        var warnings = new List<string>();
+        int warningCount = result.ParseError is not null && result.Warnings.Count > 0
+            ? result.Warnings.Count - 1
+            : result.Warnings.Count;
+        for (int index = 0; index < warningCount; index++)
+        {
+            warnings.Add(result.Warnings[index]);
+        }
+
+        if (result.ParseError is not null)
+        {
+            warnings.Add(_localizer.Format("ImportRdcManWarningParseError", result.ParseError));
+        }
+
         foreach (RdcManImporter.SkippedServer skipped in result.SkippedServers)
         {
             warnings.Add(skipped.GroupPath.Length == 0
@@ -3742,6 +3755,15 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             MRemoteNgImporter.ImportWarningKind.ParseError => _localizer.Format("ImportMRemoteNgWarningParseError", warning.Detail),
             MRemoteNgImporter.ImportWarningKind.UnknownProtocol => _localizer.Format("ImportMRemoteNgWarningUnknownProtocol", warning.NodeName, warning.Detail),
             _ => _localizer.Format("ImportMRemoteNgWarningNodeError", warning.NodeName, warning.Detail),
+        };
+
+    private string FormatCitrixIssue(CitrixScanWarning issue) =>
+        issue.Kind switch
+        {
+            CitrixScanWarningKind.DirectoryNotFound => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.NoCacheFiles => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.FileUnreadable => _localizer.Format("CitrixScanFileUnreadable", issue.FileName, issue.Detail),
+            _ => _localizer["CitrixNoAppsFound"],
         };
 
     /// <summary>
@@ -3855,8 +3877,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
             if (scanResult.Resources.Count == 0)
             {
-                var warningMsg = scanResult.Warnings.Count > 0
-                    ? string.Join("\n", scanResult.Warnings)
+                var warningMsg = scanResult.Issues.Count > 0
+                    ? string.Join("\n", scanResult.Issues.Select(FormatCitrixIssue).Distinct(StringComparer.Ordinal))
                     : _localizer["CitrixNoAppsFound"];
                 _dialogService.ShowInfo(_localizer["CitrixScanTitle"], warningMsg);
                 return;

@@ -331,8 +331,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
             FileLogger.Warn(
                 $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connected nothing: "
                 + $"{diagnosis}. Re-point the task at the profile you mean.");
-            _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed",
-                $"Server '{task.ServerName}' not found");
+            _main.StatusText = _localizer.Format("ErrorScheduledTaskServerNotFound", task.ServerName);
             return;
         }
 
