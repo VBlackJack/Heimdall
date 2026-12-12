@@ -3446,6 +3446,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     }
                 }
 
+                // Safe for .rdg and .xml too: those importers mint a fresh GUID per row, so every row appends.
                 MobaXtermImportMergeResult mergeResult = MobaXtermImportMerger.Merge(existing, imported);
                 added.AddRange(mergeResult.Added);
                 int newCount = mergeResult.Added.Count;
@@ -3454,9 +3455,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 if (keepSourceOrder)
                 {
                     // Excluding the added rows by reference is sound because the mRemoteNG parser
-                    // mints a fresh id per row, so the update-by-id branch above is never taken for
-                    // it. For a format whose ids can match, a replaced row would count as existing,
-                    // and a duplicate id inside the file would leave an orphan in "added".
+                    // mints a fresh id per row, so MobaXtermImportMerger.Merge never matches existing
+                    // profiles for it. For a format whose ids can match, an updated row stays
+                    // existing, and a duplicate id inside the file would leave an orphan in "added".
                     ImportSourceOrder.ArrangeSessions(existing, added);
                 }
 
