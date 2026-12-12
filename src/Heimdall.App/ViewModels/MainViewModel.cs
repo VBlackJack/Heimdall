@@ -457,7 +457,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             dialogService,
             localizer,
             clipboard,
-            message => StatusText = message);
+            message => StatusText = message,
+            () => _workspaceLock.IsWorkspaceLocked);
         LastCastExport = new LastCastRecordingExportService(
             dialogService,
             localizer,
@@ -749,6 +750,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 // The overlay covers the main window only: the floating session windows are
                 // hidden, not closed, so the sessions survive when disconnect-on-lock is off.
                 Connection.SessionWindows.HideDetachedWindows();
+
+                // A masked copy review open over a terminal closes: its text is what the lock hides.
+                MaskedCopy.OnWorkspaceLocked();
 
                 // Reuse the unlock VM for the overlay; in-memory (non-persisted) lockout.
                 LockOverlayViewModel = CreateLockOverlayViewModel();

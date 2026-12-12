@@ -55,6 +55,13 @@ public sealed class KeyboardShortcutService
     private readonly List<ShortcutBinding> _bindings = new();
 
     /// <summary>
+    /// When set and returning <c>true</c>, no binding is dispatched at all: the host is in a state
+    /// where no shortcut may act (the workspace lock). Read on every key, so the state is never
+    /// cached here.
+    /// </summary>
+    public Func<bool>? IsSuspended { get; set; }
+
+    /// <summary>
     /// Registers a keyboard shortcut. Multiple shortcuts may share the same
     /// (<paramref name="key"/>, <paramref name="modifiers"/>) tuple - on a
     /// match, the first one whose <paramref name="canExecute"/> returns
@@ -96,6 +103,11 @@ public sealed class KeyboardShortcutService
 
     internal bool TryHandle(Key key, ModifierKeys modifiers)
     {
+        if (IsSuspended?.Invoke() == true)
+        {
+            return false;
+        }
+
         foreach (ShortcutBinding binding in _bindings)
         {
             if (binding.Key != key)
