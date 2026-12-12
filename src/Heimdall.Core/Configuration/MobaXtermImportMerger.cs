@@ -50,6 +50,7 @@ public static class MobaXtermImportMerger
     private const string SshConnectionType = "SSH";
     private const string TelnetConnectionType = "Telnet";
     private const string VncConnectionType = "VNC";
+    private const string SftpConnectionType = "SFTP";
 
     /// <summary>
     /// Merges <paramref name="incoming"/> into <paramref name="existing"/>, matching on the profile
@@ -150,7 +151,9 @@ public static class MobaXtermImportMerger
 
     private static bool ProtocolPortDiffers(ServerProfileDto stored, ServerProfileDto incoming)
     {
-        if (string.Equals(incoming.ConnectionType, SshConnectionType, StringComparison.OrdinalIgnoreCase))
+        // SFTP reads SshPort too: the importer sets it for both, so both count.
+        if (string.Equals(incoming.ConnectionType, SshConnectionType, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(incoming.ConnectionType, SftpConnectionType, StringComparison.OrdinalIgnoreCase))
         {
             return incoming.HasSshPortField && stored.SshPort != incoming.SshPort;
         }

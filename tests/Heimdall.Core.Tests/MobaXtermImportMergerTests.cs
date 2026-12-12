@@ -348,6 +348,23 @@ public sealed class MobaXtermImportMergerTests
         Assert.Null(vnc.VncPassword);
     }
 
+    [Fact]
+    public void Merge_SftpProfileWithChangedSshPort_ClearsSavedPasswordAndLookupConfirmation()
+    {
+        ServerProfileDto stored = Stored();
+        stored.ConnectionType = "SFTP";
+        stored.SshPort = 2222;
+        stored.CredentialLookupConfirmed = true;
+        ServerProfileDto incoming = FromFile();
+        incoming.ConnectionType = "SFTP";
+
+        MobaXtermImportMerger.Merge([stored], [incoming]);
+
+        Assert.Equal(SshPort, stored.SshPort);
+        Assert.Null(stored.SshPasswordEncrypted);
+        Assert.False(stored.CredentialLookupConfirmed);
+    }
+
     private static ServerProfileDto Stored() => new()
     {
         Id = ProfileId,
