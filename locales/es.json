@@ -6355,6 +6355,8 @@
   "AuditCheckCry03SummaryWarnOne": "{0} certificado caduca pronto de un total de {1}.",
   "AuditCheckCry03SummaryFail": "{0} certificados caducados, {1} caducando pronto, de un total de {2}.",
   "AuditCheckCry03SummaryFailOne": "{0} certificado caducado, {1} caducando pronto, de un total de {2}.",
+  "AuditCheckCry03SummaryWeakSig": "{0} certificados de {1} usan un algoritmo de firma d\u00e9bil.",
+  "AuditCheckCry03SummaryWeakSigOne": "{0} certificado de {1} usa un algoritmo de firma d\u00e9bil.",
   "AuditCheckCry03Error": "Fall\u00f3 la comprobaci\u00f3n del certificado: {0}",
   "AuditCheckCry04SummarySkip": "No se encontraron servicios SSH que comprobar.",
   "AuditCheckCry04SummaryPass": "Los {0} servidores SSH usan algoritmos de clave aceptables.",
