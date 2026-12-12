@@ -16,6 +16,7 @@
 
 using System.Reflection;
 using Heimdall.App.Services;
+using Heimdall.App.ViewModels.Scheduled;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
 
@@ -103,6 +104,100 @@ public sealed class TaskSchedulerServiceTests
         Assert.Equal(1, Volatile.Read(ref callbackInvocations));
         Assert.Equal(1, Volatile.Read(ref persistInvocations));
         Assert.Equal(2, dispatcher.InvokeAsyncFuncCalls);
+    }
+
+    [Fact]
+    public async Task ApplyEnabled_ReEnablingStaleTask_SkipsPastSlotAndIsNotDueOnNextTick()
+    {
+        DateTime now = DateTime.Now;
+        ScheduledTaskDto task = CreateDueTask();
+        task.Enabled = false;
+        task.NextRun = now.AddHours(-2);
+
+        bool changed = ScheduledTasksViewModel.ApplyEnabled(task, enabled: true, now);
+
+        Assert.True(changed);
+        Assert.True(task.Enabled);
+        Assert.NotNull(task.NextRun);
+        Assert.True(task.NextRun > now);
+
+        var dispatcher = new FakeUiDispatcher();
+        int callbackInvocations = 0;
+        using var scheduler = CreateScheduler(
+            dispatcher,
+            task,
+            _ =>
+            {
+                Interlocked.Increment(ref callbackInvocations);
+                return Task.CompletedTask;
+            },
+            () => Task.CompletedTask);
+
+        await InvokeOnTickAsync(scheduler);
+
+        Assert.Equal(0, Volatile.Read(ref callbackInvocations));
+    }
+
+    [Fact]
+    public void ApplyEnabled_ReEnablingTaskAtExactNow_RecomputesNextRun()
+    {
+        DateTime now = new(2026, 12, 12, 10, 0, 0);
+        ScheduledTaskDto task = CreateDueTask();
+        task.Enabled = false;
+        task.NextRun = now;
+
+        bool changed = ScheduledTasksViewModel.ApplyEnabled(task, enabled: true, now);
+
+        Assert.True(changed);
+        Assert.True(task.Enabled);
+        Assert.Equal(now.AddMinutes(task.IntervalMinutes), task.NextRun);
+    }
+
+    [Fact]
+    public void ApplyEnabled_ReEnablingFutureTask_KeepsScheduledNextRun()
+    {
+        DateTime now = new(2026, 12, 12, 10, 0, 0);
+        DateTime futureSlot = now.AddMinutes(30);
+        ScheduledTaskDto task = CreateDueTask();
+        task.Enabled = false;
+        task.NextRun = futureSlot;
+
+        bool changed = ScheduledTasksViewModel.ApplyEnabled(task, enabled: true, now);
+
+        Assert.True(changed);
+        Assert.True(task.Enabled);
+        Assert.Equal(futureSlot, task.NextRun);
+    }
+
+    [Fact]
+    public void ApplyEnabled_ReEnablingTaskWithNullNextRun_ComputesNextRun()
+    {
+        DateTime now = new(2026, 12, 12, 10, 0, 0);
+        ScheduledTaskDto task = CreateDueTask();
+        task.Enabled = false;
+        task.NextRun = null;
+
+        bool changed = ScheduledTasksViewModel.ApplyEnabled(task, enabled: true, now);
+
+        Assert.True(changed);
+        Assert.True(task.Enabled);
+        Assert.Equal(now.AddMinutes(task.IntervalMinutes), task.NextRun);
+    }
+
+    [Fact]
+    public void ApplyEnabled_DisablingTask_LeavesNextRunUnchanged()
+    {
+        DateTime now = new(2026, 12, 12, 10, 0, 0);
+        DateTime pastSlot = now.AddHours(-1);
+        ScheduledTaskDto task = CreateDueTask();
+        task.Enabled = true;
+        task.NextRun = pastSlot;
+
+        bool changed = ScheduledTasksViewModel.ApplyEnabled(task, enabled: false, now);
+
+        Assert.True(changed);
+        Assert.False(task.Enabled);
+        Assert.Equal(pastSlot, task.NextRun);
     }
 
     private static TaskSchedulerService CreateScheduler(
