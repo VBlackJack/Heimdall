@@ -47,6 +47,8 @@ public partial class CrontabBuilderView : UserControl, IToolView
     private const int MaxMonth = 12;
     private const int MinDayOfWeek = 0;
     private const int MaxDayOfWeek = 7;
+    private const int SundayAlias = 7;
+    private const int SundayIndex = 0;
 
     public CrontabBuilderView()
     {
@@ -444,8 +446,8 @@ public partial class CrontabBuilderView : UserControl, IToolView
         string[] keys = ["ToolCronDaySunday", "ToolCronDayMonday", "ToolCronDayTuesday", "ToolCronDayWednesday", "ToolCronDayThursday", "ToolCronDayFriday", "ToolCronDaySaturday"];
         if (int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out var idx))
         {
-            if (idx == MaxDayOfWeek)
-                return L(keys[MinDayOfWeek]);
+            if (idx == SundayAlias)
+                return L(keys[SundayIndex]);
             if (idx >= MinDayOfWeek && idx < keys.Length)
                 return L(keys[idx]);
         }
