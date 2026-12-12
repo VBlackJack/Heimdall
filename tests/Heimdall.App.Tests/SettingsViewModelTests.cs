@@ -4110,6 +4110,65 @@ public sealed partial class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportConfigCommand_MobaXtermReImport_KeepsTheSavedPasswordAndTheUsersSettings()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new() { ConfirmResult = true };
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+        string importRoot = Path.Combine(
+            Path.GetTempPath(),
+            "heimdall-settings-import-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(importRoot);
+        string importPath = Path.Combine(importRoot, "team.mxtsessions");
+        const string content = """
+            [Bookmarks_1]
+            SubRep=PROD
+            ImgNum=41
+            srv-db01=#109#0%srv-db01.example.test%22%admin%
+            """;
+
+        try
+        {
+            await File.WriteAllTextAsync(importPath, content);
+            viewModel.ImportFilePathProvider = () => importPath;
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            ServerProfileDto first = Assert.Single(await config.LoadServersAsync());
+            await config.MutateServersAsync(servers =>
+            {
+                ServerProfileDto stored = Assert.Single(servers);
+                stored.SshPasswordEncrypted = "vault:saved";
+                stored.SshKeyPath = @"C:\keys\id_ed25519";
+                stored.IsFavorite = true;
+                stored.SortOrder = 4;
+                stored.Group = "Moved";
+                return 0;
+            });
+
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            ServerProfileDto merged = Assert.Single(await config.LoadServersAsync());
+            Assert.Equal(first.Id, merged.Id);
+            Assert.Equal("vault:saved", merged.SshPasswordEncrypted);
+            Assert.Equal(@"C:\keys\id_ed25519", merged.SshKeyPath);
+            Assert.True(merged.IsFavorite);
+            Assert.Equal(4, merged.SortOrder);
+            Assert.Equal("Moved", merged.Group);
+        }
+        finally
+        {
+            if (Directory.Exists(importRoot))
+            {
+                Directory.Delete(importRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task ImportConfigCommand_MobaXtermOnlySkippedSessions_ShowsWhyInsteadOfNothingFound()
     {
         FakeConfigManager config = new();

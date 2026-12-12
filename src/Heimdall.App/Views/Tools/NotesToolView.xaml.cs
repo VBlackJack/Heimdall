@@ -119,6 +119,8 @@ public partial class NotesToolView : UserControl, IToolView
     public bool CanClose()
     {
         _saveTimer.Stop();
+        // CanClose is synchronous like every tool, so no WebView2 flush round trip fits here;
+        // up to 400 ms of typing can be lost when the tab is closed right after an edit.
         bool saved = _vm.TrySaveSynchronously();
 
         // A note that cannot be written must not hold its tab (or the application) open for good:
@@ -243,6 +245,7 @@ public partial class NotesToolView : UserControl, IToolView
             }
 
             _useMilkdown = true;
+            _vm.PendingEditorFlush = FlushMilkdownEditorAsync;
             UpdateSelectionState();
             Core.Logging.FileLogger.Info("Milkdown editor initialized successfully");
         }
@@ -250,6 +253,7 @@ public partial class NotesToolView : UserControl, IToolView
         {
             Core.Logging.FileLogger.Warn($"Milkdown init failed, fallback to AvalonEdit: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _useMilkdown = false;
+            _vm.PendingEditorFlush = null;
             MilkdownEditor.Visibility = Visibility.Collapsed;
             Editor.Visibility = Visibility.Visible;
         }
@@ -475,10 +479,15 @@ public partial class NotesToolView : UserControl, IToolView
 
     private string _lastMilkdownContent = string.Empty;
 
-    private Task<string> GetMilkdownContentAsync()
+    private Task FlushMilkdownEditorAsync() =>
+        !_useMilkdown || _disposed
+            ? Task.CompletedTask
+            : MilkdownEditor.FlushPendingChangesAsync();
+
+    private async Task<string> GetMilkdownContentAsync()
     {
-        // Content is synced via ContentChanged events; use the last known value
-        return Task.FromResult(_lastMilkdownContent);
+        await FlushMilkdownEditorAsync().ConfigureAwait(true);
+        return _lastMilkdownContent;
     }
 
     private void UpdateSelectionState()
@@ -1747,6 +1756,7 @@ public partial class NotesToolView : UserControl, IToolView
         MilkdownEditor.ContentChanged -= OnMilkdownContentChanged;
         MilkdownEditor.LinkClicked -= OnMilkdownLinkClicked;
         MilkdownEditor.EditorReady -= OnMilkdownReady;
+        _vm.PendingEditorFlush = null;
         _vm.TrySaveSynchronously();
         _vm.Dispose();
 
