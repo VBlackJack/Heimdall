@@ -430,8 +430,9 @@ public partial class MainWindow
 
     private bool OnLowLevelKeyboardHookKeyDown(Key key, ModifierKeys modifiers)
     {
-        // Nothing is routed by the hook while locked: returning false stops the direct Ctrl+K,
-        // fullscreen, and global shortcut paths below. WPF controls in this window still hit
+        // Nothing is routed by the hook while locked: the early return skips the direct Ctrl+K,
+        // fullscreen, and global shortcut paths below, and returning false only passes the key on
+        // to its target. WPF controls in this window still hit
         // OnWindowPreviewKeyDown; an out-of-process WebView2 surface keeps its keystrokes in
         // the browser process and never raises WPF PreviewKeyDown (see the Ctrl+L note below).
         if (IsWorkspaceLockedNow())
