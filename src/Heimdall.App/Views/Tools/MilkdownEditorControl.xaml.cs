@@ -33,6 +33,11 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public partial class MilkdownEditorControl : UserControl, IDisposable
 {
+    private const int FlushTimeoutMilliseconds = 1500;
+
+    internal static readonly TimeSpan FlushTimeout =
+        TimeSpan.FromMilliseconds(FlushTimeoutMilliseconds);
+
     private static readonly WebViewDocumentPolicy EditorDocumentPolicy =
         new("https://appassets.local/index.html");
 
@@ -40,12 +45,13 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         AppContext.BaseDirectory, "Assets", "milkdown", "index.html");
 
     private readonly IBrowserLauncher _browserLauncher;
+    private readonly MilkdownMessageGate _gate = new();
     private HeimdallThemeService? _themeService;
     private bool _initialized;
     private bool _editorReady;
     private bool _disposed;
     private IDisposable? _lockdown;
-    private string? _pendingContent;
+    private (string Markdown, long Revision)? _pendingContent;
     private bool? _pendingReadOnly;
 
     /// <summary>Raised when the editor content changes (debounced by JS side).</summary>
@@ -161,13 +167,37 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
 
     public void SetContent(string markdown)
     {
+        long revision = _gate.NextRevision();
         if (!CanPostMessages())
         {
-            _pendingContent = markdown;
+            _pendingContent = (markdown, revision);
             return;
         }
 
-        PostMessage("set-content", markdown);
+        _pendingContent = null;
+        PostSetContent(markdown, revision);
+    }
+
+    private void PostSetContent(string markdown, long revision) =>
+        PostMessage("set-content", new { markdown, revision });
+
+    public async Task FlushPendingChangesAsync()
+    {
+        if (!CanPostMessages())
+        {
+            return;
+        }
+
+        (long requestId, Task<bool> answered) = _gate.BeginFlush();
+        PostMessage("flush", new { requestId });
+        try
+        {
+            await answered.WaitAsync(FlushTimeout).ConfigureAwait(true);
+        }
+        catch (TimeoutException)
+        {
+            _gate.Abandon(requestId);
+        }
     }
 
     public void SetTheme(string theme)
@@ -239,6 +269,7 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         if (decision == WebViewNavigationDecision.Allow)
         {
             _editorReady = false;
+            _gate.AbandonAll();
             return;
         }
 
@@ -293,10 +324,10 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
                         _pendingReadOnly = null;
                     }
 
-                    if (_pendingContent is not null)
+                    if (_pendingContent is { } pending)
                     {
-                        SetContent(_pendingContent);
                         _pendingContent = null;
+                        PostSetContent(pending.Markdown, pending.Revision);
                     }
 
                     EditorReady?.Invoke();
@@ -305,11 +336,18 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
                 case "change":
                     if (root.TryGetProperty("payload", out var payload))
                     {
-                        var markdown = payload.TryGetProperty("markdown", out var md)
-                            ? md.GetString() ?? ""
-                            : "";
-                        var dirty = payload.TryGetProperty("dirty", out var d) && d.GetBoolean();
-                        ContentChanged?.Invoke(markdown, dirty);
+                        long? revision = TryReadInt64(payload, "revision");
+                        long? requestId = TryReadInt64(payload, "requestId");
+                        if (_gate.IsCurrent(revision))
+                        {
+                            var markdown = payload.TryGetProperty("markdown", out var md)
+                                ? md.GetString() ?? ""
+                                : "";
+                            var dirty = payload.TryGetProperty("dirty", out var d) && d.GetBoolean();
+                            ContentChanged?.Invoke(markdown, dirty);
+                        }
+
+                        _gate.CompleteFlush(requestId);
                     }
                     break;
 
@@ -356,6 +394,16 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
         IBrowserLauncher browserLauncher)
     {
         return EditorDocumentPolicy.TryOpenExternalHttpLink(target, browserLauncher);
+    }
+
+    private static long? TryReadInt64(JsonElement payload, string propertyName)
+    {
+        return payload.ValueKind == JsonValueKind.Object
+            && payload.TryGetProperty(propertyName, out JsonElement value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt64(out long parsed)
+                ? parsed
+                : null;
     }
 
     private bool CanPostMessages()
@@ -415,6 +463,7 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
 
         _disposed = true;
         _editorReady = false;
+        _gate.AbandonAll();
 
         if (_themeService is not null)
         {
