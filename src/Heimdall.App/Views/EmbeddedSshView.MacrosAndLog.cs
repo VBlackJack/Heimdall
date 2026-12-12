@@ -207,62 +207,17 @@ public partial class EmbeddedSshView
             return;
         }
 
-        if (mainViewModel is not null)
+        if (mainViewModel is null)
         {
-            await mainViewModel.MaskedCopy.RunForTextAsync(outputText, truncated).ConfigureAwait(true);
+            // Without the main view model the shared lock-aware service is unreachable, so the
+            // dialog is refused rather than opened without lock handling.
+            Core.Logging.FileLogger.Warn("EmbeddedSSH OSC 133 masked copy refused: main view model unavailable");
             return;
         }
 
         try
         {
-            var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
-            var clipboard = services?.GetService(typeof(IClipboardService)) as IClipboardService
-                ?? new WpfClipboardService();
-            var vm = await ViewModels.Dialogs.MaskedCopyDialogViewModel
-                .CreateAsync(outputText, truncated, _localizer, clipboard)
-                .ConfigureAwait(true);
-
-            void OnLocked()
-            {
-                if (workspaceLock?.IsWorkspaceLocked == true)
-                {
-                    _ = Dispatcher.BeginInvoke(vm.NotifyWorkspaceLocked);
-                }
-            }
-
-            if (workspaceLock is not null)
-            {
-                workspaceLock.LockStateChanged += OnLocked;
-            }
-
-            try
-            {
-                if (workspaceLock?.IsWorkspaceLocked == true)
-                {
-                    return;
-                }
-
-                if (dialogService is not null)
-                {
-                    await dialogService.ShowMaskedCopyAsync(vm).ConfigureAwait(true);
-                }
-                else
-                {
-                    var dialog = new Dialogs.MaskedCopyDialog
-                    {
-                        DataContext = vm,
-                        Owner = System.Windows.Window.GetWindow(this)
-                    };
-                    dialog.ShowDialog();
-                }
-            }
-            finally
-            {
-                if (workspaceLock is not null)
-                {
-                    workspaceLock.LockStateChanged -= OnLocked;
-                }
-            }
+            await mainViewModel.MaskedCopy.RunForTextAsync(outputText, truncated).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
