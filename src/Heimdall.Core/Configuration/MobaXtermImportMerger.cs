@@ -39,6 +39,8 @@ public sealed record MobaXtermImportMergeResult(IReadOnlyList<ServerProfileDto> 
 /// <para>A saved password belongs to a host, a port, a login and a route (per-user credentials are
 /// keyed on host, port and login), so it is cleared when any of them changed: it would otherwise be
 /// sent to a destination it was never given for.</para>
+/// <para>External credential lookup approval is also cleared when the destination or display name
+/// changes, because external credential providers can look up secrets by host or name.</para>
 /// <para>The user's post-connect steps are kept. When the file's command differs from them, the
 /// profile loses its execution approval, so an edited file cannot have a new command run without
 /// the connect-time prompt.</para>
@@ -92,6 +94,7 @@ public static class MobaXtermImportMerger
         ArgumentNullException.ThrowIfNull(incoming);
 
         bool destinationChanged = DestinationDiffers(target, incoming);
+        bool displayNameChanged = !string.Equals(target.DisplayName, incoming.DisplayName, StringComparison.Ordinal);
         bool commandChanged = incoming.PostConnectSteps.Count > 0
             && !SameCommands(target.PostConnectSteps, incoming.PostConnectSteps);
 
@@ -119,6 +122,11 @@ public static class MobaXtermImportMerger
         if (destinationChanged)
         {
             ClearSavedPasswords(target);
+        }
+
+        if (destinationChanged || displayNameChanged)
+        {
+            target.CredentialLookupConfirmed = false;
         }
 
         if (commandChanged)

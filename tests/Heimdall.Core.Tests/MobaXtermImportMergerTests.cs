@@ -226,6 +226,44 @@ public sealed class MobaXtermImportMergerTests
         Assert.Empty(result.Added);
     }
 
+    [Fact]
+    public void Merge_ChangedHost_ResetsCredentialLookupConfirmed()
+    {
+        ServerProfileDto stored = Stored();
+        stored.CredentialLookupConfirmed = true;
+        ServerProfileDto incoming = FromFile();
+        incoming.RemoteServer = "db02.example.test";
+
+        MobaXtermImportMerger.Merge([stored], [incoming]);
+
+        Assert.False(stored.CredentialLookupConfirmed);
+    }
+
+    [Fact]
+    public void Merge_ChangedDisplayName_ResetsCredentialLookupConfirmed()
+    {
+        ServerProfileDto stored = Stored();
+        stored.CredentialLookupConfirmed = true;
+        ServerProfileDto incoming = FromFile();
+        incoming.DisplayName = "db01 renamed";
+
+        MobaXtermImportMerger.Merge([stored], [incoming]);
+
+        Assert.False(stored.CredentialLookupConfirmed);
+        Assert.Equal("vault:secret", stored.SshPasswordEncrypted);
+    }
+
+    [Fact]
+    public void Merge_UnchangedDestinationAndName_KeepsCredentialLookupConfirmed()
+    {
+        ServerProfileDto stored = Stored();
+        stored.CredentialLookupConfirmed = true;
+
+        MobaXtermImportMerger.Merge([stored], [FromFile()]);
+
+        Assert.True(stored.CredentialLookupConfirmed);
+    }
+
     private static ServerProfileDto Stored() => new()
     {
         Id = ProfileId,
