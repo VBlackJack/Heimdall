@@ -169,6 +169,17 @@ public partial class MainWindow
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (IsWorkspaceLockedNow()
+            && ShouldSwallowKeyWhileLocked(e.Key, e.SystemKey, IsInsideLockOverlay(e.OriginalSource)))
+        {
+            // Focus can stay behind the overlay (an idle lock fired while the window was inactive),
+            // and the XAML key bindings and the context menu keys below do not go through the
+            // shortcut service: the key is taken here, and focus goes back to the overlay.
+            e.Handled = true;
+            Mw_LockOverlayPasswordBox.Focus();
+            return;
+        }
+
         ModifierKeys modifiers = Keyboard.Modifiers;
         bool isContextMenuKey = IsContextMenuKey(e, modifiers);
         if (isContextMenuKey
@@ -200,6 +211,30 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// Whether a key pressed while the workspace is locked is taken away from its target.
+    /// </summary>
+    /// <param name="key">The key, <see cref="Key.System"/> for a key pressed with Alt.</param>
+    /// <param name="systemKey">The real key when <paramref name="key"/> is <see cref="Key.System"/>.</param>
+    /// <param name="sourceInsideOverlay">Whether the key comes from a control of the lock overlay.</param>
+    /// <remarks>
+    /// The overlay's own controls keep every key, so the password can be typed and submitted.
+    /// Alt+F4 is never taken: exiting while locked is designed in, and the close path handles it.
+    /// </remarks>
+    internal static bool ShouldSwallowKeyWhileLocked(Key key, Key systemKey, bool sourceInsideOverlay)
+    {
+        if (sourceInsideOverlay)
+        {
+            return false;
+        }
+
+        return !(key == Key.System && systemKey == Key.F4);
+    }
+
+    private bool IsInsideLockOverlay(object? source)
+        => source is DependencyObject element
+            && (ReferenceEquals(element, Mw_LockOverlay) || Mw_LockOverlay.IsAncestorOf(element));
+
+    /// <summary>
     /// True for the keys that open a context menu from the keyboard: Apps, and Shift+F10.
     /// </summary>
     /// <remarks>
@@ -222,7 +257,7 @@ public partial class MainWindow
         const int wmKeyDown = 0x0100;
         const int wmSysKeyDown = 0x0104;
 
-        if (handled || (msg.message != wmKeyDown && msg.message != wmSysKeyDown))
+        if (handled || (msg.message != wmKeyDown && msg.message != wmSysKeyDown) || IsWorkspaceLockedNow())
         {
             return;
         }
@@ -369,6 +404,15 @@ public partial class MainWindow
 
     private bool OnLowLevelKeyboardHookKeyDown(Key key, ModifierKeys modifiers)
     {
+        // Nothing is routed while the workspace is locked: the direct Ctrl+K and fullscreen paths
+        // below bypass the shortcut service and its suspension. Returning false leaves the key to
+        // the focused control, which the window's preview gate then refuses unless it is the
+        // overlay's own.
+        if (IsWorkspaceLockedNow())
+        {
+            return false;
+        }
+
         FullscreenShortcutAction action = FullscreenShortcutRouter.Resolve(key, modifiers, _uiState.IsFullscreen);
         if (action == FullscreenShortcutAction.None)
         {

@@ -211,6 +211,12 @@ public sealed partial class MaskedCopyDialogViewModel : ObservableObject
     [RelayCommand]
     private void Cancel() => CloseRequested?.Invoke();
 
+    /// <summary>
+    /// The workspace locked: the dialog closes without copying, like Cancel, so the terminal text
+    /// is not left on screen above the lock overlay.
+    /// </summary>
+    internal void NotifyWorkspaceLocked() => CloseRequested?.Invoke();
+
     partial void OnMaskHostsChanged(bool value) => LastRerun = RerunAsync(value);
 
     partial void OnIsRefusedChanged(bool value) => RefreshCanCopy();

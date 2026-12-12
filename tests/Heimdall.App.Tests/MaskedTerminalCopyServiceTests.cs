@@ -41,12 +41,14 @@ public sealed class MaskedTerminalCopyServiceTests
 
         public List<string> Statuses { get; } = [];
 
+        public bool Locked { get; set; }
+
         public MaskedTerminalCopyService Service { get; private set; } = null!;
 
         public static async Task<Rig> CreateAsync()
         {
             var rig = new Rig { Localizer = await LocalizerAsync() };
-            rig.Service = new MaskedTerminalCopyService(rig.Dialogs, rig.Localizer, rig.Clipboard, rig.Statuses.Add);
+            rig.Service = new MaskedTerminalCopyService(rig.Dialogs, rig.Localizer, rig.Clipboard, rig.Statuses.Add, () => rig.Locked);
             return rig;
         }
     }
@@ -202,6 +204,69 @@ public sealed class MaskedTerminalCopyServiceTests
         MainWindow.RegisterMaskedCopyShortcut(keys, () => rig.Service.CanRun(tab), () => rig.Service.Start(tab));
 
         Assert.False(keys.TryHandle(Key.M, ModifierKeys.Control));
+    }
+
+    // -- The workspace lock ------------------------------------------
+
+    [Fact]
+    public async Task CanRun_IsFalseWhileTheWorkspaceIsLocked_AndTrueAgainAfterTheUnlock()
+    {
+        var rig = await Rig.CreateAsync();
+        var tab = Tab(Leaf(new FakeTerminal()));
+
+        rig.Locked = true;
+        Assert.False(rig.Service.CanRun(tab));
+
+        rig.Locked = false;
+        Assert.True(rig.Service.CanRun(tab));
+    }
+
+    [Fact]
+    public async Task ARunWhileTheWorkspaceIsLocked_ReadsNothingAndOpensNoDialog()
+    {
+        var rig = await Rig.CreateAsync();
+        var terminal = new FakeTerminal();
+        rig.Locked = true;
+
+        await rig.Service.RunAsync(Tab(Leaf(terminal)));
+
+        Assert.Empty(rig.Dialogs.MaskedCopies);
+        Assert.Equal(0, terminal.FocusCalls);
+    }
+
+    [Fact]
+    public async Task AnOpenDialog_ClosesWithoutCopying_WhenTheWorkspaceLocks()
+    {
+        var rig = await Rig.CreateAsync();
+        var closed = new TaskCompletionSource();
+        rig.Dialogs.MaskedCopyBehavior = viewModel =>
+        {
+            viewModel.CloseRequested += () => closed.TrySetResult();
+            return closed.Task;
+        };
+
+        Task run = rig.Service.RunAsync(Tab(Leaf(new FakeTerminal())));
+        await WaitForAsync(() => rig.Dialogs.MaskedCopies.Count == 1);
+
+        rig.Locked = true;
+        rig.Service.OnWorkspaceLocked();
+        await run.WaitAsync(WaitDeadline);
+
+        Assert.False(Assert.Single(rig.Dialogs.MaskedCopies).Copied);
+        Assert.Empty(rig.Clipboard.Texts);
+    }
+
+    [Fact]
+    public async Task CtrlShiftM_WhileTheWorkspaceIsLocked_IsNotDispatched()
+    {
+        var rig = await Rig.CreateAsync();
+        var tab = Tab(Leaf(new FakeTerminal()));
+        var keys = new KeyboardShortcutService { IsSuspended = () => rig.Locked };
+        MainWindow.RegisterMaskedCopyShortcut(keys, () => true, () => rig.Service.Start(tab));
+        rig.Locked = true;
+
+        Assert.False(keys.TryHandle(Key.M, ModifierKeys.Control | ModifierKeys.Shift));
+        Assert.Empty(rig.Dialogs.MaskedCopies);
     }
 
     private static async Task WaitForAsync(Func<bool> condition)
