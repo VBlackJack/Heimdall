@@ -5947,6 +5947,7 @@
   "ToolPrivLaunchStatusFailed": "Fall\u00f3 el inicio.",
   "ToolPrivLaunchStatusForbiddenByPolicy": "Inicio rechazado: la pol\u00edtica de su organizaci\u00f3n no permite los inicios con privilegios.",
   "ToolPrivLaunchLblQuickLaunch": "Inicio r\u00e1pido",
+  "ToolPrivLaunchQuickTaskManager": "Administrador de tareas",
   "ToolPrivLaunchErrorNoPath": "Especifica una ruta de ejecutable.",
   "ToolHelpPRIVLAUNCH": "Lanzador de privilegios\\n\\nInicia cualquier ejecutable bajo un contexto de seguridad distinto:\\n\\n\u2022 Usuario actual (elevado): elevaci\u00f3n UAC est\u00e1ndar (Ejecutar como administrador).\\n\u2022 SYSTEM: se ejecuta bajo NT AUTHORITY\\\\SYSTEM duplicando el token de winlogon.exe.\\n\u2022 TrustedInstaller: se ejecuta bajo NT SERVICE\\\\TrustedInstaller iniciando el servicio del instalador de m\u00f3dulos de Windows y robando su token.\\n\\nLos modos SYSTEM y TrustedInstaller requieren que Heimdall se ejecute como administrador con SeDebugPrivilege disponible.",
   "PaletteToolPwdAudit": "Auditor de contrase\u00f1as",

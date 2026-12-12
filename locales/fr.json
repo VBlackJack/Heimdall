@@ -5947,6 +5947,7 @@
   "ToolPrivLaunchStatusFailed": "\u00c9chec du lancement.",
   "ToolPrivLaunchStatusForbiddenByPolicy": "Lancement refus\u00e9 : la politique de votre organisation n'autorise pas les lancements avec privil\u00e8ges.",
   "ToolPrivLaunchLblQuickLaunch": "Lancement rapide",
+  "ToolPrivLaunchQuickTaskManager": "Gestionnaire des t\u00e2ches",
   "ToolPrivLaunchErrorNoPath": "Veuillez sp\u00e9cifier le chemin d'un ex\u00e9cutable.",
   "ToolHelpPRIVLAUNCH": "Lanceur de privil\u00e8ges\\n\\nLancez n'importe quel ex\u00e9cutable sous un contexte de s\u00e9curit\u00e9 diff\u00e9rent :\\n\\n\u2022 Utilisateur actuel (\u00c9lev\u00e9) : \u00c9l\u00e9vation UAC standard (Ex\u00e9cuter en tant qu'administrateur).\\n\u2022 SYSTEM : Ex\u00e9cute sous NT AUTHORITY\\\\SYSTEM en dupliquant le token de winlogon.exe.\\n\u2022 TrustedInstaller : Ex\u00e9cute sous NT SERVICE\\\\TrustedInstaller en d\u00e9marrant le service Windows Modules Installer et en volant son token.\\n\\nLes modes SYSTEM et TrustedInstaller n\u00e9cessitent que Heimdall soit lanc\u00e9 en tant qu'administrateur avec SeDebugPrivilege disponible.",
   "PaletteToolPwdAudit": "Auditeur de mot de passe",

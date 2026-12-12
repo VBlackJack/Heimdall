@@ -5947,6 +5947,7 @@
   "ToolPrivLaunchStatusFailed": "Launch failed.",
   "ToolPrivLaunchStatusForbiddenByPolicy": "Launch refused: your organisation's policy does not allow privileged launches.",
   "ToolPrivLaunchLblQuickLaunch": "Quick Launch",
+  "ToolPrivLaunchQuickTaskManager": "Task Manager",
   "ToolPrivLaunchErrorNoPath": "Please specify an executable path.",
   "ToolHelpPRIVLAUNCH": "Privilege Launcher\\n\\nLaunch any executable under a different security context:\\n\\n\u2022 Current User (Elevated): Standard UAC elevation (Run as Administrator).\\n\u2022 SYSTEM: Runs under NT AUTHORITY\\\\SYSTEM by duplicating the winlogon.exe token.\\n\u2022 TrustedInstaller: Runs under NT SERVICE\\\\TrustedInstaller by starting the Windows Modules Installer service and stealing its token.\\n\\nSYSTEM and TrustedInstaller modes require Heimdall to be running as administrator with SeDebugPrivilege available.",
   "PaletteToolPwdAudit": "Password Auditor",

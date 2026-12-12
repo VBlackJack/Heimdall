@@ -511,7 +511,7 @@ public static class PrivilegeLauncher
                 Verb = "runas"
             };
 
-            Process? process = Process.Start(psi);
+            using Process? process = Process.Start(psi);
             return process is not null
                 ? PrivilegeLaunchResult.Ok(process.Id)
                 : PrivilegeLaunchResult.Failed("Process.Start returned null.");
