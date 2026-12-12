@@ -37,7 +37,7 @@ public sealed class ScheduledTaskConnectSourceWiringTests
 {
     private const string Member = "private async Task OnTaskDueAsync(ScheduledTaskDto task)";
     private const string ApplyEnabledMember = "internal static bool ApplyEnabled(ScheduledTaskDto task, bool enabled, DateTime now)";
-    private const string ComputeNextRunCall = "TaskSchedulerService.ComputeNextRun(task, now);";
+    private const string RecomputeCondition = "if (enabled && (task.NextRun is null || task.NextRun <= now))";
     private const string EnabledAssignment = "task.Enabled = enabled;";
     private const string ForbiddenCall = "ConnectCommand.Execute";
     private const string ScheduledConnectStatement = "_ = RunScheduledConnectAsync(task, server);";
@@ -58,7 +58,10 @@ public sealed class ScheduledTaskConnectSourceWiringTests
 
     // ApplyEnabled runs on the UI thread while the scheduler tick reads the same task: NextRun
     // must be settled before Enabled turns true, or a tick sees an enabled task with a stale slot.
-    // The DTO is sealed with plain properties, so the order cannot be observed; it is read.
+    // The DTO is sealed with plain properties, so the order cannot be observed; it is read. Both
+    // anchors are statements of the body: the recompute block closes before the next statement at
+    // body level starts, so the block standing above the assignment is the order this pins. What
+    // the block computes is asserted behaviourally by the ApplyEnabled tests.
     [Fact]
     public void ApplyEnabled_AssignsNextRunBeforeEnabled()
     {
@@ -66,12 +69,16 @@ public sealed class ScheduledTaskConnectSourceWiringTests
             ViewSource.WithoutCommentsAndLiterals(Source()),
             ApplyEnabledMember);
 
-        int nextRunIndex = body.IndexOf(ComputeNextRunCall, StringComparison.Ordinal);
-        int enabledIndex = body.IndexOf(EnabledAssignment, StringComparison.Ordinal);
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(body, RecomputeCondition),
+            "ApplyEnabled no longer recomputes NextRun as a statement of its body.");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(body, EnabledAssignment),
+            "ApplyEnabled no longer assigns Enabled as a statement of its body.");
 
-        Assert.True(nextRunIndex >= 0, "ApplyEnabled no longer recomputes NextRun.");
-        Assert.True(enabledIndex >= 0, "ApplyEnabled no longer assigns Enabled.");
-        Assert.True(nextRunIndex < enabledIndex, "ApplyEnabled must compute NextRun before it sets Enabled.");
+        int recomputeIndex = body.IndexOf(RecomputeCondition, StringComparison.Ordinal);
+        int enabledIndex = body.IndexOf(EnabledAssignment, StringComparison.Ordinal);
+        Assert.True(recomputeIndex < enabledIndex, "ApplyEnabled must compute NextRun before it sets Enabled.");
     }
 
     // Positive control: putting the old ConnectCommand.Execute call back in OnTaskDueAsync
