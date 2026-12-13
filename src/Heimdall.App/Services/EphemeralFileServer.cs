@@ -59,6 +59,8 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
     private const ushort OpcodeData = 3;
     private const ushort OpcodeAck = 4;
     private const ushort OpcodeError = 5;
+    private const int TftpAckPacketLength = 4;
+    private const int ByteShift = 8;
 
     private HttpListener? _httpListener;
     private CancellationTokenSource? _httpCts;
@@ -397,7 +399,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
             return;
         }
 
-        var requestPath = HttpUtility.UrlDecode(request.Url?.AbsolutePath ?? "/");
+        var requestPath = Uri.UnescapeDataString(request.Url?.AbsolutePath ?? "/");
         // Normalize and prevent directory traversal
         requestPath = requestPath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
         var fullPath = Path.GetFullPath(Path.Combine(_servingDirectory, requestPath));
@@ -458,7 +460,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         if (!string.IsNullOrEmpty(relativePath))
         {
             var parent = Path.GetDirectoryName(relativePath.TrimEnd(Path.DirectorySeparatorChar)) ?? "";
-            sb.Append($"<tr><td><a href=\"{AppendTokenToRelativeUrl($"/{parent}")}\">..</a></td><td></td><td></td></tr>");
+            sb.Append($"<tr><td><a href=\"{AppendTokenToRelativeUrl(BuildHref(parent))}\">..</a></td><td></td><td></td></tr>");
         }
 
         // Directories (links are left out: following one is refused)
@@ -466,9 +468,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         {
             if (CrossesLink(dirPath, dir, IsLink)) continue;
             var name = Path.GetFileName(dir);
-            var href = string.IsNullOrEmpty(relativePath)
-                ? $"/{HttpUtility.UrlEncode(name)}"
-                : $"/{HttpUtility.UrlEncode(relativePath.Replace(Path.DirectorySeparatorChar, '/'))}/{HttpUtility.UrlEncode(name)}";
+            var href = BuildHref(string.IsNullOrEmpty(relativePath) ? name : Path.Combine(relativePath, name));
             sb.Append($"<tr><td><a href=\"{AppendTokenToRelativeUrl(href)}\">{HttpUtility.HtmlEncode(name)}/</a></td><td>-</td><td></td></tr>");
         }
 
@@ -478,9 +478,7 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
             if (CrossesLink(dirPath, file, IsLink)) continue;
             var name = Path.GetFileName(file);
             var info = new FileInfo(file);
-            var href = string.IsNullOrEmpty(relativePath)
-                ? $"/{HttpUtility.UrlEncode(name)}"
-                : $"/{HttpUtility.UrlEncode(relativePath.Replace(Path.DirectorySeparatorChar, '/'))}/{HttpUtility.UrlEncode(name)}";
+            var href = BuildHref(string.IsNullOrEmpty(relativePath) ? name : Path.Combine(relativePath, name));
             sb.Append($"<tr><td><a href=\"{AppendTokenToRelativeUrl(href)}\">{HttpUtility.HtmlEncode(name)}</a></td>");
             sb.Append($"<td>{FormatFileSize(info.Length)}</td>");
             sb.Append($"<td>{info.LastWriteTime:yyyy-MM-dd HH:mm}</td></tr>");
@@ -657,18 +655,12 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
                             using CancellationTokenSource timeoutCts =
                                 CancellationTokenSource.CreateLinkedTokenSource(token);
                             timeoutCts.CancelAfter(TftpTimeout);
-                            UdpReceiveResult ackResult = await transferClient.ReceiveAsync(timeoutCts.Token);
-                            byte[] ack = ackResult.Buffer;
 
-                            if (ack.Length >= 4)
+                            while (!timeoutCts.IsCancellationRequested)
                             {
-                                ushort ackOpcode = (ushort)((ack[0] << 8) | ack[1]);
-                                ushort ackBlock = (ushort)((ack[2] << 8) | ack[3]);
-
-                                if (ackOpcode == OpcodeAck && ackBlock == blockNumber)
+                                UdpReceiveResult ackResult = await transferClient.ReceiveAsync(timeoutCts.Token);
+                                if (IsAckFor(ackResult, clientEndpoint, blockNumber))
                                 {
-                                    // Update client endpoint to the actual TID used by client
-                                    clientEndpoint = ackResult.RemoteEndPoint;
                                     acked = true;
                                     break;
                                 }
@@ -677,6 +669,11 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
                         catch (OperationCanceledException) when (!token.IsCancellationRequested)
                         {
                             // Timeout - retry
+                        }
+
+                        if (acked)
+                        {
+                            break;
                         }
                     }
 
@@ -836,6 +833,35 @@ public sealed class EphemeralFileServer : IDisposable, IAsyncDisposable
         return authorizationHeader.StartsWith(bearerPrefix, StringComparison.OrdinalIgnoreCase)
             ? authorizationHeader[bearerPrefix.Length..].Trim()
             : null;
+    }
+
+    internal static string BuildHref(string relativePath)
+    {
+        if (string.IsNullOrEmpty(relativePath))
+        {
+            return "/";
+        }
+
+        string[] segments = relativePath.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return "/";
+        }
+
+        return "/" + string.Join('/', segments.Select(Uri.EscapeDataString));
+    }
+
+    internal static bool IsAckFor(UdpReceiveResult received, IPEndPoint client, ushort block)
+    {
+        byte[] ack = received.Buffer;
+        if (ack.Length < TftpAckPacketLength || !received.RemoteEndPoint.Equals(client))
+        {
+            return false;
+        }
+
+        ushort ackOpcode = (ushort)((ack[0] << ByteShift) | ack[1]);
+        ushort ackBlock = (ushort)((ack[2] << ByteShift) | ack[3]);
+        return ackOpcode == OpcodeAck && ackBlock == block;
     }
 
     private string AppendTokenToRelativeUrl(string relativeUrl)

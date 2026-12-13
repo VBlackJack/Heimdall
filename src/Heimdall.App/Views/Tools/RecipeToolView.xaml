@@ -134,7 +134,6 @@
                             Style="{DynamicResource PrimaryButtonStyle}"
                             Padding="{StaticResource PaddingButtonPrimary}"
                             VerticalAlignment="Center"
-                            TabIndex="0"
                             AutomationProperties.Name="{loc:Translate RecipeBtnRun}"/>
                     <Button x:Name="BtnStop"
                             Content="{loc:Translate RecipeBtnStop}"
@@ -143,7 +142,6 @@
                             Padding="{StaticResource PaddingButtonPrimary}"
                             Margin="{StaticResource MarginInlineControl}"
                             VerticalAlignment="Center"
-                            TabIndex="1"
                             AutomationProperties.Name="{loc:Translate RecipeBtnStop}"/>
                 </StackPanel>
                 <ProgressBar x:Name="RunProgress" Style="{StaticResource ToolLoadingBarStyle}"
@@ -184,7 +182,7 @@
             <DataGrid x:Name="ResultsGrid" Grid.Row="2"
                       ItemsSource="{Binding OutputView}"
                       Visibility="{Binding ShowGrid, Converter={StaticResource BoolToVisibilityConverter}}"
-                      AutoGenerateColumns="True" IsReadOnly="True"
+                      AutoGenerateColumns="False" IsReadOnly="True"
                       CanUserSortColumns="True" CanUserReorderColumns="True"
                       HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       SelectionMode="Extended" SelectionUnit="FullRow"
@@ -195,7 +193,6 @@
                       BorderBrush="{DynamicResource BorderBrush}"
                       HorizontalGridLinesBrush="{DynamicResource BorderBrush}"
                       FontSize="{StaticResource FontSizeBody}"
-                      TabIndex="2"
                       AutomationProperties.Name="{loc:Translate RecipeOutputLabel}">
                 <!-- Columns are generated from a DataTable, so a row is a DataRowView and its
                      indexer is the only stable handle: two cells read aloud beat the type name. -->
@@ -226,7 +223,6 @@
                      Background="{DynamicResource BackgroundBrush}"
                      Foreground="{DynamicResource TextPrimaryBrush}"
                      BorderThickness="0"
-                     TabIndex="3"
                      AutomationProperties.Name="{loc:Translate RecipeOutputLabel}"/>
 
             <!-- Standard error, when the recipe keeps it apart -->
@@ -245,7 +241,6 @@
                          Background="{DynamicResource BackgroundBrush}"
                          Foreground="{DynamicResource ErrorTextBrush}"
                          BorderThickness="0"
-                         TabIndex="4"
                          AutomationProperties.Name="{loc:Translate RecipeErrorOutputLabel}"/>
             </StackPanel>
         </Grid>
@@ -262,7 +257,6 @@
                         IsEnabled="{Binding HasOutput}"
                         Style="{DynamicResource SecondaryButtonStyle}"
                         Padding="{StaticResource PaddingButtonCopy}" Margin="{StaticResource MarginInlineControl}"
-                        TabIndex="5"
                         ToolTip="{loc:Translate ToolBtnCopyToClipboard}"
                         AutomationProperties.Name="{loc:Translate ToolBtnCopyToClipboard}"/>
                 <TextBlock x:Name="TxtRowCount" Text="{Binding RowCountText}"

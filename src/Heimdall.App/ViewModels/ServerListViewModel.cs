@@ -1453,6 +1453,17 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             cancellationToken,
             failureReport: ConnectFailureReport.FailedTabOnly);
 
+    /// <summary>
+    /// Starts a connection for a scheduled task without going through
+    /// <see cref="ConnectCommand"/>, whose cancelable relay command cancels any
+    /// connection already in progress.
+    /// </summary>
+    internal Task<bool> ConnectScheduledAsync(ServerItemViewModel server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        return ConnectCoreAsync(server, CancellationToken.None);
+    }
+
     /// <param name="allowCredentialPrompt">
     /// Whether this connection may put a credential question to the user. True for a
     /// connection someone just asked for; false when the application is reconnecting on
@@ -2535,6 +2546,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         if (server is null || !EnsureNoSharedRows([server]))
         {
             return;
+        }
+
+        if (string.Equals(_propertiesEdit?.ServerId, server.Id, StringComparison.Ordinal))
+        {
+            await ResolveDetachedPropertiesEditAsync(DetachPropertiesEdit()!);
         }
 
         var servers = await _configManager.LoadServersAsync();

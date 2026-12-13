@@ -678,15 +678,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
                 Core.Logging.FileLogger.Info($"VNC disconnected: {Core.Logging.LogIdentity.Session(serverId)}");
             };
             view.SessionError += (serverId, errorMsg) =>
-            {
-                var localizedMsg = _localizer.Format("ErrorVncConnectionFailed", errorMsg);
-                _connectionSm.SetError(serverId, localizedMsg);
-
-                // Free-form on purpose, as on the other failure paths: the pane shows the reason,
-                // and the display converter passes it through unchanged.
-                WriteHostStatus(sessionTab, view.OwningPane, localizedMsg);
-                Core.Logging.FileLogger.Error($"VNC error for {Core.Logging.LogIdentity.Session(serverId)}: length={errorMsg?.Length ?? 0}");
-            };
+                ReportVncSessionError(sessionTab, view, serverId, errorMsg);
             WireVncSplitRequested(view, sessionTab);
             WireVncReconnectRequested(view, sessionTab);
             _ = view.InitializeSessionAsync(vnc, sessionTab, displayName, _localizer)
@@ -1641,6 +1633,20 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         // whole tab with its other sessions and reconnected the primary's server instead of this one.
         view.RequestReconnect += (_) => RequestHostReconnect(tab, view.OwningPane);
         view.RequestClose += (_) => RequestHostClose(tab, view.OwningPane);
+    }
+
+    private void ReportVncSessionError(
+        SessionTabViewModel sessionTab,
+        EmbeddedVncView view,
+        string serverId,
+        string errorMsg)
+    {
+        _connectionSm.SetError(serverId, errorMsg);
+
+        // Free-form on purpose, as on the other failure paths: the pane shows the reason
+        // already worded by EmbeddedVncView, passed through unchanged.
+        WriteHostStatus(sessionTab, view.OwningPane, errorMsg);
+        Core.Logging.FileLogger.Error($"VNC error for {Core.Logging.LogIdentity.Session(serverId)}: length={errorMsg?.Length ?? 0}");
     }
 
     /// <summary>

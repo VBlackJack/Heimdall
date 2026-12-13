@@ -344,6 +344,16 @@ public partial class SessionTabViewModel : ObservableObject
             ? pane.ProfileLookupServerId
             : ProfileLookupServerId;
 
+    /// <summary>
+    /// True when <paramref name="pane"/> resolves to a stored server profile id that can be opened
+    /// in the profile editor (non-empty and not an ad-hoc session id).
+    /// </summary>
+    public bool HasEditableProfileFor(SessionPaneModel? pane)
+    {
+        string id = ProfileLookupServerIdFor(pane);
+        return !string.IsNullOrWhiteSpace(id) && !AdHocProfileIds.IsAdHoc(id);
+    }
+
     public string Title
     {
         get => PrimaryPane.Title;

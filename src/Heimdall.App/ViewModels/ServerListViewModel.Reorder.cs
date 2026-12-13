@@ -218,6 +218,7 @@ public partial class ServerListViewModel
             return false;
         }
 
+        ClearOrganizationUndo();
         _currentSettings = await _configManager.LoadSettingsAsync();
         ResortStableTreeProjection();
         ApplyFilter();

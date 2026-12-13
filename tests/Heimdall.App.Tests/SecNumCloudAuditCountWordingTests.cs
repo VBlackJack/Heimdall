@@ -117,6 +117,33 @@ public sealed class SecNumCloudAuditCountWordingTests
     }
 
     [Theory]
+    [InlineData("en", 1, "1 certificate out of 1 uses a weak signature algorithm.")]
+    [InlineData("en", 2, "2 certificates out of 2 use a weak signature algorithm.")]
+    [InlineData("fr", 1, "1 certificat sur 1 utilise un algorithme de signature faible.")]
+    [InlineData("fr", 2, "2 certificats sur 2 utilisent un algorithme de signature faible.")]
+    [InlineData("es", 1, "1 certificado de 1 usa un algoritmo de firma débil.")]
+    [InlineData("es", 2, "2 certificados de 2 usan un algoritmo de firma débil.")]
+    public async Task CertificateValidity_FailsOnWeakSignatureAlgorithm(
+        string locale,
+        int weakCount,
+        string expected)
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync(locale);
+        var engine = new SecNumCloudAuditEngine(localizer.GetString, localizer);
+        List<ServiceResult> services = [Tls(443, expired: false, signatureAlgorithm: "sha1RSA")];
+        if (weakCount > 1)
+        {
+            services.Add(Tls(8443, expired: false, signatureAlgorithm: "sha1RSA"));
+        }
+
+        var check = new AuditCheck { Id = "CRY-03", Name = "certs", SecNumCloudClause = "10.1" };
+        engine.CheckCertificateValidity(check, [Host("10.0.0.1", services)]);
+
+        Assert.Equal(AuditStatus.Fail, check.Status);
+        Assert.Equal(expected, check.Summary);
+    }
+
+    [Theory]
     [InlineData("en", "Inventoried 1 unique service across 1 host, 1 OS variant detected.", "ssh: 1 instance", "OS: Linux (1 host)")]
     [InlineData("fr", "Inventaire : 1 service unique sur 1 hôte, 1 variante d'OS détectée.", "ssh : 1 instance", "OS : Linux (1 hôte)")]
     [InlineData("es", "Inventario: 1 servicio único en 1 host, 1 variante de SO detectada.", "ssh: 1 instancia", "SO: Linux (1 host)")]
@@ -205,7 +232,7 @@ public sealed class SecNumCloudAuditCountWordingTests
     private static ServiceResult Open(int port, string name) =>
         new(port, true, name, null, null, 1);
 
-    private static ServiceResult Tls(int port, bool expired) =>
+    private static ServiceResult Tls(int port, bool expired, string signatureAlgorithm = "sha256RSA") =>
         new(port, true, "https", null, null, 1, new CertificateInfo(
             "CN=test",
             "CN=ca",
@@ -214,7 +241,7 @@ public sealed class SecNumCloudAuditCountWordingTests
             expired,
             false,
             "RSA",
-            "sha256RSA",
+            signatureAlgorithm,
             [],
             "TLS 1.3",
             "00"));

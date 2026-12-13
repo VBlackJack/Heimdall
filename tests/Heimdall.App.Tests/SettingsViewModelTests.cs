@@ -19,6 +19,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Import;
 using Heimdall.App.Services.PostConnect;
@@ -2318,6 +2319,137 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Equal(3, loads);
     }
 
+    [Fact]
+    public async Task LoadFromSettings_WhileVaultLocked_DoesNotThrow_AndSavePreservesCiphertext()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string sealedCiphertext = CredentialProtector.Protect("provider-secret");
+        CredentialProtector.ClearVaultKey();
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = sealedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+
+        viewModel.LoadFromSettings(config.Settings);
+
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(sealedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task OnWorkspaceLockStateChanged_ClearsUnlockSecretOnLock_AndRestoresOnUnlock()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string sealedCiphertext = CredentialProtector.Protect("provider-secret");
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = sealedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+        Assert.Equal("provider-secret", viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+
+        int resetEvents = 0;
+        viewModel.CredentialProviderUnlockSecretReset += () => resetEvents++;
+
+        CredentialProtector.ClearVaultKey();
+        viewModel.OnWorkspaceLockStateChanged(locked: true);
+
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+        Assert.Equal(1, resetEvents);
+
+        bool savedWhileLocked = await viewModel.TrySaveAsync();
+        Assert.True(savedWhileLocked);
+        Assert.Equal(sealedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+
+        CredentialProtector.SetVaultKey(dek);
+        viewModel.OnWorkspaceLockStateChanged(locked: false);
+
+        Assert.Equal("provider-secret", viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+        Assert.Equal(2, resetEvents);
+    }
+
+    [Fact]
+    public async Task OnWorkspaceLockStateChanged_UnlockWithUndecryptableBlob_DoesNotThrowAndKeepsCiphertext()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string tamperedCiphertext = TamperWithSealedBlob(CredentialProtector.Protect("provider-secret"));
+        CredentialProtector.ClearVaultKey();
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = tamperedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        CredentialProtector.SetVaultKey(dek);
+        Exception? thrown = Record.Exception(() => viewModel.OnWorkspaceLockStateChanged(locked: false));
+
+        Assert.Null(thrown);
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(tamperedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task UserEditOfTheUnlockSecret_AfterAWithheldUnlock_IsSavedInPlaceOfTheOldCiphertext()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string oldCiphertext = CredentialProtector.Protect("old-secret");
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = oldCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        CredentialProtector.ClearVaultKey();
+        viewModel.OnWorkspaceLockStateChanged(locked: true);
+        viewModel.OnWorkspaceLockStateChanged(locked: false);
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.CredentialProviderUnlockSecret = "new-secret";
+        CredentialProtector.SetVaultKey(dek);
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        string? storedCiphertext = config.Settings.CredentialProviderUnlockSecretEncrypted;
+        Assert.NotEqual(oldCiphertext, storedCiphertext);
+        Assert.Equal("new-secret", CredentialProtector.Unprotect(storedCiphertext));
+    }
+
+    private static string TamperWithSealedBlob(string sealedBlob)
+    {
+        byte[] raw = Convert.FromBase64String(sealedBlob);
+        raw[^1] ^= byte.MaxValue;
+        return Convert.ToBase64String(raw);
+    }
+
     /// <summary>
     /// A mistyped resolution preset is reported by name and refuses the save; it is never dropped.
     /// </summary>
@@ -2628,6 +2760,69 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
         viewModel.PlinkPath = @"C:\Tool\plink.exe";
         Assert.True(viewModel.IsPlinkPathMissing);
+    }
+
+    [Fact]
+    public void IsMissingPath_NetworkOrDevicePath_ReturnsFalseWithoutProbingFileSystem()
+    {
+        FakeConfigManager config = new();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        int fileExistsCalls = 0;
+        int directoryExistsCalls = 0;
+        viewModel.FileExists = _ =>
+        {
+            fileExistsCalls++;
+            return false;
+        };
+        viewModel.DirectoryExists = _ =>
+        {
+            directoryExistsCalls++;
+            return false;
+        };
+
+        viewModel.PuttyPath = @"\\srv\tools\putty.exe";
+        Assert.False(viewModel.IsPuttyPathMissing);
+        Assert.Equal(0, fileExistsCalls);
+
+        viewModel.SysinternalsPath = @"\\srv\tools\sysinternals";
+        Assert.False(viewModel.IsSysinternalsPathMissing);
+        Assert.Equal(0, directoryExistsCalls);
+    }
+
+    [Theory]
+    [InlineData("Mw_SettingsPlinkPathLabel", "PlinkPath")]
+    [InlineData("Mw_SettingsPuttyPathLabel", "PuttyPath")]
+    [InlineData("Mw_SettingsOpenSshPathLabel", "OpenSshPath")]
+    [InlineData("Mw_SettingsEditorPathLabel", "ExternalEditorPath")]
+    public void ToolPathTextBoxes_UpdateSourceOnLostFocus(string labelName, string propertyName)
+    {
+        XNamespace presentationNamespace = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XDocument window = LoadMainWindowXaml();
+        string expectedLabelRef = $"{{x:Reference {labelName}}}";
+        XElement textBox = Assert.Single(
+            window.Descendants(presentationNamespace + "TextBox"),
+            element => (string?)element.Attribute("AutomationProperties.LabeledBy") == expectedLabelRef);
+
+        Assert.Equal(
+            $"{{Binding Settings.{propertyName}, UpdateSourceTrigger=LostFocus}}",
+            (string?)textBox.Attribute("Text"));
+    }
+
+    private static XDocument LoadMainWindowXaml()
+    {
+        string? directory = AppContext.BaseDirectory;
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory, "Heimdall.slnx")))
+            {
+                return XDocument.Load(Path.Combine(directory, "src", "Heimdall.App", "MainWindow.xaml"));
+            }
+
+            directory = Path.GetDirectoryName(directory);
+        }
+
+        throw new DirectoryNotFoundException(
+            $"Cannot find repository root containing Heimdall.slnx from {AppContext.BaseDirectory}.");
     }
 
     // Save answered with nothing but a button going grey. It now says so, once, and the line goes
@@ -3839,6 +4034,74 @@ public sealed partial class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportConfigCommand_MalformedRdcManXml_ShowsLocalizedParseErrorWithoutRawPrefix()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new() { ConfirmResult = true };
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+        string importRoot = Path.Combine(
+            Path.GetTempPath(),
+            "heimdall-settings-import-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(importRoot);
+        string importPath = Path.Combine(importRoot, "broken.rdg");
+        const string content = "<RDCMan><file><server></RDCMan>";
+
+        try
+        {
+            RdcManImporter.ImportResult parsed = RdcManImporter.Parse(content);
+            Assert.NotNull(parsed.ParseError);
+
+            await File.WriteAllTextAsync(importPath, content);
+            viewModel.ImportFilePathProvider = () => importPath;
+
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            Assert.Empty(config.Servers);
+            (string Title, string Message) warning = Assert.Single(dialog.WarningCalls);
+            Assert.Contains(
+                localizer.Format("ImportRdcManWarningParseError", parsed.ParseError),
+                warning.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("XML parse error", warning.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(importRoot))
+            {
+                Directory.Delete(importRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FormatRdcManWarnings_ParseErrorNotAtEnd_PreservesOtherWarningsAndFiltersExactParseError()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new();
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+        RdcManImporter.ImportResult result = new()
+        {
+            ParseError = "unexpected EOF"
+        };
+        result.Warnings.Add("server-a: invalid port");
+        result.Warnings.Add("XML parse error: unexpected EOF");
+        result.Warnings.Add("server-b: invalid host");
+
+        List<string> formatted = viewModel.FormatRdcManWarnings(result);
+
+        Assert.Contains("server-a: invalid port", formatted);
+        Assert.Contains("server-b: invalid host", formatted);
+        Assert.Contains(localizer.Format("ImportRdcManWarningParseError", "unexpected EOF"), formatted);
+        Assert.DoesNotContain(formatted, w => w.Contains("XML parse error", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ImportConfigCommand_MRemoteNgUnknownProtocol_IsReportedInTheUsersLanguage()
     {
         FakeConfigManager config = new();
@@ -4099,6 +4362,65 @@ public sealed partial class SettingsViewModelTests : IDisposable
                 warning.Message,
                 StringComparison.Ordinal);
             Assert.DoesNotContain("\"\"", warning.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(importRoot))
+            {
+                Directory.Delete(importRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ImportConfigCommand_MobaXtermReImport_KeepsTheSavedPasswordAndTheUsersSettings()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new() { ConfirmResult = true };
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+        string importRoot = Path.Combine(
+            Path.GetTempPath(),
+            "heimdall-settings-import-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(importRoot);
+        string importPath = Path.Combine(importRoot, "team.mxtsessions");
+        const string content = """
+            [Bookmarks_1]
+            SubRep=PROD
+            ImgNum=41
+            srv-db01=#109#0%srv-db01.example.test%22%admin%
+            """;
+
+        try
+        {
+            await File.WriteAllTextAsync(importPath, content);
+            viewModel.ImportFilePathProvider = () => importPath;
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            ServerProfileDto first = Assert.Single(await config.LoadServersAsync());
+            await config.MutateServersAsync(servers =>
+            {
+                ServerProfileDto stored = Assert.Single(servers);
+                stored.SshPasswordEncrypted = "vault:saved";
+                stored.SshKeyPath = @"C:\keys\id_ed25519";
+                stored.IsFavorite = true;
+                stored.SortOrder = 4;
+                stored.Group = "Moved";
+                return 0;
+            });
+
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            ServerProfileDto merged = Assert.Single(await config.LoadServersAsync());
+            Assert.Equal(first.Id, merged.Id);
+            Assert.Equal("vault:saved", merged.SshPasswordEncrypted);
+            Assert.Equal(@"C:\keys\id_ed25519", merged.SshKeyPath);
+            Assert.True(merged.IsFavorite);
+            Assert.Equal(4, merged.SortOrder);
+            Assert.Equal("Moved", merged.Group);
         }
         finally
         {
@@ -4584,6 +4906,134 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
             (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
             Assert.Equal("3 applications Citrix ajout\u00e9es, 1 mise \u00e0 jour, 12 d\u00e9j\u00e0 \u00e0 jour.", info.Message);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_FileUnreadableWithNoResources_ShowsLocalizedIssueInNoResultsDialog()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = new();
+            scanResult.Warnings.Add("Broken_Cache.xml: Access denied");
+            scanResult.Issues.Add(new CitrixScanWarning(
+                CitrixScanWarningKind.FileUnreadable,
+                "Broken_Cache.xml",
+                "Access denied"));
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Broken_Cache.xml", "Access denied"),
+                info.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Broken_Cache.xml: Access denied", info.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_ValidResourceAndUnreadableFile_ShowsLocalizedIssueInSuccessDialog()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = CreateCitrixScanResult(
+                "-launch -s store-01 -CitrixID store-01@@App -ica https://store.example.test/launch -cmdline",
+                "store-01@@App");
+            scanResult.Warnings.Add("Broken_Cache.xml: Access denied");
+            scanResult.Issues.Add(new CitrixScanWarning(
+                CitrixScanWarningKind.FileUnreadable,
+                "Broken_Cache.xml",
+                "Access denied"));
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            Assert.Single(config.Servers);
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Broken_Cache.xml", "Access denied"),
+                info.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Broken_Cache.xml: Access denied", info.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_DuplicateIssuesOnSuccess_DeduplicatesAndCapsSummaryLines()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = CreateCitrixScanResult(
+                "-launch -s store-01 -CitrixID store-01@@App -ica https://store.example.test/launch -cmdline",
+                "store-01@@App");
+            CitrixScanWarning duplicateIssue = new(
+                CitrixScanWarningKind.FileUnreadable,
+                "Duplicate_Cache.xml",
+                "Access denied");
+            scanResult.Issues.Add(duplicateIssue);
+            scanResult.Issues.Add(duplicateIssue);
+            for (int index = 1; index <= 5; index++)
+            {
+                scanResult.Issues.Add(new CitrixScanWarning(
+                    CitrixScanWarningKind.FileUnreadable,
+                    $"Other_{index}_Cache.xml",
+                    "Access denied"));
+            }
+
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            string[] parts = info.Message.Split("\n\n", StringSplitOptions.None);
+            Assert.Equal(2, parts.Length);
+
+            string[] issueLines = parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(5, issueLines.Length);
+            Assert.Equal(issueLines.Length, issueLines.Distinct(StringComparer.Ordinal).Count());
+            string expectedDuplicateLine = localizer.Format("CitrixScanFileUnreadable", "Duplicate_Cache.xml", "Access denied");
+            Assert.Single(issueLines, line => string.Equals(line, expectedDuplicateLine, StringComparison.Ordinal));
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Other_4_Cache.xml", "Access denied"),
+                issueLines);
+            Assert.DoesNotContain(
+                localizer.Format("CitrixScanFileUnreadable", "Other_5_Cache.xml", "Access denied"),
+                issueLines);
         }
         finally
         {

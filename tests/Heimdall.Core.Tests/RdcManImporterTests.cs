@@ -303,6 +303,15 @@ public class RdcManImporterTests
     }
 
     [Fact]
+    public void Parse_MalformedXml_SetsParseError()
+    {
+        var result = RdcManImporter.Parse("<broken><xml");
+
+        Assert.Empty(result.Servers);
+        Assert.False(string.IsNullOrWhiteSpace(result.ParseError));
+    }
+
+    [Fact]
     public void Parse_ValidXmlWithoutServers_ReturnsEmpty()
     {
         var rdg = """
@@ -522,6 +531,82 @@ public class RdcManImporterTests
         var result = RdcManImporter.Parse(rdg);
 
         var server = result.Servers.Single();
+        Assert.Null(server.RdpGateway);
+    }
+
+    [Fact]
+    public void Parse_PropertiesLayout_NestedServersInheritGroupCredentials()
+    {
+        var result = RdcManImporter.Parse(PropertiesLayoutRdg);
+
+        var db = result.Servers.Single(s => s.RemoteServer == "db01.example.com");
+        var fw = result.Servers.Single(s => s.RemoteServer == "fw01.example.com");
+        Assert.Equal("admin@corp.local", db.RdpUsername);
+        Assert.Equal("admin@corp.local", fw.RdpUsername);
+    }
+
+    [Fact]
+    public void Parse_FromParentInheritance_InheritsCredentialsAndConnectionSettingsFromGroup()
+    {
+        var rdg = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <RDCMan programVersion="2.7" schemaVersion="3">
+              <file>
+                <properties>
+                  <name>Corp</name>
+                </properties>
+                <group>
+                  <properties>
+                    <name>Production</name>
+                  </properties>
+                  <logonCredentials inherit="None">
+                    <userName>ops</userName>
+                    <domain>corp.local</domain>
+                  </logonCredentials>
+                  <connectionSettings inherit="None">
+                    <port>3390</port>
+                  </connectionSettings>
+                  <server>
+                    <properties>
+                      <name>app01.example.com</name>
+                    </properties>
+                    <logonCredentials inherit="FromParent" />
+                    <connectionSettings inherit="FromParent" />
+                  </server>
+                </group>
+              </file>
+            </RDCMan>
+            """;
+
+        var result = RdcManImporter.Parse(rdg);
+
+        var server = Assert.Single(result.Servers);
+        Assert.Equal("ops@corp.local", server.RdpUsername);
+        Assert.Equal(3390, server.RemotePort);
+    }
+
+    [Fact]
+    public void Parse_DisabledGatewaySettings_LeavesGatewayNull()
+    {
+        var rdg = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <RDCMan programVersion="2.7" schemaVersion="3">
+              <file>
+                <name>GW Test</name>
+                <server>
+                  <name>internal.example.com</name>
+                  <gatewaySettings>
+                    <enabled>False</enabled>
+                    <hostName>gw.example.com</hostName>
+                  </gatewaySettings>
+                </server>
+              </file>
+            </RDCMan>
+            """;
+
+        var result = RdcManImporter.Parse(rdg);
+
+        var server = Assert.Single(result.Servers);
         Assert.Null(server.RdpGateway);
     }
 }

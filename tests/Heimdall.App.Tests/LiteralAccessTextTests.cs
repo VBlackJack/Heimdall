@@ -196,6 +196,41 @@ public sealed class LiteralAccessTextTests
         });
     }
 
+    [Fact]
+    public async Task ToolContextMenuHelper_HostActions_BracketsIpv6InBrowserUrl()
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        RunOnStaThread(() =>
+        {
+            List<object> items = ToolContextMenuHelper.BuildHostActions(
+                "fe80::1",
+                null,
+                [80],
+                localizer,
+                (_, _, _) => { });
+
+            MenuItem[] menuItems = [.. items.OfType<MenuItem>()];
+            string browser = string.Format(localizer["ToolCtxOpenBrowser"], "http://[fe80::1]:80");
+            MenuItem open = Assert.Single(menuItems, item => AutomationProperties.GetName(item) == browser);
+            Assert.Equal(browser, open.Header);
+        });
+    }
+
+    [Theory]
+    [InlineData("http", "fe80::1", 80, "http://[fe80::1]:80")]
+    [InlineData("http", "fe80::1%12", 80, "http://[fe80::1%2512]:80")]
+    [InlineData("https", "fe80::1%eth0", 443, "https://[fe80::1%25eth0]:443")]
+    [InlineData("http", "[fe80::1]", 80, "http://[fe80::1]:80")]
+    [InlineData("http", "server01.example.com", 8080, "http://server01.example.com:8080")]
+    public void ToolContextMenuHelper_BuildBrowserUrl_BracketsIpv6AndEscapesTheZoneSeparator(
+        string scheme,
+        string host,
+        int port,
+        string expected)
+    {
+        Assert.Equal(expected, ToolContextMenuHelper.BuildBrowserUrl(scheme, host, port));
+    }
     private static string DisplayedText(AccessText text)
     {
         // AccessText hosts the TextBlock that draws the text, as its one visual child.

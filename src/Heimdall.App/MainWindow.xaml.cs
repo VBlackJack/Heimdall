@@ -24,6 +24,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -40,6 +41,7 @@ using Heimdall.Core.Models;
 using Heimdall.Core.Rdp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace Heimdall.App;
 
@@ -129,6 +131,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private System.ComponentModel.PropertyChangedEventHandler? _settingsPropertyChangedHandler;
     private Action<bool>? _fileShareTftpSavedHandler;
     private Action? _settingsLoadedHandler;
+    private Action? _credentialProviderUnlockSecretResetHandler;
     private Action<string>? _invalidFieldFocusHandler;
     private Action<string>? _settingNavigationHandler;
     private System.ComponentModel.PropertyChangedEventHandler? _selectedExternalToolPropertyChangedHandler;
@@ -263,6 +266,19 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             SyncCredentialProviderPresetSelection(viewModel);
         });
         viewModel.Settings.SettingsLoaded += _settingsLoadedHandler;
+
+        _credentialProviderUnlockSecretResetHandler = () =>
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                PopulateCredentialProviderUnlockSecret(viewModel);
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(() => PopulateCredentialProviderUnlockSecret(viewModel));
+            }
+        };
+        viewModel.Settings.CredentialProviderUnlockSecretReset += _credentialProviderUnlockSecretResetHandler;
 
         // A refused save takes the user to the first field in error rather than leaving them to
         // hunt for it across six tabs from a banner that names it.
@@ -1096,9 +1112,14 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
-    private void OnAboutTabChecked(object sender, RoutedEventArgs e)
+    private async void OnAboutTabChecked(object sender, RoutedEventArgs e)
     {
-        SwitchToTab(ShellTab.About);
+        try
+        {
+            if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
+            SwitchToTab(ShellTab.About);
+        }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private void SwitchToTab(string tabName)
@@ -2079,6 +2100,11 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     /// </summary>
     private void RegisterKeyboardShortcuts()
     {
+        // While the workspace is locked no shortcut acts: the sessions are only masked behind the
+        // overlay, and a shortcut reaching them (masked copy, edit, delete, close) would act on
+        // what the lock is there to hide.
+        _keyboardShortcutService.IsSuspended = IsWorkspaceLockedNow;
+
         // ── Server list ──────────────────────────────────────────────
         // Ctrl+N: add server (always - never gated by terminal focus, matches legacy)
         _keyboardShortcutService.Register(Key.N, ModifierKeys.Control, () =>
@@ -2598,6 +2624,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         BeginFocusCommandPalette();
     }
 
+    private bool IsWorkspaceLockedNow() => GetMainVm()?.IsWorkspaceLocked == true;
+
     private bool IsTerminalFocusedContext()
         => KeyboardShortcutService.IsTerminalFocused(_lastKeyEventSource ?? new object(), IsEmbeddedContentFocused);
 
@@ -2787,23 +2815,72 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
     private async void OnSidebarToolsSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (_suppressSidebarLaunch)
+        try
         {
-            _suppressSidebarLaunch = false;
+            if (_suppressSidebarLaunch)
+            {
+                _suppressSidebarLaunch = false;
+                return;
+            }
+
+            if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
+            if (DataContext is not MainViewModel vm) return;
+
+            if (!await CheckUnsavedSettingsAsync()) { ClearSidebarToolSelection(item); return; }
+
+            // Match the full-page Tools tab: make sure the session panel is visible
+            // before opening the tool tab. Tab-strip navigation stays in the view.
+            TabSessions.IsChecked = true;
+            SwitchToTab(ShellTab.Sessions);
+
+            await vm.Sidebar.LaunchToolAsync(item);
+        }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Sidebar tool launch failed", ex); }
+    }
+
+    /// <summary>
+    /// Drops the selection of a sidebar tool whose launch the unsaved-settings guard cancelled, so
+    /// clicking the same tool again raises a new selection change instead of doing nothing.
+    /// </summary>
+    private void ClearSidebarToolSelection(ViewModels.SidebarToolItemViewModel item)
+    {
+        var container = FindTreeViewItemContainer(SidebarToolsTreeView, item);
+        if (container is null)
+        {
             return;
         }
 
-        if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
-        if (DataContext is not MainViewModel vm) return;
-
-        // Match the full-page Tools tab: make sure the session panel is visible
-        // before opening the tool tab. Tab-strip navigation stays in the view.
-        TabSessions.IsChecked = true;
-        SwitchToTab(ShellTab.Sessions);
-
-        await vm.Sidebar.LaunchToolAsync(item);
+        // The deselection raises SelectedItemChanged with a null item: the suppress flag makes the
+        // handler return before it reaches the guard again.
+        _suppressSidebarLaunch = true;
+        try
+        {
+            container.IsSelected = false;
+        }
+        finally
+        {
+            _suppressSidebarLaunch = false;
+        }
     }
 
+    private static TreeViewItem? FindTreeViewItemContainer(ItemsControl parent, object item)
+    {
+        if (parent.ItemContainerGenerator.ContainerFromItem(item) is TreeViewItem direct)
+        {
+            return direct;
+        }
+
+        foreach (var child in parent.Items)
+        {
+            if (parent.ItemContainerGenerator.ContainerFromItem(child) is TreeViewItem childContainer
+                && FindTreeViewItemContainer(childContainer, item) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
     private async void OnSidebarToolContextMenuClick(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem menuItem
@@ -4039,6 +4116,16 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.CloseCommand.Execute(null);
     }
 
+    /// <summary>
+    /// Returns whether the command palette should handle Enter for the currently focused element.
+    /// Buttons and hyperlinks keep Enter so keyboard users can activate them directly.
+    /// </summary>
+    /// <param name="focused">The currently focused input element, if any.</param>
+    internal static bool PaletteOwnsEnter(IInputElement? focused)
+    {
+        return focused is not ButtonBase and not Hyperlink;
+    }
+
     private void OnPaletteKeyDown(object sender, KeyEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
@@ -4055,11 +4142,13 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             }
             else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.CopySnippetCommand.Execute(null);
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.SendSnippetCommand.Execute(null);
                 e.Handled = true;
             }
@@ -4093,6 +4182,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             // Ctrl+Enter = connect in split pane
             var target = vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault();
             _ = vm.CommandPalette.ConnectSplitFromPaletteCommand.ExecuteAsync(target);
@@ -4100,6 +4190,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             _ = vm.CommandPalette.ConnectFromPaletteCommand.ExecuteAsync(
                 vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault());
             e.Handled = true;
@@ -4700,6 +4791,34 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     }
 
     /// <summary>
+    /// Confirms with open editors and tool views that an impending shutdown (such as an update
+    /// install) may proceed.
+    /// </summary>
+    internal Task<bool> ConfirmExitForShutdownAsync()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return Task.FromResult(true);
+        }
+
+        return vm.Connection.ConfirmCloseForExitAsync(vm.IsWorkspaceLocked);
+    }
+
+    /// <summary>
+    /// Revokes exit consent recorded by <see cref="ConfirmExitForShutdownAsync"/> when the
+    /// shutdown is aborted before the application exits.
+    /// </summary>
+    internal void AbandonExitForShutdown()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return;
+        }
+
+        vm.Connection.RevokeExitConsent();
+    }
+
+    /// <summary>
     /// Persists what the close gesture persists, without its prompts. For a shutdown
     /// requested elsewhere - an update install - whose shutting-down flag makes
     /// <see cref="OnClosing"/> return before it saves anything.
@@ -4959,6 +5078,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 vm.Settings.FileShareTftpSaved -= _fileShareTftpSavedHandler;
             if (_settingsLoadedHandler is not null)
                 vm.Settings.SettingsLoaded -= _settingsLoadedHandler;
+            if (_credentialProviderUnlockSecretResetHandler is not null)
+                vm.Settings.CredentialProviderUnlockSecretReset -= _credentialProviderUnlockSecretResetHandler;
             if (_invalidFieldFocusHandler is not null)
                 vm.Settings.InvalidFieldFocusRequested -= _invalidFieldFocusHandler;
             if (_settingNavigationHandler is not null)

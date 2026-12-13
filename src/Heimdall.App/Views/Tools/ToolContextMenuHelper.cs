@@ -15,6 +15,8 @@
  */
 
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,6 +35,23 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public static class ToolContextMenuHelper
 {
+    private const string ZoneSeparator = "%";
+    private const string EscapedZoneSeparator = "%25";
+
+    /// <summary>
+    /// Builds a browser URL keeping the explicit port and bracketing IPv6 literals; the zone
+    /// separator of a scoped address is escaped as <c>%25</c> (RFC 6874).
+    /// </summary>
+    internal static string BuildBrowserUrl(string scheme, string host, int port)
+    {
+        var formattedHost = IPAddress.TryParse(host, out var address)
+            && address.AddressFamily == AddressFamily.InterNetworkV6
+            && !(host.StartsWith('[') && host.EndsWith(']'))
+            ? $"[{host.Replace(ZoneSeparator, EscapedZoneSeparator, StringComparison.Ordinal)}]"
+            : host;
+        return $"{scheme}://{formattedHost}:{port}";
+    }
+
     /// <summary>
     /// True when a cross-tool action that opens the tool <paramref name="toolId"/> should be offered.
     /// </summary>
@@ -146,7 +165,7 @@ public static class ToolContextMenuHelper
             AddSeparator(items);
             var httpPort = openPorts.First(p => p is 443 or 8443 or 80 or 8080 or 8006 or 5000 or 3000 or 9090);
             var scheme = httpPort is DefaultPorts.HttpsStd or DefaultPorts.HttpsAlt ? "https" : "http";
-            var url = $"{scheme}://{ip}:{httpPort}";
+            var url = BuildBrowserUrl(scheme, ip, httpPort);
             var browser = new MenuItem();
             LiteralAccessText.SetFormatted(browser, L(localizer, "ToolCtxOpenBrowser"), url);
             browser.Click += (_, _) =>

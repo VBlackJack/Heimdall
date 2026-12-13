@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
@@ -119,7 +120,33 @@ public sealed partial class SessionCoordinatorPreMountTests
 
         SessionTabViewModel remainingTab = Assert.Single(harness.Main.Connection.ActiveSessions);
         Assert.Same(healthyTab, remainingTab);
+        Assert.Same(healthyTab, harness.Main.Connection.ActiveSession);
         Assert.True(harness.Main.Connection.HasActiveSessions);
+    }
+
+    [Fact]
+    public async Task ConnectServerAsProtocolAsync_HostCreationThrows_ClosesTabDisposesSessionAndRethrows()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler sshHandler = harness.GetHandler("SSH");
+        ServerProfileDto dto = harness.CreateServer("SSH");
+        ServerItemViewModel server = ServerItemViewModel.FromDto(dto);
+        FakeTerminalSession terminalSession = new FakeTerminalSession();
+        sshHandler.Result.SetResult(new ConnectionResult(
+            true,
+            null,
+            new TerminalSessionResult(terminalSession)));
+        InvalidOperationException expected = new InvalidOperationException("host-creation-failed");
+        harness.EmbeddedSessionManager.CreateHostControlBehavior = (_, _) => throw expected;
+
+        InvalidOperationException actual = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Main.ConnectServerAsProtocolAsync(server, "SSH"));
+
+        Assert.Same(expected, actual);
+        Assert.Empty(harness.Main.Connection.ActiveSessions);
+        Assert.Null(harness.Main.Connection.ActiveSession);
+        Assert.False(harness.Main.Connection.HasActiveSessions);
+        Assert.Equal(1, terminalSession.DisposeCount);
     }
 
     [Fact]

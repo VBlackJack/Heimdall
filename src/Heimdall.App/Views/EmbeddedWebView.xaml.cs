@@ -619,7 +619,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
         {
             // An async void handler must not let anything escape: that would end the process.
             FileLogger.Warn($"Web console external open failed unexpectedly: {ex.GetType().Name}");
-            StatusTextBlock.Text = Text("ErrorWebExternalLaunchFailed");
+            StatusTextBlock.Text = Text("ErrorWebExternalLaunchFailedGeneric");
         }
         finally
         {
@@ -649,7 +649,7 @@ public partial class EmbeddedWebView : UserControl, IDisposable, ISessionPaneOwn
         string? errorKey = launch.ErrorKey;
         if (startInfo is null)
         {
-            StatusTextBlock.Text = Text(errorKey ?? "ErrorWebExternalLaunchFailed");
+            StatusTextBlock.Text = Text(errorKey ?? "ErrorWebExternalLaunchFailedGeneric");
             Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
             return;
         }

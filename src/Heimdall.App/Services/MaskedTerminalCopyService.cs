@@ -44,23 +44,31 @@ public sealed class MaskedTerminalCopyService
     private readonly LocalizationManager _localizer;
     private readonly IClipboardService _clipboard;
     private readonly Action<string> _showStatus;
+    private readonly Func<bool> _isWorkspaceLocked;
     private bool _running;
+    private MaskedCopyDialogViewModel? _open;
 
     /// <summary>Creates the service.</summary>
     /// <param name="dialogService">Shows the review dialog.</param>
     /// <param name="localizer">Words the status messages.</param>
     /// <param name="clipboard">Receives the masked text.</param>
     /// <param name="showStatus">Shows a one-line message to the user (the status bar).</param>
+    /// <param name="isWorkspaceLocked">
+    /// Whether the workspace is locked. Nothing is read from a terminal while it is: the sessions
+    /// are only masked behind the lock overlay. Null means never locked.
+    /// </param>
     public MaskedTerminalCopyService(
         IDialogService dialogService,
         LocalizationManager localizer,
         IClipboardService clipboard,
-        Action<string> showStatus)
+        Action<string> showStatus,
+        Func<bool>? isWorkspaceLocked = null)
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
         _showStatus = showStatus ?? throw new ArgumentNullException(nameof(showStatus));
+        _isWorkspaceLocked = isWorkspaceLocked ?? (static () => false);
     }
 
     /// <summary>True while a run is reading, masking or showing the dialog.</summary>
@@ -70,7 +78,13 @@ public sealed class MaskedTerminalCopyService
     /// <param name="session">The tab.</param>
     /// <param name="clickedPane">The pane the user right-clicked, if the gesture was a pointer one.</param>
     public bool CanRun(SessionTabViewModel? session, SessionPaneModel? clickedPane = null) =>
-        TerminalTextSourceResolver.Resolve(session, clickedPane) is not null;
+        !_isWorkspaceLocked() && TerminalTextSourceResolver.Resolve(session, clickedPane) is not null;
+
+    /// <summary>
+    /// The workspace locked: a review dialog that is open closes without copying, so the terminal
+    /// text it shows does not stay on screen above the lock overlay. Call on the UI thread.
+    /// </summary>
+    public void OnWorkspaceLocked() => _open?.NotifyWorkspaceLocked();
 
     /// <summary>
     /// Synchronous entry for gestures that cannot await (a shortcut action, a menu click): starts
@@ -90,7 +104,7 @@ public sealed class MaskedTerminalCopyService
     /// <param name="clickedPane">The pane the user right-clicked, if the gesture was a pointer one.</param>
     public async Task RunAsync(SessionTabViewModel? session, SessionPaneModel? clickedPane = null)
     {
-        if (_running)
+        if (_running || _isWorkspaceLocked())
         {
             return;
         }
@@ -113,18 +127,13 @@ public sealed class MaskedTerminalCopyService
                 return;
             }
 
-            MaskedCopyDialogViewModel viewModel = await MaskedCopyDialogViewModel.CreateAsync(
-                read.Text,
-                read.Truncated,
-                _localizer,
-                _clipboard);
-
-            await _dialogService.ShowMaskedCopyAsync(viewModel);
-
-            if (viewModel.Copied)
+            // The lock may have come in while the terminal was read.
+            if (_isWorkspaceLocked())
             {
-                _showStatus(_localizer["MaskedCopyCopied"]);
+                return;
             }
+
+            await ShowMaskedTextAsync(read.Text, read.Truncated);
         }
         catch (Exception ex)
         {
@@ -134,7 +143,71 @@ public sealed class MaskedTerminalCopyService
         finally
         {
             _running = false;
-            RestoreFocus(source);
+
+            // Behind the lock overlay the terminal must not take the focus back from it.
+            if (!_isWorkspaceLocked())
+            {
+                RestoreFocus(source);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Masks <paramref name="text"/> and opens the review dialog when the workspace is unlocked,
+    /// closing the dialog without copying if the workspace locks while it is open. Used for text
+    /// delivered directly by the terminal page (OSC 133 last command output).
+    /// </summary>
+    /// <param name="text">The unmasked text.</param>
+    /// <param name="truncated">Whether the text was truncated before delivery.</param>
+    public async Task RunForTextAsync(string text, bool truncated)
+    {
+        if (_running || _isWorkspaceLocked() || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _running = true;
+        try
+        {
+            await ShowMaskedTextAsync(text, truncated);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"Masked copy failed: {ex.GetType().Name}");
+            _showStatus(_localizer["MaskedCopyStatusFailed"]);
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    private async Task ShowMaskedTextAsync(string text, bool truncated)
+    {
+        MaskedCopyDialogViewModel viewModel = await MaskedCopyDialogViewModel.CreateAsync(
+            text,
+            truncated,
+            _localizer,
+            _clipboard);
+
+        if (_isWorkspaceLocked())
+        {
+            return;
+        }
+
+        _open = viewModel;
+        try
+        {
+            await _dialogService.ShowMaskedCopyAsync(viewModel);
+        }
+        finally
+        {
+            _open = null;
+        }
+
+        if (viewModel.Copied)
+        {
+            _showStatus(_localizer["MaskedCopyCopied"]);
         }
     }
 

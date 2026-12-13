@@ -49,6 +49,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
     private readonly IDialogService _dialogService;
     private readonly IConfigManager _configManager;
     private readonly TaskSchedulerService _taskScheduler;
+    private readonly List<ScheduledTaskDto> _pendingRowRefreshes = [];
     private bool _started;
     private bool _disposed;
 
@@ -73,8 +74,12 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         _taskScheduler = new TaskSchedulerService(uiDispatcher)
         {
             TasksProvider = () => Tasks.ToList(),
-            TaskDueCallback = OnTaskDueAsync,
-            PersistCallback = SaveAsync
+            TaskDueCallback = async task =>
+            {
+                _pendingRowRefreshes.Add(task);
+                await OnTaskDueAsync(task);
+            },
+            PersistCallback = PersistAfterRunAsync
         };
     }
 
@@ -195,6 +200,49 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         _main.StatusText = _localizer.Format("StatusScheduledTaskDeleted", taskName);
     }
 
+    /// <summary>
+    /// Toggles the enabled state of <paramref name="task"/>, advances a missing or elapsed
+    /// <see cref="ScheduledTaskDto.NextRun"/> when re-enabling, persists the change, and
+    /// refreshes the grid row.
+    /// </summary>
+    [RelayCommand]
+    private async Task SetTaskEnabledAsync(ScheduledTaskDto? task)
+    {
+        if (task is null)
+        {
+            return;
+        }
+
+        ApplyEnabled(task, !task.Enabled, DateTime.Now);
+        await SaveAsync();
+        RefreshTaskRows([task]);
+    }
+
+    /// <summary>
+    /// Sets <see cref="ScheduledTaskDto.Enabled"/> and recomputes
+    /// <see cref="ScheduledTaskDto.NextRun"/> only when the task is enabled and its next run
+    /// is missing or not later than <paramref name="now"/>, so a re-enabled task skips to its
+    /// next slot instead of catching up.
+    /// </summary>
+    internal static bool ApplyEnabled(ScheduledTaskDto task, bool enabled, DateTime now)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+
+        bool changed = task.Enabled != enabled;
+
+        // NextRun first, Enabled last: a scheduler tick between the two statements must never
+        // see an enabled task that still carries a stale slot.
+        if (enabled && (task.NextRun is null || task.NextRun <= now))
+        {
+            TaskSchedulerService.ComputeNextRun(task, now);
+            changed = true;
+        }
+
+        task.Enabled = enabled;
+
+        return changed;
+    }
+
     // ── Public lifecycle ─────────────────────────────────────────────
 
     /// <summary>
@@ -255,6 +303,42 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
     /// <see cref="AppSettings.ScheduledTasks"/>.
     /// </summary>
     private Task SaveAsync() => PersistTasksAsync(_configManager, [.. Tasks]);
+
+    /// <summary>
+    /// Persists updated run timestamps after the scheduler triggers tasks and refreshes the
+    /// affected rows in the grid while keeping the current selection intact.
+    /// </summary>
+    private async Task PersistAfterRunAsync()
+    {
+        await SaveAsync();
+
+        if (_pendingRowRefreshes.Count == 0)
+        {
+            return;
+        }
+
+        ScheduledTaskDto[] ran = [.. _pendingRowRefreshes];
+        _pendingRowRefreshes.Clear();
+        RefreshTaskRows(ran);
+    }
+
+    private void RefreshTaskRows(IEnumerable<ScheduledTaskDto> tasks)
+    {
+        ScheduledTaskDto? selected = SelectedTask;
+        foreach (ScheduledTaskDto task in tasks)
+        {
+            int index = Tasks.IndexOf(task);
+            if (index >= 0)
+            {
+                Tasks[index] = task;
+            }
+        }
+
+        if (selected is not null && Tasks.Contains(selected))
+        {
+            SelectedTask = selected;
+        }
+    }
 
     /// <summary>
     /// Writes the task list and nothing else. A whole-object save of a snapshot loaded a moment
@@ -331,14 +415,18 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
             FileLogger.Warn(
                 $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connected nothing: "
                 + $"{diagnosis}. Re-point the task at the profile you mean.");
-            _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed",
-                $"Server '{task.ServerName}' not found");
+            _main.StatusText = _localizer.Format("ErrorScheduledTaskServerNotFound", task.ServerName);
             return;
         }
 
+        _ = RunScheduledConnectAsync(task, server);
+    }
+
+    private async Task RunScheduledConnectAsync(ScheduledTaskDto task, ServerItemViewModel server)
+    {
         try
         {
-            _main.ServerList.ConnectCommand.Execute(server);
+            await _main.ServerList.ConnectScheduledAsync(server);
         }
         catch (Exception ex)
         {
@@ -346,8 +434,6 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
                 $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connection failed", ex);
             _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed", ex.Message);
         }
-
-        await Task.CompletedTask;
     }
 
     // ── IDisposable ──────────────────────────────────────────────────

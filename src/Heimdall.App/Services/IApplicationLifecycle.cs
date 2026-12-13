@@ -22,6 +22,18 @@ namespace Heimdall.App.Services;
 public interface IApplicationLifecycle
 {
     /// <summary>
+    /// Asks open editors and tool views whether the application may exit now. Returns false
+    /// when any view declines or needs the user to stay.
+    /// </summary>
+    Task<bool> ConfirmExitAsync();
+
+    /// <summary>
+    /// Revokes exit consent recorded by <see cref="ConfirmExitAsync"/> when the shutdown that
+    /// requested it does not proceed.
+    /// </summary>
+    void AbandonExit();
+
+    /// <summary>
     /// Persists what the ordinary close gesture persists - unsaved settings, the tree's
     /// expand state, the window bounds - without any prompt. For a shutdown the user
     /// already asked for, such as an update install, where the close pass that would

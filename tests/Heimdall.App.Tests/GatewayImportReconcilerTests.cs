@@ -41,6 +41,22 @@ public sealed class GatewayImportReconcilerTests
     }
 
     [Fact]
+    public void Reconcile_SkipsImportedGatewaysWithInvalidHostOrOutOfRangePort()
+    {
+        SshGatewayDto badHost = Gateway("bad-host", "-oProxyCommand=calc", "ops");
+        SshGatewayDto badPort = Gateway("bad-port", "bastion.example.com", "ops");
+        badPort.Port = 99999;
+
+        GatewayImportReconciliationResult result = GatewayImportReconciler.Reconcile(
+            [],
+            [badHost, badPort],
+            [],
+            NewIdFactory("unused"));
+
+        Assert.Empty(result.GatewaysToAdd);
+    }
+
+    [Fact]
     public void Reconcile_PreservesImportedGatewayId_WhenIdentityIsNewAndIdUnused()
     {
         SshGatewayDto imported = Gateway("imported-gateway", "bastion.example.com", "ops");

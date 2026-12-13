@@ -542,7 +542,8 @@ If you chose **Skip this version** on the banner and change your mind, the skipp
 under **Settings** -> **General** -> **Updates** with a button that offers it again.
 
 Installing an update saves your unsaved settings, the tree's expand state and the window position
-before Heimdall exits, exactly as closing the window would. If an update did not apply, the banner
+before Heimdall exits, exactly as closing the window would. Unsaved editor and tool work is asked
+about first, and Cancel stops the update. If an update did not apply, the banner
 says so at the next start and the relauncher's log is in the log folder shown in the About panel.
 
 ---

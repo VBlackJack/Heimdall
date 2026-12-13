@@ -797,8 +797,9 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
 
         public Task ShowMaskedCopyAsync(MaskedCopyDialogViewModel viewModel)
         {
+            Task task = MaskedCopyBehavior?.Invoke(viewModel) ?? Task.CompletedTask;
             MaskedCopies.Add(viewModel);
-            return MaskedCopyBehavior?.Invoke(viewModel) ?? Task.CompletedTask;
+            return task;
         }
 
         public Task ShowSharedSessionImportReportAsync(SharedSessionImportReportDialogViewModel viewModel)

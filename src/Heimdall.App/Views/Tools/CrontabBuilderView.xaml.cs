@@ -19,6 +19,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Heimdall.Core.CronJob;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 
@@ -35,6 +36,19 @@ public partial class CrontabBuilderView : UserControl, IToolView
     private bool _updatingFromCode;
 
     private const int NextRunsCount = 5;
+    private const int CronFieldCount = 5;
+    private const int MinMinute = 0;
+    private const int MaxMinute = 59;
+    private const int MinHour = 0;
+    private const int MaxHour = 23;
+    private const int MinDayOfMonth = 1;
+    private const int MaxDayOfMonth = 31;
+    private const int MinMonth = 1;
+    private const int MaxMonth = 12;
+    private const int MinDayOfWeek = 0;
+    private const int MaxDayOfWeek = 7;
+    private const int SundayAlias = 7;
+    private const int SundayIndex = 0;
 
     public CrontabBuilderView()
     {
@@ -53,28 +67,53 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
         _initialized = true;
 
-        if (!string.IsNullOrWhiteSpace(context?.Argument) && TryParseCron(context.Argument.Trim(), out var fields))
+        if (!string.IsNullOrWhiteSpace(context?.Argument)
+            && TryParseCron(context.Argument.Trim(), out var fields))
         {
-            ApplyCronToSelectors(fields);
-            TxtManualInput.Text = context.Argument.Trim();
+            ApplyCronExpression(context.Argument.Trim(), fields);
         }
         else
         {
             // Default: every minute
-            CmbMinute.SelectedIndex = 0;
-            CmbHour.SelectedIndex = 0;
-            CmbDayOfMonth.SelectedIndex = 0;
-            CmbMonth.SelectedIndex = 0;
-            CmbDayOfWeek.SelectedIndex = 0;
+            _updatingFromCode = true;
+            try
+            {
+                CmbMinute.SelectedIndex = 0;
+                CmbHour.SelectedIndex = 0;
+                CmbDayOfMonth.SelectedIndex = 0;
+                CmbMonth.SelectedIndex = 0;
+                CmbDayOfWeek.SelectedIndex = 0;
+                UpdateFromSelectors();
+            }
+            finally
+            {
+                _updatingFromCode = false;
+            }
         }
-
-        UpdateFromSelectors();
 
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
             TxtManualInput.Focus();
             TxtManualInput.SelectAll();
         });
+    }
+
+    private void ApplyCronExpression(string expression, string[] fields)
+    {
+        _updatingFromCode = true;
+        try
+        {
+            ApplyCronToSelectors(fields);
+            TxtCronExpression.Text = expression;
+            TxtManualInput.Text = expression;
+            TxtDescription.Text = DescribeCron(fields);
+            NextRunsList.ItemsSource = CronScheduleCalculator.CalculateNextRuns(fields, NextRunsCount, DateTime.Now);
+            TxtValidationError.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            _updatingFromCode = false;
+        }
     }
 
     private void OnManualInputKeyDown(object sender, KeyEventArgs e)
@@ -86,19 +125,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
         if (!TryParseCron(text, out var fields)) return;
 
-        _updatingFromCode = true;
-        try
-        {
-            ApplyCronToSelectors(fields);
-            TxtCronExpression.Text = text;
-            TxtDescription.Text = DescribeCron(fields);
-            NextRunsList.ItemsSource = CalculateNextRuns(fields, NextRunsCount);
-            TxtValidationError.Visibility = Visibility.Collapsed;
-        }
-        finally
-        {
-            _updatingFromCode = false;
-        }
+        ApplyCronExpression(text, fields);
     }
 
     private void ApplyLocalization()
@@ -233,20 +260,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
         if (sender is not Button btn || btn.Tag is not string cronExpr) return;
         if (!TryParseCron(cronExpr, out var fields)) return;
 
-        _updatingFromCode = true;
-        try
-        {
-            ApplyCronToSelectors(fields);
-            TxtCronExpression.Text = cronExpr;
-            TxtManualInput.Text = cronExpr;
-            TxtDescription.Text = DescribeCron(fields);
-            NextRunsList.ItemsSource = CalculateNextRuns(fields, NextRunsCount);
-            TxtValidationError.Visibility = Visibility.Collapsed;
-        }
-        finally
-        {
-            _updatingFromCode = false;
-        }
+        ApplyCronExpression(cronExpr, fields);
     }
 
     private void OnManualInputChanged(object sender, TextChangedEventArgs e)
@@ -262,35 +276,35 @@ public partial class CrontabBuilderView : UserControl, IToolView
         }
 
         var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 5)
+        if (parts.Length != CronFieldCount)
         {
             TxtValidationError.Text = L("ToolCronValidationFieldCount");
             TxtValidationError.Visibility = Visibility.Visible;
             return;
         }
 
-        // Validate each field individually
         string[] fieldLabels = [L("ToolCronMinute"), L("ToolCronHour"), L("ToolCronDayOfMonth"), L("ToolCronMonth"), L("ToolCronDayOfWeek")];
-        for (var i = 0; i < parts.Length; i++)
-        {
-            if (!IsValidCronField(parts[i]))
-            {
-                TxtValidationError.Text = string.Format(L("ToolCronValidationInvalidField"), fieldLabels[i], parts[i]);
-                TxtValidationError.Visibility = Visibility.Visible;
-                return;
-            }
-        }
+        (int Min, int Max)[] ranges =
+        [
+            (MinMinute, MaxMinute),
+            (MinHour, MaxHour),
+            (MinDayOfMonth, MaxDayOfMonth),
+            (MinMonth, MaxMonth),
+            (MinDayOfWeek, MaxDayOfWeek),
+        ];
 
-        // Validate ranges
-        int[][] ranges = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
         for (var i = 0; i < parts.Length; i++)
         {
-            if (!ValidateFieldRange(parts[i], ranges[i][0], ranges[i][1]))
+            if (CronScheduleCalculator.IsValidField(parts[i], i))
             {
-                TxtValidationError.Text = string.Format(L("ToolCronValidationOutOfRange"), fieldLabels[i], ranges[i][0], ranges[i][1]);
-                TxtValidationError.Visibility = Visibility.Visible;
-                return;
+                continue;
             }
+
+            TxtValidationError.Text = HasOnlyNumericCronCharacters(parts[i])
+                ? string.Format(L("ToolCronValidationOutOfRange"), fieldLabels[i], ranges[i].Min, ranges[i].Max)
+                : string.Format(L("ToolCronValidationInvalidField"), fieldLabels[i], parts[i]);
+            TxtValidationError.Visibility = Visibility.Visible;
+            return;
         }
 
         TxtValidationError.Visibility = Visibility.Collapsed;
@@ -303,49 +317,12 @@ public partial class CrontabBuilderView : UserControl, IToolView
             ApplyCronToSelectors(fields);
             TxtCronExpression.Text = text;
             TxtDescription.Text = DescribeCron(fields);
-            NextRunsList.ItemsSource = CalculateNextRuns(fields, NextRunsCount);
+            NextRunsList.ItemsSource = CronScheduleCalculator.CalculateNextRuns(fields, NextRunsCount, DateTime.Now);
         }
         finally
         {
             _updatingFromCode = false;
         }
-    }
-
-    /// <summary>
-    /// Validates that numeric values in a cron field fall within the allowed range.
-    /// </summary>
-    private static bool ValidateFieldRange(string field, int min, int max)
-    {
-        if (field == "*") return true;
-
-        foreach (var part in field.Split(','))
-        {
-            if (part.Contains('/'))
-            {
-                var stepParts = part.Split('/');
-                if (stepParts.Length != 2) return false;
-                if (stepParts[0] != "*" && int.TryParse(stepParts[0], out var start) && (start < min || start > max))
-                    return false;
-                if (!int.TryParse(stepParts[1], out var step) || step <= 0)
-                    return false;
-            }
-            else if (part.Contains('-'))
-            {
-                var rangeParts = part.Split('-');
-                if (rangeParts.Length != 2) return false;
-                if (!int.TryParse(rangeParts[0], out var rStart) || rStart < min || rStart > max) return false;
-                if (!int.TryParse(rangeParts[1], out var rEnd) || rEnd < min || rEnd > max) return false;
-            }
-            else if (int.TryParse(part, out var val))
-            {
-                if (val < min || val > max) return false;
-            }
-            else
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     private void UpdateFromSelectors()
@@ -362,7 +339,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
         var fields = new[] { minute, hour, dom, month, dow };
         TxtDescription.Text = DescribeCron(fields);
-        NextRunsList.ItemsSource = CalculateNextRuns(fields, NextRunsCount);
+        NextRunsList.ItemsSource = CronScheduleCalculator.CalculateNextRuns(fields, NextRunsCount, DateTime.Now);
     }
 
     private static string? GetSelectedTag(System.Windows.Controls.ComboBox cmb)
@@ -400,19 +377,18 @@ public partial class CrontabBuilderView : UserControl, IToolView
     {
         fields = [];
         var parts = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 5) return false;
+        if (parts.Length != CronFieldCount) return false;
 
-        // Basic validation: each field must contain valid cron characters
-        foreach (var part in parts)
+        for (var i = 0; i < parts.Length; i++)
         {
-            if (!IsValidCronField(part)) return false;
+            if (!CronScheduleCalculator.IsValidField(parts[i], i)) return false;
         }
 
         fields = parts;
         return true;
     }
 
-    private static bool IsValidCronField(string field)
+    private static bool HasOnlyNumericCronCharacters(string field)
     {
         foreach (var c in field)
         {
@@ -421,6 +397,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
                 return false;
             }
         }
+
         return field.Length > 0;
     }
 
@@ -467,98 +444,14 @@ public partial class CrontabBuilderView : UserControl, IToolView
     private string GetDayName(string field)
     {
         string[] keys = ["ToolCronDaySunday", "ToolCronDayMonday", "ToolCronDayTuesday", "ToolCronDayWednesday", "ToolCronDayThursday", "ToolCronDayFriday", "ToolCronDaySaturday"];
-        if (int.TryParse(field, out var idx) && idx >= 0 && idx < 7)
-            return L(keys[idx]);
+        if (int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out var idx))
+        {
+            if (idx == SundayAlias)
+                return L(keys[SundayIndex]);
+            if (idx >= MinDayOfWeek && idx < keys.Length)
+                return L(keys[idx]);
+        }
         return field;
-    }
-
-    private static List<string> CalculateNextRuns(string[] fields, int count)
-    {
-        var results = new List<string>();
-        var current = DateTime.Now;
-
-        // Parse each field into a set of valid values
-        var validMinutes = ExpandField(fields[0], 0, 59);
-        var validHours = ExpandField(fields[1], 0, 23);
-        var validDoms = ExpandField(fields[2], 1, 31);
-        var validMonths = ExpandField(fields[3], 1, 12);
-        var validDows = ExpandField(fields[4], 0, 6);
-
-        if (validMinutes == null || validHours == null || validDoms == null || validMonths == null || validDows == null)
-        {
-            return results;
-        }
-
-        // Advance by one minute from now
-        current = current.AddMinutes(1);
-        current = new DateTime(current.Year, current.Month, current.Day, current.Hour, current.Minute, 0);
-
-        var maxIterations = 525960; // ~1 year in minutes
-        var iterations = 0;
-
-        while (results.Count < count && iterations < maxIterations)
-        {
-            iterations++;
-
-            if (validMonths.Contains(current.Month) &&
-                validDoms.Contains(current.Day) &&
-                validHours.Contains(current.Hour) &&
-                validMinutes.Contains(current.Minute) &&
-                validDows.Contains((int)current.DayOfWeek))
-            {
-                results.Add(current.ToString("yyyy-MM-dd HH:mm (ddd)", CultureInfo.InvariantCulture));
-            }
-
-            current = current.AddMinutes(1);
-        }
-
-        return results;
-    }
-
-    private static HashSet<int>? ExpandField(string field, int min, int max)
-    {
-        var values = new HashSet<int>();
-
-        if (field == "*")
-        {
-            for (var i = min; i <= max; i++) values.Add(i);
-            return values;
-        }
-
-        // Handle comma-separated lists
-        foreach (var part in field.Split(','))
-        {
-            // Handle step values: */N or N/N
-            if (part.Contains('/'))
-            {
-                var stepParts = part.Split('/');
-                if (stepParts.Length != 2 || !int.TryParse(stepParts[1], out var step) || step <= 0) return null;
-
-                var start = stepParts[0] == "*" ? min : int.TryParse(stepParts[0], out var s) ? s : min;
-                for (var i = start; i <= max; i += step) values.Add(i);
-            }
-            // Handle ranges: N-M
-            else if (part.Contains('-'))
-            {
-                var rangeParts = part.Split('-');
-                if (rangeParts.Length != 2 ||
-                    !int.TryParse(rangeParts[0], out var rangeStart) ||
-                    !int.TryParse(rangeParts[1], out var rangeEnd)) return null;
-
-                for (var i = rangeStart; i <= rangeEnd; i++) values.Add(i);
-            }
-            // Single value
-            else if (int.TryParse(part, out var val))
-            {
-                values.Add(val);
-            }
-            else
-            {
-                return null;
-            }
-        }
-
-        return values;
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e)

@@ -33,6 +33,7 @@ public class LogPathMaskerTests
     [InlineData(@"\\host\C$\Users\alice\x", @"\\host\C$\Users\<user>\x")]
     [InlineData(@"\\?\UNC\host\C$\Users\alice\x", @"\\?\UNC\host\C$\Users\<user>\x")]
     [InlineData(@"\\host\share\Users\alice\x", @"\\host\share\Users\<user>\x")]
+    [InlineData(@"\\fs\Users\alice\x", @"\\fs\Users\<user>\x")]
     [InlineData(@"C:\Users\ZQXOTH~1\AppData\Local\Temp\x", @"C:\Users\<user>\AppData\Local\Temp\x")]
     [InlineData(@"C:\Users\John Smith\Docs\x", @"C:\Users\<user>\Docs\x")]
     [InlineData(@"C:\Users\bob, retry", @"C:\Users\<user>, retry")]
@@ -116,6 +117,16 @@ public class LogPathMaskerTests
     {
         var masked = LogPathMasker.Mask(Profile + @"x\k");
 
+        Assert.DoesNotContain("%USERPROFILE%", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mask_MasksASpaceSeparatedSiblingProfileAsOtherUser()
+    {
+        var masked = LogPathMasker.Mask(Profile + @" Sibling\k.pem");
+
+        Assert.Contains("<user>", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sibling", masked, StringComparison.Ordinal);
         Assert.DoesNotContain("%USERPROFILE%", masked, StringComparison.Ordinal);
     }
 

@@ -457,7 +457,8 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             dialogService,
             localizer,
             clipboard,
-            message => StatusText = message);
+            message => StatusText = message,
+            () => _workspaceLock.IsWorkspaceLocked);
         LastCastExport = new LastCastRecordingExportService(
             dialogService,
             localizer,
@@ -743,12 +744,16 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             // comes back) with the lock.
             RecoveredEdits?.OnWorkspaceLockStateChanged();
             OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+            Settings.OnWorkspaceLockStateChanged(IsWorkspaceLocked);
 
             if (IsWorkspaceLocked)
             {
                 // The overlay covers the main window only: the floating session windows are
                 // hidden, not closed, so the sessions survive when disconnect-on-lock is off.
                 Connection.SessionWindows.HideDetachedWindows();
+
+                // A masked copy review open over a terminal closes: its text is what the lock hides.
+                MaskedCopy.OnWorkspaceLocked();
 
                 // Reuse the unlock VM for the overlay; in-memory (non-persisted) lockout.
                 LockOverlayViewModel = CreateLockOverlayViewModel();
@@ -1321,8 +1326,17 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
             tab.MarkAsAdHoc(dto);
 
-            tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                tab, dto.DisplayName, connType, result.Session, settings);
+            try
+            {
+                tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                    tab, dto.DisplayName, connType, result.Session, settings);
+            }
+            catch
+            {
+                Connection.CloseFailedMaterialization(tab);
+                SessionCoordinator.SafeDisposeSessionResult(result.Session);
+                throw;
+            }
             tab.Status = SessionStatusTokens.Connected;
             StatusText = ConnectionService.WithConnectWarning(
                 _localizer.Format(
@@ -1770,8 +1784,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Error($"Failed to create tool control: {toolId}", ex);
-            Connection.ActiveSessions.Remove(tab);
-            Connection.HasActiveSessions = Connection.ActiveSessions.Count > 0;
+            Connection.CloseFailedMaterialization(tab);
             throw;
         }
 

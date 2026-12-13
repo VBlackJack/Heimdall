@@ -697,11 +697,27 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private static bool IsLegacyPlinkDefault(string? path) =>
         !string.IsNullOrWhiteSpace(path) && ConnectionHelpers.IsSamePath(path, AppSettings.LegacyPlinkPath);
 
-    private bool IsFileMissing(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && !FileExists(Environment.ExpandEnvironmentVariables(path.Trim()));
+    private bool IsFileMissing(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
 
-    private bool IsFolderMissing(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && !DirectoryExists(Environment.ExpandEnvironmentVariables(path.Trim()));
+        string expanded = Environment.ExpandEnvironmentVariables(path.Trim());
+        return !ImportedPathPolicy.IsNetworkOrDevicePath(expanded) && !FileExists(expanded);
+    }
+
+    private bool IsFolderMissing(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string expanded = Environment.ExpandEnvironmentVariables(path.Trim());
+        return !ImportedPathPolicy.IsNetworkOrDevicePath(expanded) && !DirectoryExists(expanded);
+    }
 
     partial void OnPlinkPathChanged(string value) => OnPropertyChanged(nameof(IsPlinkPathMissing));
 
@@ -945,6 +961,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// <summary>How many warning lines an import summary quotes before the count stands alone.</summary>
     private const int MaxImportWarningLines = 10;
 
+    /// <summary>Maximum number of distinct localized Citrix scan issue lines appended to the success summary.</summary>
+    private const int CitrixImportIssueLineLimit = 5;
+
     /// <summary>The argument template a new external tool starts with: the host it is run against.</summary>
     private const string NewExternalToolArguments = "{Host}";
 
@@ -1109,6 +1128,17 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     // Plaintext unlock secret held only in the view-model; persisted DPAPI-encrypted.
     [ObservableProperty]
     private string _credentialProviderUnlockSecret = "";
+
+    private string? _unlockSecretCiphertext;
+    private bool _unlockSecretWithheld;
+
+    partial void OnCredentialProviderUnlockSecretChanged(string value)
+    {
+        if (!_loadingPanel)
+        {
+            _unlockSecretWithheld = false;
+        }
+    }
 
     [ObservableProperty]
     [NotifyDataErrorInfo]
@@ -1579,6 +1609,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// that was no longer the pending one.
     /// </remarks>
     public event Action? SettingsLoaded;
+
+    /// <summary>
+    /// Raised when a workspace lock or unlock resets <see cref="CredentialProviderUnlockSecret"/>,
+    /// so the view keeps its unbound PasswordBox aligned with the view-model.
+    /// </summary>
+    public event Action? CredentialProviderUnlockSecretReset;
 
     /// <summary>
     /// Raised when the user asks to see the welcome tour again.
@@ -2143,8 +2179,26 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             CredentialProviderKeyFile = settings.CredentialProviderKeyFile ?? "";
             CredentialProviderUsernameCommand = settings.CredentialProviderUsernameCommand ?? "";
             CredentialProviderFirstLineOnly = settings.CredentialProviderFirstLineOnly;
-            CredentialProviderUnlockSecret =
-                CredentialProtector.Unprotect(settings.CredentialProviderUnlockSecretEncrypted) ?? "";
+            _unlockSecretCiphertext = settings.CredentialProviderUnlockSecretEncrypted;
+            if (string.IsNullOrEmpty(_unlockSecretCiphertext))
+            {
+                CredentialProviderUnlockSecret = "";
+                _unlockSecretWithheld = false;
+            }
+            else
+            {
+                try
+                {
+                    CredentialProviderUnlockSecret =
+                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
+                    _unlockSecretWithheld = false;
+                }
+                catch (VaultLockedException)
+                {
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                }
+            }
             CredentialProviderTimeoutMs = settings.CredentialProviderTimeoutMs;
             VaultHelloMaxDaysBeforeMasterPassword = settings.VaultHelloMaxDaysBeforeMasterPassword;
             RequireCredentialGuard = settings.RequireCredentialGuard;
@@ -2665,8 +2719,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 : CredentialProviderKeyFile.Trim();
         settings.CredentialProviderUsernameCommand = CredentialProviderUsernameCommand;
         settings.CredentialProviderFirstLineOnly = CredentialProviderFirstLineOnly;
-        settings.CredentialProviderUnlockSecretEncrypted =
-            string.IsNullOrEmpty(CredentialProviderUnlockSecret)
+        settings.CredentialProviderUnlockSecretEncrypted = _unlockSecretWithheld
+            ? _unlockSecretCiphertext
+            : string.IsNullOrEmpty(CredentialProviderUnlockSecret)
                 ? null
                 : CredentialProtector.Protect(CredentialProviderUnlockSecret);
         settings.CredentialProviderTimeoutMs = CredentialProviderTimeoutMs;
@@ -2801,6 +2856,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         bool tftpChanged = FileShareEnableTftp != _savedFileShareEnableTftp;
         _savedFileShareEnableTftp = FileShareEnableTftp;
         _savedSessionLoggingEnabled = SessionLoggingEnabled;
+        if (written is not null)
+        {
+            _unlockSecretCiphertext = written.CredentialProviderUnlockSecretEncrypted;
+        }
+
         CaptureSavedSettings(written);
 
         // The saved language is already on screen - it was applied when it was picked. What
@@ -3430,8 +3490,6 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 ? (0, 0)
                 : await _configManager.MutateServersAsync(existing =>
             {
-                int newCount = 0;
-                int updatedCount = 0;
                 added.Clear();
                 groupsBefore = keepSourceOrder ? existing.Select(candidate => candidate.Group).ToList() : [];
                 foreach (ServerProfileDto server in imported)
@@ -3446,32 +3504,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     {
                         server.Id = Guid.NewGuid().ToString();
                     }
-
-                    int existingIndex = existing.FindIndex(
-                        candidate => string.Equals(
-                            candidate.Id,
-                            server.Id,
-                            StringComparison.OrdinalIgnoreCase));
-
-                    if (existingIndex >= 0)
-                    {
-                        existing[existingIndex] = server;
-                        updatedCount++;
-                    }
-                    else
-                    {
-                        existing.Add(server);
-                        added.Add(server);
-                        newCount++;
-                    }
                 }
+
+                // Safe for .rdg and .xml too: those importers mint a fresh GUID per row, so every row appends.
+                MobaXtermImportMergeResult mergeResult = MobaXtermImportMerger.Merge(existing, imported);
+                added.AddRange(mergeResult.Added);
+                int newCount = mergeResult.Added.Count;
+                int updatedCount = mergeResult.Updated;
 
                 if (keepSourceOrder)
                 {
                     // Excluding the added rows by reference is sound because the mRemoteNG parser
-                    // mints a fresh id per row, so the update-by-id branch above is never taken for
-                    // it. For a format whose ids can match, a replaced row would count as existing,
-                    // and a duplicate id inside the file would leave an orphan in "added".
+                    // mints a fresh id per row, so MobaXtermImportMerger.Merge never matches existing
+                    // profiles for it. For a format whose ids can match, an updated row stays
+                    // existing, and a duplicate id inside the file would leave an orphan in "added".
                     ImportSourceOrder.ArrangeSessions(existing, added);
                 }
 
@@ -3719,12 +3765,35 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     }
 
     /// <summary>
-    /// The parser's own warnings, then one localized line per server it had to leave out for
-    /// lack of a name, so an unnamed server is never dropped without a word.
+    /// The parser's own warnings, with the raw parse-error entry replaced by its localized line,
+    /// then one localized line per server it had to leave out for lack of a name, so an unnamed
+    /// server is never dropped without a word.
     /// </summary>
-    private List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
+    internal List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
     {
-        var warnings = new List<string>(result.Warnings);
+        var warnings = new List<string>();
+        string? rawParseErrorWarning = result.ParseError is not null
+            ? RdcManImporter.ImportResult.FormatParseErrorWarning(result.ParseError)
+            : null;
+        bool skippedParseErrorWarning = false;
+        foreach (string warning in result.Warnings)
+        {
+            if (!skippedParseErrorWarning
+                && rawParseErrorWarning is not null
+                && string.Equals(warning, rawParseErrorWarning, StringComparison.Ordinal))
+            {
+                skippedParseErrorWarning = true;
+                continue;
+            }
+
+            warnings.Add(warning);
+        }
+
+        if (result.ParseError is not null)
+        {
+            warnings.Add(_localizer.Format("ImportRdcManWarningParseError", result.ParseError));
+        }
+
         foreach (RdcManImporter.SkippedServer skipped in result.SkippedServers)
         {
             warnings.Add(skipped.GroupPath.Length == 0
@@ -3742,6 +3811,15 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             MRemoteNgImporter.ImportWarningKind.ParseError => _localizer.Format("ImportMRemoteNgWarningParseError", warning.Detail),
             MRemoteNgImporter.ImportWarningKind.UnknownProtocol => _localizer.Format("ImportMRemoteNgWarningUnknownProtocol", warning.NodeName, warning.Detail),
             _ => _localizer.Format("ImportMRemoteNgWarningNodeError", warning.NodeName, warning.Detail),
+        };
+
+    private string FormatCitrixIssue(CitrixScanWarning issue) =>
+        issue.Kind switch
+        {
+            CitrixScanWarningKind.DirectoryNotFound => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.NoCacheFiles => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.FileUnreadable => _localizer.Format("CitrixScanFileUnreadable", issue.FileName, issue.Detail),
+            _ => _localizer["CitrixNoAppsFound"],
         };
 
     /// <summary>
@@ -3853,10 +3931,15 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     : CitrixCacheScanner.Scan(cacheDirectory, storePrefix),
                 cancellationToken);
 
+            foreach (string warning in scanResult.Warnings)
+            {
+                FileLogger.Warn($"Citrix cache scan warning: {warning}");
+            }
+
             if (scanResult.Resources.Count == 0)
             {
-                var warningMsg = scanResult.Warnings.Count > 0
-                    ? string.Join("\n", scanResult.Warnings)
+                var warningMsg = scanResult.Issues.Count > 0
+                    ? string.Join("\n", scanResult.Issues.Select(FormatCitrixIssue).Distinct(StringComparer.Ordinal))
                     : _localizer["CitrixNoAppsFound"];
                 _dialogService.ShowInfo(_localizer["CitrixScanTitle"], warningMsg);
                 return;
@@ -3886,9 +3969,14 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             var updatedText = _localizer.FormatCount(mergeResult.Updated, "CitrixScanUpdatedOne", "CitrixScanUpdated", mergeResult.Updated);
             var unchangedText = _localizer.FormatCount(mergeResult.Unchanged, "CitrixScanUnchangedOne", "CitrixScanUnchanged", mergeResult.Unchanged);
             var statusMsg = _localizer.FormatCount(mergeResult.Added, "CitrixScanSuccessOne", "CitrixScanSuccess", mergeResult.Added, updatedText, unchangedText);
-            if (scanResult.Warnings.Count > 0)
+            if (scanResult.Issues.Count > 0)
             {
-                statusMsg += "\n\n" + string.Join("\n", scanResult.Warnings.Take(5));
+                statusMsg += "\n\n" + string.Join(
+                    "\n",
+                    scanResult.Issues
+                        .Select(FormatCitrixIssue)
+                        .Distinct(StringComparer.Ordinal)
+                        .Take(CitrixImportIssueLineLimit));
             }
 
             _dialogService.ShowInfo(_localizer["CitrixScanTitle"], statusMsg);
@@ -4884,6 +4972,77 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         _hasEditsTheComparisonCannotSee = false;
         LoadFromSettings(settings);
         await WhenLocaleAppliedAsync();
+    }
+
+    /// <summary>
+    /// Drops the in-memory credential provider unlock secret when the workspace locks and
+    /// decrypts it back from the stored ciphertext when the workspace unlocks again.
+    /// </summary>
+    public void OnWorkspaceLockStateChanged(bool locked)
+    {
+        if (locked)
+        {
+            bool wasDirty = IsDirty;
+            _loadingPanel = true;
+            try
+            {
+                _unlockSecretWithheld = true;
+                CredentialProviderUnlockSecret = "";
+            }
+            finally
+            {
+                _loadingPanel = false;
+                IsDirty = wasDirty;
+            }
+
+            CredentialProviderUnlockSecretReset?.Invoke();
+            return;
+        }
+
+        if (!_unlockSecretWithheld)
+        {
+            return;
+        }
+
+        bool dirtyBeforeUnlock = IsDirty;
+        _loadingPanel = true;
+        try
+        {
+            if (string.IsNullOrEmpty(_unlockSecretCiphertext))
+            {
+                CredentialProviderUnlockSecret = "";
+                _unlockSecretWithheld = false;
+            }
+            else
+            {
+                try
+                {
+                    CredentialProviderUnlockSecret =
+                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
+                    _unlockSecretWithheld = false;
+                }
+                catch (VaultLockedException)
+                {
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                }
+                catch (System.Security.Cryptography.CryptographicException ex)
+                {
+                    // A tampered or foreign blob must not abort the unlock: keep the ciphertext
+                    // withheld so a save writes it back unchanged.
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                    FileLogger.Warn("[Settings] Stored unlock secret could not be decrypted; keeping it withheld", ex);
+                }
+            }
+        }
+        finally
+        {
+            _loadingPanel = false;
+            IsDirty = dirtyBeforeUnlock;
+        }
+
+        CredentialProviderUnlockSecretReset?.Invoke();
     }
 
     private void SubscribeExternalToolTracking()

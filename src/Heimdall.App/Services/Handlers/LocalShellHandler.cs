@@ -221,7 +221,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
                 WorkingDirectory = workingDir
             };
 
-            System.Diagnostics.Process? process = System.Diagnostics.Process.Start(psi);
+            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(psi);
             if (process is null)
             {
                 string message = _localizer["ErrorLocalShellElevatedStartFailed"];
@@ -229,7 +229,8 @@ internal sealed class LocalShellHandler : IProtocolHandler
                 return new ConnectionResult(false, message, null);
             }
 
-            Core.Logging.FileLogger.Info($"External elevated shell started: PID={process.Id}");
+            int pid = process.Id;
+            Core.Logging.FileLogger.Info($"External elevated shell started: PID={pid}");
 
             _connectionSm.TryTransition(server.Id, ConnectionState.Connected);
             return new ConnectionResult(
@@ -241,7 +242,7 @@ internal sealed class LocalShellHandler : IProtocolHandler
                     executable,
                     true,
                     server.SessionLoggingOverride,
-                    ExternalProcessId: process.Id));
+                    ExternalProcessId: pid));
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {

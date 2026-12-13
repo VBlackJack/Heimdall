@@ -594,6 +594,8 @@ est listée dans **Paramètres** -> **Général** -> **Mises à jour** avec un b
 
 Installer une mise à jour enregistre vos réglages non sauvegardés, l'état de dépliage de l'arbre et
 la position de la fenêtre avant la sortie de Heimdall, exactement comme la fermeture de la fenêtre.
+Le travail non enregistré dans un éditeur ou un outil fait d'abord l'objet d'une question, et Annuler
+arrête la mise à jour.
 Si une mise à jour ne s'est pas appliquée, la bannière le dit au démarrage suivant et le journal du
 relanceur se trouve dans le dossier de journaux indiqué dans le panneau À propos.
 

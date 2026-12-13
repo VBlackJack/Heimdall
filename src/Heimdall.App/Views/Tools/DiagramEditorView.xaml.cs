@@ -99,6 +99,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         }
 
         OfferDraftRecovery();
+        PersistDraftIfDirty();
         UpdateDocumentIndicator();
 
         _ = InitializeWebViewAsync();
@@ -464,6 +465,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         // A template is a starting point, not a document: it has no path, so the
         // first save asks where the user's own copy belongs.
         _document.OpenUnsaved(xml);
+        PersistDraftIfDirty();
         UpdateDocumentIndicator();
         HideInlineError();
         PostWebMessage($"load:{xml}");
@@ -488,20 +490,32 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         if (dialog.ShowDialog() != true) return;
 
+        string merged;
+        DiagramMergeSummary summary;
         try
         {
             var incoming = File.ReadAllText(dialog.FileName);
-            var merged = DiagramScanMerge.Merge(current, incoming, out var summary);
-
-            _document.EditorReported(merged);
-            UpdateDocumentIndicator();
-            PostWebMessage($"load:{merged}");
-            ShowInlineStatus(DiagramScanMerge.Describe(summary, L));
+            merged = DiagramScanMerge.Merge(current, incoming, out summary);
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"[DiagramEditor] Merge failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             ShowInlineError(string.Format(L("ToolDiagramErrorMergeFailed"), ex.Message));
+            return;
+        }
+
+        _document.EditorReported(merged);
+        PersistDraftIfDirty();
+        UpdateDocumentIndicator();
+        PostWebMessage($"load:{merged}");
+        ShowInlineStatus(DiagramScanMerge.Describe(summary, L));
+    }
+
+    private void PersistDraftIfDirty()
+    {
+        if (_document.IsDirty && _document.EditorXml is { } xml)
+        {
+            _drafts.TryWrite(_document.FilePath, xml);
         }
     }
 

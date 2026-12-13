@@ -29,6 +29,10 @@ public static class CronScheduleCalculator
 {
     private const int MaxIterations = 525960;
 
+    private const int FirstMinute = 0;
+    private const int LastMinute = 59;
+    private const int FirstHour = 0;
+    private const int LastHour = 23;
     private const int FirstMonth = 1;
     private const int LastMonth = 12;
     private const int FirstDayOfMonth = 1;
@@ -37,6 +41,13 @@ public static class CronScheduleCalculator
     private const int Saturday = 6;
     private const int SundayAlias = 7;
     private const char StarToken = '*';
+
+    private const int MinuteFieldIndex = 0;
+    private const int HourFieldIndex = 1;
+    private const int DayOfMonthFieldIndex = 2;
+    private const int MonthFieldIndex = 3;
+    private const int DayOfWeekFieldIndex = 4;
+    private const int RequiredFieldCount = 5;
 
     private static readonly string[] MonthNames =
         ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -48,25 +59,26 @@ public static class CronScheduleCalculator
     {
         ArgumentNullException.ThrowIfNull(fields);
 
-        if (fields.Length < 5 || count <= 0)
+        if (fields.Length < RequiredFieldCount || count <= 0)
         {
             return Array.Empty<string>();
         }
 
-        var validMinutes = ExpandField(fields[0], 0, 59, false, null, 0);
-        var validHours = ExpandField(fields[1], 0, 23, false, null, 0);
-        var validDoms = ExpandField(fields[2], FirstDayOfMonth, LastDayOfMonth, false, null, 0);
-        var validMonths = ExpandField(fields[3], FirstMonth, LastMonth, false, MonthNames, FirstMonth);
-        var validDows = ExpandField(fields[4], Sunday, Saturday, true, DayNames, Sunday);
+        var validMinutes = ExpandField(fields[MinuteFieldIndex], FirstMinute, LastMinute, false, null, 0, strict: false);
+        var validHours = ExpandField(fields[HourFieldIndex], FirstHour, LastHour, false, null, 0, strict: false);
+        var validDoms = ExpandField(fields[DayOfMonthFieldIndex], FirstDayOfMonth, LastDayOfMonth, false, null, 0, strict: false);
+        var validMonths = ExpandField(fields[MonthFieldIndex], FirstMonth, LastMonth, false, MonthNames, FirstMonth, strict: false);
+        var validDows = ExpandField(fields[DayOfWeekFieldIndex], Sunday, Saturday, true, DayNames, Sunday, strict: false);
 
-        if (validMinutes is null || validHours is null || validDoms is null || validMonths is null || validDows is null)
+        if (validMinutes is null || validHours is null || validDoms is null || validMonths is null || validDows is null
+            || validMinutes.Count == 0 || validHours.Count == 0 || validDoms.Count == 0 || validMonths.Count == 0 || validDows.Count == 0)
         {
             return Array.Empty<string>();
         }
 
         // Like cron: when both day fields are restricted a day matches if EITHER does; as soon as
         // one of them starts with a star, both must match (the star side matches every day).
-        var bothDaysRestricted = !StartsWithStar(fields[2]) && !StartsWithStar(fields[4]);
+        var bothDaysRestricted = !StartsWithStar(fields[DayOfMonthFieldIndex]) && !StartsWithStar(fields[DayOfWeekFieldIndex]);
 
         var current = now.AddMinutes(1);
         current = new DateTime(
@@ -102,6 +114,32 @@ public static class CronScheduleCalculator
         return results;
     }
 
+    /// <summary>
+    /// Strictly validates a single cron field at the given zero-based field index
+    /// (0 minute, 1 hour, 2 day-of-month, 3 month, 4 day-of-week).
+    /// Rejects out-of-range values, inverted ranges and empty sets; accepts names
+    /// only for month and day-of-week, and 7 as Sunday for day-of-week.
+    /// </summary>
+    public static bool IsValidField(string field, int fieldIndex)
+    {
+        if (string.IsNullOrEmpty(field))
+        {
+            return false;
+        }
+
+        var expanded = fieldIndex switch
+        {
+            MinuteFieldIndex => ExpandField(field, FirstMinute, LastMinute, false, null, 0, strict: true),
+            HourFieldIndex => ExpandField(field, FirstHour, LastHour, false, null, 0, strict: true),
+            DayOfMonthFieldIndex => ExpandField(field, FirstDayOfMonth, LastDayOfMonth, false, null, 0, strict: true),
+            MonthFieldIndex => ExpandField(field, FirstMonth, LastMonth, false, MonthNames, FirstMonth, strict: true),
+            DayOfWeekFieldIndex => ExpandField(field, Sunday, Saturday, true, DayNames, Sunday, strict: true),
+            _ => null,
+        };
+
+        return expanded is { Count: > 0 };
+    }
+
     private static bool StartsWithStar(string field) =>
         field.Length > 0 && field[0] == StarToken;
 
@@ -112,13 +150,18 @@ public static class CronScheduleCalculator
     /// Three-letter names the field accepts (month or day names, case-insensitive), the first
     /// one standing for <paramref name="firstNameValue"/>; null when the field takes numbers only.
     /// </param>
+    /// <param name="strict">
+    /// When true, rejects out-of-range values, inverted ranges and empty sets instead of silently
+    /// dropping them.
+    /// </param>
     private static HashSet<int>? ExpandField(
         string field,
         int min,
         int max,
         bool sundayWrap,
         string[]? names,
-        int firstNameValue)
+        int firstNameValue,
+        bool strict)
     {
         var values = new HashSet<int>();
 
@@ -173,10 +216,20 @@ public static class CronScheduleCalculator
                         return null;
                     }
 
+                    if (strict && (!IsInRange(start, min, max, sundayWrap) || !IsInRange(end, min, max, sundayWrap)))
+                    {
+                        return null;
+                    }
+
                     // "FRI-SUN": Sunday closes the week here, so it reads as day 7.
                     if (sundayWrap && end == Sunday && start > Sunday)
                     {
                         end = SundayAlias;
+                    }
+
+                    if (strict && start > end)
+                    {
+                        return null;
                     }
                 }
                 else
@@ -186,8 +239,18 @@ public static class CronScheduleCalculator
                         return null;
                     }
 
+                    if (strict && !IsInRange(start, min, max, sundayWrap))
+                    {
+                        return null;
+                    }
+
                     // "a/n" runs from a to the end of the field; a bare "a" is just a.
                     end = hasStep ? max : start;
+
+                    if (strict && start > end)
+                    {
+                        return null;
+                    }
                 }
             }
 
@@ -197,7 +260,18 @@ public static class CronScheduleCalculator
             }
         }
 
+        if (strict && values.Count == 0)
+        {
+            return null;
+        }
+
         return values;
+    }
+
+    private static bool IsInRange(int value, int min, int max, bool sundayWrap)
+    {
+        var upper = sundayWrap ? SundayAlias : max;
+        return value >= min && value <= upper;
     }
 
     private static bool TryParseValue(string text, string[]? names, int firstNameValue, out int value)

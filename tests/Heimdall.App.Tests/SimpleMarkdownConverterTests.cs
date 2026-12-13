@@ -331,4 +331,67 @@ public class SimpleMarkdownConverterTests
         var ulCount = result.Split("<ul>").Length - 1;
         Assert.True(ulCount >= 3, $"Expected at least 3 <ul> tags, got {ulCount}");
     }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData(" JaVa\tScript:x")]
+    [InlineData("vbscript:x")]
+    [InlineData("data:text/html,x")]
+    [InlineData("file:///C:/Windows/win.ini")]
+    [InlineData(@"C:\Windows\win.ini")]
+    [InlineData("//evil.example/x")]
+    [InlineData(@"\\evil\share\a.png")]
+    [InlineData(@"/\evil\x")]
+    [InlineData(@"\/evil\x")]
+    public void Link_WithDisallowedScheme_RendersOnlyLabelWithoutHref(string dangerousUrl)
+    {
+        var result = SimpleMarkdownConverter.ToHtmlFragment($"[click **here**]({dangerousUrl})").Trim();
+
+        Assert.DoesNotContain("href=", result, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("javascript", result, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("click <strong>here</strong>", result, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("data:text/html,x")]
+    [InlineData("file:///C:/secret.png")]
+    [InlineData("//evil.example/x")]
+    [InlineData(@"\\evil\share\a.png")]
+    [InlineData(@"/\evil\x")]
+    [InlineData(@"\/evil\x")]
+    public void Image_WithDisallowedScheme_RendersEncodedAltWithoutImgTag(string dangerousUrl)
+    {
+        var result = SimpleMarkdownConverter.ToHtmlFragment($"![<diagram>]({dangerousUrl})").Trim();
+
+        Assert.DoesNotContain("<img", result, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("&lt;diagram&gt;", result, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://example.com")]
+    [InlineData("https://example.com/path")]
+    [InlineData("mailto:user@example.com")]
+    [InlineData("#a")]
+    [InlineData("docs/x.md")]
+    [InlineData("/docs/x.md")]
+    public void Link_WithAllowedSchemeOrRelativeUrl_RendersAnchor(string safeUrl)
+    {
+        var result = SimpleMarkdownConverter.ToHtmlFragment($"[open]({safeUrl})").Trim();
+
+        Assert.Contains($"<a href=\"{safeUrl}\">open</a>", result, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://example.com/pic.png")]
+    [InlineData("https://example.com/pic.png")]
+    [InlineData("docs/pic.png")]
+    [InlineData("/docs/pic.png")]
+    [InlineData("data:image/png;base64,AA==")]
+    public void Image_WithAllowedUrlOrRasterDataUri_RendersImgTag(string safeUrl)
+    {
+        var result = SimpleMarkdownConverter.ToHtmlFragment($"![pic]({safeUrl})").Trim();
+
+        Assert.Contains($"<img src=\"{safeUrl}\" alt=\"pic\" />", result, StringComparison.Ordinal);
+    }
 }

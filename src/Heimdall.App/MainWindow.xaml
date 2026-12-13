@@ -3065,7 +3065,18 @@
                             </Style>
                         </DataGrid.RowStyle>
                         <DataGrid.Columns>
-                            <DataGridCheckBoxColumn x:Name="Mw_ScheduledColEnabled" Header="{loc:Translate ScheduledColEnabled}" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="60"/>
+                            <DataGridTemplateColumn x:Name="Mw_ScheduledColEnabled" Header="{loc:Translate ScheduledColEnabled}" Width="60">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}"
+                                                  Command="{Binding DataContext.Scheduled.SetTaskEnabledCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                  CommandParameter="{Binding}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center"
+                                                  AutomationProperties.Name="{loc:Translate ScheduledColEnabled}"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn x:Name="Mw_ScheduledColServer" Header="{loc:Translate ScheduledColServer}" Binding="{Binding ServerName}" Width="*" IsReadOnly="True"/>
                             <DataGridTextColumn x:Name="Mw_ScheduledColType" Header="{loc:Translate ScheduledColType}" Binding="{Binding ConnectionType}" Width="70" IsReadOnly="True"/>
                             <DataGridTextColumn x:Name="Mw_ScheduledColSchedule" Header="{loc:Translate ScheduledColSchedule}" Width="*" IsReadOnly="True">
@@ -4325,7 +4336,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.PlinkPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPlinkPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.PlinkPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPlinkPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsPlinkPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowsePlinkPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowsePlinkPathClick"
@@ -4347,7 +4358,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.PuttyPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPuttyPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.PuttyPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPuttyPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsPuttyPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowsePuttyPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowsePuttyPathClick"
@@ -4369,7 +4380,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.OpenSshPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsOpenSshPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.OpenSshPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsOpenSshPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsOpenSshPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowseOpenSshPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowseOpenSshPathClick"
@@ -6399,7 +6410,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.ExternalEditorPath, UpdateSourceTrigger=PropertyChanged}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.ExternalEditorPath, UpdateSourceTrigger=LostFocus}"
                                                      AutomationProperties.LabeledBy="{x:Reference Mw_SettingsEditorPathLabel}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowseEditorPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowseEditorPathClick"
@@ -7862,7 +7873,8 @@
         <!-- Covers the whole window when the master-password workspace is locked. The
              session host (Mw_SessionsGrid) is collapsed separately so no Win32/WebView2
              HWND leaks through; this WPF overlay then blocks all other interaction. -->
-        <Border Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"
+        <Border x:Name="Mw_LockOverlay"
+                Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"
                 Background="{DynamicResource BackgroundBrush}"
                 KeyboardNavigation.TabNavigation="Cycle"
                 KeyboardNavigation.DirectionalNavigation="Cycle"

@@ -27,6 +27,10 @@ namespace Heimdall.App.Services;
 /// </summary>
 public static class MacroService
 {
+    internal const int MaxMacroIdLength = 128;
+
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+
     private static readonly string MacroDirectory =
         ApplicationDataPathResolver.GetMacrosDirectory(
             ApplicationDataPathResolver.Resolve());
@@ -52,11 +56,71 @@ public static class MacroService
 
         EnsureMacroDirectory();
 
-        var filePath = Path.Combine(MacroDirectory, $"{macro.Id}.json");
+        var filePath = ResolveMacroFilePath(MacroDirectory, macro.Id);
         var json = JsonSerializer.Serialize(macro, JsonOptions);
         await SecureFileWriter.WriteAllTextAtomicAsync(filePath, json).ConfigureAwait(false);
 
         Core.Logging.FileLogger.Info($"Macro saved: {Core.Logging.LogIdentity.Macro(macro.Id)}");
+    }
+
+    internal static string ResolveMacroFilePath(string directory, string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        if (!IsValidMacroId(id))
+        {
+            throw new ArgumentException("Macro identifier is invalid.", nameof(id));
+        }
+
+        string fullDirectory = Path.GetFullPath(directory);
+        string directoryPrefix = fullDirectory.EndsWith(Path.DirectorySeparatorChar)
+            ? fullDirectory
+            : fullDirectory + Path.DirectorySeparatorChar;
+        string fullPath = Path.GetFullPath(Path.Combine(fullDirectory, $"{id}.json"));
+
+        if (!fullPath.StartsWith(directoryPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Macro path resolves outside the macros directory.", nameof(id));
+        }
+
+        return fullPath;
+    }
+
+    internal static TerminalMacro? ParseMacroFile(string filePath, string json)
+    {
+        string? baseName = string.IsNullOrWhiteSpace(filePath)
+            ? null
+            : Path.GetFileNameWithoutExtension(filePath);
+
+        if (!IsValidMacroId(baseName))
+        {
+            Core.Logging.FileLogger.Warn("Skipping macro file with an invalid identifier.");
+            return null;
+        }
+
+        var macro = JsonSerializer.Deserialize<TerminalMacro>(json, ReadOptions);
+        if (macro is null)
+        {
+            return null;
+        }
+
+        macro.Id = baseName!;
+        return macro;
+    }
+
+    private static bool IsValidMacroId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > MaxMacroIdLength)
+        {
+            return false;
+        }
+
+        if (id is "." or "..")
+        {
+            return false;
+        }
+
+        return id.IndexOfAny(InvalidFileNameChars) < 0;
     }
 
     private static void EnsureMacroDirectory()
@@ -91,7 +155,7 @@ public static class MacroService
             try
             {
                 var json = await File.ReadAllTextAsync(file, System.Text.Encoding.UTF8).ConfigureAwait(false);
-                var macro = JsonSerializer.Deserialize<TerminalMacro>(json, ReadOptions);
+                var macro = ParseMacroFile(file, json);
                 if (macro is not null)
                 {
                     macros.Add(macro);
@@ -121,7 +185,7 @@ public static class MacroService
             try
             {
                 var json = File.ReadAllText(file, System.Text.Encoding.UTF8);
-                var macro = JsonSerializer.Deserialize<TerminalMacro>(json, ReadOptions);
+                var macro = ParseMacroFile(file, json);
                 if (macro is not null)
                 {
                     macros.Add(macro);
@@ -139,9 +203,7 @@ public static class MacroService
     /// <summary>Deletes a macro file by its ID.</summary>
     public static void DeleteMacro(string id)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(id);
-
-        var filePath = Path.Combine(MacroDirectory, $"{id}.json");
+        var filePath = ResolveMacroFilePath(MacroDirectory, id);
         if (File.Exists(filePath))
         {
             File.Delete(filePath);

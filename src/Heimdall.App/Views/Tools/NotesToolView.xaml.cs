@@ -119,6 +119,8 @@ public partial class NotesToolView : UserControl, IToolView
     public bool CanClose()
     {
         _saveTimer.Stop();
+        // CanClose is synchronous like every tool, so no WebView2 flush round trip fits here;
+        // up to 400 ms of typing can be lost when the tab is closed right after an edit.
         bool saved = _vm.TrySaveSynchronously();
 
         // A note that cannot be written must not hold its tab (or the application) open for good:
@@ -243,6 +245,7 @@ public partial class NotesToolView : UserControl, IToolView
             }
 
             _useMilkdown = true;
+            _vm.PendingEditorFlush = FlushMilkdownEditorAsync;
             UpdateSelectionState();
             Core.Logging.FileLogger.Info("Milkdown editor initialized successfully");
         }
@@ -250,6 +253,7 @@ public partial class NotesToolView : UserControl, IToolView
         {
             Core.Logging.FileLogger.Warn($"Milkdown init failed, fallback to AvalonEdit: {ex.GetType().Name} 0x{ex.HResult:X8}");
             _useMilkdown = false;
+            _vm.PendingEditorFlush = null;
             MilkdownEditor.Visibility = Visibility.Collapsed;
             Editor.Visibility = Visibility.Visible;
         }
@@ -315,9 +319,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task DeleteCurrentNoteAsync()
+    private async Task DeleteCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -350,9 +355,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task RenameCurrentNoteAsync()
+    private async Task RenameCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -383,9 +389,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task DuplicateCurrentNoteAsync()
+    private async Task DuplicateCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -475,10 +482,15 @@ public partial class NotesToolView : UserControl, IToolView
 
     private string _lastMilkdownContent = string.Empty;
 
-    private Task<string> GetMilkdownContentAsync()
+    private Task FlushMilkdownEditorAsync() =>
+        !_useMilkdown || _disposed
+            ? Task.CompletedTask
+            : MilkdownEditor.FlushPendingChangesAsync();
+
+    private async Task<string> GetMilkdownContentAsync()
     {
-        // Content is synced via ContentChanged events; use the last known value
-        return Task.FromResult(_lastMilkdownContent);
+        await FlushMilkdownEditorAsync().ConfigureAwait(true);
+        return _lastMilkdownContent;
     }
 
     private void UpdateSelectionState()
@@ -754,7 +766,7 @@ public partial class NotesToolView : UserControl, IToolView
     private async void OnTreeViewPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers != ModifierKeys.None ||
-            NotesTreeView.SelectedItem is not NoteTreeNode { FilePath: not null })
+            NotesTreeView.SelectedItem is not NoteTreeNode { FilePath: string selectedPath })
         {
             return;
         }
@@ -763,12 +775,12 @@ public partial class NotesToolView : UserControl, IToolView
         {
             case Key.F2:
                 e.Handled = true;
-                await RenameCurrentNoteAsync().ConfigureAwait(true);
+                await RenameCurrentNoteAsync(selectedPath).ConfigureAwait(true);
                 break;
 
             case Key.Delete:
                 e.Handled = true;
-                await DeleteCurrentNoteAsync().ConfigureAwait(true);
+                await DeleteCurrentNoteAsync(selectedPath).ConfigureAwait(true);
                 break;
         }
     }
@@ -860,11 +872,11 @@ public partial class NotesToolView : UserControl, IToolView
             TreeContextMenu.Items.Add(new Separator());
 
             var rename = new MenuItem { Header = L("ToolNotesBtnRename") };
-            rename.Click += async (_, _) => await RenameCurrentNoteAsync().ConfigureAwait(true);
+            rename.Click += async (_, _) => await RenameCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(rename);
 
             var duplicate = new MenuItem { Header = L("ToolNotesBtnDuplicate") };
-            duplicate.Click += async (_, _) => await DuplicateCurrentNoteAsync().ConfigureAwait(true);
+            duplicate.Click += async (_, _) => await DuplicateCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(duplicate);
 
             TreeContextMenu.Items.Add(new Separator());
@@ -884,7 +896,7 @@ public partial class NotesToolView : UserControl, IToolView
             {
                 delete.Foreground = treeDeleteBrush;
             }
-            delete.Click += async (_, _) => await DeleteCurrentNoteAsync().ConfigureAwait(true);
+            delete.Click += async (_, _) => await DeleteCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(delete);
         }
 
@@ -1747,6 +1759,7 @@ public partial class NotesToolView : UserControl, IToolView
         MilkdownEditor.ContentChanged -= OnMilkdownContentChanged;
         MilkdownEditor.LinkClicked -= OnMilkdownLinkClicked;
         MilkdownEditor.EditorReady -= OnMilkdownReady;
+        _vm.PendingEditorFlush = null;
         _vm.TrySaveSynchronously();
         _vm.Dispose();
 

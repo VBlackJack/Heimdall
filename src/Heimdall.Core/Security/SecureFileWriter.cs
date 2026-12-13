@@ -274,9 +274,8 @@ public static class SecureFileWriter
             await WriteWithPostAclFallbackAsync(
                 tempPath,
                 targetPath,
-                content,
-                fileOperations,
-                cancellationToken).ConfigureAwait(false);
+                () => fileOperations.WriteWithoutAclAsync(tempPath, content, cancellationToken),
+                fileOperations).ConfigureAwait(false);
             return;
         }
         catch
@@ -306,14 +305,12 @@ public static class SecureFileWriter
     private static async Task WriteWithPostAclFallbackAsync(
         string tempPath,
         string targetPath,
-        string content,
-        IAtomicFileOperations fileOperations,
-        CancellationToken cancellationToken)
+        Func<Task> writeStagingWithoutAclAsync,
+        IAtomicFileOperations fileOperations)
     {
         try
         {
-            await fileOperations.WriteWithoutAclAsync(tempPath, content, cancellationToken)
-                .ConfigureAwait(false);
+            await writeStagingWithoutAclAsync().ConfigureAwait(false);
 
             try
             {
@@ -404,6 +401,19 @@ public static class SecureFileWriter
             await fileOperations.WriteBytesWithRestrictedAclAsync(tempPath, content, cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (AclCreationNotSupportedException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Only the ACL-aware create is allowed to select this path. Generic I/O
+            // failures during staging must propagate so the live target stays intact.
+            TryDeleteTemp(tempPath, fileOperations);
+            FileLogger.Warn("Restrictive ACL create unavailable; using atomic post-ACL fallback", ex);
+            await WriteWithPostAclFallbackAsync(
+                tempPath,
+                targetPath,
+                () => fileOperations.WriteBytesWithoutAclAsync(tempPath, content, cancellationToken),
+                fileOperations).ConfigureAwait(false);
+            return;
+        }
         catch
         {
             TryDeleteTemp(tempPath, fileOperations);
@@ -445,6 +455,15 @@ public static class SecureFileWriter
             string content,
             CancellationToken cancellationToken);
 
+        /// <summary>
+        /// Writes exactly the given bytes without creating an ACL up front, used by the
+        /// post-ACL fallback on volumes that reject ACL-aware file creation.
+        /// </summary>
+        Task WriteBytesWithoutAclAsync(
+            string path,
+            ReadOnlyMemory<byte> content,
+            CancellationToken cancellationToken);
+
         void ApplyRestrictedAcl(string path);
 
         void Move(string sourcePath, string destinationPath, bool overwrite);
@@ -463,6 +482,8 @@ public static class SecureFileWriter
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private sealed class SystemAtomicFileOperations : IAtomicFileOperations
     {
+        private const int DefaultBufferSizeBytes = 4096;
+
         internal static SystemAtomicFileOperations Instance { get; } = new();
 
         private SystemAtomicFileOperations()
@@ -565,6 +586,22 @@ public static class SecureFileWriter
             {
                 Array.Clear(bytes);
             }
+        }
+
+        public async Task WriteBytesWithoutAclAsync(
+            string path,
+            ReadOnlyMemory<byte> content,
+            CancellationToken cancellationToken)
+        {
+            await using FileStream stream = new(
+                path,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                DefaultBufferSizeBytes,
+                FileOptions.Asynchronous);
+            await stream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
+            FlushToDisk(stream);
         }
 
         /// <summary>

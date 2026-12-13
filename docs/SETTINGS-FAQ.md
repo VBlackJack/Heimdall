@@ -202,7 +202,7 @@ not run. When it does run, the vault is unlocked a second time for that connecti
 
 **Unlock secret** - passed on the command's standard input, for vaults that need to be unlocked
 first. Bitwarden and 1Password additionally need a session established outside Heimdall
-(`BW_SESSION`, `op signin`); Heimdall does not establish those for you.
+(`BW_SESSION`, `op signin`); Heimdall does not establish those for you. The secret is cleared from memory when the workspace locks and restored when you unlock it.
 
 **Use only the first line of output** - off by default. Some CLIs (KeePass2 KPScript, `pass`)
 print the secret followed by other fields: turn it on for those. The KPScript and `pass` presets

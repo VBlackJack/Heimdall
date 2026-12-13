@@ -145,6 +145,7 @@ public sealed class ConfigManagerSchemaResilienceTests : IDisposable
     [InlineData("""{ "vaultMigrationState": "SomeFutureState" }""")]
     [InlineData("""{ "credentialProviderType": 42 }""")]
     [InlineData("""{ "broadcastScope": "Everywhere", "sshAgentPreference": "Telepathy" }""")]
+    [InlineData("""{ "sshCryptoPolicy": "Paranoid" }""")]
     public async Task LoadSettingsAsync_UnknownEnumValue_FallsBackInsteadOfFailingTheWholeFile(string json)
     {
         await WriteUtf8Async(_manager.SettingsPath, json);
@@ -156,6 +157,7 @@ public sealed class ConfigManagerSchemaResilienceTests : IDisposable
         Assert.Equal(defaults.CredentialProviderType, settings.CredentialProviderType);
         Assert.Equal(defaults.BroadcastScope, settings.BroadcastScope);
         Assert.Equal(defaults.SshAgentPreference, settings.SshAgentPreference);
+        Assert.Equal(defaults.SshCryptoPolicy, settings.SshCryptoPolicy);
         Assert.Contains("is not a known", ReadLogContent(), StringComparison.Ordinal);
     }
 

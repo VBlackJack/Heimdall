@@ -150,6 +150,52 @@ public sealed class SharedSessionSecretStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ANewerFormatDocument_IsNotOverwrittenByRemember()
+    {
+        Directory.CreateDirectory(_directory);
+        const string newerDocument = """
+            {
+              "FormatVersion": 2,
+              "Entries": [
+                {
+                  "Kind": 1,
+                  "SourceId": "sourcea1",
+                  "Key": "existing",
+                  "Secret": "future-secret"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(StorePath, newerDocument);
+        byte[] before = await File.ReadAllBytesAsync(StorePath);
+
+        var store = new SharedSessionSecretStore(StorePath);
+        await store.RememberAsync(SharedSecretKind.Session, SourceA, "new-key", "s1");
+
+        byte[] after = await File.ReadAllBytesAsync(StorePath);
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task ADocumentLockedAtFirstRead_KeepsItsSecretsAfterTheNextRemember()
+    {
+        var initial = new SharedSessionSecretStore(StorePath);
+        await initial.RememberAsync(SharedSecretKind.Session, SourceA, "key-a", "secret-a");
+
+        var second = new SharedSessionSecretStore(StorePath);
+        using (FileStream _ = new(StorePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(second.Find(SharedSecretKind.Session, SourceA, "key-a"));
+        }
+
+        await second.RememberAsync(SharedSecretKind.Session, SourceA, "key-b", "secret-b");
+
+        var reopened = new SharedSessionSecretStore(StorePath);
+        Assert.Equal("secret-a", reopened.Find(SharedSecretKind.Session, SourceA, "key-a"));
+        Assert.Equal("secret-b", reopened.Find(SharedSecretKind.Session, SourceA, "key-b"));
+    }
+
+    [Fact]
     public void GatewayKey_IgnoresTheCaseOfTheHost_AndChangesWithHostPortOrUser()
     {
         string key = SharedSessionSecretStore.GatewayKey("gw1.example.test", 22, "jdoe");
