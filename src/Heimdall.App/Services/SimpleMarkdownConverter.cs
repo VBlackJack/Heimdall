@@ -22,6 +22,23 @@ namespace Heimdall.App.Services;
 
 public static partial class SimpleMarkdownConverter
 {
+    private const char MaxStrippedControlOrSpaceChar = '\x20';
+    private const string HttpScheme = "http";
+    private const string HttpsScheme = "https";
+    private const string MailtoScheme = "mailto";
+    private const string DataImagePngPrefix = "data:image/png";
+    private const string DataImageJpegPrefix = "data:image/jpeg";
+    private const string DataImageGifPrefix = "data:image/gif";
+    private const string DataImageWebpPrefix = "data:image/webp";
+
+    private static readonly string[] AllowedImageDataPrefixes =
+    [
+        DataImagePngPrefix,
+        DataImageJpegPrefix,
+        DataImageGifPrefix,
+        DataImageWebpPrefix,
+    ];
+
     [GeneratedRegex(@"^(#{1,6})\s+(.*)$")]
     private static partial Regex HeadingRegex();
 
@@ -393,14 +410,26 @@ public static partial class SimpleMarkdownConverter
         var value = text ?? string.Empty;
         value = InlineCodeRegex().Replace(value, match => Store($"<code>{WebUtility.HtmlEncode(match.Groups[1].Value)}</code>"));
         value = InlineImageRegex().Replace(value, match =>
-            Store($"""<img src="{WebUtility.HtmlEncode(match.Groups[2].Value)}" alt="{WebUtility.HtmlEncode(match.Groups[1].Value)}" />"""));
+        {
+            var alt = match.Groups[1].Value;
+            var url = match.Groups[2].Value;
+            return IsAllowedUrl(url, isImage: true)
+                ? Store($"""<img src="{WebUtility.HtmlEncode(url)}" alt="{WebUtility.HtmlEncode(alt)}" />""")
+                : Store(WebUtility.HtmlEncode(alt));
+        });
         value = NoteLinkRegex().Replace(value, match =>
         {
             var noteReference = match.Groups[1].Value.Trim();
             return Store($"""<a href="#note:{WebUtility.HtmlEncode(noteReference)}" class="note-link">{WebUtility.HtmlEncode(noteReference)}</a>""");
         });
         value = InlineLinkRegex().Replace(value, match =>
-            Store($"""<a href="{WebUtility.HtmlEncode(match.Groups[2].Value)}">{ConvertInline(match.Groups[1].Value)}</a>"""));
+        {
+            var label = match.Groups[1].Value;
+            var url = match.Groups[2].Value;
+            return IsAllowedUrl(url, isImage: false)
+                ? Store($"""<a href="{WebUtility.HtmlEncode(url)}">{ConvertInline(label)}</a>""")
+                : Store(ConvertInline(label));
+        });
 
         value = WebUtility.HtmlEncode(value);
         value = BoldAsteriskRegex().Replace(value, "<strong>$1</strong>");
@@ -415,5 +444,73 @@ public static partial class SimpleMarkdownConverter
             var index = int.Parse(match.Groups["index"].Value);
             return index >= 0 && index < placeholders.Count ? placeholders[index] : match.Value;
         });
+    }
+
+    private static bool IsAllowedUrl(string url, bool isImage)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            return false;
+        }
+
+        var normalized = new StringBuilder(url.Length);
+        foreach (var ch in url)
+        {
+            if (ch > MaxStrippedControlOrSpaceChar)
+            {
+                normalized.Append(ch);
+            }
+        }
+
+        var cleaned = normalized.ToString();
+        if (cleaned.Length == 0)
+        {
+            return false;
+        }
+
+        int colonIndex = -1;
+        for (int i = 0; i < cleaned.Length; i++)
+        {
+            char ch = cleaned[i];
+            if (ch is '/' or '?' or '#')
+            {
+                break;
+            }
+
+            if (ch == ':')
+            {
+                colonIndex = i;
+                break;
+            }
+        }
+
+        if (colonIndex < 0)
+        {
+            return true;
+        }
+
+        var scheme = cleaned.AsSpan(0, colonIndex);
+        if (scheme.Equals(HttpScheme, StringComparison.OrdinalIgnoreCase)
+            || scheme.Equals(HttpsScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!isImage)
+        {
+            return scheme.Equals(MailtoScheme, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (var prefix in AllowedImageDataPrefixes)
+        {
+            if (cleaned.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                && cleaned.Length > prefix.Length
+                && cleaned[prefix.Length] is ';' or ',')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
