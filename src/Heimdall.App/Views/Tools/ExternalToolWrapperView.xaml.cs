@@ -297,7 +297,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         }
 
         ResultsGrid.Columns.Clear();
-        foreach (DataGridColumn column in RecipeToolView.BuildResultColumns(table))
+        foreach (DataGridColumn column in TabularResultColumns.BuildResultColumns(table))
         {
             ResultsGrid.Columns.Add(column);
         }

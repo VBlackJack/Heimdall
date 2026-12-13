@@ -19,12 +19,10 @@ using System.Data;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
-using WpfBinding = System.Windows.Data.Binding;
 
 namespace Heimdall.App.Views.Tools;
 
@@ -103,34 +101,10 @@ public partial class RecipeToolView : UserControl, IToolView, IStaleToolView
             return;
         }
 
-        foreach (DataGridColumn column in BuildResultColumns(table))
+        foreach (DataGridColumn column in TabularResultColumns.BuildResultColumns(table))
         {
             ResultsGrid.Columns.Add(column);
         }
-    }
-
-    internal static IReadOnlyList<DataGridColumn> BuildResultColumns(DataTable table)
-    {
-        ArgumentNullException.ThrowIfNull(table);
-
-        List<DataGridColumn> columns = new(table.Columns.Count);
-        for (int index = 0; index < table.Columns.Count; index++)
-        {
-            string columnName = table.Columns[index].ColumnName;
-            // Bind through Row.ItemArray[index] instead of [index] on DataRowView:
-            // WPF resolves DataRowView.this[string] before this[int], so a column named
-            // "1" at ordinal 0 would otherwise shadow ordinal 1.
-            DataGridTextColumn column = new()
-            {
-                Header = columnName,
-                Binding = new WpfBinding($"Row.ItemArray[{index}]") { Mode = BindingMode.OneWay },
-                SortMemberPath = columnName,
-                CanUserSort = !columnName.Contains('[') && !columnName.Contains(']')
-            };
-            columns.Add(column);
-        }
-
-        return columns;
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e)

@@ -66,7 +66,7 @@ public sealed class TabularResultColumnsGuardTests
             table.Columns.Add("Size (MB)");
             table.Columns.Add("a[0");
 
-            IReadOnlyList<DataGridColumn> columns = RecipeToolView.BuildResultColumns(table);
+            IReadOnlyList<DataGridColumn> columns = TabularResultColumns.BuildResultColumns(table);
 
             Assert.Equal(4, columns.Count);
             string[] expectedNames = ["host.name", "kb/s", "Size (MB)", "a[0"];
@@ -76,7 +76,9 @@ public sealed class TabularResultColumnsGuardTests
             {
                 DataGridTextColumn column = Assert.IsType<DataGridTextColumn>(columns[index]);
                 WpfBinding binding = Assert.IsType<WpfBinding>(column.Binding);
-                Assert.Equal($"Row.ItemArray[{index}]", binding.Path.Path);
+                Assert.Equal("[(0)]", binding.Path.Path);
+                int boundIndex = Assert.IsType<int>(Assert.Single(binding.Path.PathParameters));
+                Assert.Equal(index, boundIndex);
                 Assert.Equal(expectedNames[index], column.Header);
                 Assert.Equal(expectedNames[index], column.SortMemberPath);
                 Assert.Equal(expectedSortable[index], column.CanUserSort);
