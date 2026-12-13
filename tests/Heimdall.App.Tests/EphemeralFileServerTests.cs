@@ -967,4 +967,119 @@ public class EphemeralFileServerTests : IDisposable
 
         Assert.Equal(sandboxed, response.Headers.Contains(EphemeralFileServer.ContentSecurityPolicyHeader));
     }
+
+    private static readonly TimeSpan A32TestTimeout = TimeSpan.FromSeconds(5);
+    private const int TftpThreeBlockFileBytes = 1025;
+    private const ushort TftpOpcodeAck = 4;
+    private const int TftpStrayAckCount = 3;
+
+    [Fact]
+    public async Task Http_FileWithPlusInName_ReturnsOk()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_testDir, "patch+v2.bin"), "payload");
+        using HttpResponseMessage? response = await GetWithHeaderTokenAsync("/patch+v2.bin")
+            .WaitAsync(A32TestTimeout);
+        if (response is null) return;
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Http_NestedListingHref_WithSpaceAndPlus_ReturnsOk()
+    {
+        string configsDir = Path.Combine(_testDir, "configs");
+        Directory.CreateDirectory(configsDir);
+        const string expectedBody = "nested-config-body";
+        await File.WriteAllTextAsync(Path.Combine(configsDir, "a b+c.txt"), expectedBody);
+
+        int httpPort = GetFreeTcpPort();
+        try
+        {
+            await _server.StartHttpServerAsync(_testDir, httpPort).WaitAsync(A32TestTimeout);
+        }
+        catch (Exception ex) when (IsPortException(ex))
+        {
+            return; // skip: port unavailable in this environment
+        }
+
+        await Task.Delay(50);
+        using HttpClient client = new() { Timeout = A32TestTimeout };
+        using HttpRequestMessage listRequest = new(HttpMethod.Get, $"http://localhost:{httpPort}/configs");
+        listRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _server.AccessToken);
+        using HttpResponseMessage listResponse = await client.SendAsync(listRequest).WaitAsync(A32TestTimeout);
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+
+        string html = await listResponse.Content.ReadAsStringAsync().WaitAsync(A32TestTimeout);
+        Match hrefMatch = Regex.Match(html, @"href=""([^""]+)"">a b\+c\.txt</a>");
+        Assert.True(hrefMatch.Success, $"Expected listing link for 'a b+c.txt' in: {html}");
+
+        using HttpResponseMessage fileResponse = await client
+            .GetAsync($"http://localhost:{httpPort}{hrefMatch.Groups[1].Value}")
+            .WaitAsync(A32TestTimeout);
+        Assert.Equal(HttpStatusCode.OK, fileResponse.StatusCode);
+        Assert.Equal(expectedBody, await fileResponse.Content.ReadAsStringAsync().WaitAsync(A32TestTimeout));
+    }
+
+    [Fact]
+    public async Task Tftp_StrayAcksBeforeExpectedAck_StillSendsNextDataBlock()
+    {
+        int tftpPort = GetFreeUdpPort();
+        byte[] payload = new byte[TftpThreeBlockFileBytes];
+        for (int i = 0; i < payload.Length; i++)
+        {
+            payload[i] = (byte)(i & 0xFF);
+        }
+
+        await File.WriteAllBytesAsync(Path.Combine(_testDir, "firmware.bin"), payload);
+
+        try
+        {
+            await _server.StartTftpServerAsync(_testDir, tftpPort).WaitAsync(A32TestTimeout);
+        }
+        catch (Exception ex) when (IsPortException(ex))
+        {
+            return; // skip: port unavailable in this environment
+        }
+
+        using UdpClient client = new(new IPEndPoint(IPAddress.Loopback, 0));
+        byte[] name = Encoding.ASCII.GetBytes("firmware.bin");
+        byte[] mode = Encoding.ASCII.GetBytes("octet");
+        byte[] rrq = new byte[2 + name.Length + 1 + mode.Length + 1];
+        rrq[1] = 1;
+        name.CopyTo(rrq, 2);
+        mode.CopyTo(rrq, 2 + name.Length + 1);
+
+        await client.SendAsync(rrq, rrq.Length, new IPEndPoint(IPAddress.Loopback, tftpPort))
+            .WaitAsync(A32TestTimeout);
+
+        UdpReceiveResult data1 = await client.ReceiveAsync().WaitAsync(A32TestTimeout);
+        Assert.Equal(TftpOpcodeData, (ushort)((data1.Buffer[0] << 8) | data1.Buffer[1]));
+        Assert.Equal((ushort)1, (ushort)((data1.Buffer[2] << 8) | data1.Buffer[3]));
+
+        byte[] ack0 = [0, (byte)TftpOpcodeAck, 0, 0];
+        for (int i = 0; i < TftpStrayAckCount; i++)
+        {
+            await client.SendAsync(ack0, ack0.Length, data1.RemoteEndPoint).WaitAsync(A32TestTimeout);
+        }
+
+        byte[] ack1 = [0, (byte)TftpOpcodeAck, 0, 1];
+        await client.SendAsync(ack1, ack1.Length, data1.RemoteEndPoint).WaitAsync(A32TestTimeout);
+
+        UdpReceiveResult data2 = await client.ReceiveAsync().WaitAsync(A32TestTimeout);
+        Assert.Equal(TftpOpcodeData, (ushort)((data2.Buffer[0] << 8) | data2.Buffer[1]));
+        Assert.Equal((ushort)2, (ushort)((data2.Buffer[2] << 8) | data2.Buffer[3]));
+    }
+
+    [Fact]
+    public void IsAckFor_ValidatesEndpointOpcodeAndBlock()
+    {
+        IPEndPoint client = new(IPAddress.Loopback, 40001);
+        IPEndPoint wrongPort = new(IPAddress.Loopback, 40002);
+        byte[] ackBlock1 = [0, (byte)TftpOpcodeAck, 0, 1];
+        byte[] ackBlock2 = [0, (byte)TftpOpcodeAck, 0, 2];
+
+        Assert.False(EphemeralFileServer.IsAckFor(new UdpReceiveResult(ackBlock1, wrongPort), client, 1));
+        Assert.False(EphemeralFileServer.IsAckFor(new UdpReceiveResult(ackBlock2, client), client, 1));
+        Assert.True(EphemeralFileServer.IsAckFor(new UdpReceiveResult(ackBlock1, client), client, 1));
+    }
 }
