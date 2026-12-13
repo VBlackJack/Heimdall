@@ -693,13 +693,11 @@ public class TlsAuditEngineTests
     {
         return
         [
-#pragma warning disable CS0618, SYSLIB0039
-            new() { Name = "SSL 3.0", Supported = ssl3, Rating = TlsProtocolRating.Critical },
-#pragma warning restore CS0618, SYSLIB0039
-            new() { Name = "TLS 1.0", Supported = tls10, Rating = TlsProtocolRating.Weak },
-            new() { Name = "TLS 1.1", Supported = tls11, Rating = TlsProtocolRating.Weak },
-            new() { Name = "TLS 1.2", Supported = tls12, Rating = TlsProtocolRating.Strong },
-            new() { Name = "TLS 1.3", Supported = tls13, Rating = TlsProtocolRating.Strong }
+            new() { Name = "SSL 3.0", Status = ssl3 ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported, Rating = TlsProtocolRating.Critical },
+            new() { Name = "TLS 1.0", Status = tls10 ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported, Rating = TlsProtocolRating.Weak },
+            new() { Name = "TLS 1.1", Status = tls11 ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported, Rating = TlsProtocolRating.Weak },
+            new() { Name = "TLS 1.2", Status = tls12 ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported, Rating = TlsProtocolRating.Strong },
+            new() { Name = "TLS 1.3", Status = tls13 ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported, Rating = TlsProtocolRating.Strong }
         ];
     }
 

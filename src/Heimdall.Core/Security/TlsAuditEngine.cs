@@ -93,21 +93,11 @@ public sealed class TlsProtocolDefinition
 /// </summary>
 public sealed class TlsProtocolTestResult
 {
-    private TlsProbeStatus? _status;
-
     public required string Name { get; init; }
 
-    public bool Supported
-    {
-        get => Status == TlsProbeStatus.Supported;
-        init => _status = value ? TlsProbeStatus.Supported : TlsProbeStatus.NotSupported;
-    }
+    public bool Supported => Status == TlsProbeStatus.Supported;
 
-    public TlsProbeStatus Status
-    {
-        get => _status ?? TlsProbeStatus.NotSupported;
-        init => _status = value;
-    }
+    public required TlsProbeStatus Status { get; init; }
 
     public required TlsProtocolRating Rating { get; init; }
 }
