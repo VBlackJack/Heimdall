@@ -24,6 +24,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -40,6 +41,7 @@ using Heimdall.Core.Models;
 using Heimdall.Core.Rdp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace Heimdall.App;
 
@@ -4046,6 +4048,16 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.CloseCommand.Execute(null);
     }
 
+    /// <summary>
+    /// Returns whether the command palette should handle Enter for the currently focused element.
+    /// Buttons and hyperlinks keep Enter so keyboard users can activate them directly.
+    /// </summary>
+    /// <param name="focused">The currently focused input element, if any.</param>
+    internal static bool PaletteOwnsEnter(IInputElement? focused)
+    {
+        return focused is not ButtonBase and not Hyperlink;
+    }
+
     private void OnPaletteKeyDown(object sender, KeyEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
@@ -4062,11 +4074,13 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             }
             else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.CopySnippetCommand.Execute(null);
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.SendSnippetCommand.Execute(null);
                 e.Handled = true;
             }
@@ -4100,6 +4114,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             // Ctrl+Enter = connect in split pane
             var target = vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault();
             _ = vm.CommandPalette.ConnectSplitFromPaletteCommand.ExecuteAsync(target);
@@ -4107,6 +4122,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             _ = vm.CommandPalette.ConnectFromPaletteCommand.ExecuteAsync(
                 vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault());
             e.Handled = true;

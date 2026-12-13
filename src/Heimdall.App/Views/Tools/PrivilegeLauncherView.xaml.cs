@@ -19,6 +19,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
 using Microsoft.Win32;
@@ -32,6 +33,7 @@ namespace Heimdall.App.Views.Tools;
 public partial class PrivilegeLauncherView : UserControl, IToolView
 {
     private LocalizationManager? _localizer;
+    private bool _disposed;
 
     /// <summary>Privilege level items bound to the ComboBox.</summary>
     private readonly record struct PrivilegeLevelItem(PrivilegeLevel Level, string DisplayName);
@@ -112,7 +114,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
             new("CMD", Path.Combine(sys32, "cmd.exe")),
             new("PowerShell", Path.Combine(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")),
             new("Regedit", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe")),
-            new("Task Manager", Path.Combine(sys32, "Taskmgr.exe")),
+            new(L("ToolPrivLaunchQuickTaskManager"), Path.Combine(sys32, "Taskmgr.exe")),
             new("Explorer", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")),
         };
 
@@ -218,8 +220,53 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
             TxtExecutablePath.Text = dialog.FileName;
     }
 
-    private void OnLaunchClick(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Returns the localized user-facing failure message for a launch result.
+    /// <see cref="PrivilegeLaunchResult.ErrorMessage"/> is an English diagnostic for logs
+    /// and is never surfaced directly in the UI.
+    /// </summary>
+    internal static string DescribeFailure(PrivilegeLaunchResult result, Func<string, string> localize)
     {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(localize);
+
+        return result.RefusedByPolicy
+            ? localize("ToolPrivLaunchStatusForbiddenByPolicy")
+            : localize("ToolPrivLaunchStatusFailed");
+    }
+
+    private static Task<PrivilegeLaunchResult> RunLaunchOnDedicatedThreadAsync(
+        string exePath,
+        string? args,
+        PrivilegeLevel level)
+    {
+        // Use a dedicated thread rather than Task.Run: if RevertToSelf fails during
+        // SYSTEM/TrustedInstaller impersonation, a thread-pool thread would remain tainted.
+        TaskCompletionSource<PrivilegeLaunchResult> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Thread thread = new(() =>
+        {
+            try
+            {
+                tcs.TrySetResult(PrivilegeLauncher.Launch(exePath, args, level));
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "PrivilegeLauncher"
+        };
+        thread.Start();
+        return tcs.Task;
+    }
+
+    private async void OnLaunchClick(object sender, RoutedEventArgs e)
+    {
+        if (_disposed)
+            return;
+
         var exePath = TxtExecutablePath.Text.Trim();
         if (string.IsNullOrEmpty(exePath))
         {
@@ -231,24 +278,47 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
             return;
 
         var args = TxtArguments.Text.Trim();
-        var result = PrivilegeLauncher.Launch(
-            exePath,
-            string.IsNullOrEmpty(args) ? null : args,
-            selected.Level);
+        BtnLaunch.IsEnabled = false;
+        try
+        {
+            var result = await RunLaunchOnDedicatedThreadAsync(
+                exePath,
+                string.IsNullOrEmpty(args) ? null : args,
+                selected.Level);
 
-        if (result.Success)
-        {
-            ShowStatus(
-                isError: false,
-                string.Format(L("ToolPrivLaunchStatusSuccess"), result.ProcessId));
+            if (_disposed)
+                return;
+
+            if (result.Success)
+            {
+                ShowStatus(
+                    isError: false,
+                    string.Format(L("ToolPrivLaunchStatusSuccess"), result.ProcessId));
+            }
+            else
+            {
+                if (!result.RefusedByPolicy && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+                {
+                    FileLogger.Warn($"PrivilegeLauncherView: launch failed: {result.ErrorMessage}");
+                }
+
+                ShowStatus(isError: true, DescribeFailure(result, L));
+            }
         }
-        else if (result.RefusedByPolicy)
+        catch (Exception ex)
         {
-            ShowStatus(isError: true, L("ToolPrivLaunchStatusForbiddenByPolicy"));
+            FileLogger.Warn("PrivilegeLauncherView: unexpected error during privileged launch", ex);
+            if (!_disposed)
+            {
+                ShowStatus(isError: true, L("ToolPrivLaunchStatusFailed"));
+            }
         }
-        else
+        finally
         {
-            ShowStatus(isError: true, result.ErrorMessage ?? L("ToolPrivLaunchStatusFailed"));
+            if (!_disposed)
+            {
+                BtnLaunch.IsEnabled = true;
+            }
         }
     }
 
@@ -288,6 +358,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
 
     public void Dispose()
     {
+        _disposed = true;
         GC.SuppressFinalize(this);
     }
 }

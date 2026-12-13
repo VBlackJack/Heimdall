@@ -303,6 +303,15 @@ public class RdcManImporterTests
     }
 
     [Fact]
+    public void Parse_MalformedXml_SetsParseError()
+    {
+        var result = RdcManImporter.Parse("<broken><xml");
+
+        Assert.Empty(result.Servers);
+        Assert.False(string.IsNullOrWhiteSpace(result.ParseError));
+    }
+
+    [Fact]
     public void Parse_ValidXmlWithoutServers_ReturnsEmpty()
     {
         var rdg = """

@@ -15,6 +15,7 @@
  */
 
 using System.ComponentModel;
+using System.Data;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -48,6 +49,7 @@ public partial class RecipeToolView : UserControl, IToolView, IStaleToolView
         _viewModel = viewModel;
         DataContext = viewModel;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        RebuildResultColumns(viewModel.OutputView?.Table);
     }
 
     /// <inheritdoc />
@@ -84,6 +86,24 @@ public partial class RecipeToolView : UserControl, IToolView, IStaleToolView
         if (e.PropertyName == nameof(RecipeToolViewModel.IsRunning))
         {
             _setBusy?.Invoke(_viewModel.IsRunning);
+        }
+        else if (e.PropertyName == nameof(RecipeToolViewModel.OutputView))
+        {
+            RebuildResultColumns(_viewModel.OutputView?.Table);
+        }
+    }
+
+    private void RebuildResultColumns(DataTable? table)
+    {
+        ResultsGrid.Columns.Clear();
+        if (table is null)
+        {
+            return;
+        }
+
+        foreach (DataGridColumn column in TabularResultColumns.BuildResultColumns(table))
+        {
+            ResultsGrid.Columns.Add(column);
         }
     }
 

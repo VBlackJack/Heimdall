@@ -3839,6 +3839,74 @@ public sealed partial class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportConfigCommand_MalformedRdcManXml_ShowsLocalizedParseErrorWithoutRawPrefix()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new() { ConfirmResult = true };
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+        string importRoot = Path.Combine(
+            Path.GetTempPath(),
+            "heimdall-settings-import-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(importRoot);
+        string importPath = Path.Combine(importRoot, "broken.rdg");
+        const string content = "<RDCMan><file><server></RDCMan>";
+
+        try
+        {
+            RdcManImporter.ImportResult parsed = RdcManImporter.Parse(content);
+            Assert.NotNull(parsed.ParseError);
+
+            await File.WriteAllTextAsync(importPath, content);
+            viewModel.ImportFilePathProvider = () => importPath;
+
+            await viewModel.ImportConfigCommand.ExecuteAsync(null);
+
+            Assert.Empty(config.Servers);
+            (string Title, string Message) warning = Assert.Single(dialog.WarningCalls);
+            Assert.Contains(
+                localizer.Format("ImportRdcManWarningParseError", parsed.ParseError),
+                warning.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("XML parse error", warning.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(importRoot))
+            {
+                Directory.Delete(importRoot, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FormatRdcManWarnings_ParseErrorNotAtEnd_PreservesOtherWarningsAndFiltersExactParseError()
+    {
+        FakeConfigManager config = new();
+        FakeDialogService dialog = new();
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+        RdcManImporter.ImportResult result = new()
+        {
+            ParseError = "unexpected EOF"
+        };
+        result.Warnings.Add("server-a: invalid port");
+        result.Warnings.Add("XML parse error: unexpected EOF");
+        result.Warnings.Add("server-b: invalid host");
+
+        List<string> formatted = viewModel.FormatRdcManWarnings(result);
+
+        Assert.Contains("server-a: invalid port", formatted);
+        Assert.Contains("server-b: invalid host", formatted);
+        Assert.Contains(localizer.Format("ImportRdcManWarningParseError", "unexpected EOF"), formatted);
+        Assert.DoesNotContain(formatted, w => w.Contains("XML parse error", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ImportConfigCommand_MRemoteNgUnknownProtocol_IsReportedInTheUsersLanguage()
     {
         FakeConfigManager config = new();
@@ -4643,6 +4711,79 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
             (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
             Assert.Equal("3 applications Citrix ajout\u00e9es, 1 mise \u00e0 jour, 12 d\u00e9j\u00e0 \u00e0 jour.", info.Message);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_FileUnreadableWithNoResources_ShowsLocalizedIssueInNoResultsDialog()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = new();
+            scanResult.Warnings.Add("Broken_Cache.xml: Access denied");
+            scanResult.Issues.Add(new CitrixScanWarning(
+                CitrixScanWarningKind.FileUnreadable,
+                "Broken_Cache.xml",
+                "Access denied"));
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Broken_Cache.xml", "Access denied"),
+                info.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Broken_Cache.xml: Access denied", info.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_ValidResourceAndUnreadableFile_ShowsLocalizedIssueInSuccessDialog()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = CreateCitrixScanResult(
+                "-launch -s store-01 -CitrixID store-01@@App -ica https://store.example.test/launch -cmdline",
+                "store-01@@App");
+            scanResult.Warnings.Add("Broken_Cache.xml: Access denied");
+            scanResult.Issues.Add(new CitrixScanWarning(
+                CitrixScanWarningKind.FileUnreadable,
+                "Broken_Cache.xml",
+                "Access denied"));
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            Assert.Single(config.Servers);
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Broken_Cache.xml", "Access denied"),
+                info.Message,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("Broken_Cache.xml: Access denied", info.Message, StringComparison.Ordinal);
         }
         finally
         {

@@ -60,7 +60,8 @@ public static class RdcManImporter
         }
         catch (Exception ex)
         {
-            result.Warnings.Add($"XML parse error: {ex.Message}");
+            result.ParseError = ex.Message;
+            result.Warnings.Add(ImportResult.FormatParseErrorWarning(ex.Message));
         }
 
         return result;
@@ -210,6 +211,12 @@ public static class RdcManImporter
     {
         public List<ServerProfileDto> Servers { get; } = [];
         public List<string> Warnings { get; } = [];
+
+        /// <summary>XML parse failure detail when the file could not be parsed; null otherwise.</summary>
+        public string? ParseError { get; set; }
+
+        /// <summary>Formats the raw diagnostic warning recorded in <see cref="Warnings"/> for a parse failure.</summary>
+        public static string FormatParseErrorWarning(string parseError) => $"XML parse error: {parseError}";
 
         /// <summary>
         /// Servers left out because they carry neither a name nor a display name, so there is

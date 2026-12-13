@@ -71,6 +71,7 @@ public static class CitrixCacheScanner
         if (!Directory.Exists(cacheDir))
         {
             result.Warnings.Add("Citrix SelfService cache directory not found.");
+            result.Issues.Add(new CitrixScanWarning(CitrixScanWarningKind.DirectoryNotFound));
             return result;
         }
 
@@ -85,6 +86,7 @@ public static class CitrixCacheScanner
         if (cacheFiles.Length == 0)
         {
             result.Warnings.Add("No Citrix cache files found. Open Citrix Workspace and connect to a store first.");
+            result.Issues.Add(new CitrixScanWarning(CitrixScanWarningKind.NoCacheFiles));
             return result;
         }
 
@@ -96,7 +98,9 @@ public static class CitrixCacheScanner
             }
             catch (Exception ex)
             {
-                result.Warnings.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                string fileName = Path.GetFileName(file);
+                result.Warnings.Add($"{fileName}: {ex.Message}");
+                result.Issues.Add(new CitrixScanWarning(CitrixScanWarningKind.FileUnreadable, fileName, ex.Message));
             }
         }
 
@@ -296,9 +300,33 @@ public sealed class CitrixScanResult
     /// <summary>Discovered Citrix published applications and desktops.</summary>
     public List<CitrixResource> Resources { get; } = [];
 
-    /// <summary>Non-fatal warnings during scan.</summary>
+    /// <summary>Non-fatal diagnostic warnings during scan (for logs).</summary>
     public List<string> Warnings { get; } = [];
+
+    /// <summary>Structured issues during scan for UI localization.</summary>
+    public List<CitrixScanWarning> Issues { get; } = [];
 }
+
+/// <summary>Category of a non-fatal issue encountered while scanning Citrix cache files.</summary>
+public enum CitrixScanWarningKind
+{
+    /// <summary>The Citrix SelfService cache directory does not exist.</summary>
+    DirectoryNotFound,
+
+    /// <summary>No matching cache XML files were found.</summary>
+    NoCacheFiles,
+
+    /// <summary>A cache XML file could not be read or parsed.</summary>
+    FileUnreadable,
+}
+
+/// <summary>
+/// Structured warning produced during a Citrix cache scan so callers localize user-facing text.
+/// </summary>
+/// <param name="Kind">What happened.</param>
+/// <param name="FileName">The cache file name, or empty when the issue is not file-specific.</param>
+/// <param name="Detail">Exception or diagnostic detail, or empty when none applies.</param>
+public sealed record CitrixScanWarning(CitrixScanWarningKind Kind, string FileName = "", string Detail = "");
 
 /// <summary>
 /// A single Citrix published resource (application or desktop) discovered from cache.
