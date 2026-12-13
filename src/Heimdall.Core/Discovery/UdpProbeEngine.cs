@@ -732,7 +732,7 @@ public static class UdpProbeEngine
                             try
                             {
                                 var enriched = await FetchRootDescAsync(
-                                    locMatch.Groups[1].Value, info, 3000, cts.Token)
+                                    locMatch.Groups[1].Value, result.RemoteEndPoint.Address, info, 3000, cts.Token)
                                     .ConfigureAwait(false);
                                 if (enriched is not null)
                                     results[senderIp] = enriched;
@@ -822,19 +822,34 @@ public static class UdpProbeEngine
     /// <summary>
     /// Fetches a UPnP rootDesc.xml from the SSDP LOCATION URL and enriches
     /// the SsdpInfo with friendlyName, manufacturer, modelName, modelNumber,
-    /// serialNumber, and presentationURL.
+    /// serialNumber, and presentationURL. Connects only over HTTP to an IP
+    /// literal matching the UDP responder address.
     /// </summary>
     public static async Task<SsdpInfo?> FetchRootDescAsync(
-        string locationUrl, SsdpInfo? existing, int timeoutMs, CancellationToken ct)
+        string locationUrl, IPAddress sender, SsdpInfo? existing, int timeoutMs, CancellationToken ct)
     {
+        if (sender is null || string.IsNullOrWhiteSpace(locationUrl))
+            return existing;
+
+        if (!Uri.TryCreate(locationUrl, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+            uri.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6) ||
+            !IPAddress.TryParse(uri.Host, out var hostAddress))
+        {
+            return existing;
+        }
+
+        var targetAddress = NormalizeAddress(hostAddress);
+        if (!targetAddress.Equals(NormalizeAddress(sender)))
+            return existing;
+
         try
         {
             using var client = new TcpClient();
-            var uri = new Uri(locationUrl);
             using var cts = new CancellationTokenSource(timeoutMs);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, cts.Token);
 
-            await client.ConnectAsync(uri.Host, uri.Port, linked.Token).ConfigureAwait(false);
+            await client.ConnectAsync(targetAddress, uri.Port, linked.Token).ConfigureAwait(false);
             var stream = client.GetStream();
 
             var request = $"GET {uri.PathAndQuery} HTTP/1.0\r\nHost: {uri.Host}\r\n\r\n";
@@ -864,6 +879,9 @@ public static class UdpProbeEngine
             return existing;
         }
     }
+
+    private static IPAddress NormalizeAddress(IPAddress address)
+        => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
     private static SsdpInfo? ParseRootDesc(string xml, SsdpInfo? existing)
     {

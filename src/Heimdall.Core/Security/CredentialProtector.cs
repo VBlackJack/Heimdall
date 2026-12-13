@@ -133,15 +133,24 @@ public static class CredentialProtector
         CryptoCallObserver?.Invoke();
         ArgumentNullException.ThrowIfNull(plainText);
 
-        // Vault mode: when a usable DEK is set, emit a version-2 secret blob.
+        // Vault mode: when a DEK holder is installed, seal under its lock so a
+        // concurrent Lock/Dispose cannot zero the key mid-operation.
         var dek = _vaultDek;
-        if (dek is { IsDisposed: false })
+        if (dek is not null)
         {
             byte[]? plainBytes = null;
             try
             {
                 plainBytes = Encoding.UTF8.GetBytes(plainText);
-                return VaultSecretBlob.Seal(dek.Key, plainBytes);
+                if (!dek.TryUseKey(
+                        plainBytes,
+                        static (key, bytes) => VaultSecretBlob.Seal(key, bytes),
+                        out var sealedBlob))
+                {
+                    throw new VaultLockedException();
+                }
+
+                return sealedBlob;
             }
             finally
             {
@@ -220,7 +229,7 @@ public static class CredentialProtector
         if (VaultSecretBlob.IsSecretBlob(protectedValue))
         {
             var dek = _vaultDek;
-            if (dek is not { IsDisposed: false })
+            if (dek is null)
             {
                 throw new VaultLockedException();
             }
@@ -228,8 +237,16 @@ public static class CredentialProtector
             byte[]? plainBytes = null;
             try
             {
-                plainBytes = VaultSecretBlob.Open(dek.Key, protectedValue);
-                return Encoding.UTF8.GetString(plainBytes);
+                if (!dek.TryUseKey(
+                        protectedValue,
+                        static (key, blob) => VaultSecretBlob.Open(key, blob),
+                        out var openedBytes))
+                {
+                    throw new VaultLockedException();
+                }
+
+                plainBytes = openedBytes;
+                return Encoding.UTF8.GetString(openedBytes);
             }
             finally
             {
@@ -284,12 +301,15 @@ public static class CredentialProtector
         if (VaultSecretBlob.IsSecretBlob(protectedValue))
         {
             var dek = _vaultDek;
-            if (dek is not { IsDisposed: false })
+            if (dek is null || !dek.TryUseKey(
+                    protectedValue,
+                    static (key, blob) => VaultSecretBlob.Open(key, blob),
+                    out byte[]? plainBytes))
             {
                 throw new VaultLockedException();
             }
 
-            return VaultSecretBlob.Open(dek.Key, protectedValue);
+            return plainBytes;
         }
 
         try
