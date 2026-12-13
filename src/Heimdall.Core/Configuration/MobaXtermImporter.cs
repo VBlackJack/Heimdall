@@ -50,6 +50,7 @@ public static partial class MobaXtermImporter
     public const string DefaultIdPrefix = "mobaxterm-";
 
     private const string PasswordsSection = "Passwords";
+    private const int MaxPort = 65535;
     private const string CredentialsSection = "Credentials";
     private const string BookmarkSectionPrefix = "Bookmarks";
     private const string FolderKey = "SubRep";
@@ -617,7 +618,9 @@ public static partial class MobaXtermImporter
         || key.Equals(FolderIconKey, StringComparison.OrdinalIgnoreCase);
 
     private static int ParsePort(string value, int defaultPort) =>
-        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port > 0
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+        && port > 0
+        && port <= MaxPort
             ? port
             : defaultPort;
 

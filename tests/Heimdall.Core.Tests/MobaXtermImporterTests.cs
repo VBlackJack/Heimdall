@@ -64,6 +64,21 @@ public class MobaXtermImporterTests
         Assert.Contains(result.Servers, server => server.RemoteServer == "win01.example.com");
     }
 
+    [Fact]
+    public void Parse_OutOfRangePort_FallsBackToDefaultPort()
+    {
+        const string ini = """
+            [Bookmarks]
+            SubRep=Production
+            HighPort= #126#0%web01.example.com%99999%admin%
+            """;
+
+        MobaXtermImportResult result = MobaXtermImporter.Parse(ini, new MobaXtermImportOptions());
+
+        ServerProfileDto server = Assert.Single(result.Servers);
+        Assert.Equal(DefaultPorts.Ssh, server.SshPort);
+    }
+
     // --- Shared session file (anonymized real structure) ---
 
     [Fact]
