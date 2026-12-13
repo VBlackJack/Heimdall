@@ -1325,8 +1325,17 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
 
             tab.MarkAsAdHoc(dto);
 
-            tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                tab, dto.DisplayName, connType, result.Session, settings);
+            try
+            {
+                tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                    tab, dto.DisplayName, connType, result.Session, settings);
+            }
+            catch
+            {
+                Connection.CloseFailedMaterialization(tab);
+                SessionCoordinator.SafeDisposeSessionResult(result.Session);
+                throw;
+            }
             tab.Status = SessionStatusTokens.Connected;
             StatusText = ConnectionService.WithConnectWarning(
                 _localizer.Format(
@@ -1774,8 +1783,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Error($"Failed to create tool control: {toolId}", ex);
-            Connection.ActiveSessions.Remove(tab);
-            Connection.HasActiveSessions = Connection.ActiveSessions.Count > 0;
+            Connection.CloseFailedMaterialization(tab);
             throw;
         }
 
