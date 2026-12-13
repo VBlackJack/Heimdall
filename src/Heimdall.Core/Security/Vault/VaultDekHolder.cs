@@ -14,9 +14,15 @@
  * limitations under the License.
  */
 
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 
 namespace Heimdall.Core.Security.Vault;
+
+/// <summary>
+/// Callback executed with the DEK bytes while <see cref="VaultDekHolder"/> keeps the key alive.
+/// </summary>
+internal delegate TResult VaultKeyFunc<TState, TResult>(ReadOnlySpan<byte> key, TState state);
 
 /// <summary>
 /// Single-owner holder for a decrypted 256-bit data-encryption key (DEK). The
@@ -27,8 +33,9 @@ namespace Heimdall.Core.Security.Vault;
 /// </summary>
 public sealed class VaultDekHolder : IDisposable
 {
+    private readonly Lock _sync = new();
     private readonly byte[] _key;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <summary>
     /// Copy <paramref name="key"/> into a freshly pinned buffer owned by this
@@ -60,15 +67,37 @@ public sealed class VaultDekHolder : IDisposable
     public ReadOnlySpan<byte> Key =>
         _disposed ? throw new ObjectDisposedException(nameof(VaultDekHolder)) : _key;
 
+    internal bool TryUseKey<TState, TResult>(
+        TState state,
+        VaultKeyFunc<TState, TResult> use,
+        [MaybeNullWhen(false)] out TResult result)
+    {
+        ArgumentNullException.ThrowIfNull(use);
+        lock (_sync)
+        {
+            if (_disposed)
+            {
+                result = default;
+                return false;
+            }
+
+            result = use(_key, state);
+            return true;
+        }
+    }
+
     /// <summary>Zero the pinned key buffer. Idempotent.</summary>
     public void Dispose()
     {
-        if (_disposed)
+        lock (_sync)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        CryptographicOperations.ZeroMemory(_key);
-        _disposed = true;
+            CryptographicOperations.ZeroMemory(_key);
+            _disposed = true;
+        }
     }
 }
