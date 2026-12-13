@@ -15,6 +15,7 @@
  */
 
 using Heimdall.App.ViewModels;
+using Heimdall.App.ViewModels.CommandLibrary;
 using Heimdall.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
 using TwinShell.Core.Interfaces;
@@ -298,6 +299,50 @@ public sealed class CommandLibraryBroadcastTests
 
         Assert.True(viewModel.HasBroadcastStatus);
         Assert.DoesNotContain("web-02", viewModel.BroadcastStatus, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FillingRequiredParameterRaisesBroadcastCanExecuteChanged()
+    {
+        var action = CommandLibraryTestHelpers.CreateLinuxAction(
+            "ping-host",
+            "Ping host",
+            "ping -c 1 {host}",
+            CommandLibraryTestHelpers.RequiredParameter("host", "Host"));
+
+        var services = new ServiceCollection();
+        services.AddSingleton<ILocalizationService, FakeTwinShellLocalizationService>();
+        services.AddScoped<IActionService>(_ => new FakeActionService([action]));
+        services.AddScoped<IFavoritesService, FakeFavoritesService>();
+        services.AddScoped<ISearchService, SearchService>();
+        services.AddScoped<ICommandGeneratorService, CommandGeneratorService>();
+
+        var broadcaster = Broadcaster(("t1", "web-01", true));
+        using var viewModel = new CommandLibraryViewModel(
+            services.BuildServiceProvider(),
+            configManager: null!,
+            await CommandLibraryTestHelpers.CreateAppLocalizerAsync(),
+            new SilentDialogService { ConfirmResult = true },
+            gitSyncService: null!,
+            transferService: null!)
+        {
+            CommandBroadcaster = broadcaster
+        };
+
+        await viewModel.InitializeAsync(targetHost: null);
+        viewModel.RefreshBroadcastTargets();
+        viewModel.SelectedEntry = Assert.Single(viewModel.ActionsView!.Cast<CommandLibraryActionEntry>());
+
+        Assert.Equal(1, viewModel.SelectedBroadcastCount);
+        Assert.False(viewModel.BroadcastCommand.CanExecute(null));
+
+        int canExecuteChangedCount = 0;
+        viewModel.BroadcastCommand.CanExecuteChanged += (_, _) => canExecuteChangedCount++;
+
+        Assert.Single(viewModel.Parameters).Value = "web-01";
+
+        Assert.True(canExecuteChangedCount > 0);
+        Assert.True(viewModel.BroadcastCommand.CanExecute(null));
     }
 
     // -- Harness ----------------------------------------------------

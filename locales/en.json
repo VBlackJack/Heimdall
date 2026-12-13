@@ -3027,6 +3027,7 @@
   "MacroNameTitle": "Save macro",
   "MacroRecordingStarted": "Recording macro...",
   "MacroRecordingStopped": "Macro saved: {0}",
+  "MacroSaveFailed": "Could not save the macro.",
   "MacroPlaying": "Playing macro: {0}",
   "MacroNoMacros": "No saved macros",
   "MacroEditSubmenu": "Edit macro",

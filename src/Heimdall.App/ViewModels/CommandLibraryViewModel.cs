@@ -332,6 +332,7 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
 
     /// <summary>The currently generated command text (or the raw pattern if invalid).</summary>
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(BroadcastCommand))]
     private string _generatedCommand = string.Empty;
 
     /// <summary>True when the current parameter set produces a valid command.</summary>
@@ -341,6 +342,7 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
     [NotifyPropertyChangedFor(nameof(ShowCopyHint))]
     [NotifyPropertyChangedFor(nameof(CopyTooltip))]
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BroadcastCommand))]
     private bool _isCommandValid;
 
     /// <summary>Multi-line validation error text (one bullet per error).</summary>
