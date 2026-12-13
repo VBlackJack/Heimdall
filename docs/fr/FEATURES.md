@@ -285,6 +285,7 @@ paramètres et un générateur qui produit la commande finale à votre place.
 ### Tâches planifiées
 - Planificateur de connexions automatiques quotidiennes ou par intervalle
 - Minuteur en arrière-plan avec dispatch asynchrone correct et ticks protégés par sémaphore
+- La case Activée d'une tâche est enregistrée ; une tâche réactivée attend son prochain créneau au lieu d'exécuter un créneau passé qu'elle a manqué
 - Une tâche cible un profil par son identifiant. Une tâche enregistrée sans identifiant (anciens fichiers de tâches) ne correspond par nom affiché que si un seul profil le porte ; identifiant disparu, nom absent ou nom partagé par plusieurs profils, rien n'est connecté et le journal dit lequel des trois cas s'est produit
 
 ### Outils externes
@@ -405,7 +406,7 @@ Tous les outils s'ouvrent comme des onglets de session (split avec n'importe que
 ### Sécurité
 - Chiffrement DPAPI + intégrité HMAC-SHA256 via le `CredentialProtector` unifié
 - **Coffre à mot de passe maître (optionnel, chiffrement au repos)** : une clé de chiffrement de clé Argon2id enveloppe une clé de chiffrement de données (DEK/KEK) ; `CredentialProtector` est conscient des versions et reste rétrocompatible avec les blobs DPAPI historiques. Activation / changement / désactivation depuis les Paramètres, avec un moteur de migration qui ré-enveloppe les identifiants existants et des écritures de configuration atomiques (temporaire puis renommage) ; sa désactivation efface la clé du coffre : les mots de passe des copies des fichiers de données faites pendant qu'il était actif (sauvegardes) ne peuvent plus être lus ; les exports ne contiennent jamais de mot de passe
-- **Verrou de déverrouillage au démarrage et verrouillage du plan de travail** : lorsqu'un mot de passe maître est défini, le plan de travail est verrouillé au lancement jusqu'au déverrouillage ; verrouillage manuel et verrouillage automatique sur inactivité (`AutoLockIdleMinutes`) avec surcouche, les sessions verrouillées étant masquées plutôt que déconnectées (déconnexion au verrouillage disponible en option)
+- **Verrou de déverrouillage au démarrage et verrouillage du plan de travail** : lorsqu'un mot de passe maître est défini, le plan de travail est verrouillé au lancement jusqu'au déverrouillage ; verrouillage manuel et verrouillage automatique sur inactivité (`AutoLockIdleMinutes`) avec surcouche, les sessions verrouillées étant masquées plutôt que déconnectées (déconnexion au verrouillage disponible en option). Tant que le plan de travail est verrouillé, les raccourcis clavier qui exposeraient le contenu d'un terminal ou modifieraient des profils (copie masquée, modification, nouveau, fermeture, suppression, palette de commandes, plein écran) sont bloqués ; Alt+F4 fonctionne toujours
 - **Déverrouillage du coffre par Windows Hello** : une clé Hello liée au TPM (signature → HKDF → AES-GCM, composée avec DPAPI) permet en option de déverrouiller le coffre par biométrie/PIN au lieu du mot de passe maître ; fail-closed avec repli sur le mot de passe maître, conditionné à la présence d'un TPM
 - Fournisseur d'identifiants externe : choisissez un fournisseur en ligne de commande (modèles préconfigurés pour KeePassXC, KeePass2/KPScript, Bitwarden CLI, 1Password CLI, pass - avec un secret de déverrouillage optionnel fourni via stdin, une commande de nom d'utilisateur séparée, un nom d'entrée de coffre par profil et un mode de sortie "première ligne uniquement") ou le Gestionnaire d'identifiants Windows natif ; le fournisseur est construit par `ICredentialProviderFactory` et couvre SSH (sessions embarquées et repli Plink), SFTP, RDP, WinRM en mode identifiant, FTP, VNC et les consoles web qui nomment un utilisateur. Pour un profil SSH/SFTP qui se connecte par une clé, le mot de passe est un repli facultatif. Telnet, Citrix et le mode PuTTY externe ne consomment pas d'identifiants issus de ce fournisseur - navigateur de chemin de base de données, indications de saisie, un bouton de test qui cherche l'entrée que vous saisissez, pour le fournisseur en ligne de commande comme pour le Gestionnaire d'identifiants ; KeePassXC gère également l'authentification par fichier de clé (.keyx/.key), seule ou combinée à un mot de passe maître
 - Barrière Windows Hello optionnelle : exige une vérification biométrique/PIN avant que des identifiants stockés ne soient utilisés à la connexion (unitaire et en masse), fail-closed avec une fenêtre de grâce configurable
@@ -446,6 +447,7 @@ Tous les outils s'ouvrent comme des onglets de session (split avec n'importe que
 ### Import et migration
 - Migration depuis Heimdall v1 (identifiants chiffrés DPAPI préservés)
 - Import depuis JSON, MobaXterm (.mxtsessions / .ini), mRemoteNG (.xml), RDCMan (.rdg) et fichiers .rdp
+- L'import RDCMan hérite des identifiants de connexion et des réglages de passerelle à travers tous les dossiers parents jusqu'au fichier, et n'importe pas une passerelle dont l'indicateur `enabled` est faux. Un import JSON ignore une passerelle dont l'hôte est invalide ou dont le port dépasse 65535, ainsi qu'une entrée nulle, au lieu de faire échouer tout le fichier ; les hôtes sont enregistrés sous leur forme canonique
 - Fichiers de sessions MobaXterm (Paramètres > Import) :
   - Les sessions SSH, RDP, SFTP, Telnet et VNC sont importées. Tout autre type de session MobaXterm
     (FTP, WSL et autres) est signalé comme non pris en charge dans le résumé d'import, avec sa
@@ -473,6 +475,7 @@ Tous les outils s'ouvrent comme des onglets de session (split avec n'importe que
   - La commande de connexion (par exemple `sudo su - www`) devient une étape post-connexion. Le
     profil est importé avec `ExecutionConfirmed = false`, donc Heimdall demande confirmation, dans une question qui énumère chaque commande et dont la réponse par défaut est "Ne pas exécuter", avant
     de la saisir dans la session, sauf si l'utilisateur l'autorise sur l'avis de la boîte de dialogue de la session et enregistre
+  - Réimporter le même fichier fusionne : ce que le fichier possède est mis à jour, et ce que vous avez réglé (mot de passe enregistré, chemin de clé, favori, ordre de tri, dossier, étapes post-connexion) est conservé. Un mot de passe enregistré est effacé, et l'approbation de la recherche d'identifiants réinitialisée, quand l'hôte, le port, l'identifiant de connexion ou la route de passerelle a changé ; une commande post-connexion différente dans le fichier perd son approbation
   - Le commentaire de la session devient les étiquettes du profil, séparées par des virgules
   - Les chemins de clé SSH ne sont jamais importés : ils appartiennent à la machine qui a écrit le
     fichier, et un chemin UNC ferait s'authentifier cette machine auprès d'un serveur de fichiers
@@ -528,7 +531,7 @@ Tous les outils s'ouvrent comme des onglets de session (split avec n'importe que
     surveillance des fichiers aussitôt, sans relire aucun fichier
   - Les commandes post-connexion d'une session partagée s'approuvent par utilisateur : Heimdall
     demande avant de les saisir, en énumérant chaque commande, retient l'approbation pour ces commandes exactes, et redemande quand
-    le fichier partagé les change. Les approbations sont une confiance personnelle : elles ne sont
+    le fichier partagé les change, ou change la route de passerelle ou le port Telnet (les approbations données avant cette règle sont redemandées une fois). Les approbations sont une confiance personnelle : elles ne sont
     jamais exportées ni importées avec les paramètres, et **Valeurs par défaut** les efface tout en
     conservant les sources elles-mêmes. Retirer une source oublie les approbations de ses sessions
   - L'en-tête de session nomme la passerelle partagée par laquelle passe une session partagée
@@ -624,7 +627,7 @@ Tous les outils s'ouvrent comme des onglets de session (split avec n'importe que
 - Une copie que l'installateur n'a pas mise en place (zip portable, déploiement MSI, build lancé depuis son dossier de sortie) est informée qu'une release existe et renvoyée vers la page de publication, au lieu de se voir proposer un installateur qui installerait une seconde copie ailleurs
 - Le relanceur refuse d'exécuter l'installateur tant que l'application tourne encore, enregistre pourquoi il s'est arrêté à chaque étape (y compris une invite d'élévation refusée), et ramène l'application même quand son propre amorçage échoue avant le démarrage du script
 - Un téléchargement qui cale est interrompu après soixante secondes sans données et signalé comme un échec de téléchargement ; **Ignorer cette version** est affiché dans la section Mises à jour des Réglages avec un bouton pour proposer cette version à nouveau
-- Installer une mise à jour enregistre les réglages non sauvegardés, l'état de dépliage de l'arbre des sessions et les bornes de la fenêtre avant la sortie de l'application, comme une fermeture normale
+- Installer une mise à jour enregistre les réglages non sauvegardés, l'état de dépliage de l'arbre des sessions et les bornes de la fenêtre avant la sortie de l'application, comme une fermeture normale; le travail non enregistré dans un éditeur ou un outil est confirmé d'abord, et Annuler arrête la mise à jour
 
 ---
 

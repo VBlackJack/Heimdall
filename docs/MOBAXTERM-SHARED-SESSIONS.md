@@ -49,7 +49,7 @@ Connecting, opening in a split, copying the host and the health indicator work a
 
 A shared session can carry a login command, such as `sudo su - <account>`, that MobaXterm types after you connect. The first time, Heimdall shows the command and asks before typing it. Your answer is kept on your machine, for that session and those exact commands.
 
-You are asked again when the command changes in the file. Approvals are personal: they are never exported with the settings, and **Reset defaults** clears them.
+You are asked again when the command changes in the file. The approval also covers the gateway route (direct, or which bastion) and the Telnet port, so a change to either asks again. Approvals given before this rule was added are asked once more. Approvals are personal: they are never exported with the settings, and **Reset defaults** clears them.
 
 ## 5. Passwords and SSH keys stay personal
 
