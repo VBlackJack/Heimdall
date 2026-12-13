@@ -697,11 +697,27 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private static bool IsLegacyPlinkDefault(string? path) =>
         !string.IsNullOrWhiteSpace(path) && ConnectionHelpers.IsSamePath(path, AppSettings.LegacyPlinkPath);
 
-    private bool IsFileMissing(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && !FileExists(Environment.ExpandEnvironmentVariables(path.Trim()));
+    private bool IsFileMissing(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
 
-    private bool IsFolderMissing(string? path) =>
-        !string.IsNullOrWhiteSpace(path) && !DirectoryExists(Environment.ExpandEnvironmentVariables(path.Trim()));
+        string expanded = Environment.ExpandEnvironmentVariables(path.Trim());
+        return !ImportedPathPolicy.IsNetworkOrDevicePath(expanded) && !FileExists(expanded);
+    }
+
+    private bool IsFolderMissing(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string expanded = Environment.ExpandEnvironmentVariables(path.Trim());
+        return !ImportedPathPolicy.IsNetworkOrDevicePath(expanded) && !DirectoryExists(expanded);
+    }
 
     partial void OnPlinkPathChanged(string value) => OnPropertyChanged(nameof(IsPlinkPathMissing));
 

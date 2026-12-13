@@ -19,6 +19,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Import;
 using Heimdall.App.Services.PostConnect;
@@ -2628,6 +2629,69 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
         viewModel.PlinkPath = @"C:\Tool\plink.exe";
         Assert.True(viewModel.IsPlinkPathMissing);
+    }
+
+    [Fact]
+    public void IsMissingPath_NetworkOrDevicePath_ReturnsFalseWithoutProbingFileSystem()
+    {
+        FakeConfigManager config = new();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        int fileExistsCalls = 0;
+        int directoryExistsCalls = 0;
+        viewModel.FileExists = _ =>
+        {
+            fileExistsCalls++;
+            return false;
+        };
+        viewModel.DirectoryExists = _ =>
+        {
+            directoryExistsCalls++;
+            return false;
+        };
+
+        viewModel.PuttyPath = @"\\srv\tools\putty.exe";
+        Assert.False(viewModel.IsPuttyPathMissing);
+        Assert.Equal(0, fileExistsCalls);
+
+        viewModel.SysinternalsPath = @"\\srv\tools\sysinternals";
+        Assert.False(viewModel.IsSysinternalsPathMissing);
+        Assert.Equal(0, directoryExistsCalls);
+    }
+
+    [Theory]
+    [InlineData("Mw_SettingsPlinkPathLabel", "PlinkPath")]
+    [InlineData("Mw_SettingsPuttyPathLabel", "PuttyPath")]
+    [InlineData("Mw_SettingsOpenSshPathLabel", "OpenSshPath")]
+    [InlineData("Mw_SettingsEditorPathLabel", "ExternalEditorPath")]
+    public void ToolPathTextBoxes_UpdateSourceOnLostFocus(string labelName, string propertyName)
+    {
+        XNamespace presentationNamespace = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XDocument window = LoadMainWindowXaml();
+        string expectedLabelRef = $"{{x:Reference {labelName}}}";
+        XElement textBox = Assert.Single(
+            window.Descendants(presentationNamespace + "TextBox"),
+            element => (string?)element.Attribute("AutomationProperties.LabeledBy") == expectedLabelRef);
+
+        Assert.Equal(
+            $"{{Binding Settings.{propertyName}, UpdateSourceTrigger=LostFocus}}",
+            (string?)textBox.Attribute("Text"));
+    }
+
+    private static XDocument LoadMainWindowXaml()
+    {
+        string? directory = AppContext.BaseDirectory;
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory, "Heimdall.slnx")))
+            {
+                return XDocument.Load(Path.Combine(directory, "src", "Heimdall.App", "MainWindow.xaml"));
+            }
+
+            directory = Path.GetDirectoryName(directory);
+        }
+
+        throw new DirectoryNotFoundException(
+            $"Cannot find repository root containing Heimdall.slnx from {AppContext.BaseDirectory}.");
     }
 
     // Save answered with nothing but a button going grey. It now says so, once, and the line goes
