@@ -268,4 +268,62 @@ public sealed class RecipeToolStaleTabTests
 
         Assert.Equal(0, harness.Availability.SubscriberCount);
     }
+
+    [Fact]
+    public async Task ARunIsCancelledWhenTheRecipeIsReplaced()
+    {
+        using RecipeViewModelHarness harness = await RecipeViewModelHarness.CreateAsync();
+        (TaskCompletionSource started, TaskCompletionSource<CancellationToken> token) = BlockingRunner(harness);
+        using RecipeToolViewModel viewModel = harness.Create(Recipe());
+
+        Task run = viewModel.RunCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(RunBound);
+        CancellationToken runToken = await token.Task.WaitAsync(RunBound);
+        Assert.False(runToken.IsCancellationRequested);
+
+        harness.Versions.Replace(ToolIdOfRecipe, OtherSha256);
+        await run.WaitAsync(RunBound);
+
+        Assert.True(viewModel.IsStale);
+        Assert.True(runToken.IsCancellationRequested);
+        Assert.Equal(harness.Localizer["RecipeStatusCancelled"], viewModel.StatusText);
+        Assert.False(viewModel.IsRunning);
+    }
+
+    [Fact]
+    public async Task ARecipeChangeOffTheUiThread_UpdatesStaleAndCancelsThroughTheDispatcher()
+    {
+        using RecipeViewModelHarness harness = await RecipeViewModelHarness.CreateAsync();
+        FakeUiDispatcher dispatcher = new(checkAccess: false);
+        (TaskCompletionSource started, TaskCompletionSource<CancellationToken> token) = BlockingRunner(harness);
+        using RecipeToolViewModel viewModel = new(
+            Recipe(),
+            StoredPath,
+            StoredSha256,
+            harness.Services with { UiDispatcher = dispatcher });
+        viewModel.Initialize(null, harness.Localizer);
+
+        List<bool> isStaleOnDispatcher = [];
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(RecipeToolViewModel.IsStale))
+            {
+                isStaleOnDispatcher.Add(dispatcher.CheckAccess());
+            }
+        };
+
+        Task run = viewModel.RunCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(RunBound);
+        CancellationToken runToken = await token.Task.WaitAsync(RunBound);
+
+        harness.Versions.Replace(ToolIdOfRecipe, OtherSha256);
+        await run.WaitAsync(RunBound);
+
+        Assert.True(viewModel.IsStale);
+        Assert.True(Assert.Single(isStaleOnDispatcher));
+        Assert.Equal(1, dispatcher.InvokeAsyncCalls);
+        Assert.True(runToken.IsCancellationRequested);
+        Assert.Equal(harness.Localizer["RecipeStatusCancelled"], viewModel.StatusText);
+        Assert.False(viewModel.IsRunning);
+    }
 }

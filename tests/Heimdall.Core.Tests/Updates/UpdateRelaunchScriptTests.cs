@@ -908,11 +908,32 @@ public sealed class UpdateRelaunchScriptTests
         Assert.DoesNotContain("ComSpec", script, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A relative error-stream path would resolve against System32 when cmd.exe runs, so it falls
+    /// back to the plain relaunch instead of opening an unexpected or unwritable location.
+    /// </summary>
+    [Theory]
+    [InlineData(@"UNC\srv\share\err.log")]
+    [InlineData(@"logs\stderr.log")]
+    [InlineData("stderr.log")]
+    public void Build_ARelativeErrorStreamPath_FallsBack(string relativePath)
+    {
+        string script = UpdateRelaunchScript.Build(SampleSpec(standardErrorPath: relativePath));
+
+        Assert.Contains(
+            $"$relaunchProcess = Start-Process -FilePath '{RelaunchTarget}' -PassThru",
+            script,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("ComSpec", script, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]
     [InlineData("   ", false)]
     [InlineData(@"C:\Temp\stderr.log", true)]
+    [InlineData(@"\\srv\share\stderr.log", true)]
+    [InlineData(@"UNC\srv\share\err.log", false)]
     [InlineData(@"C:\Temp\50%\stderr.log", false)]
     [InlineData("C:\\Temp\\q\"uote.log", false)]
     public void CanCarryThroughCommandProcessor_AnswersPerPath(string? path, bool expected)

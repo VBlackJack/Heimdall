@@ -88,6 +88,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
     private Task? _authWatchTask;
     private bool _embedded;
     private bool _captureInProgress;
+    private bool _statusRunning;
     private bool _localeChangeSubscribed;
     private bool _disposed;
     private string? _lastStoreFrontUrl;
@@ -250,7 +251,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
 
         ApplyLocalization();
         UpdateConnectionInfoLabels();
-        UpdateStatus(!_eventDisconnectEmitted);
+        UpdateStatus(_statusRunning);
     }
 
     /// <summary>
@@ -1084,6 +1085,8 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
 
     private void UpdateStatus(bool isRunning)
     {
+        _statusRunning = isRunning;
+
         if (isRunning)
         {
             HealthDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SuccessBrush");

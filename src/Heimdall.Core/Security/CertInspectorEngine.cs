@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -115,6 +116,9 @@ public static class CertInspectorEngine
     {
         if (string.Equals(pattern, host, StringComparison.OrdinalIgnoreCase))
             return true;
+
+        if (IPAddress.TryParse(host, out _))
+            return false;
 
         if (pattern.StartsWith("*.", StringComparison.Ordinal))
         {
@@ -239,13 +243,25 @@ public static class CertInspectorEngine
         chain.ChainPolicy.DisableCertificateDownloads = true;
         chain.Build(cert);
 
-        foreach (var element in chain.ChainElements)
+        try
         {
-            chainElements.Add(new CertChainElement
+            foreach (var element in chain.ChainElements)
             {
-                Subject = element.Certificate.Subject,
-                Expiry = element.Certificate.NotAfter.ToString("yyyy-MM-dd HH:mm:ss UTC")
-            });
+                var notAfterUtc = element.Certificate.NotAfter.ToUniversalTime();
+                chainElements.Add(new CertChainElement
+                {
+                    Subject = element.Certificate.Subject,
+                    Expiry = notAfterUtc.ToString("yyyy-MM-dd HH:mm:ss UTC")
+                });
+            }
+        }
+        finally
+        {
+            foreach (var element in chain.ChainElements)
+            {
+                if (!ReferenceEquals(element.Certificate, cert))
+                    element.Certificate.Dispose();
+            }
         }
 
         return chainElements;
@@ -263,7 +279,9 @@ public static class CertInspectorEngine
         var sans = ExtractSans(cert);
         var keySize = TlsAuditEngine.GetPublicKeySize(cert);
         var thumbprintBytes = cert.GetCertHash(HashAlgorithmName.SHA256);
-        var daysRemaining = (cert.NotAfter - DateTime.UtcNow).Days;
+        var notBeforeUtc = cert.NotBefore.ToUniversalTime();
+        var notAfterUtc = cert.NotAfter.ToUniversalTime();
+        var daysRemaining = (notAfterUtc - DateTime.UtcNow).Days;
         var hostnameMatches = CheckHostnameMatch(cert, sans, host);
         var expirationStatus = DetermineExpirationStatus(daysRemaining);
 
@@ -271,8 +289,8 @@ public static class CertInspectorEngine
         {
             Subject = cert.Subject,
             Issuer = cert.Issuer,
-            NotBefore = cert.NotBefore,
-            NotAfter = cert.NotAfter,
+            NotBefore = notBeforeUtc,
+            NotAfter = notAfterUtc,
             DaysRemaining = daysRemaining,
             Serial = cert.SerialNumber,
             Thumbprint = Convert.ToHexString(thumbprintBytes),

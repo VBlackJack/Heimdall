@@ -94,6 +94,12 @@ internal sealed class WebHandler : IProtocolHandler
             return Fail(server.Id, _localizer["ErrorWebExternalWithGateway"]);
         }
 
+        // Decrypt before acquiring any gateway tunnel lease so a locked vault or corrupt secret
+        // fails without leaking a tunnel reference.
+        string? password = !server.WebOpenExternally && !string.IsNullOrEmpty(server.WebPasswordEncrypted)
+            ? ConnectionHelpers.DecryptPassword(server.WebPasswordEncrypted)
+            : null;
+
         int? proxyPort = null;
         if (viaGateway)
         {
@@ -115,9 +121,6 @@ internal sealed class WebHandler : IProtocolHandler
             return LaunchExternally(server, address);
         }
 
-        string? password = string.IsNullOrEmpty(server.WebPasswordEncrypted)
-            ? null
-            : ConnectionHelpers.DecryptPassword(server.WebPasswordEncrypted);
         string? username = string.IsNullOrWhiteSpace(server.WebUsername) ? null : server.WebUsername;
 
         var session = new WebSessionResult(
