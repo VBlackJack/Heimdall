@@ -4792,6 +4792,61 @@ public sealed partial class SettingsViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportCitrixApps_DuplicateIssuesOnSuccess_DeduplicatesAndCapsSummaryLines()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = CreateCitrixScanResult(
+                "-launch -s store-01 -CitrixID store-01@@App -ica https://store.example.test/launch -cmdline",
+                "store-01@@App");
+            CitrixScanWarning duplicateIssue = new(
+                CitrixScanWarningKind.FileUnreadable,
+                "Duplicate_Cache.xml",
+                "Access denied");
+            scanResult.Issues.Add(duplicateIssue);
+            scanResult.Issues.Add(duplicateIssue);
+            for (int index = 1; index <= 5; index++)
+            {
+                scanResult.Issues.Add(new CitrixScanWarning(
+                    CitrixScanWarningKind.FileUnreadable,
+                    $"Other_{index}_Cache.xml",
+                    "Access denied"));
+            }
+
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            string[] parts = info.Message.Split("\n\n", StringSplitOptions.None);
+            Assert.Equal(2, parts.Length);
+
+            string[] issueLines = parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(5, issueLines.Length);
+            Assert.Equal(issueLines.Length, issueLines.Distinct(StringComparer.Ordinal).Count());
+            string expectedDuplicateLine = localizer.Format("CitrixScanFileUnreadable", "Duplicate_Cache.xml", "Access denied");
+            Assert.Single(issueLines, line => string.Equals(line, expectedDuplicateLine, StringComparison.Ordinal));
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Other_4_Cache.xml", "Access denied"),
+                issueLines);
+            Assert.DoesNotContain(
+                localizer.Format("CitrixScanFileUnreadable", "Other_5_Cache.xml", "Access denied"),
+                issueLines);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
     public async Task ImportCitrixApps_UsesConfiguredCacheDirectoryAndStorePrefix()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "heimdall-citrix-vm-" + Guid.NewGuid().ToString("N"));
