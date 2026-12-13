@@ -136,7 +136,7 @@ public sealed class CommandLibraryTransferService(
     /// updated in place, keeping its local identity, creation date and last run; a new one is
     /// added; one without a name, or matching a runbook the operator does not own, is skipped.
     /// </summary>
-    private static async Task<(int Imported, int Updated, int Skipped)> MergeRunbooksAsync(
+    internal static async Task<(int Imported, int Updated, int Skipped)> MergeRunbooksAsync(
         IBatchService batchService,
         IReadOnlyList<RunbookTransferModel> runbooks)
     {

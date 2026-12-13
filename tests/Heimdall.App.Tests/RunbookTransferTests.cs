@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text.Json.Nodes;
 using Heimdall.App.Services.Import;
 using Heimdall.App.ViewModels.CommandLibrary;
 using TwinShell.Core.Enums;
@@ -97,6 +98,47 @@ public sealed class RunbookTransferTests
         Assert.Empty(filtered);
     }
 
+    // A-37: a null entry in the runbooks array is skipped and counted, never dereferenced.
+    [Fact]
+    public async Task MergeRunbooks_NullEntry_IsSkippedAndTheValidRunbookIsImported()
+    {
+        var target = new FakeBatchService();
+        var valid = RunbookTransferModel.FromRunbook(Runbook());
+
+        var (imported, updated, skipped) = await CommandLibraryTransferService.MergeRunbooksAsync(
+            target,
+            [null!, valid]);
+
+        Assert.Equal(1, imported);
+        Assert.Equal(0, updated);
+        Assert.Equal(1, skipped);
+        Assert.Single(target.Stored);
+    }
+
+    // The same null entry in a whole file: the import completes and keeps the valid runbook.
+    [Fact]
+    public async Task ImportAsync_NullRunbookEntry_ImportsTheValidRunbook()
+    {
+        var target = new FakeBatchService();
+        var path = Path.GetTempFileName();
+        try
+        {
+            await new CommandLibraryTransferService().ExportAsync([], [Runbook()], path);
+            var envelope = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+            envelope["runbooks"]!.AsArray().Insert(0, null);
+            await File.WriteAllTextAsync(path, envelope.ToJsonString());
+
+            var result = await new CommandLibraryTransferService().ImportAsync(new FakeActionService([]), target, path);
+
+            Assert.Equal(CommandLibraryImportOutcome.Success, result.Outcome);
+            Assert.Equal(1, result.RunbooksImported);
+            Assert.Single(target.Stored);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
     private static async Task<CommandLibraryImportResult> RoundTripAsync(CommandBatch runbook, FakeBatchService target)
     {
         var service = new CommandLibraryTransferService();

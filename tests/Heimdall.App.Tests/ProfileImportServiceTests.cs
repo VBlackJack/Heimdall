@@ -128,6 +128,17 @@ public sealed class ProfileImportServiceTests
         Assert.Empty(document.Gateways);
     }
 
+    // A-37: the array form (schema 1) drops a null entry the same way the object form does.
+    [Fact]
+    public void ReadJsonConfigDocument_ArrayWithNullEntry_StripsItAndKeepsTheValidServer()
+    {
+        ProfileConfigDocument document = ProfileImportService.ReadJsonConfigDocument(
+            "[null,{\"id\":\"array-valid\",\"displayName\":\"ArrayValid\"}]");
+
+        ServerProfileDto server = Assert.Single(document.Servers);
+        Assert.Equal("array-valid", server.Id);
+        Assert.Empty(document.Gateways);
+    }
     [Fact]
     public async Task ImportFromPathAsync_Json_CanonicalizesApprovedHostInPreviewAndCommit()
     {
