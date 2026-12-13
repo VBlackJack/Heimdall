@@ -2318,6 +2318,71 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Equal(3, loads);
     }
 
+    [Fact]
+    public async Task LoadFromSettings_WhileVaultLocked_DoesNotThrow_AndSavePreservesCiphertext()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string sealedCiphertext = CredentialProtector.Protect("provider-secret");
+        CredentialProtector.ClearVaultKey();
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = sealedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+
+        viewModel.LoadFromSettings(config.Settings);
+
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(sealedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task OnWorkspaceLockStateChanged_ClearsUnlockSecretOnLock_AndRestoresOnUnlock()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string sealedCiphertext = CredentialProtector.Protect("provider-secret");
+
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = sealedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+        Assert.Equal("provider-secret", viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+
+        int resetEvents = 0;
+        viewModel.CredentialProviderUnlockSecretReset += () => resetEvents++;
+
+        CredentialProtector.ClearVaultKey();
+        viewModel.OnWorkspaceLockStateChanged(locked: true);
+
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+        Assert.Equal(1, resetEvents);
+
+        bool savedWhileLocked = await viewModel.TrySaveAsync();
+        Assert.True(savedWhileLocked);
+        Assert.Equal(sealedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+
+        CredentialProtector.SetVaultKey(dek);
+        viewModel.OnWorkspaceLockStateChanged(locked: false);
+
+        Assert.Equal("provider-secret", viewModel.CredentialProviderUnlockSecret);
+        Assert.False(viewModel.IsDirty);
+        Assert.Equal(2, resetEvents);
+    }
+
     /// <summary>
     /// A mistyped resolution preset is reported by name and refuses the save; it is never dropped.
     /// </summary>
