@@ -38,6 +38,7 @@ public static class SnmpCodec
     private const byte Asn1ContinuationBit = 0x80;
     private const byte Asn1PayloadMask = 0x7F;
     private const int Asn1Base128Shift = 7;
+    private const int MaxSubIdentifierBytes = 9;
     private const int ByteShift = 8;
 
     /// <summary>
@@ -481,6 +482,11 @@ public static class SnmpCodec
         var terminated = false;
         while (index < content.Length)
         {
+            if (index >= MaxSubIdentifierBytes)
+            {
+                return null;
+            }
+
             byte current = content[index++];
             firstSubId = (firstSubId << Asn1Base128Shift) | (uint)(current & Asn1PayloadMask);
             if ((current & Asn1ContinuationBit) == 0)
@@ -513,13 +519,20 @@ public static class SnmpCodec
         }
 
         ulong value = 0;
+        var valueBytes = 0;
         for (var i = index; i < content.Length; i++)
         {
+            if (++valueBytes > MaxSubIdentifierBytes)
+            {
+                return null;
+            }
+
             value = (value << Asn1Base128Shift) | (uint)(content[i] & Asn1PayloadMask);
             if ((content[i] & Asn1ContinuationBit) == 0)
             {
                 components.Add(value);
                 value = 0;
+                valueBytes = 0;
             }
         }
 
