@@ -43,6 +43,7 @@ public partial class PortScannerView : UserControl, IToolView
     private Action<string, string, ToolContext?>? _openToolAction;
     private Func<string, bool>? _isToolAvailable;
     private Action<bool>? _setBusy;
+    private string _scannedHost = string.Empty;
     private readonly ObservableCollection<PortScanResult> _results = [];
     private readonly PortScanViewModel _vm;
 
@@ -76,6 +77,7 @@ public partial class PortScannerView : UserControl, IToolView
         _vm.Initialize(localizer);
         ApplyLocalization();
 
+        _scannedHost = string.Empty;
         TxtHost.Clear();
         TxtPorts.Text = NetworkToolPresets.PortScannerDefaultPorts;
 
@@ -232,6 +234,7 @@ public partial class PortScannerView : UserControl, IToolView
             }
         }
 
+        _scannedHost = host;
         _results.Clear();
         TxtError.Text = string.Empty;
         TxtError.Visibility = Visibility.Collapsed;
@@ -404,7 +407,7 @@ public partial class PortScannerView : UserControl, IToolView
         }
 
         var menu = new ContextMenu();
-        var host = TxtHost.Text.Trim();
+        var host = string.IsNullOrWhiteSpace(_scannedHost) ? TxtHost.Text.Trim() : _scannedHost;
 
         var copyPort = new MenuItem { Header = L("ToolCtxCopyPort") };
         copyPort.Click += (_, _) =>
@@ -476,7 +479,7 @@ public partial class PortScannerView : UserControl, IToolView
             if (offerBrowser)
             {
                 var scheme = row.Port is 443 or 8443 ? "https" : "http";
-                var url = $"{scheme}://{host}:{row.Port}";
+                var url = ToolContextMenuHelper.BuildBrowserUrl(scheme, host, row.Port);
                 var browser = new MenuItem();
                 LiteralAccessText.SetFormatted(browser, L("ToolCtxOpenBrowser"), url);
                 browser.Click += (_, _) =>

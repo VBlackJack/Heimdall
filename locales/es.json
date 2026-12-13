@@ -3116,6 +3116,7 @@
   "ErrorWebExternalCommandTooLong": "El programa o sus argumentos son demasiado largos para mostrarse completos, por lo que no se abri\u00f3 la consola. Ac\u00f3rtelos en las opciones del perfil.",
   "ErrorWebExternalArgumentRejected": "Un valor de este perfil empieza por '-', o contiene un espacio, una comilla doble o un car\u00e1cter de control donde los argumentos del programa no lo entrecomillan, y el navegador podr\u00eda leerlo como una opci\u00f3n. Revisa los campos del perfil o entrecomilla la variable en sus argumentos.",
   "ErrorWebExternalLaunchFailed": "No se pudo iniciar el programa externo: {0}",
+  "ErrorWebExternalLaunchFailedGeneric": "No se pudo iniciar el programa externo.",
   "ErrorWebExternalWithGateway": "Este perfil pasa por una pasarela SSH, que un programa externo no puede usar. \u00c1bralo en una pesta\u00f1a o qu\u00edtele la pasarela.",
   "ErrorWebGatewayUnavailable": "No se pudo usar la pasarela SSH para esta consola web.",
   "ErrorWebNavigationFailed": "No se pudo cargar la consola web: {0}.",
