@@ -16,7 +16,7 @@
 
 using Heimdall.Core.Security.Vault;
 
-namespace Heimdall.Core.Tests;
+namespace Heimdall.Core.Tests.Vault;
 
 public sealed class VaultDekHolderTests
 {

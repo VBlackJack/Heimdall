@@ -413,14 +413,15 @@ public sealed class VaultLifecycleServiceTests : IAsyncLifetime
         var service = NewService(hello);
         await service.EnableAsync(Pw(StrongPassword), FastParams);
         await service.EnrollHelloAsync();
-        await _configManager.MergeSettingAsync(s => s.VaultLastMasterUnlockUtc = null);
+        DateTimeOffset? stampAfterEnable = (await _configManager.LoadSettingsAsync()).VaultLastMasterUnlockUtc;
+        Assert.NotNull(stampAfterEnable);
         service.Lock();
 
         var result = await NewService(hello).UnlockWithHelloDetailedAsync();
 
         Assert.True(result.Succeeded);
         var settings = await _configManager.LoadSettingsAsync();
-        Assert.Null(settings.VaultLastMasterUnlockUtc);
+        Assert.Equal(stampAfterEnable, settings.VaultLastMasterUnlockUtc);
     }
 
     [Fact]
