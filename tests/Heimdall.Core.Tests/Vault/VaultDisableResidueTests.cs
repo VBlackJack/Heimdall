@@ -647,6 +647,15 @@ public sealed class VaultDisableResidueTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhileARestoreIsPending_RemoveHelloRefuses()
+    {
+        (VaultLifecycleService service, _, _) = await PendingDisableAsync();
+
+        await Assert.ThrowsAsync<VaultDisableIncompleteException>(() => service.RemoveHelloAsync());
+        Assert.True(service.IsDisableIncomplete);
+    }
+
+    [Fact]
     public async Task DisableAsync_WritersDoNotFinishInTime_IsRefusedAsBusy_AndNothingIsTurnedOff()
     {
         VaultLifecycleService service = await EnabledServiceAsync();

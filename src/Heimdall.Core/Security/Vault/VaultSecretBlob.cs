@@ -196,7 +196,9 @@ public sealed class VaultSecretBlob
             !reader.TryReadByte(out byte formatVersion) || formatVersion != CurrentFormatVersion ||
             !reader.TryReadByte(out byte cipherId) || cipherId != (byte)VaultCipherId.Aes256Gcm ||
             !reader.TryReadLengthPrefixed(out byte[]? nonce) ||
+            nonce!.Length != VaultCipher.NonceSizeBytes ||
             !reader.TryReadLengthPrefixed(out byte[]? tag) ||
+            tag!.Length != VaultCipher.TagSizeBytes ||
             !reader.TryReadUInt32(out uint ctLen) ||
             !reader.TryReadExact((int)ctLen, out byte[]? ciphertext) ||
             !reader.AtEnd)
