@@ -679,6 +679,8 @@ public sealed class SessionLogService : ISessionLogService
                 Interlocked.Add(ref _pendingChars, -entry.Length);
             }
 
+            // Delivery is at-least-once: with a real FileStream a retry can repeat lines that reached
+            // the file before the failure, which is preferred over losing them.
             int committed = 0;
             for (int attempt = 0; attempt <= RetryDelaysMs.Length; attempt++)
             {

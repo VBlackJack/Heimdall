@@ -414,6 +414,10 @@ public sealed class SessionLogServiceTests : IDisposable
     private const int ManualFlushIntervalMs = 60_000;
     private const int FastFlushIntervalMs = 20;
     private const int ExhaustedFlushAttempts = 4;
+    private const int RolloverTestMaxFileBytes = 64;
+    private const int RolloverTestLineCount = 12;
+    private const int ArmedSegmentOpenOrdinal = 3;
+    private const int SingleInjectedFailure = 1;
     private static readonly TimeSpan FaultWaitTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
@@ -440,9 +444,9 @@ public sealed class SessionLogServiceTests : IDisposable
 
         fault.TotalFailedWrites.Should().Be(1);
         string content = ReadAllSharedText(path!);
-        content.Should().Contain("alpha-line");
-        content.Should().Contain("beta-line");
-        content.Should().Contain("gamma-line");
+        CountOccurrences(content, "alpha-line").Should().Be(1);
+        CountOccurrences(content, "beta-line").Should().Be(1);
+        CountOccurrences(content, "gamma-line").Should().Be(1);
     }
 
     [Fact]
@@ -472,9 +476,72 @@ public sealed class SessionLogServiceTests : IDisposable
 
         fault.TotalFailedWrites.Should().BeGreaterThanOrEqualTo(ExhaustedFlushAttempts);
         string content = ReadAllSharedText(path!);
-        content.Should().Contain("persist-one");
-        content.Should().Contain("persist-two");
-        content.Should().Contain("persist-three");
+        CountOccurrences(content, "persist-one").Should().Be(1);
+        CountOccurrences(content, "persist-two").Should().Be(1);
+        CountOccurrences(content, "persist-three").Should().Be(1);
+    }
+
+    [Fact]
+    public void Flush_FailureAfterRollover_WritesEachLineExactlyOnceAcrossSegments()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController();
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: RolloverTestMaxFileBytes, FlushIntervalMs: ManualFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        // The failure is armed as soon as the first continuation segment is opened, so it fires on
+        // a write that happens after the first rollover has already committed earlier lines.
+        fault.ArmFailuresOnOpen(ArmedSegmentOpenOrdinal, SingleInjectedFailure);
+        string[] markers = Enumerable.Range(0, RolloverTestLineCount)
+            .Select(i => $"roll-line-{i:D2}")
+            .ToArray();
+        foreach (string marker in markers)
+        {
+            service.WriteOutput("s1", Encoding.UTF8.GetBytes(marker + "\n"));
+        }
+
+        service.StopSession("s1");
+
+        fault.TotalFailedWrites.Should().Be(SingleInjectedFailure);
+        string continuation = path![..^4] + ".1.log";
+        File.Exists(continuation).Should().BeTrue();
+        string allContent = string.Concat(Directory.GetFiles(root).Order().Select(ReadAllSharedText));
+        foreach (string marker in markers)
+        {
+            CountOccurrences(allContent, marker).Should().Be(1, $"{marker} must be written exactly once");
+        }
+    }
+
+    [Fact]
+    public void Flush_TransientWriteFailure_ReopensTheBrokenStreamBeforeRetrying()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController();
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: 1024 * 1024, FlushIntervalMs: ManualFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        int opensBeforeFault = fault.OpenCount;
+        fault.ArmRemainingFailures(SingleInjectedFailure);
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("reopen-line\n"));
+        service.StopSession("s1");
+
+        fault.TotalFailedWrites.Should().Be(SingleInjectedFailure);
+        fault.OpenCount.Should().BeGreaterThan(opensBeforeFault);
+        CountOccurrences(ReadAllSharedText(path!), "reopen-line").Should().Be(1);
     }
 
     private sealed class FaultInjectingStreamController
@@ -484,6 +551,9 @@ public sealed class SessionLogServiceTests : IDisposable
         private int _armedIndefinitely;
         private int _remainingFailures;
         private int _totalFailedWrites;
+        private int _openCount;
+        private int _armAtOpenOrdinal;
+        private int _failuresOnArm;
 
         public FaultInjectingStreamController(int exhaustionThreshold = 0)
         {
@@ -500,6 +570,14 @@ public sealed class SessionLogServiceTests : IDisposable
             Volatile.Write(ref _remainingFailures, count);
         }
 
+        public int OpenCount => Volatile.Read(ref _openCount);
+
+        public void ArmFailuresOnOpen(int openOrdinal, int count)
+        {
+            Volatile.Write(ref _failuresOnArm, count);
+            Volatile.Write(ref _armAtOpenOrdinal, openOrdinal);
+        }
+
         public void ArmIndefinitely()
         {
             Volatile.Write(ref _remainingFailures, 0);
@@ -514,6 +592,12 @@ public sealed class SessionLogServiceTests : IDisposable
 
         public Stream Open(string path)
         {
+            int ordinal = Interlocked.Increment(ref _openCount);
+            if (ordinal == Volatile.Read(ref _armAtOpenOrdinal))
+            {
+                Volatile.Write(ref _remainingFailures, Volatile.Read(ref _failuresOnArm));
+            }
+
             FileStream inner = new(
                 path,
                 FileMode.Append,
@@ -621,7 +705,9 @@ public sealed class SessionLogServiceTests : IDisposable
 
             private void ThrowIfArmed()
             {
-                if (_controller.ShouldFailWrite())
+                // A handle that has failed stays dead, like a real broken handle: later writes to it,
+                // including the flush performed while it is disposed, fail too.
+                if (_failedOnWrite || _controller.ShouldFailWrite())
                 {
                     _failedOnWrite = true;
                     throw new IOException("Simulated disk write failure");
