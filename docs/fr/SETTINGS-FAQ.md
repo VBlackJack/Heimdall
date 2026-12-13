@@ -229,7 +229,7 @@ déverrouillé une seconde fois pour cette connexion.
 
 **Secret de déverrouillage** - transmis sur l'entrée standard de la commande, pour les coffres
 qui doivent d'abord être déverrouillés. Bitwarden et 1Password exigent en plus une session
-établie hors de Heimdall (`BW_SESSION`, `op signin`) ; Heimdall ne l'établit pas pour vous.
+établie hors de Heimdall (`BW_SESSION`, `op signin`) ; Heimdall ne l'établit pas pour vous. Le secret est effacé de la mémoire quand l'espace de travail se verrouille et rétabli au déverrouillage.
 
 **Utiliser uniquement la première ligne de sortie** - désactivé par défaut. Certains CLI
 (KeePass2 KPScript, `pass`) impriment le secret suivi d'autres champs : activez-le pour ceux-là.

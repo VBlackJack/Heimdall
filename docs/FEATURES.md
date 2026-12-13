@@ -285,6 +285,7 @@ generator that produces the final command for you.
 ### Scheduled Tasks
 - Daily or interval-based automatic connection scheduler
 - Background timer with proper async dispatch and semaphore-guarded ticks
+- The Enabled checkbox of a task is saved; a task that is enabled again waits for its next slot instead of running a past one it missed
 - A task targets a profile by identifier. A task saved without one (older task files) matches by display name only when exactly one profile carries it; when the identifier is gone, when the name is missing, or when several profiles share it, nothing is connected and the log names which of the three it was
 
 ### External Tools
@@ -405,7 +406,7 @@ All tools open as session tabs (split with any session or tool, detach, reorder)
 ### Security
 - DPAPI encryption + HMAC-SHA256 integrity via unified `CredentialProtector`
 - **Master-password vault (optional, encryption at rest)**: an Argon2id key-encryption key wraps a data-encryption key (DEK/KEK); `CredentialProtector` is version-aware and backward compatible with legacy DPAPI blobs. Enable / change / disable from Settings, with a migration engine that re-wraps existing credentials and atomic (temp-then-rename) config writes; turning it off erases the vault key, so passwords in copies of the data files made while it was on (backups) cannot be read afterwards; exports never carry passwords
-- **Startup unlock gate and workspace lock**: when a master password is set, the workspace is locked at launch until unlocked; manual lock plus idle auto-lock (`AutoLockIdleMinutes`) with an overlay, locked sessions masked rather than disconnected (opt-in disconnect-on-lock)
+- **Startup unlock gate and workspace lock**: when a master password is set, the workspace is locked at launch until unlocked; manual lock plus idle auto-lock (`AutoLockIdleMinutes`) with an overlay, locked sessions masked rather than disconnected (opt-in disconnect-on-lock). While the workspace is locked, the keyboard shortcuts that would expose terminal content or change profiles (masked copy, edit, new, close, delete, the command palette, fullscreen) are blocked; Alt+F4 still works
 - **Windows Hello vault unlock**: a TPM-bound Hello key (sign -> HKDF -> AES-GCM, composed with DPAPI) optionally unlocks the vault by biometric/PIN instead of the master password; fail-closed with a master-password fallback, gated on TPM presence
 - External credential provider: choose a command-line provider (preset templates for KeePassXC, KeePass2/KPScript, Bitwarden CLI, 1Password CLI, pass - with an optional unlock secret fed via stdin, a separate username command, a per-profile vault entry name, and a "first line only" output mode) or the native Windows Credential Manager; the provider is built through `ICredentialProviderFactory` and covers SSH (embedded sessions and the Plink fallback), SFTP, RDP, WinRM in Credential mode, FTP, VNC and web consoles that name a user. For an SSH/SFTP profile that signs in with a key the password is an optional fallback. Telnet, Citrix and the external PuTTY mode do not consume credentials from this provider - database path browser, placeholder hints, a test button that looks up an entry you type, for the command provider and the Credential Manager alike; KeePassXC also supports key-file authentication (.keyx/.key), alone or combined with a master password
 - Optional Windows Hello gate: requires a biometric/PIN verification before stored credentials are used on connect (single and bulk), fail-closed with a configurable grace window
@@ -446,6 +447,7 @@ All tools open as session tabs (split with any session or tool, detach, reorder)
 ### Import and Migration
 - Migration from Heimdall v1 (DPAPI-encrypted credentials preserved)
 - Import from JSON, MobaXterm (.mxtsessions / .ini), mRemoteNG (.xml), RDCMan (.rdg), and .rdp files
+- RDCMan import inherits logon credentials and gateway settings through every ancestor folder up to the file, and does not import a gateway whose `enabled` flag is false. A JSON import skips a gateway with an invalid host or a port above 65535, and a null entry, instead of failing the whole file; hosts are stored in their canonical form
 - MobaXterm session files (Settings > Import):
   - SSH, RDP, SFTP, Telnet and VNC sessions are imported. Every other MobaXterm session type (FTP,
     WSL and others) is listed as unsupported in the import summary, with its INI section and
@@ -469,6 +471,7 @@ All tools open as session tabs (split with any session or tool, detach, reorder)
   - The login command (for example `sudo su - www`) becomes a post-connect step. The profile is
     imported with `ExecutionConfirmed = false`, so Heimdall asks for confirmation before typing it
     into the session, in a question that lists every command it would run and whose default answer is "Do not run", unless the user allows it on the session dialog's notice and saves
+  - Importing the same file again merges: what the file owns is updated, and what you set (saved password, key path, favourite, sort order, folder, post-connect steps) is kept. A saved password is cleared, and the credential lookup approval reset, when the host, port, login or gateway route changed; a different post-connect command in the file loses its approval
   - The session comment becomes the profile's tags, comma-separated
   - SSH key paths are never imported: they belong to the machine that wrote the file, and a UNC
     path would make this machine authenticate to a remote file server when the key is read
@@ -515,7 +518,7 @@ All tools open as session tabs (split with any session or tool, detach, reorder)
     `SharedSourceReloadDebounceMs` reaches the file watch at once, without reading any file
   - Post-connect commands of a shared session are approved per user: Heimdall asks before typing
     them, listing each command, remembers the approval for those exact commands, and asks again when the shared file
-    changes them. The approvals are personal trust: they are never exported or imported with the
+    changes them or the gateway route or Telnet port (approvals given before this rule are asked once more). The approvals are personal trust: they are never exported or imported with the
     settings, and **Reset defaults** clears them, while it keeps the sources themselves. Removing a
     source forgets the approvals of its sessions
   - The session header names the shared gateway a shared session goes through
@@ -599,7 +602,7 @@ All tools open as session tabs (split with any session or tool, detach, reorder)
 - A copy the installer did not put in place (a portable zip, an MSI deployment, a build run from its output folder) is told a release exists and pointed at the release page instead of being offered an installer that would install a second copy elsewhere
 - The relauncher refuses to run the installer while the application is still running, records why it stopped at every stage (including a declined elevation prompt), and brings the application back even when its own bootstrap fails before the script starts
 - A download that stalls is cut off after sixty seconds without data and reported as a failed download; **Skip this version** is shown in the Updates section of Settings with a button to offer that version again
-- Installing an update saves unsaved settings, the session tree's expand state and the window bounds before the application exits, as a normal close would
+- Installing an update saves unsaved settings, the session tree's expand state and the window bounds before the application exits, as a normal close would; unsaved editor and tool work is confirmed first, and Cancel stops the update
 
 ---
 

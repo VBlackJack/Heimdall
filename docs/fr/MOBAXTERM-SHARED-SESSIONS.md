@@ -49,7 +49,7 @@ La connexion, l'ouverture en vue scindée, la copie de l'hôte et l'indicateur d
 
 Une session partagée peut porter une commande de connexion, comme `sudo su - <compte>`, que MobaXterm saisit après la connexion. La première fois, Heimdall affiche la commande et demande avant de la saisir. Votre réponse est conservée sur votre poste, pour cette session et ces commandes exactes.
 
-La question revient quand la commande change dans le fichier. Les approbations sont personnelles : elles ne sont jamais exportées avec les paramètres, et **Valeurs par défaut** les efface.
+La question revient quand la commande change dans le fichier. L'approbation couvre aussi la route de passerelle (directe, ou par quel bastion) et le port Telnet : changer l'un des deux repose la question. Les approbations données avant l'ajout de cette règle sont redemandées une fois. Les approbations sont personnelles : elles ne sont jamais exportées avec les paramètres, et **Valeurs par défaut** les efface.
 
 ## 5. Mots de passe et clés SSH restent personnels
 
