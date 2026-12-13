@@ -308,6 +308,25 @@ public sealed class CertificateGeneratorViewModelTests
     }
 
     [Fact]
+    public async Task SwitchMode_AfterGenerate_HidesOtherModeResultAndSkipsPfxExport()
+    {
+        var vm = new CertificateGeneratorViewModel(new FakeCertificateGeneratorService()) { Cn = "server.local" };
+        await vm.GenerateCommand.ExecuteAsync(null);
+
+        vm.Mode = CertificateMode.CaLeaf;
+
+        int passwordRequests = 0;
+        vm.PfxPasswordRequested += (_, _) => passwordRequests++;
+
+        Assert.False(vm.HasResult);
+        Assert.Equal(string.Empty, vm.FingerprintText);
+
+        vm.SavePfxCommand.Execute(null);
+
+        Assert.Equal(0, passwordRequests);
+    }
+
+    [Fact]
     public async Task LocaleChange_RefreshesCertLabelTextAndShowButton()
     {
         var localizer = await CreateLocalizerAsync("en");
