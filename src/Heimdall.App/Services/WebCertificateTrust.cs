@@ -112,24 +112,25 @@ public sealed class WebCertificateTrust
 
     internal WebCertificateVerdict Evaluate(string host, int port, string fingerprint)
     {
-        if (_store.GetSessionEntry(host, port) is { } session
-            && FingerprintEquals(session.Fingerprint, fingerprint))
+        FtpsCertificateEntry? session = _store.GetSessionEntry(host, port);
+        if (session is not null && FingerprintEquals(session.Fingerprint, fingerprint))
         {
             return WebCertificateVerdict.Trusted;
         }
 
-        if (_store.GetEntry(host, port) is not { } stored)
+        FtpsCertificateEntry? stored = _store.GetEntry(host, port);
+        if (stored is not null && FingerprintEquals(stored.Fingerprint, fingerprint))
         {
-            return WebCertificateVerdict.Unknown;
+            _store.RefreshLastSeen(host, port);
+            return WebCertificateVerdict.Trusted;
         }
 
-        if (!FingerprintEquals(stored.Fingerprint, fingerprint))
+        if (session is not null || stored is not null)
         {
             return WebCertificateVerdict.Changed;
         }
 
-        _store.RefreshLastSeen(host, port);
-        return WebCertificateVerdict.Trusted;
+        return WebCertificateVerdict.Unknown;
     }
 
     private static bool FingerprintEquals(string? a, string? b)

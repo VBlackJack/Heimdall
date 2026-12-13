@@ -2081,6 +2081,11 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     /// </summary>
     private void RegisterKeyboardShortcuts()
     {
+        // While the workspace is locked no shortcut acts: the sessions are only masked behind the
+        // overlay, and a shortcut reaching them (masked copy, edit, delete, close) would act on
+        // what the lock is there to hide.
+        _keyboardShortcutService.IsSuspended = IsWorkspaceLockedNow;
+
         // ── Server list ──────────────────────────────────────────────
         // Ctrl+N: add server (always - never gated by terminal focus, matches legacy)
         _keyboardShortcutService.Register(Key.N, ModifierKeys.Control, () =>
@@ -2599,6 +2604,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.OpenCommand.Execute(null);
         BeginFocusCommandPalette();
     }
+
+    private bool IsWorkspaceLockedNow() => GetMainVm()?.IsWorkspaceLocked == true;
 
     private bool IsTerminalFocusedContext()
         => KeyboardShortcutService.IsTerminalFocused(_lastKeyEventSource ?? new object(), IsEmbeddedContentFocused);
@@ -4713,6 +4720,34 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private int CountConnectedSessionsForClose(MainViewModel vm)
     {
         return ShutdownDecisions.CountConnectedSessions(vm.Connection.ActiveSessions, _sessionWindowService.DetachedSessions);
+    }
+
+    /// <summary>
+    /// Confirms with open editors and tool views that an impending shutdown (such as an update
+    /// install) may proceed.
+    /// </summary>
+    internal Task<bool> ConfirmExitForShutdownAsync()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return Task.FromResult(true);
+        }
+
+        return vm.Connection.ConfirmCloseForExitAsync(vm.IsWorkspaceLocked);
+    }
+
+    /// <summary>
+    /// Revokes exit consent recorded by <see cref="ConfirmExitForShutdownAsync"/> when the
+    /// shutdown is aborted before the application exits.
+    /// </summary>
+    internal void AbandonExitForShutdown()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return;
+        }
+
+        vm.Connection.RevokeExitConsent();
     }
 
     /// <summary>

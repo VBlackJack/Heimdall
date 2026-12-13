@@ -3430,8 +3430,6 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 ? (0, 0)
                 : await _configManager.MutateServersAsync(existing =>
             {
-                int newCount = 0;
-                int updatedCount = 0;
                 added.Clear();
                 groupsBefore = keepSourceOrder ? existing.Select(candidate => candidate.Group).ToList() : [];
                 foreach (ServerProfileDto server in imported)
@@ -3446,32 +3444,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     {
                         server.Id = Guid.NewGuid().ToString();
                     }
-
-                    int existingIndex = existing.FindIndex(
-                        candidate => string.Equals(
-                            candidate.Id,
-                            server.Id,
-                            StringComparison.OrdinalIgnoreCase));
-
-                    if (existingIndex >= 0)
-                    {
-                        existing[existingIndex] = server;
-                        updatedCount++;
-                    }
-                    else
-                    {
-                        existing.Add(server);
-                        added.Add(server);
-                        newCount++;
-                    }
                 }
+
+                // Safe for .rdg and .xml too: those importers mint a fresh GUID per row, so every row appends.
+                MobaXtermImportMergeResult mergeResult = MobaXtermImportMerger.Merge(existing, imported);
+                added.AddRange(mergeResult.Added);
+                int newCount = mergeResult.Added.Count;
+                int updatedCount = mergeResult.Updated;
 
                 if (keepSourceOrder)
                 {
                     // Excluding the added rows by reference is sound because the mRemoteNG parser
-                    // mints a fresh id per row, so the update-by-id branch above is never taken for
-                    // it. For a format whose ids can match, a replaced row would count as existing,
-                    // and a duplicate id inside the file would leave an orphan in "added".
+                    // mints a fresh id per row, so MobaXtermImportMerger.Merge never matches existing
+                    // profiles for it. For a format whose ids can match, an updated row stays
+                    // existing, and a duplicate id inside the file would leave an orphan in "added".
                     ImportSourceOrder.ArrangeSessions(existing, added);
                 }
 

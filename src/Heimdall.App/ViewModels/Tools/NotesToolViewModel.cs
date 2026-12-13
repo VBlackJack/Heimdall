@@ -458,6 +458,12 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     private async Task SaveAsync() => await TrySaveCurrentNoteAsync().ConfigureAwait(true);
 
     /// <summary>
+    /// Asks a WebView-hosted editor to send its debounced content synchronously via flush before
+    /// switching or saving.
+    /// </summary>
+    internal Func<Task>? PendingEditorFlush { get; set; }
+
+    /// <summary>
     /// Writes the open note when it has unsaved edits.
     /// </summary>
     /// <returns>
@@ -467,6 +473,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     /// </returns>
     private async Task<bool> TrySaveOrConfirmDiscardAsync(bool gateHeld = false)
     {
+        await FlushPendingEditorAsync().ConfigureAwait(true);
+
         if (await TrySaveCurrentNoteAsync(gateHeld).ConfigureAwait(true))
         {
             return true;
@@ -475,6 +483,23 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         // No dead end: a note that cannot be written would otherwise hold the user in it for
         // good. They may give the edits up, or keep the note open and dirty.
         return ConfirmDiscardUnsavedChanges();
+    }
+
+    private async Task FlushPendingEditorAsync()
+    {
+        if (PendingEditorFlush is not { } flush)
+        {
+            return;
+        }
+
+        try
+        {
+            await flush().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"Pending editor flush failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>

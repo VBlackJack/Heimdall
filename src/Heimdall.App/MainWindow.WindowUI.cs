@@ -169,6 +169,25 @@ public partial class MainWindow
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        bool locked = IsWorkspaceLockedNow();
+        if (locked
+            && ShouldSwallowKeyWhileLocked(e.Key, e.SystemKey, IsInsideLockOverlay(e.OriginalSource)))
+        {
+            // Focus can stay behind the overlay (an idle lock fired while the window was inactive),
+            // and the XAML key bindings and the context menu keys below do not go through the
+            // shortcut service: the key is taken here, and focus goes back to the overlay.
+            e.Handled = true;
+            Mw_LockOverlayPasswordBox.Focus();
+            return;
+        }
+
+        if (!ShouldRouteWindowPreviewKey(locked))
+        {
+            // Keys from the overlay and Alt+F4 keep reaching their target and must not fall through
+            // to window-level context menu or fullscreen handlers while the workspace is locked.
+            return;
+        }
+
         ModifierKeys modifiers = Keyboard.Modifiers;
         bool isContextMenuKey = IsContextMenuKey(e, modifiers);
         if (isContextMenuKey
@@ -189,7 +208,7 @@ public partial class MainWindow
             return;
         }
 
-        var action = FullscreenShortcutRouter.Resolve(e.Key, modifiers, _uiState.IsFullscreen);
+        var action = ResolveWindowFullscreenShortcut(e.Key, modifiers, _uiState.IsFullscreen, locked);
         if (action == FullscreenShortcutAction.None)
         {
             return;
@@ -198,6 +217,48 @@ public partial class MainWindow
         e.Handled = true;
         ApplyFullscreenShortcutAction(action);
     }
+
+    /// <summary>
+    /// Whether window-level preview handlers (context menu keys and fullscreen shortcuts) may run.
+    /// </summary>
+    internal static bool ShouldRouteWindowPreviewKey(bool isWorkspaceLocked) => !isWorkspaceLocked;
+
+    /// <summary>
+    /// Resolves fullscreen shortcuts for window preview key down, returning none while locked so
+    /// overlay keys such as F11 and Escape never toggle fullscreen behind or through the overlay.
+    /// </summary>
+    internal static FullscreenShortcutAction ResolveWindowFullscreenShortcut(
+        Key key,
+        ModifierKeys modifiers,
+        bool isFullscreen,
+        bool isWorkspaceLocked)
+        => ShouldRouteWindowPreviewKey(isWorkspaceLocked)
+            ? FullscreenShortcutRouter.Resolve(key, modifiers, isFullscreen)
+            : FullscreenShortcutAction.None;
+
+    /// <summary>
+    /// Whether a key pressed while the workspace is locked is taken away from its target.
+    /// </summary>
+    /// <param name="key">The key, <see cref="Key.System"/> for a key pressed with Alt.</param>
+    /// <param name="systemKey">The real key when <paramref name="key"/> is <see cref="Key.System"/>.</param>
+    /// <param name="sourceInsideOverlay">Whether the key comes from a control of the lock overlay.</param>
+    /// <remarks>
+    /// The overlay's own controls keep every key, so the password can be typed and submitted.
+    /// Alt+F4 is never taken: exiting while locked is designed in, and the close path handles it.
+    /// </remarks>
+    internal static bool ShouldSwallowKeyWhileLocked(Key key, Key systemKey, bool sourceInsideOverlay)
+    {
+        if (sourceInsideOverlay)
+        {
+            return false;
+        }
+
+        return !(key == Key.System && systemKey == Key.F4);
+    }
+
+    private bool IsInsideLockOverlay(object? source)
+        => source is DependencyObject element
+            && (ReferenceEquals(element, Mw_LockOverlay) || Mw_LockOverlay.IsAncestorOf(element));
 
     /// <summary>
     /// True for the keys that open a context menu from the keyboard: Apps, and Shift+F10.
@@ -222,7 +283,7 @@ public partial class MainWindow
         const int wmKeyDown = 0x0100;
         const int wmSysKeyDown = 0x0104;
 
-        if (handled || (msg.message != wmKeyDown && msg.message != wmSysKeyDown))
+        if (handled || (msg.message != wmKeyDown && msg.message != wmSysKeyDown) || IsWorkspaceLockedNow())
         {
             return;
         }
@@ -369,6 +430,16 @@ public partial class MainWindow
 
     private bool OnLowLevelKeyboardHookKeyDown(Key key, ModifierKeys modifiers)
     {
+        // Nothing is routed by the hook while locked: the early return skips the direct Ctrl+K,
+        // fullscreen, and global shortcut paths below, and returning false only passes the key on
+        // to its target. WPF controls in this window still hit
+        // OnWindowPreviewKeyDown; an out-of-process WebView2 surface keeps its keystrokes in
+        // the browser process and never raises WPF PreviewKeyDown (see the Ctrl+L note below).
+        if (IsWorkspaceLockedNow())
+        {
+            return false;
+        }
+
         FullscreenShortcutAction action = FullscreenShortcutRouter.Resolve(key, modifiers, _uiState.IsFullscreen);
         if (action == FullscreenShortcutAction.None)
         {

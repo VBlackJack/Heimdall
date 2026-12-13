@@ -59,6 +59,27 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
             using IVerifiedUpdatePackage package = await _updateService
                 .DownloadVerifiedAsync(update, progress, cancellationToken);
 
+            // Ask open editors and tool views before recording the attempt or starting the
+            // relauncher: once shutdown begins, OnClosing returns early without prompting.
+            bool exitConfirmed;
+            try
+            {
+                exitConfirmed = await _lifecycle.ConfirmExitAsync();
+            }
+            catch (Exception ex)
+            {
+                // A throwing prompt is a declined exit, not a download or verification
+                // failure: report it as what it is and revoke any consent already given.
+                FileLogger.WarnDetailed("Update install: the exit confirmation failed", ex);
+                _lifecycle.AbandonExit();
+                return UpdateInstallOutcome.Cancelled;
+            }
+
+            if (!exitConfirmed)
+            {
+                return UpdateInstallOutcome.Cancelled;
+            }
+
             // Written BEFORE the relauncher is launched, not after, and that ordering is
             // a specification. The relauncher can be killed the instant it starts, and
             // this process is about to exit; a record written afterwards might never be
@@ -85,6 +106,7 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
                 // the record would make the next ordinary startup announce a failure that
                 // never happened.
                 _outcomeStore.Clear();
+                _lifecycle.AbandonExit();
                 return UpdateInstallOutcome.InstallLaunchFailed;
             }
 
@@ -104,6 +126,10 @@ internal sealed class UpdateInstallFlow : IUpdateInstallFlow
                 // to install over it if it never exits, and records that; the attempt
                 // record must stay so the next startup can say so.
                 FileLogger.WarnDetailed("Update install: shutdown request failed after the relauncher launched", ex);
+
+                // The process is not going to exit, so the exit consent given above must not
+                // stay armed for an unrelated close later.
+                _lifecycle.AbandonExit();
             }
 
             return UpdateInstallOutcome.Started;

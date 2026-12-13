@@ -23,6 +23,30 @@ namespace Heimdall.App.Services;
 internal sealed class ApplicationLifecycle : IApplicationLifecycle
 {
     /// <inheritdoc />
+    public async Task<bool> ConfirmExitAsync()
+    {
+        System.Windows.Application? application = System.Windows.Application.Current;
+        if (application?.MainWindow is not Heimdall.App.MainWindow window)
+        {
+            return true;
+        }
+
+        return await application.Dispatcher.InvokeAsync(() => window.ConfirmExitForShutdownAsync()).Task.Unwrap();
+    }
+
+    /// <inheritdoc />
+    public void AbandonExit()
+    {
+        System.Windows.Application? application = System.Windows.Application.Current;
+        if (application?.MainWindow is not Heimdall.App.MainWindow window)
+        {
+            return;
+        }
+
+        application.Dispatcher.Invoke(window.AbandonExitForShutdown);
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// The update install used to skip straight to <see cref="RequestShutdown"/>, whose
     /// shutting-down flag makes the main window's close pass return before it saves

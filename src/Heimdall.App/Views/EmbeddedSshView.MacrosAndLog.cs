@@ -183,6 +183,17 @@ public partial class EmbeddedSshView
             return;
         }
 
+        var services = (System.Windows.Application.Current as App)?.Services;
+        var workspaceLock = services?.GetService(typeof(WorkspaceLockService)) as WorkspaceLockService;
+        var mainViewModel =
+            System.Windows.Window.GetWindow(this)?.DataContext as MainViewModel
+            ?? System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel;
+
+        if (workspaceLock?.IsWorkspaceLocked == true || mainViewModel?.IsWorkspaceLocked == true)
+        {
+            return;
+        }
+
         if (string.IsNullOrEmpty(outputText))
         {
             UpdateStatus(
@@ -196,29 +207,17 @@ public partial class EmbeddedSshView
             return;
         }
 
+        if (mainViewModel is null)
+        {
+            // Without the main view model the shared lock-aware service is unreachable, so the
+            // dialog is refused rather than opened without lock handling.
+            Core.Logging.FileLogger.Warn("EmbeddedSSH OSC 133 masked copy refused: main view model unavailable");
+            return;
+        }
+
         try
         {
-            var services = (System.Windows.Application.Current as App)?.Services;
-            var dialogService = services?.GetService(typeof(IDialogService)) as IDialogService;
-            var clipboard = services?.GetService(typeof(IClipboardService)) as IClipboardService
-                ?? new WpfClipboardService();
-            var vm = await ViewModels.Dialogs.MaskedCopyDialogViewModel
-                .CreateAsync(outputText, truncated, _localizer, clipboard)
-                .ConfigureAwait(true);
-
-            if (dialogService is not null)
-            {
-                await dialogService.ShowMaskedCopyAsync(vm).ConfigureAwait(true);
-            }
-            else
-            {
-                var dialog = new Dialogs.MaskedCopyDialog
-                {
-                    DataContext = vm,
-                    Owner = System.Windows.Window.GetWindow(this)
-                };
-                dialog.ShowDialog();
-            }
+            await mainViewModel.MaskedCopy.RunForTextAsync(outputText, truncated).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
