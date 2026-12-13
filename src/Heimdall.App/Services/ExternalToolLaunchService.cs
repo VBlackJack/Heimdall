@@ -110,8 +110,8 @@ public sealed class ExternalToolLaunchService
             tool.Name,
             processInfo,
             localize,
-            $"External tool launch succeeded: '{tool.Name}' ({tool.ExecutablePath}).",
-            $"External tool launch failed: '{tool.Name}' ({tool.ExecutablePath}).");
+            $"External tool launch succeeded: '{tool.Name}'.",
+            $"External tool launch failed: '{tool.Name}'.");
     }
 
     /// <summary>
@@ -162,8 +162,8 @@ public sealed class ExternalToolLaunchService
             tool.Name,
             processInfo,
             localize,
-            $"Detected tool launch succeeded: '{tool.ProviderName}/{tool.Name}' ({tool.ExecutablePath}).",
-            $"Detected tool launch failed: '{tool.ProviderName}/{tool.Name}' ({tool.ExecutablePath}).");
+            $"Detected tool launch succeeded: '{tool.ProviderName}/{tool.Name}'.",
+            $"Detected tool launch failed: '{tool.ProviderName}/{tool.Name}'.");
     }
 
     private bool ValidateExecutable(string toolName, string executablePath, Func<string, string> localize)

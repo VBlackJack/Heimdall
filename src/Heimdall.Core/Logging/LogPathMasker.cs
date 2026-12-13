@@ -50,13 +50,15 @@ public static class LogPathMasker
     private const int MinUserNameLength = 2;
     private const int MaxRootDistance = 1024;
     private const int PatternTimeoutMilliseconds = 250;
+    private const int MaxExtraAccountWords = 2;
     private const string NameChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-";
+    private const string InvalidSegmentChars = "\\/\"'<>|:*?,;";
 
     private static readonly TimeSpan PatternTimeout = TimeSpan.FromMilliseconds(PatternTimeoutMilliseconds);
 
-    // A "Users" segment directly after a drive, an administrative share or a UNC share root.
+    // A "Users" segment directly after a drive, an administrative share, a UNC share root, or a UNC host.
     private static readonly Regex OtherAccount = new(
-        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\[^\\/\s]+\\)Users(?<sep>[\\/]))"
+        @"(?<![A-Za-z0-9])(?<pre>(?:[A-Za-z][:$][\\/]|\\\\[^\\/\s]+\\(?:[^\\/\s]+\\)?)Users(?<sep>[\\/]))"
         + @"(?<seg>[^\\/\s""'<>|:*?,;]+(?: [^\\/\s""'<>|:*?,;]+){0,2}(?=\k<sep>)|[^\\/\s""'<>|:*?,;]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
         PatternTimeout);
@@ -122,7 +124,11 @@ public static class LogPathMasker
         var result = text;
         foreach (var needle in ProfileNeedles)
         {
-            result = ReplaceBounded(result, needle, ProfileToken);
+            result = ReplaceBounded(
+                result,
+                needle,
+                ProfileToken,
+                (value, index) => !ContinuesAsLongerAccountName(value, index + needle.Length));
         }
 
         if (UserName.Length >= MinUserNameLength)
@@ -272,6 +278,42 @@ public static class LogPathMasker
 
         return false;
     }
+
+    /// <summary>
+    /// True when <paramref name="end"/> sits before one or two space-separated path segment runs
+    /// followed by <c>\</c> or <c>/</c>, so a sibling account whose name starts with the current
+    /// profile is left for <see cref="OtherAccount"/> to mask as a whole.
+    /// </summary>
+    private static bool ContinuesAsLongerAccountName(string text, int end)
+    {
+        var pos = end;
+        var runs = 0;
+        while (runs < MaxExtraAccountWords && pos < text.Length && text[pos] == ' ')
+        {
+            pos++;
+            var runStart = pos;
+            while (pos < text.Length && IsAccountSegmentChar(text[pos]))
+            {
+                pos++;
+            }
+
+            if (pos == runStart)
+            {
+                return false;
+            }
+
+            runs++;
+            if (pos < text.Length && (text[pos] == '\\' || text[pos] == '/'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAccountSegmentChar(char c)
+        => !char.IsWhiteSpace(c) && InvalidSegmentChars.IndexOf(c) < 0;
 
     private static string ReplaceOtherAccount(string source, Match match)
     {

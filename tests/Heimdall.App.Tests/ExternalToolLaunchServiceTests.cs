@@ -89,7 +89,7 @@ public sealed class ExternalToolLaunchServiceTests : IDisposable
         Assert.Contains(secret, capturedStartInfo!.Arguments, StringComparison.Ordinal);
         string log = ReadLog();
         Assert.Contains("Token Inspector", log, StringComparison.Ordinal);
-        Assert.Contains("safe-tool.exe", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("safe-tool.exe", log, StringComparison.Ordinal);
         Assert.Contains("succeeded", log, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, log, StringComparison.Ordinal);
         Assert.DoesNotContain("--token", log, StringComparison.Ordinal);
@@ -113,7 +113,7 @@ public sealed class ExternalToolLaunchServiceTests : IDisposable
 
         string log = ReadLog();
         Assert.Contains("Token Inspector", log, StringComparison.Ordinal);
-        Assert.Contains("safe-tool.exe", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("safe-tool.exe", log, StringComparison.Ordinal);
         Assert.Contains("failed", log, StringComparison.Ordinal);
         Assert.Contains(nameof(InvalidOperationException), log, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, log, StringComparison.Ordinal);
@@ -154,7 +154,7 @@ public sealed class ExternalToolLaunchServiceTests : IDisposable
         Assert.Contains(secret, capturedStartInfo!.Arguments, StringComparison.Ordinal);
         string log = ReadLog();
         Assert.Contains("Test Provider/Detected Inspector", log, StringComparison.Ordinal);
-        Assert.Contains("detected-tool.exe", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("detected-tool.exe", log, StringComparison.Ordinal);
         Assert.Contains("succeeded", log, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, log, StringComparison.Ordinal);
         Assert.DoesNotContain("--token", log, StringComparison.Ordinal);
