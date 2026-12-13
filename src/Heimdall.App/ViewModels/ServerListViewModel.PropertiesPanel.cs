@@ -55,6 +55,10 @@ public partial class ServerListViewModel
 
             _propertiesFolderKey = key;
             RefreshPropertiesSummary();
+            if (_propertiesFolder is not null)
+            {
+                ResolvePropertiesEditOnPanelHidden();
+            }
         }
     }
 

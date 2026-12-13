@@ -516,6 +516,45 @@ public sealed partial class ServerListSelectionTests
         Assert.Contains(localizer["ErrorServerNotFound"], statuses);
     }
 
+    [Fact]
+    public async Task FolderTakeover_SettlesDirtyInlineEdit()
+    {
+        await using ServerListSelectionFixture fixture = await ServerListSelectionFixture.CreateAsync();
+        await fixture.LoadServersAsync(
+            fixture.ExpandGroups("ops"),
+            CreateSshServer("alpha", "Alpha", "ops"),
+            CreateSshServer("beta", "Beta", "ops"));
+        SessionPropertiesEditViewModel edit = await OpenEditAsync(fixture, "alpha");
+        edit.DisplayName = "Alpha renamed";
+        fixture.Dialogs.NamedConfirmAnswer = false;
+
+        fixture.ViewModel.PropertiesFolder = fixture.FolderByPath("ops");
+        await fixture.ViewModel.PropertiesEditResolution;
+
+        Assert.Single(fixture.Dialogs.NamedConfirmations);
+        Assert.Equal("Alpha renamed", StoredProfile(await fixture.ConfigManager.LoadServersAsync(), "alpha").DisplayName);
+        Assert.Null(fixture.ViewModel.PropertiesEdit);
+    }
+
+    [Fact]
+    public async Task EditServerCommand_OnRowWithDirtyInlineEdit_SettlesBeforeOpeningDialog()
+    {
+        await using ServerListSelectionFixture fixture = await ServerListSelectionFixture.CreateAsync();
+        await fixture.LoadServersAsync(
+            fixture.ExpandGroups("ops"),
+            CreateSshServer("alpha", "Alpha", "ops"),
+            CreateSshServer("beta", "Beta", "ops"));
+        SessionPropertiesEditViewModel edit = await OpenEditAsync(fixture, "alpha");
+        edit.DisplayName = "Alpha renamed";
+        fixture.Dialogs.NamedConfirmAnswer = false;
+
+        await fixture.ViewModel.EditServerCommand.ExecuteAsync(fixture.ServerById("alpha"));
+
+        Assert.Single(fixture.Dialogs.NamedConfirmations);
+        Assert.Equal("Alpha renamed", StoredProfile(await fixture.ConfigManager.LoadServersAsync(), "alpha").DisplayName);
+        Assert.Null(fixture.ViewModel.PropertiesEdit);
+    }
+
     /// <summary>A session with a login: SSH needs one, and an edit of a profile without it starts invalid.</summary>
     private static ServerProfileDto CreateSshServer(string id, string displayName, string group, int sortOrder = 0)
     {
