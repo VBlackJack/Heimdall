@@ -57,6 +57,9 @@ public sealed class CartographyEngine
     /// <summary>Single-host prefix (/32).</summary>
     private const int SingleHostPrefixLength = 32;
 
+    /// <summary>Window (in days) within which a valid certificate is flagged as expiring soon.</summary>
+    private const int CertificateExpiringSoonDays = 30;
+
     // Cached compiled regexes for banner parsing
     private static readonly Regex ServerHeaderRegex = new(
         @"Server:\s*(.+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -889,13 +892,17 @@ public sealed class CartographyEngine
         }
         catch { /* key type may not support size extraction */ }
 
+        var notBeforeUtc = x509.NotBefore.ToUniversalTime();
+        var notAfterUtc = x509.NotAfter.ToUniversalTime();
+        var nowUtc = DateTime.UtcNow;
+
         return new CertificateInfo(
             x509.Subject,
             x509.Issuer,
-            x509.NotBefore,
-            x509.NotAfter,
-            x509.NotAfter < DateTime.UtcNow,
-            x509.NotAfter < DateTime.UtcNow.AddDays(30) && x509.NotAfter >= DateTime.UtcNow,
+            notBeforeUtc,
+            notAfterUtc,
+            notAfterUtc < nowUtc,
+            notAfterUtc < nowUtc.AddDays(CertificateExpiringSoonDays) && notAfterUtc >= nowUtc,
             keySize > 0 ? $"{keyAlg} {keySize}" : keyAlg,
             x509.SignatureAlgorithm.FriendlyName ?? "",
             [.. sans],

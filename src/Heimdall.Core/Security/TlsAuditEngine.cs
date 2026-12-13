@@ -609,7 +609,7 @@ public static class TlsAuditEngine
         {
             Subject = cert.Subject,
             Issuer = cert.Issuer,
-            NotAfter = cert.NotAfter,
+            NotAfter = cert.NotAfter.ToUniversalTime(),
             KeySizeBits = GetPublicKeySize(cert)
         };
     }
