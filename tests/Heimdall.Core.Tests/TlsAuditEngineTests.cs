@@ -26,6 +26,8 @@ namespace Heimdall.Core.Tests;
 
 public class TlsAuditEngineTests
 {
+    private static readonly TimeSpan LoopbackServerTimeout = TimeSpan.FromSeconds(15);
+
     [Theory]
     [MemberData(nameof(GradeTestCases))]
     public void CalculateGrade_ReturnsExpected(
@@ -369,7 +371,7 @@ public class TlsAuditEngineTests
 
         TlsProbeStatus status = await TlsAuditEngine.TestCipherSuiteAsync(
             "127.0.0.1", port, weakSuite, CancellationToken.None);
-        await server;
+        await server.WaitAsync(LoopbackServerTimeout);
 
         Assert.Equal(TlsProbeStatus.Supported, status);
 
@@ -393,7 +395,7 @@ public class TlsAuditEngineTests
 
         TlsProbeStatus status = await TlsAuditEngine.TestCipherSuiteAsync(
             "127.0.0.1", port, TlsCipherSuite.TLS_RSA_WITH_RC4_128_SHA, CancellationToken.None);
-        await server;
+        await server.WaitAsync(LoopbackServerTimeout);
 
         Assert.Equal(TlsProbeStatus.NotSupported, status);
     }
@@ -430,7 +432,7 @@ public class TlsAuditEngineTests
 
         var result = await TlsAuditEngine.ProbeWeakCipherSuitesAsync(
             "127.0.0.1", port, SslProtocols.Tls12, CancellationToken.None);
-        await server;
+        await server.WaitAsync(LoopbackServerTimeout);
 
         Assert.True(result.Completed);
         Assert.Equal([ecdhe3Des], result.AcceptedSuites);
@@ -464,7 +466,7 @@ public class TlsAuditEngineTests
         TlsProbeStatus status = await TlsAuditEngine.TestProtocolAsync(
             "127.0.0.1", port, SslProtocols.Tls, CancellationToken.None);
 #pragma warning restore CS0618, SYSLIB0039
-        await server;
+        await server.WaitAsync(LoopbackServerTimeout);
 
         Assert.Equal(TlsProbeStatus.Supported, status);
     }
@@ -482,7 +484,7 @@ public class TlsAuditEngineTests
         TlsProbeStatus status = await TlsAuditEngine.TestProtocolAsync(
             "127.0.0.1", port, SslProtocols.Tls, CancellationToken.None);
 #pragma warning restore CS0618, SYSLIB0039
-        await server;
+        await server.WaitAsync(LoopbackServerTimeout);
 
         Assert.Equal(TlsProbeStatus.NotSupported, status);
     }

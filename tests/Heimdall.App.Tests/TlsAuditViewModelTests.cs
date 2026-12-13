@@ -202,7 +202,7 @@ public class TlsAuditViewModelTests
     }
 
     [Fact]
-    public async Task RunAudit_WhenTls12NotSupportedAndTls10Supported_MarksCiphersNotTested()
+    public async Task RunAudit_WhenTls12NotSupportedAndTls10WeakProbeIncomplete_MarksCiphersNotTested()
     {
         var prober = new FakeProber(
             protocolResults: new()
@@ -276,6 +276,62 @@ public class TlsAuditViewModelTests
 
         Assert.True(vm.ShowResults);
         Assert.Equal(TlsGrade.A, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls12NotTestedAndTls11SupportedWithCompletedWeakProbe_MarksCiphersNotTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls11] = TlsProbeStatus.Supported,
+#pragma warning restore CS0618, SYSLIB0039
+                [SslProtocols.Tls12] = TlsProbeStatus.NotTested
+            },
+            weakProbeCompleted: true);
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "tls12-timeout-tls11.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.NotEqual(TlsGrade.APlus, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls10AndTls13SupportedWithCompletedWeakProbe_MarksCiphersNotTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls] = TlsProbeStatus.Supported,
+#pragma warning restore CS0618, SYSLIB0039
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            },
+            weakProbeCompleted: true);
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "tls10-and-tls13.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.NotEqual(TlsGrade.APlus, vm.Grade);
         Assert.Contains(vm.Findings, finding =>
             finding.Severity == TlsFindingSeverity.Warning
             && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
