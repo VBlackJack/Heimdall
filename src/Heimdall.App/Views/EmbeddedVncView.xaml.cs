@@ -65,6 +65,10 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     // closed and says "connection lost" after it; this keeps the reason the proxy knew.
     private string? _targetFailureText;
 
+    // Why the current attempt ended (proxy failure, page error, or security refusal).
+    // Kept so the trailing "disconnected:" message does not overwrite the status line.
+    private string? _attemptEndedText;
+
     // Whether this view holds a sleep-prevention reference. Watching a remote screen involves no
     // local input, so without one the machine slept under an open VNC session - RDP and SSH
     // sessions already held one.
@@ -413,7 +417,8 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
             ShowFallback(ex.Message);
             if (_session?.ServerId is not null)
             {
-                SessionError?.Invoke(_session.ServerId, ex.Message);
+                string errorText = _localizer?.Format("ErrorVncConnectionFailed", ex.Message) ?? ex.Message;
+                SessionError?.Invoke(_session.ServerId, errorText);
             }
         }
     }
@@ -459,6 +464,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
         if (message == "connected:")
         {
+            _attemptEndedText = null;
             Dispatcher.Invoke(() =>
             {
                 StatusTextBlock.Text = L10n("StatusVncConnected");
@@ -517,7 +523,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
             Dispatcher.Invoke(() =>
             {
-                StatusTextBlock.Text = _targetFailureText ?? L10n("StatusVncDisconnected");
+                StatusTextBlock.Text = _attemptEndedText ?? L10n("StatusVncDisconnected");
                 Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
                 ShowReconnectOverlay(_targetFailureText);
             });
@@ -642,6 +648,8 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     {
         if (_disposed) return;
 
+        _attemptEndedText = text;
+
         Dispatcher.Invoke(() =>
         {
             if (_disposed) return;
@@ -751,6 +759,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
         // A new attempt starts without the last one's reason.
         _targetFailureText = null;
+        _attemptEndedText = null;
 
         var connectParams = new
         {
