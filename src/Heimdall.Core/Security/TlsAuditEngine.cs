@@ -163,6 +163,9 @@ public static class TlsAuditEngine
     public static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(10);
     public const int DefaultTlsPort = 443;
     private const int SecEUnsupportedFunction = unchecked((int)0x80090302);
+    private const string OpenSslZeroCipherSentinel = "0000";
+    private const string OpenSslNoneSentinel = "NONE";
+    private const string OpenSslParenNoneSentinel = "(NONE)";
 
 #pragma warning disable CA5397, CS0618, SYSLIB0039
     /// <summary>Protocol versions to test, from weakest to strongest.</summary>
@@ -904,7 +907,6 @@ public static class TlsAuditEngine
             || output.Contains("command not found", StringComparison.OrdinalIgnoreCase)
             || output.Contains("no protocols available", StringComparison.OrdinalIgnoreCase)
             || output.Contains("no ciphers available", StringComparison.OrdinalIgnoreCase)
-            || output.Contains("ssl_choose_client_version", StringComparison.OrdinalIgnoreCase)
             || output.Contains("Error with command:", StringComparison.OrdinalIgnoreCase);
 
     private static void TryParseOpenSslSessionFields(string output, out string? protocol, out string? cipher)
@@ -931,15 +933,15 @@ public static class TlsAuditEngine
 
     private static bool IsValidOpenSslSessionValue(string? value)
         => !string.IsNullOrWhiteSpace(value)
-            && !value.Equals("0000", StringComparison.OrdinalIgnoreCase)
-            && !value.Equals("NONE", StringComparison.OrdinalIgnoreCase)
-            && !value.Equals("(NONE)", StringComparison.OrdinalIgnoreCase);
+            && !value.Equals(OpenSslZeroCipherSentinel, StringComparison.OrdinalIgnoreCase)
+            && !value.Equals(OpenSslNoneSentinel, StringComparison.OrdinalIgnoreCase)
+            && !value.Equals(OpenSslParenNoneSentinel, StringComparison.OrdinalIgnoreCase);
 
     private static bool HasExplicitNoneSessionValue(string? value)
         => !string.IsNullOrWhiteSpace(value)
-            && (value.Equals("0000", StringComparison.OrdinalIgnoreCase)
-                || value.Equals("NONE", StringComparison.OrdinalIgnoreCase)
-                || value.Equals("(NONE)", StringComparison.OrdinalIgnoreCase));
+            && (value.Equals(OpenSslZeroCipherSentinel, StringComparison.OrdinalIgnoreCase)
+                || value.Equals(OpenSslNoneSentinel, StringComparison.OrdinalIgnoreCase)
+                || value.Equals(OpenSslParenNoneSentinel, StringComparison.OrdinalIgnoreCase));
 
     private static bool HasConnectedLine(string output)
     {

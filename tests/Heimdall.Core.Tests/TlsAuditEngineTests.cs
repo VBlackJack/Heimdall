@@ -452,6 +452,58 @@ public class TlsAuditEngineTests
     }
 
     [Fact]
+    public async Task TestProtocolAsync_Tls10ServerHello_ReturnsSupported()
+    {
+        const ushort rsaAes128CbcSha = 0x002F;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task server = AnswerClientHelloAsync(listener, BuildServerHello(TlsHelloProbe.Tls10, rsaAes128CbcSha));
+
+#pragma warning disable CS0618, SYSLIB0039
+        TlsProbeStatus status = await TlsAuditEngine.TestProtocolAsync(
+            "127.0.0.1", port, SslProtocols.Tls, CancellationToken.None);
+#pragma warning restore CS0618, SYSLIB0039
+        await server;
+
+        Assert.Equal(TlsProbeStatus.Supported, status);
+    }
+
+    [Fact]
+    public async Task TestProtocolAsync_Tls10Alert_ReturnsNotSupported()
+    {
+        byte[] protocolVersionAlert = [21, 0x03, 0x01, 0x00, 0x02, 0x02, 0x46];
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task server = AnswerClientHelloAsync(listener, protocolVersionAlert);
+
+#pragma warning disable CS0618, SYSLIB0039
+        TlsProbeStatus status = await TlsAuditEngine.TestProtocolAsync(
+            "127.0.0.1", port, SslProtocols.Tls, CancellationToken.None);
+#pragma warning restore CS0618, SYSLIB0039
+        await server;
+
+        Assert.Equal(TlsProbeStatus.NotSupported, status);
+    }
+
+    [Fact]
+    public async Task TestProtocolAsync_Tls10UnreachablePort_ReturnsNotTested()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+#pragma warning disable CS0618, SYSLIB0039
+        TlsProbeStatus status = await TlsAuditEngine.TestProtocolAsync(
+            "127.0.0.1", port, SslProtocols.Tls, CancellationToken.None);
+#pragma warning restore CS0618, SYSLIB0039
+
+        Assert.Equal(TlsProbeStatus.NotTested, status);
+    }
+
+    [Fact]
     public void ParseOpenSslProtocolOutput_SuccessWithSelfSignedVerifyError_ReturnsSupported()
     {
         const string output = """
@@ -516,6 +568,24 @@ public class TlsAuditEngineTests
         const string output = """
             CONNECTED(00000003)
             140234567890:error:1409442E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:../ssl/record/rec_layer_s3.c:1544:SSL alert number 70
+            ---
+            no peer certificate available
+            ---
+            New, (NONE), Cipher is (NONE)
+            ---
+            """;
+
+#pragma warning disable CS0618, SYSLIB0039
+        Assert.Equal(TlsProbeStatus.NotSupported, TlsAuditEngine.ParseOpenSslProtocolOutput(output, SslProtocols.Tls));
+#pragma warning restore CS0618, SYSLIB0039
+    }
+
+    [Fact]
+    public void ParseOpenSslProtocolOutput_SslChooseClientVersion_ReturnsNotSupported()
+    {
+        const string output = """
+            CONNECTED(00000003)
+            140234567890:error:1425F102:SSL routines:ssl_choose_client_version:unsupported protocol:../ssl/statem/statem_lib.c:1929:
             ---
             no peer certificate available
             ---

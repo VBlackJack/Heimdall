@@ -414,7 +414,7 @@ public class TlsAuditViewModelTests
     }
 
     [Fact]
-    public async Task RunAudit_WhenTls13NotTested_RecordsNotTestedStatusAndCapsGradeAtA()
+    public async Task RunAudit_WhenTls13NotTested_RecordsNotTestedStatusAndGradesAWithoutTls13()
     {
         var prober = new FakeProber(
             protocolResults: new()
@@ -443,6 +443,39 @@ public class TlsAuditViewModelTests
         Assert.Contains(vm.Findings, finding =>
             finding.Severity == TlsFindingSeverity.Warning
             && finding.Message == "ToolTlsAuditFindingTls13NotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls12AndTls13SupportedWithStrongCipherAndPartialCipherFailure_CapsAPlusAtA()
+    {
+        using var cert = CreateCertificate();
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls12] = TlsProbeStatus.Supported,
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            },
+            cipherResults: new()
+            {
+                [TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384] = TlsProbeStatus.Supported,
+                [TlsCipherSuite.TLS_RSA_WITH_3DES_EDE_CBC_SHA] = TlsProbeStatus.NotTested
+            },
+            cert: new X509Certificate2(cert));
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "partial-cipher-probe.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Single(vm.Ciphers);
+        Assert.Equal(TlsGrade.A, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
     }
 
     [Fact]
