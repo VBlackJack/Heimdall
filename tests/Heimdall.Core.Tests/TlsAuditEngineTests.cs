@@ -137,6 +137,31 @@ public class TlsAuditEngineTests
         Assert.Equal(CipherStrength.Weak, strength);
     }
 
+    [Theory]
+    [InlineData("TLS_RSA_WITH_DES_CBC_SHA")]
+    [InlineData("TLS_RSA_WITH_NULL_SHA256")]
+    [InlineData("TLS_RSA_EXPORT_WITH_DES40_CBC_SHA")]
+    [InlineData("TLS_DH_anon_WITH_AES_256_CBC_SHA")]
+    [InlineData("TLS_DH_anon_WITH_AES_128_GCM_SHA256")]
+    public void ClassifyCipher_DesNullExportAnon_ReturnsWeak(string suiteName)
+    {
+        var (strength, _, _, encryption) = TlsAuditEngine.ClassifyCipher(suiteName);
+
+        Assert.Equal(CipherStrength.Weak, strength);
+        if (!suiteName.Contains("AES", StringComparison.Ordinal))
+            Assert.NotEqual("AES", encryption);
+    }
+
+    [Fact]
+    public void ClassifyCipher_AllKnownWeakSuites_ReturnWeak()
+    {
+        foreach (var suiteName in TlsHelloProbe.WeakSuites.Values)
+        {
+            var (strength, _, _, _) = TlsAuditEngine.ClassifyCipher(suiteName);
+            Assert.Equal(CipherStrength.Weak, strength);
+        }
+    }
+
     [Fact]
     public void BuildFindings_Ssl3Enabled_ReturnsCriticalFinding()
     {
@@ -385,6 +410,45 @@ public class TlsAuditEngineTests
             "127.0.0.1", port, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, CancellationToken.None);
 
         Assert.Equal(TlsProbeStatus.NotTested, status);
+    }
+
+    [Fact]
+    public async Task ProbeWeakCipherSuitesAsync_WhenServerAcceptsEcdhe3DesThenRefuses_ReturnsSuiteAndCompleted()
+    {
+        const ushort ecdhe3Des = 0xC012;
+        byte[] handshakeFailureAlert = [21, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28];
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        Task server = Task.Run(async () =>
+        {
+            await AnswerClientHelloAsync(listener, BuildServerHello(TlsHelloProbe.Tls12, ecdhe3Des));
+            await AnswerClientHelloAsync(listener, handshakeFailureAlert);
+        });
+
+        var result = await TlsAuditEngine.ProbeWeakCipherSuitesAsync(
+            "127.0.0.1", port, SslProtocols.Tls12, CancellationToken.None);
+        await server;
+
+        Assert.True(result.Completed);
+        Assert.Equal([ecdhe3Des], result.AcceptedSuites);
+    }
+
+    [Fact]
+    public async Task ProbeWeakCipherSuitesAsync_WhenUnreachable_ReturnsIncomplete()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+
+        var result = await TlsAuditEngine.ProbeWeakCipherSuitesAsync(
+            "127.0.0.1", port, SslProtocols.Tls12, CancellationToken.None);
+
+        Assert.False(result.Completed);
+        Assert.Empty(result.AcceptedSuites);
     }
 
     [Fact]

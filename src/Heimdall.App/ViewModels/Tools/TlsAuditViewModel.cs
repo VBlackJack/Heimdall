@@ -37,6 +37,8 @@ internal interface ITlsProber
 
     Task<TlsProbeStatus> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct);
 
+    Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(string host, int port, SslProtocols protocol, CancellationToken ct);
+
     Task<X509Certificate2?> RetrieveCertificateAsync(string host, int port, CancellationToken ct);
 }
 
@@ -158,7 +160,12 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
 
             var cipherResults = new List<TlsCipherInfo>();
             var ciphersTested = true;
-            if (protocolResults.Any(p => p is { Name: "TLS 1.2", Supported: true }))
+            var tls12Supported = protocolResults.Any(p => p is { Name: "TLS 1.2", Supported: true });
+            var tls12NotTested = protocolResults.Any(p => p is { Name: "TLS 1.2", Status: TlsProbeStatus.NotTested });
+            var tls13Supported = protocolResults.Any(p => p is { Name: "TLS 1.3", Supported: true });
+            var weakProbeProtocol = GetHighestWeakProbeProtocol(protocolResults);
+
+            if (tls12Supported)
             {
                 ProgressText = L("ToolTlsAuditProgressCiphers");
                 ProgressPercent = ++currentStep * 100.0 / totalSteps;
@@ -178,11 +185,33 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             }
             else
             {
-                currentStep++;
-                var tls12NotTested = protocolResults.Any(p => p is { Name: "TLS 1.2", Status: TlsProbeStatus.NotTested });
+                if (weakProbeProtocol is not null)
+                    ProgressText = L("ToolTlsAuditProgressCiphers");
+
+                ProgressPercent = ++currentStep * 100.0 / totalSteps;
                 var anyProtocolSupported = protocolResults.Any(p => p.Supported);
                 if (tls12NotTested || anyProtocolSupported)
                     ciphersTested = false;
+            }
+
+            if (weakProbeProtocol is { } targetProtocol)
+            {
+                ct.ThrowIfCancellationRequested();
+                var weakProbeResult = await prober.ProbeWeakCipherSuitesAsync(trimmedHost, parsedPort, targetProtocol, ct);
+                var existingSuites = new HashSet<string>(cipherResults.Select(c => c.SuiteName), StringComparer.Ordinal);
+                foreach (var suiteCode in weakProbeResult.AcceptedSuites)
+                {
+                    if (TlsHelloProbe.WeakSuites.TryGetValue(suiteCode, out var suiteName)
+                        && existingSuites.Add(suiteName))
+                    {
+                        cipherResults.Add(TlsAuditEngine.BuildWeakCipherInfo(suiteName));
+                    }
+                }
+
+                if (!weakProbeResult.Completed)
+                    ciphersTested = false;
+                else if (!tls12Supported && !tls12NotTested && !tls13Supported)
+                    ciphersTested = true;
             }
 
             ProgressPercent = ++currentStep * 100.0 / totalSteps;
@@ -291,6 +320,21 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
 
     private string Localize(string key) => L(key);
 
+    private static SslProtocols? GetHighestWeakProbeProtocol(IReadOnlyList<TlsProtocolTestResult> protocolResults)
+    {
+        if (protocolResults.Any(p => p is { Name: "TLS 1.2", Supported: true }))
+            return SslProtocols.Tls12;
+#pragma warning disable CA5397, CS0618, SYSLIB0039
+        if (protocolResults.Any(p => p is { Name: "TLS 1.1", Supported: true }))
+            return SslProtocols.Tls11;
+        if (protocolResults.Any(p => p is { Name: "TLS 1.0", Supported: true }))
+            return SslProtocols.Tls;
+        if (protocolResults.Any(p => p is { Name: "SSL 3.0", Supported: true }))
+            return SslProtocols.Ssl3;
+#pragma warning restore CA5397, CS0618, SYSLIB0039
+        return null;
+    }
+
     private sealed class DefaultProber : ITlsProber, IDisposable
     {
         private readonly SshGatewayDto? _gateway;
@@ -315,6 +359,15 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
                 return TlsAuditEngine.TestCipherSuiteAsync(host, port, suite, ct);
 
             return Task.Run(() => TestCipherSuiteViaTunnel(host, port, suite, ct), ct);
+        }
+
+        public Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(
+            string host, int port, SslProtocols protocol, CancellationToken ct)
+        {
+            if (_gateway is null)
+                return TlsAuditEngine.ProbeWeakCipherSuitesAsync(host, port, protocol, ct);
+
+            return Task.FromResult(TlsWeakCipherProbeResult.NotTested);
         }
 
         public Task<X509Certificate2?> RetrieveCertificateAsync(string host, int port, CancellationToken ct)

@@ -210,7 +210,8 @@ public class TlsAuditViewModelTests
 #pragma warning disable CS0618, SYSLIB0039
                 [SslProtocols.Tls] = TlsProbeStatus.Supported
 #pragma warning restore CS0618, SYSLIB0039
-            });
+            },
+            weakProbeCompleted: false);
 
         var vm = new TlsAuditViewModel();
         vm.Initialize(null);
@@ -225,6 +226,35 @@ public class TlsAuditViewModelTests
         Assert.Contains(vm.Findings, finding =>
             finding.Severity == TlsFindingSeverity.Warning
             && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls12NotSupportedAndTls10WeakProbeCompletesClean_CountsLegacyCiphersTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls] = TlsProbeStatus.Supported
+#pragma warning restore CS0618, SYSLIB0039
+            },
+            weakProbeCompleted: true);
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "legacy-tls10-clean.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.C, vm.Grade);
+#pragma warning disable CS0618, SYSLIB0039
+        Assert.Equal(SslProtocols.Tls, prober.LastWeakProbeProtocol);
+#pragma warning restore CS0618, SYSLIB0039
+        Assert.DoesNotContain(vm.Findings, finding =>
+            finding.Message == "ToolTlsAuditFindingCiphersNotTested");
     }
 
     [Fact]
@@ -278,6 +308,109 @@ public class TlsAuditViewModelTests
         Assert.Equal(TlsGrade.D, vm.Grade);
         Assert.True(vm.ShowCipherPanel);
         Assert.Contains(vm.Findings, finding => finding.Severity == TlsFindingSeverity.Critical);
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenWeakProbeAcceptsEcdhe3DesOnTls12_AppliesWeakSuitePenalty()
+    {
+        const ushort ecdhe3Des = 0xC012;
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls12] = TlsProbeStatus.Supported,
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            },
+            supportedCiphers:
+            [
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+            ],
+            weakSuitesByProtocol: new()
+            {
+                [SslProtocols.Tls12] = [ecdhe3Des]
+            });
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "weak-ecdhe-3des.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.D, vm.Grade);
+        Assert.Equal(SslProtocols.Tls12, prober.LastWeakProbeProtocol);
+        Assert.Contains(vm.Ciphers, cipher =>
+            cipher.SuiteName == "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA"
+            && cipher.Strength == CipherStrength.Weak);
+        Assert.Contains(vm.Findings, finding => finding.Severity == TlsFindingSeverity.Critical);
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls12NotSupportedAndWeakProbeAcceptsWeakSuiteOnTls10_AppliesPenalty()
+    {
+        const ushort rsaDes = 0x0009;
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls] = TlsProbeStatus.Supported
+#pragma warning restore CS0618, SYSLIB0039
+            },
+            weakSuitesByProtocol: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls] = [rsaDes]
+#pragma warning restore CS0618, SYSLIB0039
+            });
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "legacy-weak-des.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.D, vm.Grade);
+#pragma warning disable CS0618, SYSLIB0039
+        Assert.Equal(SslProtocols.Tls, prober.LastWeakProbeProtocol);
+#pragma warning restore CS0618, SYSLIB0039
+        Assert.Contains(vm.Ciphers, cipher =>
+            cipher.SuiteName == "TLS_RSA_WITH_DES_CBC_SHA"
+            && cipher.Strength == CipherStrength.Weak);
+        Assert.Contains(vm.Findings, finding => finding.Severity == TlsFindingSeverity.Critical);
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenWeakProbeEndsUnreadOnTls12_CapsGradeAtAAndAddsFinding()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls12] = TlsProbeStatus.Supported,
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            },
+            supportedCiphers:
+            [
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+            ],
+            weakProbeCompleted: false);
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "weak-probe-unread.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.A, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
     }
 
     [Fact]
@@ -353,14 +486,20 @@ public class TlsAuditViewModelTests
     {
         private readonly Dictionary<SslProtocols, TlsProbeStatus> _protocolResults;
         private readonly Dictionary<TlsCipherSuite, TlsProbeStatus> _cipherResults;
+        private readonly Dictionary<SslProtocols, IReadOnlyList<ushort>> _weakSuitesByProtocol;
         private readonly TlsProbeStatus _defaultCipherStatus;
+        private readonly bool _weakProbeCompleted;
         private readonly X509Certificate2? _cert;
+
+        public SslProtocols? LastWeakProbeProtocol { get; private set; }
 
         public FakeProber(
             Dictionary<SslProtocols, TlsProbeStatus>? protocolResults = null,
             HashSet<TlsCipherSuite>? supportedCiphers = null,
             Dictionary<TlsCipherSuite, TlsProbeStatus>? cipherResults = null,
             TlsProbeStatus defaultCipherStatus = TlsProbeStatus.NotSupported,
+            Dictionary<SslProtocols, IReadOnlyList<ushort>>? weakSuitesByProtocol = null,
+            bool weakProbeCompleted = true,
             X509Certificate2? cert = null)
         {
             _protocolResults = protocolResults ?? new Dictionary<SslProtocols, TlsProbeStatus>();
@@ -371,7 +510,9 @@ public class TlsAuditViewModelTests
                     _cipherResults[suite] = TlsProbeStatus.Supported;
             }
 
+            _weakSuitesByProtocol = weakSuitesByProtocol ?? new Dictionary<SslProtocols, IReadOnlyList<ushort>>();
             _defaultCipherStatus = defaultCipherStatus;
+            _weakProbeCompleted = weakProbeCompleted;
             _cert = cert;
         }
 
@@ -380,6 +521,14 @@ public class TlsAuditViewModelTests
 
         public Task<TlsProbeStatus> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct)
             => Task.FromResult(_cipherResults.GetValueOrDefault(suite, _defaultCipherStatus));
+
+        public Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(
+            string host, int port, SslProtocols protocol, CancellationToken ct)
+        {
+            LastWeakProbeProtocol = protocol;
+            var accepted = _weakSuitesByProtocol.GetValueOrDefault(protocol, []);
+            return Task.FromResult(new TlsWeakCipherProbeResult(accepted, _weakProbeCompleted));
+        }
 
         public Task<X509Certificate2?> RetrieveCertificateAsync(string host, int port, CancellationToken ct)
             => Task.FromResult<X509Certificate2?>(_cert is null ? null : new X509Certificate2(_cert));
@@ -402,6 +551,10 @@ public class TlsAuditViewModelTests
 
         public Task<TlsProbeStatus> TestCipherSuiteAsync(string host, int port, TlsCipherSuite suite, CancellationToken ct)
             => Task.FromResult(TlsProbeStatus.NotSupported);
+
+        public Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(
+            string host, int port, SslProtocols protocol, CancellationToken ct)
+            => Task.FromResult(TlsWeakCipherProbeResult.NotTested);
 
         public Task<X509Certificate2?> RetrieveCertificateAsync(string host, int port, CancellationToken ct)
             => Task.FromResult<X509Certificate2?>(null);

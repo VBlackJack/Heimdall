@@ -113,6 +113,14 @@ public sealed class TlsProtocolTestResult
 }
 
 /// <summary>
+/// Result of probing weak cipher suites at a supported TLS/SSL protocol version.
+/// </summary>
+public sealed record TlsWeakCipherProbeResult(IReadOnlyList<ushort> AcceptedSuites, bool Completed)
+{
+    public static TlsWeakCipherProbeResult NotTested { get; } = new([], false);
+}
+
+/// <summary>
 /// Result of a cipher suite probe with classification details.
 /// </summary>
 public sealed class TlsCipherInfo
@@ -223,22 +231,40 @@ public static class TlsAuditEngine
     /// </summary>
     public static (CipherStrength Strength, string KeyExchange, string Authentication, string Encryption) ClassifyCipher(
         TlsCipherSuite suite)
+        => ClassifyCipher(suite.ToString());
+
+    /// <summary>
+    /// Classifies a cipher suite name into strength, key exchange, authentication,
+    /// and encryption components.
+    /// </summary>
+    public static (CipherStrength Strength, string KeyExchange, string Authentication, string Encryption) ClassifyCipher(
+        string suiteName)
     {
-        var name = suite.ToString();
+        var name = suiteName ?? string.Empty;
         var kx = "RSA";
         var auth = "RSA";
-        var enc = "AES";
+        var enc = "Unknown";
         var strength = CipherStrength.Acceptable;
 
         if (name.Contains("ECDHE", StringComparison.Ordinal))
             kx = "ECDHE";
+        else if (name.Contains("ECDH_anon", StringComparison.OrdinalIgnoreCase))
+            kx = "ECDH-anon";
         else if (name.Contains("DHE", StringComparison.Ordinal))
             kx = "DHE";
+        else if (name.Contains("DH_anon", StringComparison.OrdinalIgnoreCase))
+            kx = "DH-anon";
 
-        if (name.Contains("ECDSA", StringComparison.Ordinal))
+        if (name.Contains("anon", StringComparison.OrdinalIgnoreCase))
+            auth = "Anon";
+        else if (name.Contains("ECDSA", StringComparison.Ordinal))
             auth = "ECDSA";
+        else if (name.Contains("DSS", StringComparison.Ordinal))
+            auth = "DSS";
 
-        if (name.Contains("AES_256_GCM", StringComparison.Ordinal))
+        if (name.Contains("NULL", StringComparison.OrdinalIgnoreCase))
+            enc = "NULL";
+        else if (name.Contains("AES_256_GCM", StringComparison.Ordinal))
             enc = "AES-256-GCM";
         else if (name.Contains("AES_128_GCM", StringComparison.Ordinal))
             enc = "AES-128-GCM";
@@ -246,12 +272,28 @@ public static class TlsAuditEngine
             enc = "AES-256-CBC";
         else if (name.Contains("AES_128_CBC", StringComparison.Ordinal))
             enc = "AES-128-CBC";
-        else if (name.Contains("3DES", StringComparison.Ordinal))
+        else if (name.Contains("3DES", StringComparison.OrdinalIgnoreCase))
             enc = "3DES-CBC";
-        else if (name.Contains("RC4", StringComparison.Ordinal))
+        else if (name.Contains("DES40", StringComparison.OrdinalIgnoreCase))
+            enc = "DES40-CBC";
+        else if (name.Contains("DES", StringComparison.OrdinalIgnoreCase))
+            enc = "DES-CBC";
+        else if (name.Contains("RC4", StringComparison.OrdinalIgnoreCase))
             enc = "RC4";
+        else if (name.Contains("RC2", StringComparison.OrdinalIgnoreCase))
+            enc = "RC2-CBC";
+        else if (name.Contains("AES", StringComparison.OrdinalIgnoreCase))
+            enc = "AES";
 
-        if (enc.Contains("RC4", StringComparison.Ordinal) || enc.Contains("3DES", StringComparison.Ordinal))
+        var isWeak = name.Contains("RC4", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("RC2", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("3DES", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("DES", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("NULL", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("EXPORT", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("anon", StringComparison.OrdinalIgnoreCase);
+
+        if (isWeak)
             strength = CipherStrength.Weak;
         else if ((kx == "ECDHE" || kx == "DHE") && enc.Contains("GCM", StringComparison.Ordinal))
             strength = CipherStrength.Strong;
@@ -531,12 +573,34 @@ public static class TlsAuditEngine
     /// Builds a cipher info record from a supported cipher suite.
     /// </summary>
     public static TlsCipherInfo BuildCipherInfo(TlsCipherSuite suite)
+        => BuildCipherInfo(suite.ToString());
+
+    /// <summary>
+    /// Builds a cipher info record from a supported cipher suite name.
+    /// </summary>
+    public static TlsCipherInfo BuildCipherInfo(string suiteName)
     {
-        var (strength, keyExchange, authentication, encryption) = ClassifyCipher(suite);
+        var (strength, keyExchange, authentication, encryption) = ClassifyCipher(suiteName);
         return new TlsCipherInfo
         {
-            SuiteName = suite.ToString(),
+            SuiteName = suiteName,
             Strength = strength,
+            KeyExchange = keyExchange,
+            Authentication = authentication,
+            Encryption = encryption
+        };
+    }
+
+    /// <summary>
+    /// Builds a weak cipher info record from an accepted weak suite name.
+    /// </summary>
+    public static TlsCipherInfo BuildWeakCipherInfo(string suiteName)
+    {
+        var (_, keyExchange, authentication, encryption) = ClassifyCipher(suiteName);
+        return new TlsCipherInfo
+        {
+            SuiteName = suiteName,
+            Strength = CipherStrength.Weak,
             KeyExchange = keyExchange,
             Authentication = authentication,
             Encryption = encryption
@@ -673,6 +737,53 @@ public static class TlsAuditEngine
             TlsHelloVerdict.Closed => TlsProbeStatus.NotSupported,
             _ => TlsProbeStatus.NotTested
         };
+    }
+
+    /// <summary>
+    /// Probes all weak cipher suites from <see cref="TlsHelloProbe.WeakSuites"/> against
+    /// a server at the specified protocol version using repeated multi-suite ClientHello offers.
+    /// </summary>
+    public static async Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(
+        string host, int port, SslProtocols protocol, CancellationToken ct)
+    {
+#pragma warning disable CA5397, CS0618, SYSLIB0039
+        ushort? wireVersion = protocol switch
+        {
+            SslProtocols.Ssl3 => TlsHelloProbe.Ssl30,
+            SslProtocols.Tls => TlsHelloProbe.Tls10,
+            SslProtocols.Tls11 => TlsHelloProbe.Tls11,
+            SslProtocols.Tls12 => TlsHelloProbe.Tls12,
+            _ => null
+        };
+#pragma warning restore CA5397, CS0618, SYSLIB0039
+
+        if (wireVersion is not { } version)
+            return TlsWeakCipherProbeResult.NotTested;
+
+        var remaining = TlsHelloProbe.WeakSuites.Keys.ToList();
+        var accepted = new List<ushort>();
+
+        while (remaining.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = await TlsHelloProbe.ProbeAsync(
+                host, port, version, remaining, ConnectionTimeout, ct).ConfigureAwait(false);
+
+            if (result.CipherSuite is { } suite
+                && TlsHelloProbe.WeakSuites.ContainsKey(suite)
+                && remaining.Remove(suite))
+            {
+                accepted.Add(suite);
+                continue;
+            }
+
+            if (result.Verdict == TlsHelloVerdict.Refused || result.Verdict == TlsHelloVerdict.Closed)
+                return new TlsWeakCipherProbeResult(accepted, Completed: true);
+
+            return new TlsWeakCipherProbeResult(accepted, Completed: false);
+        }
+
+        return new TlsWeakCipherProbeResult(accepted, Completed: true);
     }
 
     /// <summary>
