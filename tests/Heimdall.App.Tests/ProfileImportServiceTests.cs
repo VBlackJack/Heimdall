@@ -119,6 +119,44 @@ public sealed class ProfileImportServiceTests
     }
 
     [Fact]
+    public void ReadJsonConfigDocument_StripsNullServerAndGatewayEntries()
+    {
+        ProfileConfigDocument document = ProfileImportService.ReadJsonConfigDocument(
+            "{\"servers\":[null],\"gateways\":[null]}");
+
+        Assert.Empty(document.Servers);
+        Assert.Empty(document.Gateways);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Json_CanonicalizesApprovedHostInPreviewAndCommit()
+    {
+        using var fixture = new ProfileImportFixture();
+        const string rawHost = "  Server01.Example.COM ";
+        ProfileConfigDocument document = new()
+        {
+            Servers =
+            [
+                new ServerProfileDto
+                {
+                    Id = "json-canonical-host",
+                    DisplayName = "CanonicalHost",
+                    ConnectionType = "SSH",
+                    RemoteServer = rawHost,
+                    SshPort = 22
+                }
+            ]
+        };
+        string path = await fixture.WriteConfigDocumentAsync("canonical-host.json", document);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        Assert.Equal(1, result.ImportedCount);
+        ServerProfileDto stored = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Equal(ImportedProfileValidator.CanonicalizeHost(rawHost), stored.RemoteServer);
+    }
+
+    [Fact]
     public async Task ImportFromPathAsync_LegacyMultimonProfile_KeepsMultiMonitorThroughTheDefensiveCopy()
     {
         using ProfileImportFixture fixture = new();

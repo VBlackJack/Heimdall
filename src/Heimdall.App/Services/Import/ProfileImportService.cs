@@ -280,6 +280,11 @@ public sealed class ProfileImportService(
                 : candidate.DisplayName.Trim();
             candidate.DisplayName = proposedName;
             IReadOnlyList<string> errors = ImportedProfileValidator.Validate(candidate, SupportedConnectionTypes);
+            if (errors.Count == 0)
+            {
+                ImportedProfileValidator.ApplyApprovedHosts(candidate);
+            }
+
             previewCandidates.Add(candidate);
             validationErrors.Add(errors);
 
@@ -587,16 +592,26 @@ public sealed class ProfileImportService(
         using JsonDocument document = JsonDocument.Parse(json);
         return document.RootElement.ValueKind switch
         {
-            JsonValueKind.Array => new ProfileConfigDocument
+            JsonValueKind.Array => StripNullEntries(new ProfileConfigDocument
             {
                 SchemaVersion = 1,
                 Servers = JsonSerializer.Deserialize<List<ServerProfileDto>>(json, ProfileJsonOptions) ?? [],
                 Gateways = []
-            },
+            }),
             JsonValueKind.Object => SanitizeGatewaySecrets(
-                JsonSerializer.Deserialize<ProfileConfigDocument>(json, ProfileJsonOptions) ?? new ProfileConfigDocument()),
+                StripNullEntries(
+                    JsonSerializer.Deserialize<ProfileConfigDocument>(json, ProfileJsonOptions) ?? new ProfileConfigDocument())),
             _ => throw new JsonException("Expected a profile array or config object.")
         };
+    }
+
+    private static ProfileConfigDocument StripNullEntries(ProfileConfigDocument document)
+    {
+        document.Servers ??= [];
+        document.Gateways ??= [];
+        document.Servers.RemoveAll(x => x is null);
+        document.Gateways.RemoveAll(x => x is null);
+        return document;
     }
 
     private static ProfileConfigDocument SanitizeGatewaySecrets(ProfileConfigDocument document)

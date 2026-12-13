@@ -78,6 +78,32 @@ public sealed class CommandLibraryTransferServiceTests
         });
     }
 
+    [Fact]
+    public async Task ImportAsync_NullActionEntry_SkipsNullAndImportsValid()
+    {
+        var service = new CommandLibraryTransferService();
+        var actionService = new FakeActionService([]);
+
+        var json = JsonSerializer.Serialize(new
+        {
+            actions = new object?[]
+            {
+                null,
+                new { publicId = Guid.NewGuid(), id = "imp-valid", title = "Valid", category = "Net" }
+            }
+        });
+
+        await WithTempFileAsync(json, async path =>
+        {
+            var result = await service.ImportAsync(actionService, path);
+
+            Assert.Equal(CommandLibraryImportOutcome.Success, result.Outcome);
+            Assert.Equal(1, result.Imported);
+            Assert.Equal(1, result.Skipped);
+            Assert.Single(await actionService.GetAllActionsAsync());
+        });
+    }
+
     // A-05: an imported action keeps at most MaxActionExamplesCount examples per list. It is
     // truncated, not refused, and the dropped examples are counted in the result.
     [Fact]

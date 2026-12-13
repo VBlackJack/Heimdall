@@ -20,6 +20,8 @@ namespace Heimdall.App.Services.Import;
 
 internal static class GatewayImportReconciler
 {
+    private const int MaxPort = 65535;
+
     public static GatewayImportReconciliationResult Reconcile(
         IReadOnlyList<SshGatewayDto> existingGateways,
         IReadOnlyList<SshGatewayDto> importedGateways,
@@ -47,7 +49,7 @@ internal static class GatewayImportReconciler
 
         foreach (SshGatewayDto imported in importedGateways)
         {
-            if (!HasUsableIdentity(imported))
+            if (!IsImportable(imported))
             {
                 continue;
             }
@@ -197,6 +199,11 @@ internal static class GatewayImportReconciler
             }
         }
     }
+
+    private static bool IsImportable(SshGatewayDto gateway) =>
+        HasUsableIdentity(gateway)
+        && gateway.Port <= MaxPort
+        && ImportedProfileValidator.CanonicalizeHost(gateway.Host) is not null;
 
     private static bool HasUsableIdentity(SshGatewayDto gateway) =>
         !string.IsNullOrWhiteSpace(gateway.Host) && gateway.Port > 0;
