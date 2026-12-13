@@ -23,6 +23,7 @@ namespace Heimdall.App.Services;
 public static partial class SimpleMarkdownConverter
 {
     private const char MaxStrippedControlOrSpaceChar = '\x20';
+    private const int NetworkPathPrefixLength = 2;
     private const string HttpScheme = "http";
     private const string HttpsScheme = "https";
     private const string MailtoScheme = "mailto";
@@ -464,6 +465,15 @@ public static partial class SimpleMarkdownConverter
 
         var cleaned = normalized.ToString();
         if (cleaned.Length == 0)
+        {
+            return false;
+        }
+
+        // Protocol-relative and UNC forms ("//host", "\\host", "/\host") resolve to a foreign host
+        // or an SMB share when the exported HTML is opened from disk: refuse them.
+        if (cleaned.Length >= NetworkPathPrefixLength
+            && cleaned[0] is '/' or '\\'
+            && cleaned[1] is '/' or '\\')
         {
             return false;
         }

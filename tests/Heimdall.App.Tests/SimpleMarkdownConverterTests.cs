@@ -339,6 +339,10 @@ public class SimpleMarkdownConverterTests
     [InlineData("data:text/html,x")]
     [InlineData("file:///C:/Windows/win.ini")]
     [InlineData(@"C:\Windows\win.ini")]
+    [InlineData("//evil.example/x")]
+    [InlineData(@"\\evil\share\a.png")]
+    [InlineData(@"/\evil\x")]
+    [InlineData(@"\/evil\x")]
     public void Link_WithDisallowedScheme_RendersOnlyLabelWithoutHref(string dangerousUrl)
     {
         var result = SimpleMarkdownConverter.ToHtmlFragment($"[click **here**]({dangerousUrl})").Trim();
@@ -352,6 +356,10 @@ public class SimpleMarkdownConverterTests
     [InlineData("javascript:alert(1)")]
     [InlineData("data:text/html,x")]
     [InlineData("file:///C:/secret.png")]
+    [InlineData("//evil.example/x")]
+    [InlineData(@"\\evil\share\a.png")]
+    [InlineData(@"/\evil\x")]
+    [InlineData(@"\/evil\x")]
     public void Image_WithDisallowedScheme_RendersEncodedAltWithoutImgTag(string dangerousUrl)
     {
         var result = SimpleMarkdownConverter.ToHtmlFragment($"![<diagram>]({dangerousUrl})").Trim();
@@ -366,6 +374,7 @@ public class SimpleMarkdownConverterTests
     [InlineData("mailto:user@example.com")]
     [InlineData("#a")]
     [InlineData("docs/x.md")]
+    [InlineData("/docs/x.md")]
     public void Link_WithAllowedSchemeOrRelativeUrl_RendersAnchor(string safeUrl)
     {
         var result = SimpleMarkdownConverter.ToHtmlFragment($"[open]({safeUrl})").Trim();
@@ -377,6 +386,7 @@ public class SimpleMarkdownConverterTests
     [InlineData("http://example.com/pic.png")]
     [InlineData("https://example.com/pic.png")]
     [InlineData("docs/pic.png")]
+    [InlineData("/docs/pic.png")]
     [InlineData("data:image/png;base64,AA==")]
     public void Image_WithAllowedUrlOrRasterDataUri_RendersImgTag(string safeUrl)
     {
