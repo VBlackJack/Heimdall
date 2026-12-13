@@ -15,6 +15,7 @@
  */
 
 using System.Runtime.InteropServices;
+using Heimdall.Core.Utilities;
 using Microsoft.Win32.SafeHandles;
 
 namespace Heimdall.Core.Recipes;
@@ -39,10 +40,6 @@ internal static class RecipeProgramNative
 
     /// <summary>Needed to open a folder; harmless for a file.</summary>
     private const uint BackupSemantics = 0x02000000;
-
-    private const string ExtendedPathPrefix = @"\\?\";
-
-    private const string ExtendedUncPrefix = @"\\?\UNC\";
 
     /// <summary>
     /// The final path of an existing file or folder, with every reparse point resolved (parents
@@ -76,15 +73,7 @@ internal static class RecipeProgramNative
     /// Removes <c>\\?\</c> from a drive path. A <c>\\?\UNC\</c> path is turned into the plain UNC
     /// form so that it can never be mistaken for a drive path by a later prefix test.
     /// </summary>
-    internal static string StripExtendedPrefix(string path)
-    {
-        if (path.StartsWith(ExtendedUncPrefix, StringComparison.OrdinalIgnoreCase))
-            return @"\\" + path[ExtendedUncPrefix.Length..];
-
-        return path.StartsWith(ExtendedPathPrefix, StringComparison.Ordinal)
-            ? path[ExtendedPathPrefix.Length..]
-            : path;
-    }
+    internal static string StripExtendedPrefix(string path) => ExtendedLengthPath.Strip(path);
 
     /// <summary>The OEM code page of the machine (the code page of a console child), or 0 off Windows.</summary>
     internal static int OemCodePage() => OperatingSystem.IsWindows() ? (int)GetOEMCP() : 0;
