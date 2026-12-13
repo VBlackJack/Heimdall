@@ -35,6 +35,15 @@ public class SchemaValidatorTests
     }
 
     [Fact]
+    public void IsValidHost_RejectsHostPortAndUnmatchedBracketAndAcceptsIpv6()
+    {
+        Assert.False(SchemaValidator.IsValidHost("db01:3389"));
+        Assert.False(SchemaValidator.IsValidHost("[fe80::1"));
+        Assert.True(SchemaValidator.IsValidHost("fe80::1"));
+        Assert.True(SchemaValidator.IsValidHost("[::1]"));
+    }
+
+    [Fact]
     public void ValidateSettings_CustomValidSettings_IsValid()
     {
         var settings = new AppSettings

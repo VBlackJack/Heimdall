@@ -101,9 +101,15 @@ public sealed partial class CertificateGeneratorViewModel : ObservableObject, ID
 
     public bool CanGenerate => !IsGenerating;
 
-    public bool HasResult => _selfSignedResult is not null || _caLeafResult is not null;
+    private SelfSignedCertificateResult? SelfSignedForMode =>
+        Mode == CertificateMode.SelfSigned ? _selfSignedResult : null;
 
-    public string FingerprintText => _selfSignedResult?.Fingerprint ?? _caLeafResult?.Fingerprint ?? string.Empty;
+    private CaLeafCertificateResult? CaLeafForMode =>
+        Mode == CertificateMode.CaLeaf ? _caLeafResult : null;
+
+    public bool HasResult => SelfSignedForMode is not null || CaLeafForMode is not null;
+
+    public string FingerprintText => SelfSignedForMode?.Fingerprint ?? CaLeafForMode?.Fingerprint ?? string.Empty;
 
     public string CurrentCertPem => Mode == CertificateMode.CaLeaf
         ? _caLeafResult?.CaCertPem ?? string.Empty
@@ -356,7 +362,9 @@ public sealed partial class CertificateGeneratorViewModel : ObservableObject, ID
     [RelayCommand]
     private void SavePfx()
     {
-        if (_selfSignedResult is null && _caLeafResult is null)
+        SelfSignedCertificateResult? selfSigned = SelfSignedForMode;
+        CaLeafCertificateResult? caLeaf = CaLeafForMode;
+        if (selfSigned is null && caLeaf is null)
         {
             return;
         }
@@ -375,9 +383,9 @@ public sealed partial class CertificateGeneratorViewModel : ObservableObject, ID
 
                     try
                     {
-                        var bytes = _selfSignedResult is not null
-                            ? _service.BuildPfx(_selfSignedResult, password)
-                            : _service.BuildPfx(_caLeafResult!, password);
+                        var bytes = selfSigned is not null
+                            ? _service.BuildPfx(selfSigned, password)
+                            : _service.BuildPfx(caLeaf!, password);
 
                         SaveFileRequested?.Invoke(
                             this,

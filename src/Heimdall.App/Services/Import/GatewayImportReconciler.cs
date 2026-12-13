@@ -47,7 +47,7 @@ internal static class GatewayImportReconciler
 
         foreach (SshGatewayDto imported in importedGateways)
         {
-            if (!HasUsableIdentity(imported))
+            if (!IsImportable(imported))
             {
                 continue;
             }
@@ -197,6 +197,11 @@ internal static class GatewayImportReconciler
             }
         }
     }
+
+    private static bool IsImportable(SshGatewayDto gateway) =>
+        HasUsableIdentity(gateway)
+        && gateway.Port <= System.Net.IPEndPoint.MaxPort
+        && ImportedProfileValidator.CanonicalizeHost(gateway.Host) is not null;
 
     private static bool HasUsableIdentity(SshGatewayDto gateway) =>
         !string.IsNullOrWhiteSpace(gateway.Host) && gateway.Port > 0;

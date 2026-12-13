@@ -166,6 +166,20 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.True(AdHocProfileIds.IsAdHoc(row.Id));
     }
 
+    [Theory]
+    [InlineData("root@h:99999999999")]
+    [InlineData("root@h:70000")]
+    [InlineData("root@h:0")]
+    public void Palette_UserAtHostQueryWithOutOfRangePort_ReturnsNoAdHocItemWithoutThrowing(string query)
+    {
+        using TestHarness harness = TestHarness.Create();
+        CommandPaletteViewModel palette = harness.Main.CommandPalette;
+
+        palette.SearchText = query;
+
+        Assert.Empty(palette.Results);
+    }
+
     // The control that keeps the two assertions above meaningful: a row built from the
     // inventory is not marked, so the mark measures the mint sites and not a default.
     [Fact]

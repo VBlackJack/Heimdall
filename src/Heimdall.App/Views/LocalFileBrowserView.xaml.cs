@@ -17,6 +17,7 @@
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -506,7 +507,15 @@ public partial class LocalFileBrowserView : UserControl
             fileList.Add(entry.FullPath);
         }
 
-        Clipboard.SetFileDropList(fileList);
+        try
+        {
+            Clipboard.SetFileDropList(fileList);
+        }
+        catch (ExternalException ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                "[LocalFileBrowser] copy handler failed", ex);
+        }
     }
 
     private async void OnCtxPaste(object sender, RoutedEventArgs e)

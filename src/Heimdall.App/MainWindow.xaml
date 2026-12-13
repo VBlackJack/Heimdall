@@ -4336,7 +4336,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.PlinkPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPlinkPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.PlinkPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPlinkPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsPlinkPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowsePlinkPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowsePlinkPathClick"
@@ -4358,7 +4358,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.PuttyPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPuttyPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.PuttyPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsPuttyPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsPuttyPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowsePuttyPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowsePuttyPathClick"
@@ -4380,7 +4380,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.OpenSshPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsOpenSshPathLabel}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.OpenSshPath, UpdateSourceTrigger=LostFocus}" AutomationProperties.LabeledBy="{x:Reference Mw_SettingsOpenSshPathLabel}"
                                                      AutomationProperties.HelpText="{loc:Translate SettingsOpenSshPathHint}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowseOpenSshPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowseOpenSshPathClick"
@@ -6410,7 +6410,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox Grid.Column="0" Text="{Binding Settings.ExternalEditorPath, UpdateSourceTrigger=PropertyChanged}"
+                                            <TextBox Grid.Column="0" Text="{Binding Settings.ExternalEditorPath, UpdateSourceTrigger=LostFocus}"
                                                      AutomationProperties.LabeledBy="{x:Reference Mw_SettingsEditorPathLabel}"/>
                                             <Button Grid.Column="1" x:Name="Mw_SettingsBrowseEditorPath"
                                                     Padding="6,2" Margin="4,0,0,0" Click="OnBrowseEditorPathClick"

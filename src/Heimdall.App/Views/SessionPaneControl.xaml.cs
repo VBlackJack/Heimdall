@@ -408,9 +408,8 @@ public partial class SessionPaneControl : UserControl
     /// </remarks>
     private void UpdateEditProfileAvailability()
     {
-
         bool editable = TryFindOwningSession(out _, out SessionTabViewModel? session)
-            && !string.IsNullOrEmpty(session.ProfileLookupServerId);
+            && session.HasEditableProfileFor(_model);
 
         EditProfileButton.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -292,4 +292,26 @@ public sealed class SessionTabViewModelTests
 
         Assert.Contains(nameof(SessionTabViewModel.HostControl), changed);
     }
+
+    [Fact]
+    public void HasEditableProfileFor_RejectsAdHocPrimaryPaneAndAllowsSavedSecondaryPane()
+    {
+        var primaryPane = new Heimdall.Core.Models.SessionPaneModel
+        {
+            ServerId = $"{AdHocProfileIds.Prefix}12345"
+        };
+        var secondaryPane = new Heimdall.Core.Models.SessionPaneModel
+        {
+            ServerId = "saved-server-1"
+        };
+        var vm = new SessionTabViewModel();
+        vm.SetRootContent(new Heimdall.Core.Models.SplitContainerModel
+        {
+            First = primaryPane,
+            Second = secondaryPane
+        });
+
+        Assert.False(vm.HasEditableProfileFor(primaryPane));
+        Assert.True(vm.HasEditableProfileFor(secondaryPane));
+    }
 }

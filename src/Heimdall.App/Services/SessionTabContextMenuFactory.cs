@@ -827,31 +827,32 @@ public sealed class SessionTabContextMenuFactory
         };
         macroRecordItem.Click += async (_, _) =>
         {
-            if (sshView.IsRecordingMacro)
+            try
             {
-                var entries = sshView.StopRecording();
-                if (entries.Count > 0)
+                if (sshView.IsRecordingMacro)
                 {
-                    var name = await vm.DialogService.ShowInputAsync(
-                        vm.Localize("MacroNameTitle"),
-                        vm.Localize("MacroNamePrompt"));
-
-                    if (!string.IsNullOrWhiteSpace(name))
+                    var entries = sshView.StopRecording();
+                    if (entries.Count > 0)
                     {
-                        var macro = new TerminalMacro
+                        var name = await vm.DialogService.ShowInputAsync(
+                            vm.Localize("MacroNameTitle"),
+                            vm.Localize("MacroNamePrompt"));
+
+                        if (!string.IsNullOrWhiteSpace(name))
                         {
-                            Name = name,
-                            Entries = entries
-                        };
-                        await MacroService.SaveMacroAsync(macro);
-                        vm.StatusText = string.Format(vm.Localize("MacroRecordingStopped"), name);
+                            await SaveRecordedMacroAsync(vm, name, entries, MacroService.SaveMacroAsync);
+                        }
                     }
                 }
+                else
+                {
+                    sshView.StartRecording();
+                    vm.StatusText = vm.Localize("MacroRecordingStarted");
+                }
             }
-            else
+            catch (Exception ex)
             {
-                sshView.StartRecording();
-                vm.StatusText = vm.Localize("MacroRecordingStarted");
+                FileLogger.Warn("Macro recording handler failed", ex);
             }
         };
         menu.Items.Add(macroRecordItem);
@@ -1088,6 +1089,30 @@ public sealed class SessionTabContextMenuFactory
             var closeSecItem = new MenuItem { Header = vm.Localize("SplitCloseSecondary") };
             closeSecItem.Click += (_, _) => vm.CloseSecondaryPaneCommand.Execute(session);
             menu.Items.Add(closeSecItem);
+        }
+    }
+
+    internal static async Task SaveRecordedMacroAsync(
+        MainViewModel vm,
+        string name,
+        List<MacroEntry> entries,
+        Func<TerminalMacro, Task> save)
+    {
+        var macro = new TerminalMacro
+        {
+            Name = name,
+            Entries = entries
+        };
+
+        try
+        {
+            await save(macro);
+            vm.StatusText = string.Format(vm.Localize("MacroRecordingStopped"), name);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn("Macro save failed", ex);
+            vm.StatusText = vm.Localize("MacroSaveFailed");
         }
     }
 }

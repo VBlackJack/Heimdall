@@ -136,7 +136,7 @@ public sealed class CommandLibraryTransferService(
     /// updated in place, keeping its local identity, creation date and last run; a new one is
     /// added; one without a name, or matching a runbook the operator does not own, is skipped.
     /// </summary>
-    private static async Task<(int Imported, int Updated, int Skipped)> MergeRunbooksAsync(
+    internal static async Task<(int Imported, int Updated, int Skipped)> MergeRunbooksAsync(
         IBatchService batchService,
         IReadOnlyList<RunbookTransferModel> runbooks)
     {
@@ -144,7 +144,9 @@ public sealed class CommandLibraryTransferService(
 
         foreach (var model in runbooks)
         {
-            if (string.IsNullOrWhiteSpace(model.Name) || model.Name.Length > AppConstants.MaxImportActionTitleLength)
+            if (model is null
+                || string.IsNullOrWhiteSpace(model.Name)
+                || model.Name.Length > AppConstants.MaxImportActionTitleLength)
             {
                 skipped++;
                 continue;
@@ -196,7 +198,8 @@ public sealed class CommandLibraryTransferService(
 
         foreach (var action in actions)
         {
-            if (string.IsNullOrWhiteSpace(action.Title)
+            if (action is null
+                || string.IsNullOrWhiteSpace(action.Title)
                 || string.IsNullOrWhiteSpace(action.Category)
                 || action.Title.Length > AppConstants.MaxImportActionTitleLength
                 || action.Category.Length > AppConstants.MaxImportActionCategoryLength)

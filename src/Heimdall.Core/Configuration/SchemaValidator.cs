@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Models;
 using Heimdall.Core.Rdp;
@@ -187,7 +189,8 @@ public static partial class SchemaValidator
             errors.Add($"{nameof(server.RemoteServer)}: required.");
         }
         else if (!string.IsNullOrWhiteSpace(server.RemoteServer)
-            && !HostnameRegex().IsMatch(server.RemoteServer))
+            && !HostnameRegex().IsMatch(server.RemoteServer)
+            && !IsIpv6Literal(server.RemoteServer))
         {
             errors.Add($"{nameof(server.RemoteServer)}: invalid hostname or IP address.");
         }
@@ -337,7 +340,8 @@ public static partial class SchemaValidator
         {
             errors.Add($"{nameof(gateway.Host)}: required.");
         }
-        else if (!HostnameRegex().IsMatch(gateway.Host))
+        else if (!HostnameRegex().IsMatch(gateway.Host)
+            && !IsIpv6Literal(gateway.Host))
         {
             errors.Add($"{nameof(gateway.Host)}: invalid hostname or IP address.");
         }
@@ -450,12 +454,42 @@ public static partial class SchemaValidator
     /// so a value read from a file cannot pass for an option of a local client.
     /// </summary>
     public static bool IsValidHost(string? host) =>
-        !string.IsNullOrWhiteSpace(host) && HostnameRegex().IsMatch(host);
+        !string.IsNullOrWhiteSpace(host)
+        && (HostnameRegex().IsMatch(host) || IsIpv6Literal(host));
+
+    private static bool IsIpv6Literal(string host)
+    {
+        bool hasOpen = host.StartsWith('[');
+        bool hasClose = host.EndsWith(']');
+        if (hasOpen != hasClose)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> inner = hasOpen
+            ? host.AsSpan(1, host.Length - 2)
+            : host.AsSpan();
+        if (inner.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (char ch in inner)
+        {
+            if (!char.IsAsciiHexDigit(ch) && ch is not (':' or '.'))
+            {
+                return false;
+            }
+        }
+
+        return IPAddress.TryParse(inner, out IPAddress? address)
+            && address.AddressFamily == AddressFamily.InterNetworkV6;
+    }
 
     /// <summary>
-    /// Matches valid hostnames, FQDNs, IPv4, and IPv6 addresses.
+    /// Matches valid hostnames, FQDNs, and IPv4 addresses.
     /// </summary>
-    [GeneratedRegex(@"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$|^\d{1,3}(?:\.\d{1,3}){3}$|^\[?[0-9a-fA-F:]+\]?$")]
+    [GeneratedRegex(@"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$|^\d{1,3}(?:\.\d{1,3}){3}$")]
     private static partial Regex HostnameRegex();
 }
 
