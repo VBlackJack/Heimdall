@@ -361,6 +361,11 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             return Task.Run(() => TestCipherSuiteViaTunnel(host, port, suite, ct), ct);
         }
 
+        /// <summary>
+        /// Probes weak cipher suites at the requested protocol version. Through an SSH gateway
+        /// tunnel this always returns <see cref="TlsWeakCipherProbeResult.NotTested"/> because
+        /// current OpenSSL builds cannot offer DES, NULL, or EXPORT suites for an honest probe.
+        /// </summary>
         public Task<TlsWeakCipherProbeResult> ProbeWeakCipherSuitesAsync(
             string host, int port, SslProtocols protocol, CancellationToken ct)
         {
