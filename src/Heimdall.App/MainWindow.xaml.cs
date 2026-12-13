@@ -1098,9 +1098,14 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
-    private void OnAboutTabChecked(object sender, RoutedEventArgs e)
+    private async void OnAboutTabChecked(object sender, RoutedEventArgs e)
     {
-        SwitchToTab(ShellTab.About);
+        try
+        {
+            if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
+            SwitchToTab(ShellTab.About);
+        }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private void SwitchToTab(string tabName)
@@ -2796,21 +2801,27 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
     private async void OnSidebarToolsSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (_suppressSidebarLaunch)
+        try
         {
-            _suppressSidebarLaunch = false;
-            return;
+            if (_suppressSidebarLaunch)
+            {
+                _suppressSidebarLaunch = false;
+                return;
+            }
+
+            if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
+            if (DataContext is not MainViewModel vm) return;
+
+            if (!await CheckUnsavedSettingsAsync()) return;
+
+            // Match the full-page Tools tab: make sure the session panel is visible
+            // before opening the tool tab. Tab-strip navigation stays in the view.
+            TabSessions.IsChecked = true;
+            SwitchToTab(ShellTab.Sessions);
+
+            await vm.Sidebar.LaunchToolAsync(item);
         }
-
-        if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
-        if (DataContext is not MainViewModel vm) return;
-
-        // Match the full-page Tools tab: make sure the session panel is visible
-        // before opening the tool tab. Tab-strip navigation stays in the view.
-        TabSessions.IsChecked = true;
-        SwitchToTab(ShellTab.Sessions);
-
-        await vm.Sidebar.LaunchToolAsync(item);
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Sidebar tool launch failed", ex); }
     }
 
     private async void OnSidebarToolContextMenuClick(object sender, RoutedEventArgs e)
