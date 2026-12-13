@@ -49,12 +49,16 @@ public sealed class DiagramEditorGuardTests
     private const string SaveRequestMember = "private void HandleSaveRequest(string xml)";
     private const string CanCloseMember = "public bool CanClose()";
     private const string OpenDocumentMember = "private void OpenDocument(string? path = null)";
+    private const string InitializeMember = "public void Initialize(ToolContext? context, LocalizationManager? localizer)";
+    private const string ApplyTemplateMember = "private void ApplyTemplate(DiagramTemplate template)";
+    private const string MergeScanMember = "private void MergeScanIntoDocument()";
 
     private const string AcceleratorKeysStatement = "core.Settings.AreBrowserAcceleratorKeysEnabled = false;";
     private const string ScriptDialogsStatement = "core.Settings.AreDefaultScriptDialogsEnabled = false;";
     private const string SaveStatement = "PerformSave(chooseNewLocation: false);";
     private const string ConfirmStatement = "bool allowed = ConfirmDiscardUnsavedChanges();";
     private const string DraftRecoveryStatement = "OfferDraftRecovery();";
+    private const string PersistDraftStatement = "PersistDraftIfDirty();";
 
     /// <summary>
     /// A string literal assigned to <c>Filter</c>. The view source reader blanks every literal,
@@ -126,6 +130,32 @@ public sealed class DiagramEditorGuardTests
         Assert.True(ViewSource.IsStatementOfTheMethodBody(logic, DraftRecoveryStatement),
             "opening a document does not offer the draft a previous run left for it, so work "
                 + "kept on disk is never given back");
+    }
+
+    /// <summary>
+    /// Any entry point that marks the document dirty without waiting for a
+    /// draw.io autosave event must write its recovery draft immediately.
+    /// </summary>
+    [Fact]
+    public void DirtyEntryPoints_PersistARecoveryDraftImmediately()
+    {
+        string initializeLogic = Logic(ViewFile, InitializeMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(initializeLogic, DraftRecoveryStatement),
+            "Initialize does not offer recovery of a draft left behind");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(initializeLogic, PersistDraftStatement),
+            "Initialize does not persist a recovery draft when opened with unsaved content");
+        Assert.True(
+            initializeLogic.IndexOf(DraftRecoveryStatement, StringComparison.Ordinal)
+                < initializeLogic.IndexOf(PersistDraftStatement, StringComparison.Ordinal),
+            "Initialize must offer recovery of any older draft before writing the current one");
+
+        string applyTemplateLogic = Logic(ViewFile, ApplyTemplateMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(applyTemplateLogic, PersistDraftStatement),
+            "ApplyTemplate does not persist a recovery draft after opening an unsaved template");
+
+        string mergeScanLogic = Logic(ViewFile, MergeScanMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(mergeScanLogic, PersistDraftStatement),
+            "MergeScanIntoDocument does not persist a recovery draft after merging a scan");
     }
 
     /// <summary>

@@ -67,6 +67,7 @@ public sealed class SharedSessionSecretStore
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly object _gate = new();
     private List<SecretEntry>? _entries;
+    private bool _hasUnsupportedNewerFormat;
 
     /// <param name="path">The document the secrets are kept in.</param>
     public SharedSessionSecretStore(string path)
@@ -295,7 +296,14 @@ public sealed class SharedSessionSecretStore
             List<SecretEntry> next;
             lock (_gate)
             {
-                next = [.. Entries()];
+                List<SecretEntry> current = Entries();
+                if (_entries is null || _hasUnsupportedNewerFormat)
+                {
+                    FileLogger.Warn("Shared sessions: the remembered passwords could not be saved because the existing document could not be read safely");
+                    return;
+                }
+
+                next = [.. current];
             }
 
             if (!change(next))
@@ -341,23 +349,40 @@ public sealed class SharedSessionSecretStore
             return _entries;
         }
 
-        _entries = [];
         if (!File.Exists(_path))
         {
+            _entries = [];
             return _entries;
         }
 
         try
         {
             SecretDocument? document = JsonSerializer.Deserialize<SecretDocument>(File.ReadAllText(_path));
+            if (document?.FormatVersion > FormatVersion)
+            {
+                _hasUnsupportedNewerFormat = true;
+                _entries = [];
+                return _entries;
+            }
+
             if (document?.FormatVersion == FormatVersion && document.Entries is not null)
             {
                 _entries = [.. document.Entries.Where(entry => entry.IsComplete)];
             }
+            else
+            {
+                _entries = [];
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             FileLogger.Warn("Shared sessions: the remembered passwords could not be read", ex);
+            return [];
+        }
+        catch (JsonException ex)
+        {
+            FileLogger.Warn("Shared sessions: the remembered passwords could not be read", ex);
+            _entries = [];
         }
 
         return _entries;
