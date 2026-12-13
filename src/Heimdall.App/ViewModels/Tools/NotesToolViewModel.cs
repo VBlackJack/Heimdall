@@ -288,6 +288,13 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// True when <paramref name="path"/> identifies the currently open note.
+    /// </summary>
+    public bool IsCurrentNote(string? path) =>
+        !string.IsNullOrEmpty(path)
+        && string.Equals(CurrentNotePath, path, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Moves a note into <paramref name="targetFolder"/>. When it is the open note, its unsaved
     /// edits are written first, so the move carries them.
     /// </summary>

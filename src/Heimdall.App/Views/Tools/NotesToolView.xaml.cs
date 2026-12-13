@@ -319,9 +319,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task DeleteCurrentNoteAsync()
+    private async Task DeleteCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -354,9 +355,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task RenameCurrentNoteAsync()
+    private async Task RenameCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -387,9 +389,10 @@ public partial class NotesToolView : UserControl, IToolView
         }
     }
 
-    private async Task DuplicateCurrentNoteAsync()
+    private async Task DuplicateCurrentNoteAsync(string? expectedPath = null)
     {
-        if (_vm.CurrentNotePath is null)
+        if (_vm.CurrentNotePath is null
+            || (expectedPath is not null && !_vm.IsCurrentNote(expectedPath)))
         {
             return;
         }
@@ -763,7 +766,7 @@ public partial class NotesToolView : UserControl, IToolView
     private async void OnTreeViewPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers != ModifierKeys.None ||
-            NotesTreeView.SelectedItem is not NoteTreeNode { FilePath: not null })
+            NotesTreeView.SelectedItem is not NoteTreeNode { FilePath: string selectedPath })
         {
             return;
         }
@@ -772,12 +775,12 @@ public partial class NotesToolView : UserControl, IToolView
         {
             case Key.F2:
                 e.Handled = true;
-                await RenameCurrentNoteAsync().ConfigureAwait(true);
+                await RenameCurrentNoteAsync(selectedPath).ConfigureAwait(true);
                 break;
 
             case Key.Delete:
                 e.Handled = true;
-                await DeleteCurrentNoteAsync().ConfigureAwait(true);
+                await DeleteCurrentNoteAsync(selectedPath).ConfigureAwait(true);
                 break;
         }
     }
@@ -869,11 +872,11 @@ public partial class NotesToolView : UserControl, IToolView
             TreeContextMenu.Items.Add(new Separator());
 
             var rename = new MenuItem { Header = L("ToolNotesBtnRename") };
-            rename.Click += async (_, _) => await RenameCurrentNoteAsync().ConfigureAwait(true);
+            rename.Click += async (_, _) => await RenameCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(rename);
 
             var duplicate = new MenuItem { Header = L("ToolNotesBtnDuplicate") };
-            duplicate.Click += async (_, _) => await DuplicateCurrentNoteAsync().ConfigureAwait(true);
+            duplicate.Click += async (_, _) => await DuplicateCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(duplicate);
 
             TreeContextMenu.Items.Add(new Separator());
@@ -893,7 +896,7 @@ public partial class NotesToolView : UserControl, IToolView
             {
                 delete.Foreground = treeDeleteBrush;
             }
-            delete.Click += async (_, _) => await DeleteCurrentNoteAsync().ConfigureAwait(true);
+            delete.Click += async (_, _) => await DeleteCurrentNoteAsync(treeItem.FilePath).ConfigureAwait(true);
             TreeContextMenu.Items.Add(delete);
         }
 
