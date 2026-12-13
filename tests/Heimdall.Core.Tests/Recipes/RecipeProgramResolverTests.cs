@@ -355,6 +355,9 @@ public sealed class RecipeProgramResolverTests
     [InlineData("Cmd.Exe.MUI")]
     [InlineData("powershell.exe")]
     [InlineData("MSHTA.EXE")]
+    [InlineData("pwsh.dll")]
+    [InlineData("PWSH.DLL")]
+    [InlineData("powershell_ise.exe")]
     public void AnInnocentNameWhoseVersionResourceNamesAShell_IsRefused(string originalName)
     {
         string path = @"C:\Program Files\Tool\helper.exe";

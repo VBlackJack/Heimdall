@@ -32,6 +32,7 @@ namespace Heimdall.Core.Recipes;
 public static class RecipeSeatBelt
 {
     private const string ExecutableExtension = ".exe";
+    private const string ManagedAssemblyExtension = ".dll";
 
     /// <summary>
     /// Suffix of the language-neutral file named by the version resource of many system tools: the
@@ -50,7 +51,7 @@ public static class RecipeSeatBelt
     /// </summary>
     public static readonly FrozenSet<string> RefusedNames = FrozenSet.ToFrozenSet(
         [
-            "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "wsl", "cscript", "wscript", "mshta",
+            "cmd", "powershell", "powershell_ise", "pwsh", "bash", "sh", "zsh", "wsl", "cscript", "wscript", "mshta",
             "python", "pythonw", "py", "node", "perl", "ruby", "php", "java", "javaw",
             "msiexec", "rundll32", "regsvr32", "regsvcs", "regasm", "installutil", "msbuild",
             "certutil", "bitsadmin", "wmic", "forfiles", "schtasks", "sc", "reg", "net", "net1",
@@ -65,8 +66,8 @@ public static class RecipeSeatBelt
 
     /// <summary>
     /// True when a file name (with or without directory) is on the list, or is a shell target
-    /// according to <see cref="InputValidator.IsShellTarget"/>. A trailing <c>.exe</c> or <c>.exe.mui</c> is ignored, and so
-    /// are trailing dots and spaces, which Windows ignores too.
+    /// according to <see cref="InputValidator.IsShellTarget"/>. A trailing <c>.exe</c>, <c>.dll</c>,
+    /// or <c>.mui</c> suffix is ignored, and so are trailing dots and spaces, which Windows ignores too.
     /// </summary>
     public static bool IsRefusedFileName(string? fileNameOrPath)
     {
@@ -82,6 +83,8 @@ public static class RecipeSeatBelt
 
         if (name.EndsWith(ExecutableExtension, StringComparison.OrdinalIgnoreCase))
             name = name[..^ExecutableExtension.Length];
+        else if (name.EndsWith(ManagedAssemblyExtension, StringComparison.OrdinalIgnoreCase))
+            name = name[..^ManagedAssemblyExtension.Length];
 
         return RefusedNames.Contains(name);
     }
