@@ -410,6 +410,226 @@ public sealed class SessionLogServiceTests : IDisposable
         }
     }
 
+    private const int DefaultTestStreamBufferSize = 4096;
+    private const int ManualFlushIntervalMs = 60_000;
+    private const int FastFlushIntervalMs = 20;
+    private const int ExhaustedFlushAttempts = 4;
+    private static readonly TimeSpan FaultWaitTimeout = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public void Flush_TransientWriteFailure_RetriesAndPreservesAllLines()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController();
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: 1024 * 1024, FlushIntervalMs: ManualFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        fault.ArmRemainingFailures(1);
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("alpha-line\n"));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("beta-line\n"));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("gamma-line\n"));
+
+        service.StopSession("s1");
+
+        fault.TotalFailedWrites.Should().Be(1);
+        string content = ReadAllSharedText(path!);
+        content.Should().Contain("alpha-line");
+        content.Should().Contain("beta-line");
+        content.Should().Contain("gamma-line");
+    }
+
+    [Fact]
+    public async Task Flush_PersistentWriteFailure_ReenqueuesAndWritesAllLinesAfterRecovery()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController(ExhaustedFlushAttempts);
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: 1024 * 1024, FlushIntervalMs: FastFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        fault.ArmIndefinitely();
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("persist-one\n"));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("persist-two\n"));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("persist-three\n"));
+
+        await fault.AttemptsExhausted.WaitAsync(FaultWaitTimeout);
+
+        fault.Disarm();
+        service.StopSession("s1");
+
+        fault.TotalFailedWrites.Should().BeGreaterThanOrEqualTo(ExhaustedFlushAttempts);
+        string content = ReadAllSharedText(path!);
+        content.Should().Contain("persist-one");
+        content.Should().Contain("persist-two");
+        content.Should().Contain("persist-three");
+    }
+
+    private sealed class FaultInjectingStreamController
+    {
+        private readonly int _exhaustionThreshold;
+        private readonly TaskCompletionSource _attemptsExhausted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armedIndefinitely;
+        private int _remainingFailures;
+        private int _totalFailedWrites;
+
+        public FaultInjectingStreamController(int exhaustionThreshold = 0)
+        {
+            _exhaustionThreshold = exhaustionThreshold;
+        }
+
+        public Task AttemptsExhausted => _attemptsExhausted.Task;
+
+        public int TotalFailedWrites => Volatile.Read(ref _totalFailedWrites);
+
+        public void ArmRemainingFailures(int count)
+        {
+            Volatile.Write(ref _armedIndefinitely, 0);
+            Volatile.Write(ref _remainingFailures, count);
+        }
+
+        public void ArmIndefinitely()
+        {
+            Volatile.Write(ref _remainingFailures, 0);
+            Volatile.Write(ref _armedIndefinitely, 1);
+        }
+
+        public void Disarm()
+        {
+            Volatile.Write(ref _armedIndefinitely, 0);
+            Volatile.Write(ref _remainingFailures, 0);
+        }
+
+        public Stream Open(string path)
+        {
+            FileStream inner = new(
+                path,
+                FileMode.Append,
+                FileAccess.Write,
+                FileShare.Read,
+                DefaultTestStreamBufferSize,
+                FileOptions.SequentialScan);
+            return new FaultInjectingStream(inner, this);
+        }
+
+        private bool ShouldFailWrite()
+        {
+            if (Volatile.Read(ref _armedIndefinitely) != 0)
+            {
+                Interlocked.Increment(ref _totalFailedWrites);
+                return true;
+            }
+
+            while (true)
+            {
+                int current = Volatile.Read(ref _remainingFailures);
+                if (current <= 0)
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _remainingFailures, current - 1, current) == current)
+                {
+                    Interlocked.Increment(ref _totalFailedWrites);
+                    return true;
+                }
+            }
+        }
+
+        private void OnFailingStreamDisposed()
+        {
+            if (_exhaustionThreshold > 0 && Volatile.Read(ref _totalFailedWrites) >= _exhaustionThreshold)
+            {
+                _attemptsExhausted.TrySetResult();
+            }
+        }
+
+        private sealed class FaultInjectingStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly FaultInjectingStreamController _controller;
+            private bool _failedOnWrite;
+
+            public FaultInjectingStream(Stream inner, FaultInjectingStreamController controller)
+            {
+                _inner = inner;
+                _controller = controller;
+            }
+
+            public override bool CanRead => _inner.CanRead;
+            public override bool CanSeek => _inner.CanSeek;
+            public override bool CanWrite => _inner.CanWrite;
+            public override long Length => _inner.Length;
+
+            public override long Position
+            {
+                get => _inner.Position;
+                set => _inner.Position = value;
+            }
+
+            public override void Flush() => _inner.Flush();
+
+            public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+
+            public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+
+            public override void SetLength(long value) => _inner.SetLength(value);
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                ThrowIfArmed();
+                _inner.Write(buffer, offset, count);
+            }
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                ThrowIfArmed();
+                _inner.Write(buffer);
+            }
+
+            public override void WriteByte(byte value)
+            {
+                ThrowIfArmed();
+                _inner.WriteByte(value);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _inner.Dispose();
+                    if (_failedOnWrite)
+                    {
+                        _controller.OnFailingStreamDisposed();
+                    }
+                }
+
+                base.Dispose(disposing);
+            }
+
+            private void ThrowIfArmed()
+            {
+                if (_controller.ShouldFailWrite())
+                {
+                    _failedOnWrite = true;
+                    throw new IOException("Simulated disk write failure");
+                }
+            }
+        }
+    }
+
     public void Dispose()
     {
         foreach (string directory in _tempDirectories)
