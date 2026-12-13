@@ -3722,15 +3722,24 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// The parser's own warnings, then one localized line per server it had to leave out for
     /// lack of a name, so an unnamed server is never dropped without a word.
     /// </summary>
-    private List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
+    internal List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
     {
         var warnings = new List<string>();
-        int warningCount = result.ParseError is not null && result.Warnings.Count > 0
-            ? result.Warnings.Count - 1
-            : result.Warnings.Count;
-        for (int index = 0; index < warningCount; index++)
+        string? rawParseErrorWarning = result.ParseError is not null
+            ? RdcManImporter.ImportResult.FormatParseErrorWarning(result.ParseError)
+            : null;
+        bool skippedParseErrorWarning = false;
+        foreach (string warning in result.Warnings)
         {
-            warnings.Add(result.Warnings[index]);
+            if (!skippedParseErrorWarning
+                && rawParseErrorWarning is not null
+                && string.Equals(warning, rawParseErrorWarning, StringComparison.Ordinal))
+            {
+                skippedParseErrorWarning = true;
+                continue;
+            }
+
+            warnings.Add(warning);
         }
 
         if (result.ParseError is not null)
@@ -3908,9 +3917,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             var updatedText = _localizer.FormatCount(mergeResult.Updated, "CitrixScanUpdatedOne", "CitrixScanUpdated", mergeResult.Updated);
             var unchangedText = _localizer.FormatCount(mergeResult.Unchanged, "CitrixScanUnchangedOne", "CitrixScanUnchanged", mergeResult.Unchanged);
             var statusMsg = _localizer.FormatCount(mergeResult.Added, "CitrixScanSuccessOne", "CitrixScanSuccess", mergeResult.Added, updatedText, unchangedText);
-            if (scanResult.Warnings.Count > 0)
+            if (scanResult.Issues.Count > 0)
             {
-                statusMsg += "\n\n" + string.Join("\n", scanResult.Warnings.Take(5));
+                statusMsg += "\n\n" + string.Join("\n", scanResult.Issues.Take(5).Select(FormatCitrixIssue));
             }
 
             _dialogService.ShowInfo(_localizer["CitrixScanTitle"], statusMsg);
