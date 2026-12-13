@@ -41,6 +41,7 @@ using Heimdall.Core.Models;
 using Heimdall.Core.Rdp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace Heimdall.App;
 
@@ -4040,9 +4041,14 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.CloseCommand.Execute(null);
     }
 
+    /// <summary>
+    /// Returns whether the command palette should handle Enter for the currently focused element.
+    /// Buttons and hyperlinks keep Enter so keyboard users can activate them directly.
+    /// </summary>
+    /// <param name="focused">The currently focused input element, if any.</param>
     internal static bool PaletteOwnsEnter(IInputElement? focused)
     {
-        return focused is not System.Windows.Controls.Primitives.ButtonBase and not Hyperlink;
+        return focused is not ButtonBase and not Hyperlink;
     }
 
     private void OnPaletteKeyDown(object sender, KeyEventArgs e)

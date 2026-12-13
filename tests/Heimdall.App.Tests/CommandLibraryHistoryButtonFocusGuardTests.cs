@@ -38,13 +38,31 @@ public sealed class CommandLibraryHistoryButtonFocusGuardTests
     [Fact]
     public void HistoryActionButtons_AreNotMarkedUnfocusable()
     {
-        XDocument markup = XDocument.Load(
-            Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "Tools", "CommandLibraryView.xaml"),
-            LoadOptions.SetLineInfo);
+        XDocument markup = LoadCommandLibraryView();
+        List<XElement> guardedButtons = GuardedHistoryButtons(markup).ToList();
 
+        Assert.Equal(2, guardedButtons.Count);
         Assert.Empty(
             UnfocusableHistoryButtons(markup)
                 .Select(e => $"{e.Name.LocalName} at line {((IXmlLineInfo)e).LineNumber}"));
+    }
+
+    [Fact]
+    public void HistoryActionButtons_CopyPrecedesReplayInReadingOrder()
+    {
+        XDocument markup = LoadCommandLibraryView();
+        List<XElement> guardedButtons = GuardedHistoryButtons(markup).ToList();
+
+        Assert.Equal(2, guardedButtons.Count);
+        Assert.Contains("CopyHistoryEntryCommand", guardedButtons[0].Attribute("Command")?.Value ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("ReplayHistoryEntryCommand", guardedButtons[1].Attribute("Command")?.Value ?? string.Empty, StringComparison.Ordinal);
+
+        XElement? container = guardedButtons[0].Parent;
+        Assert.NotNull(container);
+        Assert.Same(container, guardedButtons[1].Parent);
+        Assert.Equal(Presentation + "StackPanel", container.Name);
+        Assert.Equal("Horizontal", container.Attribute("Orientation")?.Value);
+        Assert.Equal("Right", container.Attribute("DockPanel.Dock")?.Value);
     }
 
     /// <summary>Positive control: the scan detects an unfocusable guarded button.</summary>
@@ -61,25 +79,30 @@ public sealed class CommandLibraryHistoryButtonFocusGuardTests
         Assert.Equal(2, UnfocusableHistoryButtons(inline).Count());
     }
 
-    private static IEnumerable<XElement> UnfocusableHistoryButtons(XDocument markup)
+    private static XDocument LoadCommandLibraryView()
+    {
+        return XDocument.Load(
+            Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "Tools", "CommandLibraryView.xaml"),
+            LoadOptions.SetLineInfo);
+    }
+
+    private static IEnumerable<XElement> GuardedHistoryButtons(XDocument markup)
     {
         return markup
             .Descendants(Presentation + "Button")
             .Where(button =>
             {
                 string? command = button.Attribute("Command")?.Value;
-                if (string.IsNullOrEmpty(command))
-                {
-                    return false;
-                }
+                return !string.IsNullOrEmpty(command)
+                    && GuardedCommands.Any(name => command.Contains(name, StringComparison.Ordinal));
+            });
+    }
 
-                bool isGuarded = GuardedCommands.Any(
-                    name => command.Contains(name, StringComparison.Ordinal));
-                if (!isGuarded)
-                {
-                    return false;
-                }
-
+    private static IEnumerable<XElement> UnfocusableHistoryButtons(XDocument markup)
+    {
+        return GuardedHistoryButtons(markup)
+            .Where(button =>
+            {
                 string? focusable = button.Attribute("Focusable")?.Value;
                 return string.Equals(focusable, "False", StringComparison.OrdinalIgnoreCase);
             });
