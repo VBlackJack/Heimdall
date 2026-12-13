@@ -24,6 +24,34 @@ namespace Heimdall.App.Tests;
 
 public sealed class TaskSchedulerServiceTests
 {
+    private static readonly TimeSpan InFlightTickTimeout = TimeSpan.FromSeconds(10);
+
+    [Fact]
+    public async Task Dispose_WhileTickInFlight_DoesNotFaultTickCompletion()
+    {
+        var dispatcher = new FakeUiDispatcher();
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowCallbackCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var scheduler = CreateScheduler(
+            dispatcher,
+            CreateDueTask(),
+            async _ =>
+            {
+                callbackStarted.TrySetResult();
+                await allowCallbackCompletion.Task;
+            },
+            () => Task.CompletedTask);
+
+        Task firstTick = InvokeOnTickAsync(scheduler);
+        await callbackStarted.Task.WaitAsync(InFlightTickTimeout);
+
+        scheduler.Dispose();
+
+        allowCallbackCompletion.TrySetResult();
+        await firstTick.WaitAsync(InFlightTickTimeout);
+    }
+
     [Fact]
     public async Task FakeUiDispatcher_InvokeAsyncFuncTask_CompletesAfterInnerTaskAndTracksOverload()
     {

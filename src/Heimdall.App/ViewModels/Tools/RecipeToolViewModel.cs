@@ -297,16 +297,18 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (cancellation.IsCancellationRequested)
-            {
-                Present(new RecipeRunResult(RecipeRunStatus.Cancelled, null, string.Empty, string.Empty, false, null, RecipeRunRefusal.None));
-                return;
-            }
-
-            // The latched flag, not the store again: one read of the store per run.
+            // The latched flag, not the store again: one read of the store per run. Checked before
+            // cancellation so a replacement during comparison reports the stale reason rather than
+            // generic cancellation after ApplyRecipesChanged cancelled the token.
             if (IsStale)
             {
                 SetGeneralError(() => T("RecipeStaleMessage"));
+                return;
+            }
+
+            if (cancellation.IsCancellationRequested)
+            {
+                Present(new RecipeRunResult(RecipeRunStatus.Cancelled, null, string.Empty, string.Empty, false, null, RecipeRunRefusal.None));
                 return;
             }
 
@@ -501,9 +503,31 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
 
     private void OnRecipesChanged()
     {
-        if (!_disposed)
+        if (_disposed)
         {
-            CheckStale();
+            return;
+        }
+
+        if (_services.UiDispatcher is null || _services.UiDispatcher.CheckAccess())
+        {
+            ApplyRecipesChanged();
+            return;
+        }
+
+        _ = _services.UiDispatcher.InvokeAsync(ApplyRecipesChanged);
+    }
+
+    private void ApplyRecipesChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (CheckStale() && IsRunning)
+        {
+            FileLogger.Info($"[Recipes] The run of '{_recipe.Id}' was cancelled: the recipe changed or was removed");
+            CancelRun();
         }
     }
 

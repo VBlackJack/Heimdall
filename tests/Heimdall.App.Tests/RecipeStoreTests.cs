@@ -636,4 +636,32 @@ public sealed class RecipeStoreTests : IDisposable
         Assert.Equal(RecipeStoreFailure.StorageError, result.Failure);
         Assert.Equal(original, File.ReadAllBytes(FileOf("acme.ping")));
     }
+
+    [Fact]
+    public void AnInvalidIndexEntryFileName_EscapesControlCharactersInTheReportedIssue()
+    {
+        Directory.CreateDirectory(RecipesDirectory);
+        string indexJson = """
+            {
+              "schemaVersion": 1,
+              "recipes": [
+                {
+                  "id": "acme.ping",
+                  "fileName": "rcp-acme.ping\r\n[INFO] forged.json",
+                  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                  "resolvedProgramPath": "C:\\Windows\\System32\\ping.exe",
+                  "importedAtUtc": "2026-11-23T10:00:00+00:00"
+                }
+              ]
+            }
+            """;
+        File.WriteAllText(Path.Combine(RecipesDirectory, RecipeStore.IndexFileName), indexJson);
+
+        RecipeLoadResult loaded = NewStore().LoadAll();
+
+        Assert.Empty(loaded.Recipes);
+        RecipeLoadIssue issue = Assert.Single(loaded.Issues);
+        Assert.Equal(RecipeLoadIssueCode.IndexEntryInvalid, issue.Code);
+        Assert.DoesNotContain(issue.FileName, char.IsControl);
+    }
 }

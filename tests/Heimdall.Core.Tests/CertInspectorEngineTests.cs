@@ -32,6 +32,8 @@ public class CertInspectorEngineTests
     [InlineData("*.example.com", "deep.api.example.com", false)]
     [InlineData("*.example.com", "example.com", false)]
     [InlineData("other.example.com", "api.example.com", false)]
+    [InlineData("*.0.0.1", "127.0.0.1", false)]
+    [InlineData("127.0.0.1", "127.0.0.1", true)]
     public void MatchesHostname_ReturnsExpected(string pattern, string host, bool expected)
     {
         var result = CertInspectorEngine.MatchesHostname(pattern, host);
@@ -212,6 +214,62 @@ public class CertInspectorEngineTests
 
         Assert.NotEmpty(chain);
         Assert.Contains(chain, element => element.Subject.Contains("test.example.com", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BuildSummary_StoresNotBeforeAndNotAfterInUtc()
+    {
+        var expectedNotBefore = new DateTimeOffset(2026, 1, 15, 10, 30, 0, TimeSpan.Zero);
+        var expectedNotAfter = new DateTimeOffset(2027, 6, 20, 14, 45, 30, TimeSpan.Zero);
+        using var cert = CreateCertificateWithWindow("CN=utc.example.com", "utc.example.com", expectedNotBefore, expectedNotAfter);
+        var chain = CertInspectorEngine.BuildChain(cert);
+        using var probe = new CertProbeResult
+        {
+            Certificate = cert,
+            Protocol = SslProtocols.Tls13,
+            Chain = chain
+        };
+
+        var summary = CertInspectorEngine.BuildSummary(probe, "utc.example.com", 443);
+
+        Assert.Equal(DateTimeKind.Utc, summary.NotBefore.Kind);
+        Assert.Equal(DateTimeKind.Utc, summary.NotAfter.Kind);
+        Assert.Equal(expectedNotBefore.UtcDateTime, summary.NotBefore);
+        Assert.Equal(expectedNotAfter.UtcDateTime, summary.NotAfter);
+        Assert.Contains(chain, element => element.Expiry == expectedNotAfter.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss UTC"));
+    }
+
+    [Fact]
+    public void ExtractCertificateSummary_StoresNotAfterInUtc()
+    {
+        var expectedNotBefore = new DateTimeOffset(2026, 1, 15, 10, 30, 0, TimeSpan.Zero);
+        var expectedNotAfter = new DateTimeOffset(2027, 6, 20, 14, 45, 30, TimeSpan.Zero);
+        using var cert = CreateCertificateWithWindow("CN=utc.example.com", "utc.example.com", expectedNotBefore, expectedNotAfter);
+
+        var summary = TlsAuditEngine.ExtractCertificateSummary(cert);
+
+        Assert.Equal(DateTimeKind.Utc, summary.NotAfter.Kind);
+        Assert.Equal(expectedNotAfter.UtcDateTime, summary.NotAfter);
+    }
+
+    private static X509Certificate2 CreateCertificateWithWindow(
+        string cn,
+        string dnsName,
+        DateTimeOffset notBefore,
+        DateTimeOffset notAfter)
+    {
+        using var rsa = RSA.Create(2048);
+        var sanBuilder = new SubjectAlternativeNameBuilder();
+        sanBuilder.AddDnsName(dnsName);
+
+        var request = new CertificateRequest(
+            cn,
+            rsa,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(sanBuilder.Build());
+
+        return request.CreateSelfSigned(notBefore, notAfter);
     }
 
     private static X509Certificate2 CreateCertificate(string cn, string dnsName, IPAddress? ipAddress = null)

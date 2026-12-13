@@ -174,6 +174,58 @@ public sealed class EmbeddedVncFailureStatesTests
         Assert.Equal("noVNC library failed to load", reported);
     }
 
+    [StaFact]
+    public void APageErrorFollowedByDisconnect_KeepsThePageErrorOnTheStatusLine()
+    {
+        string? status = null;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.HandlePageMessage("error:Authentication failure");
+            view.HandlePageMessage("disconnected:error");
+
+            status = view.StatusTextBlock.Text;
+        });
+
+        Assert.Equal("Authentication failure", status);
+    }
+
+    [StaFact]
+    public void ASecurityFailureFollowedByDisconnect_KeepsTheSecurityReasonOnTheStatusLine()
+    {
+        string? status = null;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.HandlePageMessage("security-failure:{\"afterPassword\":true,\"reason\":\"Invalid password\"}");
+            view.HandlePageMessage("disconnected:error");
+
+            status = view.StatusTextBlock.Text;
+        });
+
+        Assert.Equal("ErrorVncPasswordRejected", status);
+    }
+
+    [StaFact]
+    public void AConnectedSessionFollowedByCleanDisconnect_ShowsDisconnectedStatus()
+    {
+        string? status = null;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.HandlePageMessage("error:Previous attempt failed");
+            view.HandlePageMessage("connected:");
+            view.HandlePageMessage("disconnected:clean");
+
+            status = view.StatusTextBlock.Text;
+        });
+
+        Assert.Equal("StatusVncDisconnected", status);
+    }
+
     /// <summary>A view as InitializeSessionAsync leaves it, without the WebView2 it starts.</summary>
     private static EmbeddedVncView Build()
     {

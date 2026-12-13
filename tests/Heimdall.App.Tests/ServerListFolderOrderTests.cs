@@ -297,4 +297,20 @@ public sealed partial class ServerListSelectionTests
             ["d1", "d2", "s1", "first", "second", "loose"],
             fixture.ViewModel.InventoryInTreeOrder.Select(server => server.Id));
     }
+
+    [Fact]
+    public async Task NudgeFolder_AfterUndoableSort_ClearsOrganizationUndo()
+    {
+        await using ServerListSelectionFixture fixture = await ServerListSelectionFixture.CreateAsync();
+        AppSettings settings = fixture.ExpandGroups("mid");
+        settings.FolderOrder = ["zeta", "mid", "Alpha"];
+        await fixture.LoadServersAsync(settings, MixedFolderTree());
+
+        Assert.True(await fixture.ViewModel.SortTopLevelAlphabeticallyAsync());
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+
+        Assert.True(await fixture.ViewModel.NudgeFolderAsync(fixture.FolderByPath("zeta"), -1));
+
+        Assert.False(fixture.ViewModel.CanUndoTreeOrganization);
+    }
 }

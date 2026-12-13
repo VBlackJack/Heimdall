@@ -463,7 +463,8 @@ public sealed class RecipeStore : IRecipeStore
         {
             if (!TryBuildEntry(item, out RecipeStoreEntry? entry) || !seen.Add(entry.Id))
             {
-                issues?.Add(new RecipeLoadIssue(RecipeLoadIssueCode.IndexEntryInvalid, item?.FileName ?? IndexFileName, item?.Id));
+                string safeFileName = item?.FileName is { } name ? RecipeText.MakeSafe(name) : IndexFileName;
+                issues?.Add(new RecipeLoadIssue(RecipeLoadIssueCode.IndexEntryInvalid, safeFileName, item?.Id));
                 if (forWrite)
                 {
                     entries = [];
