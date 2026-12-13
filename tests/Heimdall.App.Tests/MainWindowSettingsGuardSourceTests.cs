@@ -38,7 +38,7 @@ public sealed class MainWindowSettingsGuardSourceTests
 
     private const string SwitchAboutStatement = "SwitchToTab(ShellTab.About);";
 
-    private const string SidebarGuardStatement = "if (!await CheckUnsavedSettingsAsync()) return;";
+    private const string SidebarGuardStatement = "if (!await CheckUnsavedSettingsAsync()) { ClearSidebarToolSelection(item); return; }";
 
     private const string SelectSessionsStatement = "TabSessions.IsChecked = true;";
 

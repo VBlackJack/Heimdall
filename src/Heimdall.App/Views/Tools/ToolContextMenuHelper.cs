@@ -35,15 +35,19 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public static class ToolContextMenuHelper
 {
+    private const string ZoneSeparator = "%";
+    private const string EscapedZoneSeparator = "%25";
+
     /// <summary>
-    /// Builds a browser URL keeping the explicit port and bracketing IPv6 literals.
+    /// Builds a browser URL keeping the explicit port and bracketing IPv6 literals; the zone
+    /// separator of a scoped address is escaped as <c>%25</c> (RFC 6874).
     /// </summary>
     internal static string BuildBrowserUrl(string scheme, string host, int port)
     {
         var formattedHost = IPAddress.TryParse(host, out var address)
             && address.AddressFamily == AddressFamily.InterNetworkV6
             && !(host.StartsWith('[') && host.EndsWith(']'))
-            ? $"[{host}]"
+            ? $"[{host.Replace(ZoneSeparator, EscapedZoneSeparator, StringComparison.Ordinal)}]"
             : host;
         return $"{scheme}://{formattedHost}:{port}";
     }

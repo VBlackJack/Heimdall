@@ -853,7 +853,6 @@ public sealed class SessionTabContextMenuFactory
             catch (Exception ex)
             {
                 FileLogger.Warn("Macro recording handler failed", ex);
-                vm.StatusText = vm.Localize("MacroSaveFailed");
             }
         };
         menu.Items.Add(macroRecordItem);

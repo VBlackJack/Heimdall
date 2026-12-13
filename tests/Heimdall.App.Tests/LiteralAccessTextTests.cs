@@ -217,6 +217,20 @@ public sealed class LiteralAccessTextTests
         });
     }
 
+    [Theory]
+    [InlineData("http", "fe80::1", 80, "http://[fe80::1]:80")]
+    [InlineData("http", "fe80::1%12", 80, "http://[fe80::1%2512]:80")]
+    [InlineData("https", "fe80::1%eth0", 443, "https://[fe80::1%25eth0]:443")]
+    [InlineData("http", "[fe80::1]", 80, "http://[fe80::1]:80")]
+    [InlineData("http", "server01.example.com", 8080, "http://server01.example.com:8080")]
+    public void ToolContextMenuHelper_BuildBrowserUrl_BracketsIpv6AndEscapesTheZoneSeparator(
+        string scheme,
+        string host,
+        int port,
+        string expected)
+    {
+        Assert.Equal(expected, ToolContextMenuHelper.BuildBrowserUrl(scheme, host, port));
+    }
     private static string DisplayedText(AccessText text)
     {
         // AccessText hosts the TextBlock that draws the text, as its one visual child.
