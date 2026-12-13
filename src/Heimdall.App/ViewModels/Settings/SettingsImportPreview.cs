@@ -166,12 +166,9 @@ internal static class SettingsImportPreview
         switch (value)
         {
             case JsonArray array when array.Count > 0 && array.All(item => item is JsonObject):
-                Func<JsonObject, string> describe = key switch
-                {
-                    "SharedSessionSources" => source => DescribeSharedSource(localizer, source),
-                    "TerminalHighlightRules" => DescribeHighlightRule,
-                    _ => tool => DescribeTool(localizer, tool),
-                };
+                Func<JsonObject, string> describe = string.Equals(key, "SharedSessionSources", StringComparison.Ordinal)
+                    ? source => DescribeSharedSource(localizer, source)
+                    : tool => DescribeTool(localizer, tool);
                 return string.Join(ListSeparator, array.Select(item => describe((JsonObject)item!)));
             case JsonArray names when names.Count > 0 && names.All(IsString):
                 return string.Join(ListSeparator, names.Select(item => Visible(item!.GetValue<string>())));
@@ -202,9 +199,6 @@ internal static class SettingsImportPreview
             name,
             path);
     }
-
-    private static string DescribeHighlightRule(JsonObject rule)
-        => Visible(ReadString(rule, "Name"));
 
     private static string ReadString(JsonObject obj, string property)
         => obj[property] is JsonValue value && value.GetValueKind() == JsonValueKind.String
