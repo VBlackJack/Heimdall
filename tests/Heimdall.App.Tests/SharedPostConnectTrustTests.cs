@@ -28,6 +28,8 @@ public sealed class SharedPostConnectTrustTests : IAsyncLifetime
 
     private const string KeptSourceId = "keptsource";
 
+    private const int AlternateTelnetPort = 2323;
+
     private readonly string _rootPath = Path.Combine(
         Path.GetTempPath(), "heimdall-shared-trust", Guid.NewGuid().ToString("N"));
 
@@ -151,6 +153,45 @@ public sealed class SharedPostConnectTrustTests : IAsyncLifetime
         other.SshUsername = "root";
 
         await _trust.AuthorizeAsync(other, Confirm);
+
+        Assert.Equal(2, _confirmCalls);
+    }
+
+    [Fact]
+    public async Task GatewayChanged_WithTheSameCommands_AsksAgain()
+    {
+        ServerProfileDto profile = SharedSessionTestData.Create().Profile;
+        await _trust.AuthorizeAsync(profile, Confirm);
+        ServerProfileDto rerouted = SharedSessionTestData.Create().Profile;
+        rerouted.SshGatewayId = SharedSessionIds.PrefixFor(SharedSessionTestData.SourceId) + "gateway2";
+
+        await _trust.AuthorizeAsync(rerouted, Confirm);
+
+        Assert.Equal(2, _confirmCalls);
+    }
+
+    [Fact]
+    public async Task DirectConnectionFlagFlipped_WithTheSameCommands_AsksAgain()
+    {
+        ServerProfileDto profile = SharedSessionTestData.Create().Profile;
+        await _trust.AuthorizeAsync(profile, Confirm);
+        ServerProfileDto direct = SharedSessionTestData.Create().Profile;
+        direct.UseDirectConnection = true;
+
+        await _trust.AuthorizeAsync(direct, Confirm);
+
+        Assert.Equal(2, _confirmCalls);
+    }
+
+    [Fact]
+    public async Task TelnetPortChanged_WithTheSameCommands_AsksAgain()
+    {
+        ServerProfileDto profile = SharedSessionTestData.Create().Profile;
+        await _trust.AuthorizeAsync(profile, Confirm);
+        ServerProfileDto moved = SharedSessionTestData.Create().Profile;
+        moved.TelnetPort = AlternateTelnetPort;
+
+        await _trust.AuthorizeAsync(moved, Confirm);
 
         Assert.Equal(2, _confirmCalls);
     }

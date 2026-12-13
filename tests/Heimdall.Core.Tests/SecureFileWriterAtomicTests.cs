@@ -214,6 +214,38 @@ public sealed class SecureFileWriterAtomicTests : IDisposable
     }
 
     [Fact]
+    public async Task SecureFileWriter_Bytes_AclUnsupportedVolume_UsesTempThenAtomicRename_NotDirectWrite()
+    {
+        string path = TempFile("payload.bin");
+        byte[] original = [0xEF, 0xBB, 0xBF, 0x4F, 0x4C, 0x44];
+        byte[] updated = [0xEF, 0xBB, 0xBF, 0x4E, 0x45, 0x57];
+        await File.WriteAllBytesAsync(path, original);
+        RecordingAtomicFileOperations operations = new()
+        {
+            RestrictedByteWriteAsync = (_, _, _) =>
+                throw new SecureFileWriter.AclCreationNotSupportedException(
+                    new NotSupportedException("ACLs are unsupported."))
+        };
+
+        await SecureFileWriter.WriteAllBytesAtomicAsync(
+            path,
+            updated,
+            operations);
+
+        Assert.Equal(updated, await File.ReadAllBytesAsync(path));
+        string plainTempPath = Assert.Single(operations.PlainByteWritePaths);
+        Assert.NotEqual(path, plainTempPath);
+        Assert.Equal(Path.GetDirectoryName(path), Path.GetDirectoryName(plainTempPath));
+        MoveCall move = Assert.Single(operations.MoveCalls);
+        Assert.Equal(plainTempPath, move.SourcePath);
+        Assert.Equal(path, move.DestinationPath);
+        Assert.True(move.Overwrite);
+        Assert.DoesNotContain(path, operations.RestrictedByteWritePaths);
+        Assert.DoesNotContain(path, operations.PlainByteWritePaths);
+        Assert.Empty(StrayTemps());
+    }
+
+    [Fact]
     public async Task SecureFileWriter_TransientIoError_LeavesTargetIntact_AndPropagates()
     {
         var path = TempFile();
@@ -373,6 +405,8 @@ public sealed class SecureFileWriterAtomicTests : IDisposable
 
         public List<string> PlainWritePaths { get; } = [];
 
+        public List<string> PlainByteWritePaths { get; } = [];
+
         public List<MoveCall> MoveCalls { get; } = [];
 
         public async Task WriteWithRestrictedAclAsync(
@@ -416,6 +450,15 @@ public sealed class SecureFileWriterAtomicTests : IDisposable
         {
             PlainWritePaths.Add(path);
             await File.WriteAllTextAsync(path, content, cancellationToken);
+        }
+
+        public async Task WriteBytesWithoutAclAsync(
+            string path,
+            ReadOnlyMemory<byte> content,
+            CancellationToken cancellationToken)
+        {
+            PlainByteWritePaths.Add(path);
+            await File.WriteAllBytesAsync(path, content.ToArray(), cancellationToken);
         }
 
         public void ApplyRestrictedAcl(string path)

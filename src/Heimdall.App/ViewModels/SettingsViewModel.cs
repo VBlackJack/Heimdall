@@ -1129,6 +1129,17 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     [ObservableProperty]
     private string _credentialProviderUnlockSecret = "";
 
+    private string? _unlockSecretCiphertext;
+    private bool _unlockSecretWithheld;
+
+    partial void OnCredentialProviderUnlockSecretChanged(string value)
+    {
+        if (!_loadingPanel)
+        {
+            _unlockSecretWithheld = false;
+        }
+    }
+
     [ObservableProperty]
     [NotifyDataErrorInfo]
     [SettingRangeOf(nameof(AppSettings.CredentialProviderTimeoutMs))]
@@ -1598,6 +1609,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// that was no longer the pending one.
     /// </remarks>
     public event Action? SettingsLoaded;
+
+    /// <summary>
+    /// Raised when a workspace lock or unlock resets <see cref="CredentialProviderUnlockSecret"/>,
+    /// so the view keeps its unbound PasswordBox aligned with the view-model.
+    /// </summary>
+    public event Action? CredentialProviderUnlockSecretReset;
 
     /// <summary>
     /// Raised when the user asks to see the welcome tour again.
@@ -2162,8 +2179,26 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             CredentialProviderKeyFile = settings.CredentialProviderKeyFile ?? "";
             CredentialProviderUsernameCommand = settings.CredentialProviderUsernameCommand ?? "";
             CredentialProviderFirstLineOnly = settings.CredentialProviderFirstLineOnly;
-            CredentialProviderUnlockSecret =
-                CredentialProtector.Unprotect(settings.CredentialProviderUnlockSecretEncrypted) ?? "";
+            _unlockSecretCiphertext = settings.CredentialProviderUnlockSecretEncrypted;
+            if (string.IsNullOrEmpty(_unlockSecretCiphertext))
+            {
+                CredentialProviderUnlockSecret = "";
+                _unlockSecretWithheld = false;
+            }
+            else
+            {
+                try
+                {
+                    CredentialProviderUnlockSecret =
+                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
+                    _unlockSecretWithheld = false;
+                }
+                catch (VaultLockedException)
+                {
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                }
+            }
             CredentialProviderTimeoutMs = settings.CredentialProviderTimeoutMs;
             VaultHelloMaxDaysBeforeMasterPassword = settings.VaultHelloMaxDaysBeforeMasterPassword;
             RequireCredentialGuard = settings.RequireCredentialGuard;
@@ -2684,8 +2719,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 : CredentialProviderKeyFile.Trim();
         settings.CredentialProviderUsernameCommand = CredentialProviderUsernameCommand;
         settings.CredentialProviderFirstLineOnly = CredentialProviderFirstLineOnly;
-        settings.CredentialProviderUnlockSecretEncrypted =
-            string.IsNullOrEmpty(CredentialProviderUnlockSecret)
+        settings.CredentialProviderUnlockSecretEncrypted = _unlockSecretWithheld
+            ? _unlockSecretCiphertext
+            : string.IsNullOrEmpty(CredentialProviderUnlockSecret)
                 ? null
                 : CredentialProtector.Protect(CredentialProviderUnlockSecret);
         settings.CredentialProviderTimeoutMs = CredentialProviderTimeoutMs;
@@ -2820,6 +2856,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         bool tftpChanged = FileShareEnableTftp != _savedFileShareEnableTftp;
         _savedFileShareEnableTftp = FileShareEnableTftp;
         _savedSessionLoggingEnabled = SessionLoggingEnabled;
+        if (written is not null)
+        {
+            _unlockSecretCiphertext = written.CredentialProviderUnlockSecretEncrypted;
+        }
+
         CaptureSavedSettings(written);
 
         // The saved language is already on screen - it was applied when it was picked. What
@@ -4931,6 +4972,77 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         _hasEditsTheComparisonCannotSee = false;
         LoadFromSettings(settings);
         await WhenLocaleAppliedAsync();
+    }
+
+    /// <summary>
+    /// Drops the in-memory credential provider unlock secret when the workspace locks and
+    /// decrypts it back from the stored ciphertext when the workspace unlocks again.
+    /// </summary>
+    public void OnWorkspaceLockStateChanged(bool locked)
+    {
+        if (locked)
+        {
+            bool wasDirty = IsDirty;
+            _loadingPanel = true;
+            try
+            {
+                _unlockSecretWithheld = true;
+                CredentialProviderUnlockSecret = "";
+            }
+            finally
+            {
+                _loadingPanel = false;
+                IsDirty = wasDirty;
+            }
+
+            CredentialProviderUnlockSecretReset?.Invoke();
+            return;
+        }
+
+        if (!_unlockSecretWithheld)
+        {
+            return;
+        }
+
+        bool dirtyBeforeUnlock = IsDirty;
+        _loadingPanel = true;
+        try
+        {
+            if (string.IsNullOrEmpty(_unlockSecretCiphertext))
+            {
+                CredentialProviderUnlockSecret = "";
+                _unlockSecretWithheld = false;
+            }
+            else
+            {
+                try
+                {
+                    CredentialProviderUnlockSecret =
+                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
+                    _unlockSecretWithheld = false;
+                }
+                catch (VaultLockedException)
+                {
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                }
+                catch (System.Security.Cryptography.CryptographicException ex)
+                {
+                    // A tampered or foreign blob must not abort the unlock: keep the ciphertext
+                    // withheld so a save writes it back unchanged.
+                    CredentialProviderUnlockSecret = "";
+                    _unlockSecretWithheld = true;
+                    FileLogger.Warn("[Settings] Stored unlock secret could not be decrypted; keeping it withheld", ex);
+                }
+            }
+        }
+        finally
+        {
+            _loadingPanel = false;
+            IsDirty = dirtyBeforeUnlock;
+        }
+
+        CredentialProviderUnlockSecretReset?.Invoke();
     }
 
     private void SubscribeExternalToolTracking()

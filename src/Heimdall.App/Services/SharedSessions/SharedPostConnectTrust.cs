@@ -28,20 +28,21 @@ namespace Heimdall.App.Services.SharedSessions;
 /// </summary>
 /// <remarks>
 /// <para>The approval is <see cref="ApprovalFingerprint"/>: the <see cref="PostConnectFingerprint"/>
-/// of the commands bound to the destination they run against (host, ports, user names), stored
+/// of the commands bound to the destination they run against (host, ports, gateway route, user names), stored
 /// locally under the shared profile's identifier in <see cref="AppSettings.SharedPostConnectApprovals"/>.
-/// Binding the destination means a shared file that keeps the commands and points the profile at
-/// another machine, or another account, is asked about again.
+/// Binding the destination and gateway route means a shared file that keeps the commands and points
+/// the profile at another machine, another bastion, or another account, is asked about again.
 /// <see cref="ServerProfileDto.ExecutionConfirmed"/> stays false on the profile: it is rebuilt from
 /// a file other people edit, and a flag on it would approve whatever that file says next.</para>
 /// </remarks>
 public sealed class SharedPostConnectTrust
 {
     /// <summary>
-    /// Prefix of a stored approval. Approvals written before the destination was bound carry the
-    /// commands' own <c>v1:</c> prefix and never match, so each is asked about once more.
+    /// Prefix of a stored approval. Older approvals carry <c>v1:</c> (commands only) or <c>v2:</c>
+    /// (before the gateway route and Telnet port were bound) and never match, so each is asked
+    /// about once more.
     /// </summary>
-    private const string ApprovalVersion = "v2:";
+    private const string ApprovalVersion = "v3:";
 
     /// <summary>Joins the commands' fingerprint to the destination before hashing.</summary>
     private const char FieldSeparator = (char)0x1F;
@@ -106,6 +107,9 @@ public sealed class SharedPostConnectTrust
             profile.RdpUsername?.Trim(),
             profile.WinRmUsername?.Trim(),
             profile.SshUsername?.Trim(),
+            profile.UseDirectConnection,
+            profile.UseDirectConnection ? null : profile.SshGatewayId?.Trim(),
+            profile.TelnetPort,
         });
         string commands = PostConnectFingerprint.Compute(profile.PostConnectSteps);
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(commands + FieldSeparator + destination));

@@ -744,6 +744,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             // comes back) with the lock.
             RecoveredEdits?.OnWorkspaceLockStateChanged();
             OpenRecoveredEditsCommand.NotifyCanExecuteChanged();
+            Settings.OnWorkspaceLockStateChanged(IsWorkspaceLocked);
 
             if (IsWorkspaceLocked)
             {

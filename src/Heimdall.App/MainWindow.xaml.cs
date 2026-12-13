@@ -131,6 +131,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private System.ComponentModel.PropertyChangedEventHandler? _settingsPropertyChangedHandler;
     private Action<bool>? _fileShareTftpSavedHandler;
     private Action? _settingsLoadedHandler;
+    private Action? _credentialProviderUnlockSecretResetHandler;
     private Action<string>? _invalidFieldFocusHandler;
     private Action<string>? _settingNavigationHandler;
     private System.ComponentModel.PropertyChangedEventHandler? _selectedExternalToolPropertyChangedHandler;
@@ -265,6 +266,19 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             SyncCredentialProviderPresetSelection(viewModel);
         });
         viewModel.Settings.SettingsLoaded += _settingsLoadedHandler;
+
+        _credentialProviderUnlockSecretResetHandler = () =>
+        {
+            if (Dispatcher.CheckAccess())
+            {
+                PopulateCredentialProviderUnlockSecret(viewModel);
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(() => PopulateCredentialProviderUnlockSecret(viewModel));
+            }
+        };
+        viewModel.Settings.CredentialProviderUnlockSecretReset += _credentialProviderUnlockSecretResetHandler;
 
         // A refused save takes the user to the first field in error rather than leaving them to
         // hunt for it across six tabs from a banner that names it.
@@ -5064,6 +5078,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
                 vm.Settings.FileShareTftpSaved -= _fileShareTftpSavedHandler;
             if (_settingsLoadedHandler is not null)
                 vm.Settings.SettingsLoaded -= _settingsLoadedHandler;
+            if (_credentialProviderUnlockSecretResetHandler is not null)
+                vm.Settings.CredentialProviderUnlockSecretReset -= _credentialProviderUnlockSecretResetHandler;
             if (_invalidFieldFocusHandler is not null)
                 vm.Settings.InvalidFieldFocusRequested -= _invalidFieldFocusHandler;
             if (_settingNavigationHandler is not null)

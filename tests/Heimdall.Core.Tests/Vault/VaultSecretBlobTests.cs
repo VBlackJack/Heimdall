@@ -22,6 +22,10 @@ namespace Heimdall.Core.Tests.Vault;
 
 public sealed class VaultSecretBlobTests
 {
+    private const int InvalidShortNonceLength = 8;
+    private const int InvalidShortTagLength = 15;
+    private const int SampleCiphertextLength = 4;
+
     private static byte[] NewDek() => RandomNumberGenerator.GetBytes(VaultCipher.KeySizeBytes);
 
     private static string FlipDecodedByte(string base64, int offset)
@@ -182,6 +186,32 @@ public sealed class VaultSecretBlobTests
 
         Assert.False(VaultSecretBlob.TryDecode(Convert.ToBase64String(extended), out var blob));
         Assert.Null(blob);
+    }
+
+    [Fact]
+    public void TryDecode_WrongNonceLength_ReturnsFalseAndOpenThrowsCryptographicException()
+    {
+        var encoded = VaultSecretBlob.Encode(
+            new byte[InvalidShortNonceLength],
+            new byte[SampleCiphertextLength],
+            new byte[VaultCipher.TagSizeBytes]);
+
+        Assert.False(VaultSecretBlob.TryDecode(encoded, out var blob));
+        Assert.Null(blob);
+        Assert.Throws<CryptographicException>(() => VaultSecretBlob.Open(NewDek(), encoded));
+    }
+
+    [Fact]
+    public void TryDecode_WrongTagLength_ReturnsFalseAndOpenThrowsCryptographicException()
+    {
+        var encoded = VaultSecretBlob.Encode(
+            new byte[VaultCipher.NonceSizeBytes],
+            new byte[SampleCiphertextLength],
+            new byte[InvalidShortTagLength]);
+
+        Assert.False(VaultSecretBlob.TryDecode(encoded, out var blob));
+        Assert.Null(blob);
+        Assert.Throws<CryptographicException>(() => VaultSecretBlob.Open(NewDek(), encoded));
     }
 
     [Fact]
