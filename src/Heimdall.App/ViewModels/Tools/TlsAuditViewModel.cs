@@ -174,7 +174,7 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
                         anyCipherNotTested = true;
                 }
 
-                ciphersTested = !anyCipherNotTested;
+                ciphersTested = !anyCipherNotTested && cipherResults.Count > 0;
             }
             else
             {

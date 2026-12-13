@@ -152,6 +152,33 @@ public class TlsAuditViewModelTests
     }
 
     [Fact]
+    public async Task RunAudit_WhenTls12SupportedButZeroSuitesAccepted_CapsGradeAndAddsFinding()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls12] = TlsProbeStatus.Supported,
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            },
+            defaultCipherStatus: TlsProbeStatus.NotSupported);
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "strict-ems.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.NotEqual(TlsGrade.APlus, vm.Grade);
+        Assert.Equal(TlsGrade.A, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
     public async Task RunAudit_WhenWeakCipherSupported_AppliesPenaltyGradeD()
     {
         var prober = new FakeProber(
