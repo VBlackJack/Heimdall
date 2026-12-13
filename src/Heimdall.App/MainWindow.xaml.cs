@@ -24,6 +24,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -40,6 +41,7 @@ using Heimdall.Core.Models;
 using Heimdall.Core.Rdp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace Heimdall.App;
 
@@ -2079,6 +2081,11 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     /// </summary>
     private void RegisterKeyboardShortcuts()
     {
+        // While the workspace is locked no shortcut acts: the sessions are only masked behind the
+        // overlay, and a shortcut reaching them (masked copy, edit, delete, close) would act on
+        // what the lock is there to hide.
+        _keyboardShortcutService.IsSuspended = IsWorkspaceLockedNow;
+
         // ── Server list ──────────────────────────────────────────────
         // Ctrl+N: add server (always - never gated by terminal focus, matches legacy)
         _keyboardShortcutService.Register(Key.N, ModifierKeys.Control, () =>
@@ -2597,6 +2604,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.OpenCommand.Execute(null);
         BeginFocusCommandPalette();
     }
+
+    private bool IsWorkspaceLockedNow() => GetMainVm()?.IsWorkspaceLocked == true;
 
     private bool IsTerminalFocusedContext()
         => KeyboardShortcutService.IsTerminalFocused(_lastKeyEventSource ?? new object(), IsEmbeddedContentFocused);
@@ -4039,6 +4048,16 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         vm.CommandPalette.CloseCommand.Execute(null);
     }
 
+    /// <summary>
+    /// Returns whether the command palette should handle Enter for the currently focused element.
+    /// Buttons and hyperlinks keep Enter so keyboard users can activate them directly.
+    /// </summary>
+    /// <param name="focused">The currently focused input element, if any.</param>
+    internal static bool PaletteOwnsEnter(IInputElement? focused)
+    {
+        return focused is not ButtonBase and not Hyperlink;
+    }
+
     private void OnPaletteKeyDown(object sender, KeyEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
@@ -4055,11 +4074,13 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             }
             else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.CopySnippetCommand.Execute(null);
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
             {
+                if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
                 vm.CommandPalette.SendSnippetCommand.Execute(null);
                 e.Handled = true;
             }
@@ -4093,6 +4114,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             // Ctrl+Enter = connect in split pane
             var target = vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault();
             _ = vm.CommandPalette.ConnectSplitFromPaletteCommand.ExecuteAsync(target);
@@ -4100,6 +4122,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         }
         else if (e.Key == Key.Enter)
         {
+            if (!PaletteOwnsEnter(Keyboard.FocusedElement)) return;
             _ = vm.CommandPalette.ConnectFromPaletteCommand.ExecuteAsync(
                 vm.CommandPalette.SelectedItem ?? vm.CommandPalette.Results.FirstOrDefault());
             e.Handled = true;
@@ -4697,6 +4720,34 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private int CountConnectedSessionsForClose(MainViewModel vm)
     {
         return ShutdownDecisions.CountConnectedSessions(vm.Connection.ActiveSessions, _sessionWindowService.DetachedSessions);
+    }
+
+    /// <summary>
+    /// Confirms with open editors and tool views that an impending shutdown (such as an update
+    /// install) may proceed.
+    /// </summary>
+    internal Task<bool> ConfirmExitForShutdownAsync()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return Task.FromResult(true);
+        }
+
+        return vm.Connection.ConfirmCloseForExitAsync(vm.IsWorkspaceLocked);
+    }
+
+    /// <summary>
+    /// Revokes exit consent recorded by <see cref="ConfirmExitForShutdownAsync"/> when the
+    /// shutdown is aborted before the application exits.
+    /// </summary>
+    internal void AbandonExitForShutdown()
+    {
+        if (DataContext is not MainViewModel vm)
+        {
+            return;
+        }
+
+        vm.Connection.RevokeExitConsent();
     }
 
     /// <summary>

@@ -55,6 +55,8 @@ public sealed class CitrixCacheScannerScanDirectoryTests : IDisposable
         Assert.Empty(result.Resources);
         string warning = Assert.Single(result.Warnings);
         Assert.Contains("Citrix SelfService cache directory not found.", warning);
+        CitrixScanWarning issue = Assert.Single(result.Issues);
+        Assert.Equal(CitrixScanWarningKind.DirectoryNotFound, issue.Kind);
     }
 
     [Fact]
@@ -65,6 +67,8 @@ public sealed class CitrixCacheScannerScanDirectoryTests : IDisposable
         Assert.Empty(result.Resources);
         string warning = Assert.Single(result.Warnings);
         Assert.Contains("No Citrix cache files found.", warning);
+        CitrixScanWarning issue = Assert.Single(result.Issues);
+        Assert.Equal(CitrixScanWarningKind.NoCacheFiles, issue.Kind);
     }
 
     [Fact]
@@ -252,6 +256,10 @@ public sealed class CitrixCacheScannerScanDirectoryTests : IDisposable
         Assert.Equal("Valid From Other File", resource.FriendlyName);
         string warning = Assert.Single(result.Warnings);
         Assert.Contains("Broken_Cache.xml", warning);
+        CitrixScanWarning issue = Assert.Single(result.Issues);
+        Assert.Equal(CitrixScanWarningKind.FileUnreadable, issue.Kind);
+        Assert.Equal("Broken_Cache.xml", issue.FileName);
+        Assert.False(string.IsNullOrWhiteSpace(issue.Detail));
     }
 
     [Fact]

@@ -844,6 +844,7 @@
                             <!-- Title, host, sent or copied, and time, as the action rows do it:
                                  the row's TextBlocks give its container no name of their own. -->
                             <Setter Property="behaviors:ItemContainerAccessibilityBehavior.IsEnabled" Value="True"/>
+                            <Setter Property="KeyboardNavigation.TabNavigation" Value="Continue"/>
                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Padding" Value="12,4"/>
                             <Setter Property="Cursor" Value="Hand"/>
@@ -882,31 +883,31 @@
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <DockPanel>
-                                <!-- Replay sits before Copy, so the two read left to right in
-                                     increasing commitment: put it back in the generator, or
-                                     just take the text. -->
-                                <Button DockPanel.Dock="Right"
-                                        Content="&#xE72C;" FontFamily="{StaticResource FontFamilyIcons}"
-                                        Command="{Binding DataContext.ReplayHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                        CommandParameter="{Binding}"
-                                        Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibilityConverter}}"
-                                        ToolTip="{loc:Translate ToolCmdLibHistoryReplay}"
-                                        AutomationProperties.Name="{loc:Translate ToolCmdLibHistoryReplay}"
-                                        Style="{DynamicResource GhostButtonStyle}"
-                                        FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
-                                        Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
-                                        Margin="{StaticResource MarginInlineStart}" Focusable="False"/>
-                                <Button DockPanel.Dock="Right"
-                                        Content="&#xE8C8;" FontFamily="{StaticResource FontFamilyIcons}"
-                                        Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                        CommandParameter="{Binding GeneratedCommand}"
-                                        Visibility="{Binding IsReadable, Converter={StaticResource BoolToVisibilityConverter}}"
-                                        ToolTip="{loc:Translate ToolCmdLibBtnCopy}"
-                                        AutomationProperties.Name="{loc:Translate ToolCmdLibBtnCopy}"
-                                        Style="{DynamicResource GhostButtonStyle}"
-                                        FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
-                                        Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
-                                        Margin="{StaticResource MarginInlineStart}" Focusable="False"/>
+                                <!-- Copy sits before Replay inside one right-docked row, so both visual
+                                     order and Tab order go left to right: take the text, or put it back
+                                     in the generator. -->
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="&#xE8C8;" FontFamily="{StaticResource FontFamilyIcons}"
+                                            Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding GeneratedCommand}"
+                                            Visibility="{Binding IsReadable, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            ToolTip="{loc:Translate ToolCmdLibBtnCopy}"
+                                            AutomationProperties.Name="{loc:Translate ToolCmdLibBtnCopy}"
+                                            Style="{DynamicResource GhostButtonStyle}"
+                                            FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
+                                            Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
+                                            Margin="{StaticResource MarginInlineStart}"/>
+                                    <Button Content="&#xE72C;" FontFamily="{StaticResource FontFamilyIcons}"
+                                            Command="{Binding DataContext.ReplayHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}"
+                                            Visibility="{Binding CanReplay, Converter={StaticResource BoolToVisibilityConverter}}"
+                                            ToolTip="{loc:Translate ToolCmdLibHistoryReplay}"
+                                            AutomationProperties.Name="{loc:Translate ToolCmdLibHistoryReplay}"
+                                            Style="{DynamicResource GhostButtonStyle}"
+                                            FontSize="{StaticResource IconSizeSmall}" Width="{StaticResource TargetMinSize}" Height="{StaticResource TargetMinSize}"
+                                            Padding="{StaticResource SpacingXxs}" VerticalAlignment="Center"
+                                            Margin="{StaticResource MarginInlineStart}"/>
+                                </StackPanel>
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding Timestamp}"
                                            FontSize="{StaticResource FontSizeSmallCaption}"

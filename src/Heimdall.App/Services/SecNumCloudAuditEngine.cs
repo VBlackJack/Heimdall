@@ -160,6 +160,10 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>The start of every HTTP status line.</summary>
     private const string HttpStatusLinePrefix = "HTTP/";
 
+    /// <summary>Signature algorithm tokens flagged as weak on TLS certificates.</summary>
+    private const string WeakSignatureSha1Token = "SHA1";
+    private const string WeakSignatureMd5Token = "MD5";
+
     /// <summary>Ports considered standard/expected in a secure enterprise environment.</summary>
     private static readonly HashSet<int> StandardPorts =
         [DefaultPorts.Ssh, DefaultPorts.HttpStd, DefaultPorts.HttpsStd, DefaultPorts.Rdp];
@@ -1153,13 +1157,14 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
-    /// Validates certificate expiry, chain trust, and hostname match using data
+    /// Validates certificate expiry and signature algorithm using data
     /// from the discovery snapshot.
     /// </summary>
     internal void CheckCertificateValidity(AuditCheck check, List<HostScanResult> hosts)
     {
         var expiredCount = 0;
         var expiringSoonCount = 0;
+        var weakSigCount = 0;
         var checkedCount = 0;
 
         foreach (var host in hosts)
@@ -1191,9 +1196,10 @@ public sealed class SecNumCloudAuditEngine
                 }
 
                 // Check weak signature algorithms
-                if (cert.SignatureAlgorithm.Contains("SHA1", StringComparison.OrdinalIgnoreCase) ||
-                    cert.SignatureAlgorithm.Contains("MD5", StringComparison.OrdinalIgnoreCase))
+                if (cert.SignatureAlgorithm.Contains(WeakSignatureSha1Token, StringComparison.OrdinalIgnoreCase) ||
+                    cert.SignatureAlgorithm.Contains(WeakSignatureMd5Token, StringComparison.OrdinalIgnoreCase))
                 {
+                    weakSigCount++;
                     check.Evidence.Add(new AuditEvidence
                     {
                         Host = host.IpAddress,
@@ -1217,6 +1223,16 @@ public sealed class SecNumCloudAuditEngine
                 "AuditCheckCry03SummaryFail",
                 expiredCount,
                 expiringSoonCount,
+                checkedCount);
+        }
+        else if (weakSigCount > 0)
+        {
+            check.Status = AuditStatus.Fail;
+            check.Summary = _countLocalizer.FormatCount(
+                weakSigCount,
+                "AuditCheckCry03SummaryWeakSigOne",
+                "AuditCheckCry03SummaryWeakSig",
+                weakSigCount,
                 checkedCount);
         }
         else if (expiringSoonCount > 0)

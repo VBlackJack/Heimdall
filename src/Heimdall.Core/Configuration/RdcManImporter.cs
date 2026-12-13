@@ -28,6 +28,7 @@ namespace Heimdall.Core.Configuration;
 public static class RdcManImporter
 {
     private const string UnknownServerName = "unknown";
+    private const string InheritFromParent = "FromParent";
 
     public static ImportResult Parse(string content)
     {
@@ -59,7 +60,8 @@ public static class RdcManImporter
         }
         catch (Exception ex)
         {
-            result.Warnings.Add($"XML parse error: {ex.Message}");
+            result.ParseError = ex.Message;
+            result.Warnings.Add(ImportResult.FormatParseErrorWarning(ex.Message));
         }
 
         return result;
@@ -77,7 +79,7 @@ public static class RdcManImporter
         {
             try
             {
-                var dto = ParseServer(server, currentPath, element);
+                var dto = ParseServer(server, currentPath);
                 if (dto is not null)
                     result.Servers.Add(dto);
                 else
@@ -97,7 +99,7 @@ public static class RdcManImporter
         }
     }
 
-    private static ServerProfileDto? ParseServer(XElement server, string groupPath, XElement parentGroup)
+    private static ServerProfileDto? ParseServer(XElement server, string groupPath)
     {
         var name = Property(server, "displayName") ?? Property(server, "name");
         if (string.IsNullOrWhiteSpace(name)) return null;
@@ -118,8 +120,7 @@ public static class RdcManImporter
         };
 
         // Try to get credentials (server > group > file level)
-        var creds = FindElement(server, "logonCredentials")
-                    ?? FindElement(parentGroup, "logonCredentials");
+        var creds = ResolveInherited(server, "logonCredentials");
 
         if (creds is not null)
         {
@@ -135,8 +136,7 @@ public static class RdcManImporter
         }
 
         // Connection settings
-        var connSettings = FindElement(server, "connectionSettings")
-                           ?? FindElement(parentGroup, "connectionSettings");
+        var connSettings = ResolveInherited(server, "connectionSettings");
 
         if (connSettings is not null)
         {
@@ -145,15 +145,44 @@ public static class RdcManImporter
         }
 
         // Gateway settings
-        var gwSettings = FindElement(server, "gatewaySettings");
+        var gwSettings = ResolveInherited(server, "gatewaySettings");
         if (gwSettings is not null)
         {
-            var gwName = El(gwSettings, "hostName");
-            if (!string.IsNullOrWhiteSpace(gwName))
-                dto.RdpGateway = gwName;
+            var enabledText = El(gwSettings, "enabled");
+            var isEnabled = enabledText is null
+                || (bool.TryParse(enabledText, out var parsed) && parsed);
+            if (isEnabled)
+            {
+                var gwName = El(gwSettings, "hostName");
+                if (!string.IsNullOrWhiteSpace(gwName))
+                    dto.RdpGateway = gwName;
+            }
         }
 
         return dto;
+    }
+
+    private static XElement? ResolveInherited(XElement server, string localName)
+    {
+        for (var current = server; current is not null; current = current.Parent)
+        {
+            var section = FindElement(current, localName);
+            if (section is not null)
+            {
+                var inherit = section.Attribute("inherit")?.Value;
+                if (!string.Equals(inherit, InheritFromParent, StringComparison.OrdinalIgnoreCase))
+                {
+                    return section;
+                }
+            }
+
+            if (current.Name.LocalName == "file")
+            {
+                break;
+            }
+        }
+
+        return null;
     }
 
     private static XElement? FindElement(XElement parent, string localName) =>
@@ -182,6 +211,12 @@ public static class RdcManImporter
     {
         public List<ServerProfileDto> Servers { get; } = [];
         public List<string> Warnings { get; } = [];
+
+        /// <summary>XML parse failure detail when the file could not be parsed; null otherwise.</summary>
+        public string? ParseError { get; set; }
+
+        /// <summary>Formats the raw diagnostic warning recorded in <see cref="Warnings"/> for a parse failure.</summary>
+        public static string FormatParseErrorWarning(string parseError) => $"XML parse error: {parseError}";
 
         /// <summary>
         /// Servers left out because they carry neither a name nor a display name, so there is

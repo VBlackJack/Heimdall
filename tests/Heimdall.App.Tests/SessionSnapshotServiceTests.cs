@@ -69,6 +69,40 @@ public sealed class SessionSnapshotServiceTests
         Assert.Equal([localId, sharedId], snapshot!.Sessions.Select(entry => entry.ServerId));
     }
 
+    /// <summary>
+    /// Imported local profiles (such as MobaXterm imports) can carry a non-GUID identifier,
+    /// and their tabs must survive a session snapshot round trip.
+    /// </summary>
+    [Fact]
+    public async Task SaveAndLoad_KeepsTheSessionOfANonGuidLocalProfile()
+    {
+        using var fixture = new SnapshotServiceFixture();
+        const string importedId = "mobaxterm-1a2b3c4d";
+        await fixture.ConfigManager.SaveServersAsync(
+        [
+            new ServerProfileDto
+            {
+                Id = importedId,
+                DisplayName = "Imported MobaXterm Host",
+                RemoteServer = "host.example.test",
+            },
+        ]);
+
+        var service = fixture.CreateService();
+        var guidId = Guid.NewGuid().ToString();
+
+        await service.SaveAsync(
+        [
+            new SessionSnapshotEntry { ServerId = guidId, ConnectionType = "RDP", Order = 0 },
+            new SessionSnapshotEntry { ServerId = importedId, ConnectionType = "SSH", Order = 1 },
+        ]);
+
+        var snapshot = await service.LoadAsync();
+
+        Assert.NotNull(snapshot);
+        Assert.Equal([guidId, importedId], snapshot!.Sessions.Select(entry => entry.ServerId));
+    }
+
     [Theory]
     [InlineData("shared-")]
     [InlineData("shared--hash")]

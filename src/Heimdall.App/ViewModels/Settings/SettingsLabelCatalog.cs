@@ -56,6 +56,7 @@ internal static class SettingsLabelCatalog
         [nameof(AppSettings.TerminalFontSize)] = new("SettingsLabelTerminalFontSize", "SettingsTabTerminal", "SettingsSectionTerminal"),
         [nameof(AppSettings.TerminalScrollbackLines)] = new("SettingsLabelTerminalScrollback", "SettingsTabTerminal", "SettingsSectionTerminal"),
         [nameof(AppSettings.TerminalHighlightsEnabled)] = new("SettingsLabelTerminalHighlights", "SettingsTabTerminal", "SettingsSectionTerminal"),
+        [nameof(AppSettings.TerminalHighlightRules)] = new("SettingsLabelTerminalHighlightRules", "SettingsTabTerminal", "SettingsSectionTerminal"),
         [nameof(AppSettings.TerminalAllowOsc52Clipboard)] = new("SettingsLabelTerminalAllowOsc52", "SettingsTabTerminal", "SettingsSectionTerminal"),
         [nameof(AppSettings.PlinkPath)] = new("SettingsLabelPlinkPath", "SettingsTabSshSftp", "SettingsSshSubTabConnection"),
         [nameof(AppSettings.PuttyPath)] = new("SettingsLabelPuttyPath", "SettingsTabSshSftp", "SettingsSshSubTabConnection"),

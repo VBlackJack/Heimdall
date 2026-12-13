@@ -13,6 +13,10 @@
 *.bat  text eol=crlf
 *.cmd  text eol=crlf
 
+# The Milkdown page template is bundled into a vendored, hash-pinned file: a
+# CRLF checkout leaks carriage returns into the built bundle.
+src/Heimdall.App/Assets/milkdown-editor/index.html text eol=lf
+
 # Windows-only source and project files: deterministic CRLF checkout to match
 # .editorconfig (end_of_line = crlf). Blobs remain LF.
 *.cs      text eol=crlf

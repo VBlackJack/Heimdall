@@ -276,6 +276,48 @@ public sealed class RecipeToolViewTests
         }).Task.Unwrap();
     }
 
+    [Fact]
+    public async Task CsvResultsGrid_RendersCellTextForNumericAndSpecialColumnNames()
+    {
+        await WpfTestHost.Dispatcher.InvokeAsync(async () =>
+        {
+            Recipe csvRecipe = Recipe() with { Output = RecipeOutputFormat.Csv };
+            CountingRunner runner = new()
+            {
+                Gate = Task.FromResult(new RecipeRunResult(
+                    RecipeRunStatus.Succeeded,
+                    0,
+                    "1,host.name,kb/s,Size (MB),a[0\r\nfirst-col,srv-01,42,128,bracket-val\r\n",
+                    string.Empty,
+                    false,
+                    null,
+                    RecipeRunRefusal.None))
+            };
+            RecipeToolViewModel viewModel = new(csvRecipe, @"C:\Windows\System32\ping.exe", StoredSha256, Services(runner));
+            RecipeToolView view = new(viewModel);
+            view.Initialize(new ToolContext(), WpfTestHost.Localizer);
+            viewModel.Fields[0].Text = "host.example";
+            Layout(view);
+
+            await viewModel.RunCommand.ExecuteAsync(null);
+            Layout(view);
+
+            DataGrid grid = (DataGrid)view.FindName("ResultsGrid");
+            Assert.Equal(Visibility.Visible, grid.Visibility);
+            Assert.Equal(5, grid.Columns.Count);
+
+            DataGridRow? firstRow = (DataGridRow?)grid.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.NotNull(firstRow);
+
+            string[] cellTexts = [.. Descendants<DataGridCell>(firstRow!)
+                .Select(cell => cell.Content is TextBlock block ? block.Text : string.Empty)];
+
+            Assert.Equal(["first-col", "srv-01", "42", "128", "bracket-val"], cellTexts);
+
+            view.Dispose();
+        }).Task.Unwrap();
+    }
+
     private static void Layout(FrameworkElement view)
     {
         view.Measure(ViewSize);

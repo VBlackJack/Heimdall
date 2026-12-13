@@ -3430,8 +3430,6 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 ? (0, 0)
                 : await _configManager.MutateServersAsync(existing =>
             {
-                int newCount = 0;
-                int updatedCount = 0;
                 added.Clear();
                 groupsBefore = keepSourceOrder ? existing.Select(candidate => candidate.Group).ToList() : [];
                 foreach (ServerProfileDto server in imported)
@@ -3446,32 +3444,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                     {
                         server.Id = Guid.NewGuid().ToString();
                     }
-
-                    int existingIndex = existing.FindIndex(
-                        candidate => string.Equals(
-                            candidate.Id,
-                            server.Id,
-                            StringComparison.OrdinalIgnoreCase));
-
-                    if (existingIndex >= 0)
-                    {
-                        existing[existingIndex] = server;
-                        updatedCount++;
-                    }
-                    else
-                    {
-                        existing.Add(server);
-                        added.Add(server);
-                        newCount++;
-                    }
                 }
+
+                // Safe for .rdg and .xml too: those importers mint a fresh GUID per row, so every row appends.
+                MobaXtermImportMergeResult mergeResult = MobaXtermImportMerger.Merge(existing, imported);
+                added.AddRange(mergeResult.Added);
+                int newCount = mergeResult.Added.Count;
+                int updatedCount = mergeResult.Updated;
 
                 if (keepSourceOrder)
                 {
                     // Excluding the added rows by reference is sound because the mRemoteNG parser
-                    // mints a fresh id per row, so the update-by-id branch above is never taken for
-                    // it. For a format whose ids can match, a replaced row would count as existing,
-                    // and a duplicate id inside the file would leave an orphan in "added".
+                    // mints a fresh id per row, so MobaXtermImportMerger.Merge never matches existing
+                    // profiles for it. For a format whose ids can match, an updated row stays
+                    // existing, and a duplicate id inside the file would leave an orphan in "added".
                     ImportSourceOrder.ArrangeSessions(existing, added);
                 }
 
@@ -3722,9 +3708,31 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     /// The parser's own warnings, then one localized line per server it had to leave out for
     /// lack of a name, so an unnamed server is never dropped without a word.
     /// </summary>
-    private List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
+    internal List<string> FormatRdcManWarnings(RdcManImporter.ImportResult result)
     {
-        var warnings = new List<string>(result.Warnings);
+        var warnings = new List<string>();
+        string? rawParseErrorWarning = result.ParseError is not null
+            ? RdcManImporter.ImportResult.FormatParseErrorWarning(result.ParseError)
+            : null;
+        bool skippedParseErrorWarning = false;
+        foreach (string warning in result.Warnings)
+        {
+            if (!skippedParseErrorWarning
+                && rawParseErrorWarning is not null
+                && string.Equals(warning, rawParseErrorWarning, StringComparison.Ordinal))
+            {
+                skippedParseErrorWarning = true;
+                continue;
+            }
+
+            warnings.Add(warning);
+        }
+
+        if (result.ParseError is not null)
+        {
+            warnings.Add(_localizer.Format("ImportRdcManWarningParseError", result.ParseError));
+        }
+
         foreach (RdcManImporter.SkippedServer skipped in result.SkippedServers)
         {
             warnings.Add(skipped.GroupPath.Length == 0
@@ -3742,6 +3750,15 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             MRemoteNgImporter.ImportWarningKind.ParseError => _localizer.Format("ImportMRemoteNgWarningParseError", warning.Detail),
             MRemoteNgImporter.ImportWarningKind.UnknownProtocol => _localizer.Format("ImportMRemoteNgWarningUnknownProtocol", warning.NodeName, warning.Detail),
             _ => _localizer.Format("ImportMRemoteNgWarningNodeError", warning.NodeName, warning.Detail),
+        };
+
+    private string FormatCitrixIssue(CitrixScanWarning issue) =>
+        issue.Kind switch
+        {
+            CitrixScanWarningKind.DirectoryNotFound => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.NoCacheFiles => _localizer["CitrixNoAppsFound"],
+            CitrixScanWarningKind.FileUnreadable => _localizer.Format("CitrixScanFileUnreadable", issue.FileName, issue.Detail),
+            _ => _localizer["CitrixNoAppsFound"],
         };
 
     /// <summary>
@@ -3855,8 +3872,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
             if (scanResult.Resources.Count == 0)
             {
-                var warningMsg = scanResult.Warnings.Count > 0
-                    ? string.Join("\n", scanResult.Warnings)
+                var warningMsg = scanResult.Issues.Count > 0
+                    ? string.Join("\n", scanResult.Issues.Select(FormatCitrixIssue).Distinct(StringComparer.Ordinal))
                     : _localizer["CitrixNoAppsFound"];
                 _dialogService.ShowInfo(_localizer["CitrixScanTitle"], warningMsg);
                 return;
@@ -3886,9 +3903,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             var updatedText = _localizer.FormatCount(mergeResult.Updated, "CitrixScanUpdatedOne", "CitrixScanUpdated", mergeResult.Updated);
             var unchangedText = _localizer.FormatCount(mergeResult.Unchanged, "CitrixScanUnchangedOne", "CitrixScanUnchanged", mergeResult.Unchanged);
             var statusMsg = _localizer.FormatCount(mergeResult.Added, "CitrixScanSuccessOne", "CitrixScanSuccess", mergeResult.Added, updatedText, unchangedText);
-            if (scanResult.Warnings.Count > 0)
+            if (scanResult.Issues.Count > 0)
             {
-                statusMsg += "\n\n" + string.Join("\n", scanResult.Warnings.Take(5));
+                statusMsg += "\n\n" + string.Join("\n", scanResult.Issues.Take(5).Select(FormatCitrixIssue));
             }
 
             _dialogService.ShowInfo(_localizer["CitrixScanTitle"], statusMsg);
