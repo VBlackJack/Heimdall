@@ -209,6 +209,7 @@ public sealed class VaultLifecycleService : IDisposable
             s.VaultMigrationState = VaultMigrationState.InProgress;
             s.VaultCreatedAt = createdAt;
             s.VaultId = vaultId;
+            s.VaultLastMasterUnlockUtc = DateTimeOffset.UtcNow;
         }).ConfigureAwait(false);
 
         // Activate the DEK (Protect now writes v2), then run the forward pass.
@@ -540,6 +541,21 @@ public sealed class VaultLifecycleService : IDisposable
     /// <summary>Remove the Windows Hello credential and clear Hello enrollment metadata.</summary>
     public async Task RemoveHelloAsync(CancellationToken ct = default)
     {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await RemoveHelloCoreAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+    }
+
+    private async Task RemoveHelloCoreAsync(CancellationToken ct)
+    {
+        ThrowIfRestorePending();
+        ct.ThrowIfCancellationRequested();
         var settings = await _configManager.LoadSettingsAsync().ConfigureAwait(false);
         await RemoveHelloCredentialIfPresentAsync(settings, ct).ConfigureAwait(false);
         await _configManager.MergeSettingAsync(ClearHelloSettings).ConfigureAwait(false);

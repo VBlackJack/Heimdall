@@ -150,6 +150,20 @@ public sealed class VaultLifecycleServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EnableAsync_StampsLastMasterUnlock()
+    {
+        await SeedLegacyVaultAsync();
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+
+        await NewService().EnableAsync(Pw(StrongPassword), FastParams);
+
+        DateTimeOffset after = DateTimeOffset.UtcNow;
+        var settings = await _configManager.LoadSettingsAsync();
+        Assert.NotNull(settings.VaultLastMasterUnlockUtc);
+        Assert.InRange(settings.VaultLastMasterUnlockUtc.Value, before, after);
+    }
+
+    [Fact]
     public async Task EnableAsync_WeakPassword_Throws_AndLeavesVaultDisabled()
     {
         await SeedLegacyVaultAsync();
@@ -399,6 +413,7 @@ public sealed class VaultLifecycleServiceTests : IAsyncLifetime
         var service = NewService(hello);
         await service.EnableAsync(Pw(StrongPassword), FastParams);
         await service.EnrollHelloAsync();
+        await _configManager.MergeSettingAsync(s => s.VaultLastMasterUnlockUtc = null);
         service.Lock();
 
         var result = await NewService(hello).UnlockWithHelloDetailedAsync();
