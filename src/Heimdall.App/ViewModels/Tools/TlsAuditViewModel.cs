@@ -179,7 +179,9 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             else
             {
                 currentStep++;
-                if (protocolResults.Any(p => p is { Name: "TLS 1.3", Supported: true }))
+                var tls12NotTested = protocolResults.Any(p => p is { Name: "TLS 1.2", Status: TlsProbeStatus.NotTested });
+                var anyProtocolSupported = protocolResults.Any(p => p.Supported);
+                if (tls12NotTested || anyProtocolSupported)
                     ciphersTested = false;
             }
 

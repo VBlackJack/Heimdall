@@ -179,6 +179,79 @@ public class TlsAuditViewModelTests
     }
 
     [Fact]
+    public async Task RunAudit_WhenTls12NotTested_MarksCiphersNotTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls12] = TlsProbeStatus.NotTested
+            });
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "tls12-timeout.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenTls12NotSupportedAndTls10Supported_MarksCiphersNotTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+#pragma warning disable CS0618, SYSLIB0039
+                [SslProtocols.Tls] = TlsProbeStatus.Supported
+#pragma warning restore CS0618, SYSLIB0039
+            });
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "legacy-tls10.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.C, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
+    public async Task RunAudit_WhenOnlyTls13Supported_MarksCiphersNotTested()
+    {
+        var prober = new FakeProber(
+            protocolResults: new()
+            {
+                [SslProtocols.Tls13] = TlsProbeStatus.Supported
+            });
+
+        var vm = new TlsAuditViewModel();
+        vm.Initialize(null);
+        vm.SetProber(prober);
+        vm.Host = "tls13-only.example.com";
+        vm.Port = "443";
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowResults);
+        Assert.Equal(TlsGrade.A, vm.Grade);
+        Assert.Contains(vm.Findings, finding =>
+            finding.Severity == TlsFindingSeverity.Warning
+            && finding.Message == "ToolTlsAuditFindingCiphersNotTested");
+    }
+
+    [Fact]
     public async Task RunAudit_WhenWeakCipherSupported_AppliesPenaltyGradeD()
     {
         var prober = new FakeProber(
