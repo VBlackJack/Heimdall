@@ -840,6 +840,24 @@ public sealed class NotesToolViewModelTests
         Assert.Equal("ops", vm.SelectedTagFilter?.Value);
     }
 
+    [Fact]
+    public async Task IsCurrentNote_MatchesOpenNoteIgnoringCaseAndRejectsOtherNotes()
+    {
+        var storage = CreateStorage(
+            Seed("alpha.md", "# Alpha\nalpha"),
+            Seed("beta.md", "# Beta\nbeta"));
+        var vm = await CreateViewModelAsync(storage);
+        string alphaPath = storage.Paths.Single(path => path.EndsWith("alpha.md", StringComparison.OrdinalIgnoreCase));
+        string betaPath = storage.Paths.Single(path => path.EndsWith("beta.md", StringComparison.OrdinalIgnoreCase));
+
+        await vm.ReloadAsync(alphaPath);
+
+        Assert.True(vm.IsCurrentNote(alphaPath));
+        Assert.True(vm.IsCurrentNote(alphaPath.ToUpperInvariant()));
+        Assert.False(vm.IsCurrentNote(betaPath));
+        Assert.False(vm.IsCurrentNote(null));
+    }
+
     private static async Task<NotesToolViewModel> CreateViewModelAsync(params FakeNoteSeed[] notes)
         => await CreateViewModelAsync(CreateStorage(notes), new FakeUiDispatcher());
 

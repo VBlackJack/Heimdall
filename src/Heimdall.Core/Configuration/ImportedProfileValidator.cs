@@ -127,7 +127,7 @@ public static class ImportedProfileValidator
     /// <para>An IP literal is accepted separately because the domain pattern covers IPv4 and
     /// hostnames only; without this an imported IPv6 host would be refused.</para>
     /// </remarks>
-    internal static string? CanonicalizeHost(string? host)
+    public static string? CanonicalizeHost(string? host)
     {
         if (string.IsNullOrWhiteSpace(host))
         {
@@ -143,6 +143,29 @@ public static class ImportedProfileValidator
         return InputValidator.TryCanonicalizeDomain(trimmed, out string canonical)
             ? canonical
             : null;
+    }
+
+    /// <summary>
+    /// Writes back the approved canonical form of <see cref="ServerProfileDto.RemoteServer"/> and
+    /// <see cref="ServerProfileDto.SshProxyHost"/> when present.
+    /// </summary>
+    public static void ApplyApprovedHosts(ServerProfileDto profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+
+        string? canonicalRemote = CanonicalizeHost(profile.RemoteServer);
+        if (canonicalRemote is not null
+            && !string.Equals(canonicalRemote, profile.RemoteServer, StringComparison.Ordinal))
+        {
+            profile.RemoteServer = canonicalRemote;
+        }
+
+        string? canonicalProxy = CanonicalizeHost(profile.SshProxyHost);
+        if (canonicalProxy is not null
+            && !string.Equals(canonicalProxy, profile.SshProxyHost, StringComparison.Ordinal))
+        {
+            profile.SshProxyHost = canonicalProxy;
+        }
     }
 
     public static (List<ServerProfileDto> Valid, List<string> Failures) FilterValid(
@@ -163,12 +186,7 @@ public static class ImportedProfileValidator
                 // The point of the check is lost if the value that goes on to be stored is not
                 // the value that passed it. Writing the approved form back is what closes that
                 // gap; the check above has already ruled out anything with no approved form.
-                string? canonicalHost = CanonicalizeHost(profile.RemoteServer);
-                if (canonicalHost is not null
-                    && !string.Equals(canonicalHost, profile.RemoteServer, StringComparison.Ordinal))
-                {
-                    profile.RemoteServer = canonicalHost;
-                }
+                ApplyApprovedHosts(profile);
 
                 valid.Add(profile);
                 continue;

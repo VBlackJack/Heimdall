@@ -79,6 +79,23 @@ public sealed partial class SessionCoordinatorPreMountTests
     }
 
     [Fact]
+    public async Task SaveRecordedMacroAsync_WhenSaveThrows_DoesNotThrowAndSetsStatusText()
+    {
+        using TestHarness harness = TestHarness.Create();
+        List<MacroEntry> entries = [new MacroEntry { Input = "ls\n", DelayMs = 10 }];
+
+        Exception? recorded = await Record.ExceptionAsync(() =>
+            SessionTabContextMenuFactory.SaveRecordedMacroAsync(
+                harness.Main,
+                "deploy",
+                entries,
+                _ => throw new System.IO.IOException("disk full")));
+
+        Assert.Null(recorded);
+        Assert.Equal(harness.Main.Localize("MacroSaveFailed"), harness.Main.StatusText);
+    }
+
+    [Fact]
     public void SessionTabContextMenu_ResolvedProfile_AddsProfileActions()
     {
         RunOnStaThread(() =>

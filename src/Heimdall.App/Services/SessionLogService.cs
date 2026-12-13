@@ -52,10 +52,14 @@ public sealed class SessionLogService : ISessionLogService
     /// </summary>
     private const int PendingBufferFactor = 4;
 
+    /// <summary>Default buffer size (bytes) for session log segment file streams.</summary>
+    private const int DefaultStreamBufferSize = 4096;
+
     private readonly string _rootDirectory;
     private readonly SessionLogOptions _options;
     private readonly ILogger<SessionLogService> _logger;
     private readonly Func<string, string> _localize;
+    private readonly Func<string, Stream> _openSegment;
     private readonly ConcurrentDictionary<string, SessionLogWriter> _writers = new(StringComparer.Ordinal);
     private readonly Timer _flushTimer;
     private readonly object _startLock = new();
@@ -73,11 +77,22 @@ public sealed class SessionLogService : ISessionLogService
         SessionLogOptions options,
         ILogger<SessionLogService> logger,
         Func<string, string> localize)
+        : this(rootDirectory, options, logger, localize, OpenSegmentFile)
+    {
+    }
+
+    internal SessionLogService(
+        string rootDirectory,
+        SessionLogOptions options,
+        ILogger<SessionLogService> logger,
+        Func<string, string> localize,
+        Func<string, Stream> openSegment)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
         ArgumentNullException.ThrowIfNull(localize);
+        ArgumentNullException.ThrowIfNull(openSegment);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxFileBytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.FlushIntervalMs);
 
@@ -85,10 +100,14 @@ public sealed class SessionLogService : ISessionLogService
         _options = options;
         _logger = logger;
         _localize = localize;
+        _openSegment = openSegment;
 
         TimeSpan interval = TimeSpan.FromMilliseconds(options.FlushIntervalMs);
         _flushTimer = new Timer(_ => FlushAll(), null, interval, interval);
     }
+
+    private static Stream OpenSegmentFile(string path) =>
+        new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, DefaultStreamBufferSize, FileOptions.SequentialScan);
 
     /// <inheritdoc />
     public string? StartSession(SessionLogContext context)
@@ -121,7 +140,7 @@ public sealed class SessionLogService : ISessionLogService
                 string fullPath = ResolveUniquePath(BuildFileName(context));
                 string header = BuildHeader(context);
 
-                SessionLogWriter writer = new SessionLogWriter(fullPath, _options.MaxFileBytes, _logger, _localize);
+                SessionLogWriter writer = new SessionLogWriter(fullPath, _options.MaxFileBytes, _logger, _localize, _openSegment);
 
                 // Materialize the file with its header now so callers observe a ready transcript.
                 if (!writer.Open(header))
@@ -448,6 +467,7 @@ public sealed class SessionLogService : ISessionLogService
         private readonly long _maxBytes;
         private readonly ILogger _logger;
         private readonly Func<string, string> _localize;
+        private readonly Func<string, Stream> _openSegment;
         private readonly StreamingUtf8Decoder _decoder = new StreamingUtf8Decoder();
         private readonly StreamingAnsiStripper _stripper = new StreamingAnsiStripper();
         private readonly ConcurrentQueue<string> _queue = new();
@@ -464,13 +484,19 @@ public sealed class SessionLogService : ISessionLogService
         private long _pendingChars;
         private long _droppedChars;
 
-        internal SessionLogWriter(string basePath, long maxBytes, ILogger logger, Func<string, string> localize)
+        internal SessionLogWriter(
+            string basePath,
+            long maxBytes,
+            ILogger logger,
+            Func<string, string> localize,
+            Func<string, Stream> openSegment)
         {
             _basePath = basePath;
             _currentPath = basePath;
             _maxBytes = maxBytes;
             _logger = logger;
             _localize = localize;
+            _openSegment = openSegment;
             StartedUtc = DateTime.UtcNow;
         }
 
@@ -653,14 +679,28 @@ public sealed class SessionLogService : ISessionLogService
                 Interlocked.Add(ref _pendingChars, -entry.Length);
             }
 
-            int written = 0;
+            // Delivery is at-least-once: with a real FileStream a retry can repeat lines that reached
+            // the file before the failure, which is preferred over losing them.
+            int committed = 0;
             for (int attempt = 0; attempt <= RetryDelaysMs.Length; attempt++)
             {
                 try
                 {
+                    int written = committed;
                     for (; written < batch.Count; written++)
                     {
-                        WriteEntry(batch[written]);
+                        int rolloverBefore = _rolloverIndex;
+                        try
+                        {
+                            WriteEntry(batch[written]);
+                        }
+                        finally
+                        {
+                            if (_rolloverIndex != rolloverBefore)
+                            {
+                                committed = written;
+                            }
+                        }
                     }
 
                     _stream?.Flush();
@@ -668,15 +708,16 @@ public sealed class SessionLogService : ISessionLogService
                 }
                 catch (IOException) when (attempt < RetryDelaysMs.Length)
                 {
+                    DropBrokenStream();
                     Thread.Sleep(RetryDelaysMs[attempt]);
                 }
                 catch (IOException ex)
                 {
-                    // Persistent failure: preserve the unwritten remainder for the next flush, within
+                    // Persistent failure: preserve the uncommitted remainder for the next flush, within
                     // the buffer cap, and emit a single diagnostic so the hot path is never crashed
                     // or spammed. The broken handle is dropped so the next flush reopens the file
                     // once the folder is back, instead of retrying a dead handle for good.
-                    for (int i = written; i < batch.Count; i++)
+                    for (int i = committed; i < batch.Count; i++)
                     {
                         Enqueue(batch[i]);
                     }
@@ -750,7 +791,8 @@ public sealed class SessionLogService : ISessionLogService
                 RestrictedLogFile.Create(_currentPath);
             }
 
-            _stream = new StreamWriter(_currentPath, append: true, Encoding.UTF8)
+            Stream segment = _openSegment(_currentPath);
+            _stream = new StreamWriter(segment, Encoding.UTF8)
             {
                 AutoFlush = false
             };
@@ -762,9 +804,9 @@ public sealed class SessionLogService : ISessionLogService
         {
             if (_stream is not null)
             {
+                _stream.Flush();
                 try
                 {
-                    _stream.Flush();
                     _stream.Dispose();
                 }
                 catch (IOException)

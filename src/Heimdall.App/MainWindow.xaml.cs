@@ -1112,9 +1112,14 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
-    private void OnAboutTabChecked(object sender, RoutedEventArgs e)
+    private async void OnAboutTabChecked(object sender, RoutedEventArgs e)
     {
-        SwitchToTab(ShellTab.About);
+        try
+        {
+            if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
+            SwitchToTab(ShellTab.About);
+        }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
 
     private void SwitchToTab(string tabName)
@@ -2810,23 +2815,72 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
     private async void OnSidebarToolsSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (_suppressSidebarLaunch)
+        try
         {
-            _suppressSidebarLaunch = false;
+            if (_suppressSidebarLaunch)
+            {
+                _suppressSidebarLaunch = false;
+                return;
+            }
+
+            if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
+            if (DataContext is not MainViewModel vm) return;
+
+            if (!await CheckUnsavedSettingsAsync()) { ClearSidebarToolSelection(item); return; }
+
+            // Match the full-page Tools tab: make sure the session panel is visible
+            // before opening the tool tab. Tab-strip navigation stays in the view.
+            TabSessions.IsChecked = true;
+            SwitchToTab(ShellTab.Sessions);
+
+            await vm.Sidebar.LaunchToolAsync(item);
+        }
+        catch (Exception ex) { Core.Logging.FileLogger.Error("Sidebar tool launch failed", ex); }
+    }
+
+    /// <summary>
+    /// Drops the selection of a sidebar tool whose launch the unsaved-settings guard cancelled, so
+    /// clicking the same tool again raises a new selection change instead of doing nothing.
+    /// </summary>
+    private void ClearSidebarToolSelection(ViewModels.SidebarToolItemViewModel item)
+    {
+        var container = FindTreeViewItemContainer(SidebarToolsTreeView, item);
+        if (container is null)
+        {
             return;
         }
 
-        if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
-        if (DataContext is not MainViewModel vm) return;
-
-        // Match the full-page Tools tab: make sure the session panel is visible
-        // before opening the tool tab. Tab-strip navigation stays in the view.
-        TabSessions.IsChecked = true;
-        SwitchToTab(ShellTab.Sessions);
-
-        await vm.Sidebar.LaunchToolAsync(item);
+        // The deselection raises SelectedItemChanged with a null item: the suppress flag makes the
+        // handler return before it reaches the guard again.
+        _suppressSidebarLaunch = true;
+        try
+        {
+            container.IsSelected = false;
+        }
+        finally
+        {
+            _suppressSidebarLaunch = false;
+        }
     }
 
+    private static TreeViewItem? FindTreeViewItemContainer(ItemsControl parent, object item)
+    {
+        if (parent.ItemContainerGenerator.ContainerFromItem(item) is TreeViewItem direct)
+        {
+            return direct;
+        }
+
+        foreach (var child in parent.Items)
+        {
+            if (parent.ItemContainerGenerator.ContainerFromItem(child) is TreeViewItem childContainer
+                && FindTreeViewItemContainer(childContainer, item) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
     private async void OnSidebarToolContextMenuClick(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem menuItem

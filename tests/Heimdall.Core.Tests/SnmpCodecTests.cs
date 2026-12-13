@@ -85,6 +85,58 @@ public class SnmpCodecTests
     }
 
     [Fact]
+    public void Asn1DecodeOid_MultiByteFirstArc_DecodesToArcTwo()
+    {
+        Assert.Equal("2.999.1", SnmpCodec.Asn1DecodeOid([0x88, 0x37, 0x01]));
+    }
+
+    private static byte[] BuildSubIdentifier(int byteCount)
+    {
+        var bytes = new byte[byteCount];
+        for (var i = 0; i < byteCount - 1; i++)
+        {
+            bytes[i] = 0x81;
+        }
+
+        bytes[byteCount - 1] = 0x01;
+        return bytes;
+    }
+
+    [Fact]
+    public void Asn1DecodeOid_TenByteFirstArc_ReturnsNull()
+    {
+        Assert.Null(SnmpCodec.Asn1DecodeOid(BuildSubIdentifier(10)));
+    }
+
+    [Fact]
+    public void Asn1DecodeOid_NineByteFirstArc_Decodes()
+    {
+        Assert.NotNull(SnmpCodec.Asn1DecodeOid(BuildSubIdentifier(9)));
+    }
+
+    [Fact]
+    public void Asn1DecodeOid_TenByteLaterArc_ReturnsNull()
+    {
+        byte[] content = [0x2B, .. BuildSubIdentifier(10)];
+        Assert.Null(SnmpCodec.Asn1DecodeOid(content));
+    }
+
+    [Fact]
+    public void Asn1DecodeOid_NineByteLaterArc_Decodes()
+    {
+        byte[] content = [0x2B, .. BuildSubIdentifier(9)];
+        Assert.NotNull(SnmpCodec.Asn1DecodeOid(content));
+    }
+    [Fact]
+    public void DecodeSnmpValue_Counter64WithHighBitSet_DecodesUnsignedValue()
+    {
+        var (type, value) = SnmpCodec.DecodeSnmpValue(0x46, [0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+        Assert.Equal("Counter64", type);
+        Assert.Equal("9223372036854775808", value);
+    }
+
+    [Fact]
     public void Asn1EncodeInteger_Zero_EncodesSingleByte()
     {
         var result = SnmpCodec.Asn1EncodeInteger(0);

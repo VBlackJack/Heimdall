@@ -2548,6 +2548,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             return;
         }
 
+        if (string.Equals(_propertiesEdit?.ServerId, server.Id, StringComparison.Ordinal))
+        {
+            await ResolveDetachedPropertiesEditAsync(DetachPropertiesEdit()!);
+        }
+
         var servers = await _configManager.LoadServersAsync();
         var serverDto = servers.FirstOrDefault(
             s => string.Equals(s.Id, server.Id, StringComparison.Ordinal));

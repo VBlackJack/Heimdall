@@ -617,7 +617,9 @@ public static partial class MobaXtermImporter
         || key.Equals(FolderIconKey, StringComparison.OrdinalIgnoreCase);
 
     private static int ParsePort(string value, int defaultPort) =>
-        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port > 0
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+        && port > 0
+        && port <= System.Net.IPEndPoint.MaxPort
             ? port
             : defaultPort;
 

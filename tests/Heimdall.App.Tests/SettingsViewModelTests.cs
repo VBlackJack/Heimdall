@@ -19,6 +19,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Heimdall.App.Services;
 using Heimdall.App.Services.Import;
 using Heimdall.App.Services.PostConnect;
@@ -2761,6 +2762,69 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.True(viewModel.IsPlinkPathMissing);
     }
 
+    [Fact]
+    public void IsMissingPath_NetworkOrDevicePath_ReturnsFalseWithoutProbingFileSystem()
+    {
+        FakeConfigManager config = new();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        int fileExistsCalls = 0;
+        int directoryExistsCalls = 0;
+        viewModel.FileExists = _ =>
+        {
+            fileExistsCalls++;
+            return false;
+        };
+        viewModel.DirectoryExists = _ =>
+        {
+            directoryExistsCalls++;
+            return false;
+        };
+
+        viewModel.PuttyPath = @"\\srv\tools\putty.exe";
+        Assert.False(viewModel.IsPuttyPathMissing);
+        Assert.Equal(0, fileExistsCalls);
+
+        viewModel.SysinternalsPath = @"\\srv\tools\sysinternals";
+        Assert.False(viewModel.IsSysinternalsPathMissing);
+        Assert.Equal(0, directoryExistsCalls);
+    }
+
+    [Theory]
+    [InlineData("Mw_SettingsPlinkPathLabel", "PlinkPath")]
+    [InlineData("Mw_SettingsPuttyPathLabel", "PuttyPath")]
+    [InlineData("Mw_SettingsOpenSshPathLabel", "OpenSshPath")]
+    [InlineData("Mw_SettingsEditorPathLabel", "ExternalEditorPath")]
+    public void ToolPathTextBoxes_UpdateSourceOnLostFocus(string labelName, string propertyName)
+    {
+        XNamespace presentationNamespace = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XDocument window = LoadMainWindowXaml();
+        string expectedLabelRef = $"{{x:Reference {labelName}}}";
+        XElement textBox = Assert.Single(
+            window.Descendants(presentationNamespace + "TextBox"),
+            element => (string?)element.Attribute("AutomationProperties.LabeledBy") == expectedLabelRef);
+
+        Assert.Equal(
+            $"{{Binding Settings.{propertyName}, UpdateSourceTrigger=LostFocus}}",
+            (string?)textBox.Attribute("Text"));
+    }
+
+    private static XDocument LoadMainWindowXaml()
+    {
+        string? directory = AppContext.BaseDirectory;
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory, "Heimdall.slnx")))
+            {
+                return XDocument.Load(Path.Combine(directory, "src", "Heimdall.App", "MainWindow.xaml"));
+            }
+
+            directory = Path.GetDirectoryName(directory);
+        }
+
+        throw new DirectoryNotFoundException(
+            $"Cannot find repository root containing Heimdall.slnx from {AppContext.BaseDirectory}.");
+    }
+
     // Save answered with nothing but a button going grey. It now says so, once, and the line goes
     // with the next edit so it never describes a panel that has changed since.
     [Fact]
@@ -4915,6 +4979,61 @@ public sealed partial class SettingsViewModelTests : IDisposable
                 info.Message,
                 StringComparison.Ordinal);
             Assert.DoesNotContain("Broken_Cache.xml: Access denied", info.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            ResetCredentialProtector();
+        }
+    }
+
+    [Fact]
+    public async Task ImportCitrixApps_DuplicateIssuesOnSuccess_DeduplicatesAndCapsSummaryLines()
+    {
+        ResetCredentialProtector();
+        try
+        {
+            LocalizationManager localizer = new();
+            await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+            FakeConfigManager config = new();
+            FakeDialogService dialog = new() { ConfirmResult = true };
+            SettingsViewModel viewModel = CreateViewModel(config, dialog, localizer: localizer);
+
+            CitrixScanResult scanResult = CreateCitrixScanResult(
+                "-launch -s store-01 -CitrixID store-01@@App -ica https://store.example.test/launch -cmdline",
+                "store-01@@App");
+            CitrixScanWarning duplicateIssue = new(
+                CitrixScanWarningKind.FileUnreadable,
+                "Duplicate_Cache.xml",
+                "Access denied");
+            scanResult.Issues.Add(duplicateIssue);
+            scanResult.Issues.Add(duplicateIssue);
+            for (int index = 1; index <= 5; index++)
+            {
+                scanResult.Issues.Add(new CitrixScanWarning(
+                    CitrixScanWarningKind.FileUnreadable,
+                    $"Other_{index}_Cache.xml",
+                    "Access denied"));
+            }
+
+            viewModel.CitrixScanProvider = () => scanResult;
+
+            await viewModel.ImportCitrixAppsCommand.ExecuteAsync(null);
+
+            (string Title, string Message) info = Assert.Single(dialog.InfoCalls);
+            string[] parts = info.Message.Split("\n\n", StringSplitOptions.None);
+            Assert.Equal(2, parts.Length);
+
+            string[] issueLines = parts[1].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(5, issueLines.Length);
+            Assert.Equal(issueLines.Length, issueLines.Distinct(StringComparer.Ordinal).Count());
+            string expectedDuplicateLine = localizer.Format("CitrixScanFileUnreadable", "Duplicate_Cache.xml", "Access denied");
+            Assert.Single(issueLines, line => string.Equals(line, expectedDuplicateLine, StringComparison.Ordinal));
+            Assert.Contains(
+                localizer.Format("CitrixScanFileUnreadable", "Other_4_Cache.xml", "Access denied"),
+                issueLines);
+            Assert.DoesNotContain(
+                localizer.Format("CitrixScanFileUnreadable", "Other_5_Cache.xml", "Access denied"),
+                issueLines);
         }
         finally
         {

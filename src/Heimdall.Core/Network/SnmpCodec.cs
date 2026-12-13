@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using System.Text;
 using Heimdall.Core.Security;
 
@@ -28,6 +29,17 @@ public static class SnmpCodec
     public const int DefaultPort = 161;
     public const int DefaultTimeoutMs = 3000;
     public const int MaxWalkResults = 10000;
+
+    private const int OidArcMultiplier = 40;
+    private const int OidSecondArcThreshold = 80;
+    private const int OidRootArcZero = 0;
+    private const int OidRootArcOne = 1;
+    private const int OidRootArcTwo = 2;
+    private const byte Asn1ContinuationBit = 0x80;
+    private const byte Asn1PayloadMask = 0x7F;
+    private const int Asn1Base128Shift = 7;
+    private const int MaxSubIdentifierBytes = 9;
+    private const int ByteShift = 8;
 
     /// <summary>
     /// Well-known OID-to-name mappings for common MIB-2 objects.
@@ -259,7 +271,7 @@ public static class SnmpCodec
             0x42 => ("Gauge32", Asn1DecodeUnsignedInt(content).ToString()),
             0x43 => ("TimeTicks", FormatTimeTicks(Asn1DecodeUnsignedInt(content))),
             0x44 => ("Opaque", Convert.ToHexString(content)),
-            0x46 => ("Counter64", Asn1DecodeUnsignedInt(content).ToString()),
+            0x46 => ("Counter64", Asn1DecodeUnsigned64(content).ToString(CultureInfo.InvariantCulture)),
             0x80 => ("noSuchObject", string.Empty),
             0x81 => ("noSuchInstance", string.Empty),
             0x82 => ("endOfMibView", string.Empty),
@@ -465,20 +477,62 @@ public static class SnmpCodec
             return null;
         }
 
-        var components = new List<int>
+        ulong firstSubId = 0;
+        var index = 0;
+        var terminated = false;
+        while (index < content.Length)
         {
-            content[0] / 40,
-            content[0] % 40,
-        };
+            if (index >= MaxSubIdentifierBytes)
+            {
+                return null;
+            }
 
-        var value = 0;
-        for (var i = 1; i < content.Length; i++)
+            byte current = content[index++];
+            firstSubId = (firstSubId << Asn1Base128Shift) | (uint)(current & Asn1PayloadMask);
+            if ((current & Asn1ContinuationBit) == 0)
+            {
+                terminated = true;
+                break;
+            }
+        }
+
+        if (!terminated)
         {
-            value = (value << 7) | (content[i] & 0x7F);
-            if ((content[i] & 0x80) == 0)
+            return null;
+        }
+
+        var components = new List<ulong>();
+        if (firstSubId < OidArcMultiplier)
+        {
+            components.Add(OidRootArcZero);
+            components.Add(firstSubId);
+        }
+        else if (firstSubId < OidSecondArcThreshold)
+        {
+            components.Add(OidRootArcOne);
+            components.Add(firstSubId - OidArcMultiplier);
+        }
+        else
+        {
+            components.Add(OidRootArcTwo);
+            components.Add(firstSubId - OidSecondArcThreshold);
+        }
+
+        ulong value = 0;
+        var valueBytes = 0;
+        for (var i = index; i < content.Length; i++)
+        {
+            if (++valueBytes > MaxSubIdentifierBytes)
+            {
+                return null;
+            }
+
+            value = (value << Asn1Base128Shift) | (uint)(content[i] & Asn1PayloadMask);
+            if ((content[i] & Asn1ContinuationBit) == 0)
             {
                 components.Add(value);
                 value = 0;
+                valueBytes = 0;
             }
         }
 
@@ -491,6 +545,17 @@ public static class SnmpCodec
         foreach (var value in content)
         {
             result = (result << 8) | value;
+        }
+
+        return result;
+    }
+
+    public static ulong Asn1DecodeUnsigned64(byte[] content)
+    {
+        ulong result = 0;
+        foreach (var value in content)
+        {
+            result = (result << ByteShift) | value;
         }
 
         return result;

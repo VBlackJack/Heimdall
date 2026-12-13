@@ -155,6 +155,7 @@ public static class UpdateRelaunchScript
     /// </remarks>
     public static bool CanCarryThroughCommandProcessor(string? path) =>
         !string.IsNullOrWhiteSpace(path)
+        && Path.IsPathFullyQualified(path)
         && !path.Contains('%', StringComparison.Ordinal)
         && !path.Contains('"', StringComparison.Ordinal);
 

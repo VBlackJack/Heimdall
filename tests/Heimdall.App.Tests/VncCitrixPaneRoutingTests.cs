@@ -88,6 +88,22 @@ public sealed class VncCitrixPaneRoutingTests
             "A user disconnect leaves the tab and the connection state reading Connected.");
     }
 
+    [Fact]
+    public void ReportVncSessionError_ForwardsErrorMessageUnchangedWithoutDoubleFormatting()
+    {
+        string logic = ViewSource.HandlerBody(
+            ViewSource.WithoutCommentsAndLiterals(ReadSource(ManagerPath)),
+            "private void ReportVncSessionError(");
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(logic, "_connectionSm.SetError(serverId, errorMsg);"),
+            "ReportVncSessionError must pass errorMsg unchanged to _connectionSm.SetError.");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(logic, "WriteHostStatus(sessionTab, view.OwningPane, errorMsg);"),
+            "ReportVncSessionError must write errorMsg unchanged to host status.");
+        Assert.DoesNotContain("_localizer.Format", logic, StringComparison.Ordinal);
+    }
+
     private static string ReadSource(string relativePath)
     {
         string full = Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", relativePath.Replace('/', Path.DirectorySeparatorChar));

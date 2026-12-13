@@ -21,6 +21,7 @@ using System.Security;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Security;
 using Heimdall.Core.Updates;
+using Heimdall.Core.Utilities;
 
 namespace Heimdall.App.Services;
 
@@ -160,12 +161,9 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
 
             string path = buffer.ToString();
 
-            // The call answers in the extended-length form. Left as it is the path would be
-            // handed to the command processor, which does not accept that prefix.
-            const string ExtendedLengthPrefix = @"\\?\";
-            return path.StartsWith(ExtendedLengthPrefix, StringComparison.Ordinal)
-                ? path[ExtendedLengthPrefix.Length..]
-                : path;
+            // The call answers in the extended-length form (drive or UNC). Left as it is, the path
+            // would be handed to the command processor, which does not accept that prefix.
+            return ExtendedLengthPath.Strip(path);
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {

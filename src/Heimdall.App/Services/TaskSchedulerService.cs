@@ -231,6 +231,8 @@ public sealed class TaskSchedulerService : IDisposable
 
         _disposed = true;
         _timer.Dispose();
-        _tickGuard.Dispose();
+
+        // Do not dispose _tickGuard: an in-flight OnTickAsync still calls Release() in its finally
+        // block, and a SemaphoreSlim whose AvailableWaitHandle is never read holds no kernel handle.
     }
 }

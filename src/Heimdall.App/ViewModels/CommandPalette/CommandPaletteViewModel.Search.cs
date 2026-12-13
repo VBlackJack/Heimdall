@@ -15,6 +15,8 @@
  */
 
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Net;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.CommandLibrary;
 using Heimdall.Core.Configuration;
@@ -30,6 +32,8 @@ namespace Heimdall.App.ViewModels.CommandPalette;
 /// </summary>
 public sealed partial class CommandPaletteViewModel
 {
+    private const int MinAdHocPort = 1;
+
     /// <summary>
     /// Generated partial: recomputes the palette result set every time the
     /// user types in the search TextBox (the XAML binding uses
@@ -534,7 +538,19 @@ public sealed partial class CommandPaletteViewModel
 
         string user = match.Groups[1].Value;
         string host = match.Groups[2].Value;
-        int port = match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 22;
+        int port = DefaultPorts.Ssh;
+        if (match.Groups[3].Success)
+        {
+            if (!(int.TryParse(
+                    match.Groups[3].Value,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out port)
+                && port is >= MinAdHocPort and <= IPEndPoint.MaxPort))
+            {
+                return null;
+            }
+        }
 
         var vm = new ServerItemViewModel
         {
