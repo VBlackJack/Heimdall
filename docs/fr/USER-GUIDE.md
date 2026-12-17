@@ -667,6 +667,10 @@ Appuyez sur **F1** à tout moment pour la liste complète. Ceux qui se rentabili
 | `F11` | Plein écran, `Echap` pour en sortir |
 | `Ctrl+Shift+T` | Basculer le panneau gauche entre Sessions et Outils |
 | `Ctrl+Shift+M` | Dans un onglet de terminal, copier sa sortie avec les secrets masqués, après un aperçu |
+| `Ctrl+Shift+C` | Dans un onglet de terminal, copier la sélection |
+| `Ctrl+C` | Dans un onglet de terminal, copier puis effacer une sélection que vous avez faite et qui est encore visible ; sans telle sélection, il atteint le shell et l'interrompt comme d'habitude |
+| `Ctrl+V`, `Ctrl+Shift+V` ou `Shift+Insert` | Dans un onglet de terminal, coller (un texte multiligne ou dangereux demande d'abord une confirmation) |
+| Clic droit | Dans un onglet de terminal, copier la sélection et l'effacer si vous en avez fait une encore visible ; sinon coller. `Maj`+clic droit ouvre le menu Heimdall |
 | `Ctrl+Tab` | Onglet suivant, `Ctrl+Shift+Tab` pour le précédent ; un dossier replié est sauté |
 | `Ctrl+PgDn` / `Ctrl+PgUp` | Onglet suivant ou précédent, depuis un terminal aussi ; dans une session RDP, ils vont à l'ordinateur distant |
 | `Ctrl+Shift+PgDn` / `Ctrl+Shift+PgUp` | Déplacer l'onglet ouvert vers la droite ou la gauche, dans son bloc épinglé et son dossier |
@@ -678,6 +682,8 @@ Appuyez sur **F1** à tout moment pour la liste complète. Ceux qui se rentabili
 | `Ctrl+A` | Dans l'arborescence, sélectionner toutes les sessions des dossiers ouverts |
 | `Alt+Haut` / `Alt+Bas` | Déplacer d'un cran la session ou le dossier en surbrillance parmi ses voisins |
 | `F2` | Renommer la session ou le dossier sélectionné |
+
+Sélectionner du texte dans un terminal ne le copie pas. Pour copier dès la sélection, et pour que le clic droit colle toujours et que `Ctrl+C` interrompe toujours, activez **Copier le texte dès qu'il est sélectionné** dans Paramètres, section Terminal (désactivé par défaut ; appliqué aux terminaux ouverts après le changement).
 
 **Problème connu : `Alt+R` n'atteint pas Reconnecter.** Les logiciels de surcouche GPU associent `Alt+R` à une
 action globale par défaut (AMD Software: Adrenalin l'appelle "Toggle Radeon Software", et la surcouche NVIDIA

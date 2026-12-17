@@ -386,6 +386,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     [ObservableProperty]
     private bool _terminalAllowOsc52Clipboard;
 
+    [ObservableProperty]
+    private bool _terminalCopyOnSelect;
+
     public ObservableCollection<TerminalHighlightRuleDto> TerminalHighlightRules { get; } = [];
 
     [ObservableProperty]
@@ -2080,6 +2083,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             TerminalScrollbackLines = settings.TerminalScrollbackLines;
             TerminalHighlightsEnabled = settings.TerminalHighlightsEnabled;
             TerminalAllowOsc52Clipboard = settings.TerminalAllowOsc52Clipboard;
+            TerminalCopyOnSelect = settings.TerminalCopyOnSelect;
             TerminalHighlightRules.Clear();
             var rulesToLoad = settings.TerminalHighlightRules is { Count: > 0 }
                 ? settings.TerminalHighlightRules
@@ -2624,6 +2628,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         settings.TerminalScrollbackLines = TerminalScrollbackLines;
         settings.TerminalHighlightsEnabled = TerminalHighlightsEnabled;
         settings.TerminalAllowOsc52Clipboard = TerminalAllowOsc52Clipboard;
+        settings.TerminalCopyOnSelect = TerminalCopyOnSelect;
         settings.TerminalHighlightRules = TerminalHighlightRules
             .Select(static rule => new TerminalHighlightRuleDto
             {

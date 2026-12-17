@@ -258,6 +258,13 @@ public sealed class AppSettings
     public bool TerminalHighlightsEnabled { get; set; }
     public List<TerminalHighlightRuleDto> TerminalHighlightRules { get; set; } = [];
     public bool TerminalAllowOsc52Clipboard { get; set; }
+
+    /// <summary>
+    /// When true, selecting text in the terminal copies it at once, right-click pastes and Ctrl+C
+    /// always reaches the shell. When false (default), a visible selection is copied by right-click
+    /// or Ctrl+C instead, and selecting alone copies nothing.
+    /// </summary>
+    public bool TerminalCopyOnSelect { get; set; }
     public string TerminalColorScheme { get; set; } = DefaultTerminalColorScheme;
     public string PowerShellExecutionPolicy { get; set; } = "Default";
 
