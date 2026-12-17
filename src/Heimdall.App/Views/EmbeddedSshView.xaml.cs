@@ -64,6 +64,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgBell = "bell:";
     private const string MsgClipboardWrite = "clipboard-write:";
     private const string MsgClipboardRead = "clipboard-read:";
+    internal const string MsgClipboardCopied = "clipboard-copied:";
     private const string MsgFileDrop = "file-drop:";
     private const string MsgLastCmdOutput = "last-cmd-output:";
     private const string MsgCopyLastCommandOutput = "copy-last-command-output:";
@@ -1455,6 +1456,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 if (!string.IsNullOrEmpty(text))
                 {
                     Clipboard.SetText(text);
+                    PostTerminalMessage(MsgClipboardCopied);
                 }
             }
             catch (Exception ex)
@@ -2749,6 +2751,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             "/*{{TERMINAL_HIGHLIGHT_RULES}}*/",
             TerminalHighlightRuleDefaults.SerializeForTerminalJs(TerminalSettings?.TerminalHighlightRules),
             StringComparison.Ordinal);
+        html = html.Replace(
+            "/*{{TERMINAL_COPY_ON_SELECT}}*/",
+            TerminalSettings?.TerminalCopyOnSelect == true ? "true" : "false",
+            StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_THEME}}*/", themeJson, StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", convertEol, StringComparison.Ordinal);
 
@@ -2814,6 +2820,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         html = html.Replace("/*{{TERMINAL_SCROLLBACK}}*/", safeScrollback.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_HIGHLIGHTS}}*/", "false", StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_HIGHLIGHT_RULES}}*/", "[]", StringComparison.Ordinal);
+        html = html.Replace(
+            "/*{{TERMINAL_COPY_ON_SELECT}}*/",
+            settings?.TerminalCopyOnSelect == true ? "true" : "false",
+            StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_THEME}}*/", themeJson, StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", "false", StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_BG}}*/", ExtractThemeColor(themeJson, "background", "#282A36"), StringComparison.Ordinal);

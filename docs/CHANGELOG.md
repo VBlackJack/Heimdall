@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-16: Terminal copy gestures follow the Windows Terminal style
+
+- Terminal: selecting text no longer copies it by default. Right-click copies the selection and clears it when you made one that is still visible on screen, and pastes otherwise; Ctrl+C copies and clears it in that same case and otherwise reaches the shell and interrupts as usual. Ctrl+Shift+C still copies; Ctrl+V, Ctrl+Shift+V and Shift+Insert still paste with the existing confirmation for multi-line or dangerous text; Shift+right-click still opens the Heimdall menu. A short "Copied" indicator appears after a copy by right-click, Ctrl+C or Ctrl+Shift+C.
+- Settings, Terminal: new **Copy text as soon as it is selected** option, off by default. Turn it on to get the previous behaviour back: selecting copies at once, right-click pastes and Ctrl+C always interrupts. It applies to terminals opened after the change. This is a default change on upgrade: anyone who relied on select-to-copy must turn the option back on.
+
 ## 2026-12-14: Fewer lost changes, results you can trust, a hardened core (v2026.121401)
 
 - Workspace lock: while the lock overlay is shown, the keyboard no longer reaches the sessions behind it (masked copy with Ctrl+Shift+M, edit, new, close and delete, the command palette, fullscreen). The keyboard shortcut service has a suspension predicate wired to the lock state; the low-level hook and the thread preprocessor return early while locked; a preview gate on the window takes any key from outside the overlay and gives focus back to its password box; keys typed inside the overlay reach only its controls. Alt+F4 keeps working. Masked copy is refused while locked, on the Ctrl+Shift+M path and on the OSC 133 "last command output" path, and a review dialog already open closes without copying when the workspace locks.

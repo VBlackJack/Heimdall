@@ -138,6 +138,34 @@
             border-color: var(--search-focus);
         }
 
+        /* Transient confirmation after an explicit copy, drawn like the search bar. The live region
+           stays rendered at all times, visually hidden, so that a screen reader announces its text. */
+        #copy-indicator {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+            pointer-events: none;
+        }
+
+        #copy-indicator.visible {
+            bottom: 8px;
+            right: 12px;
+            width: auto;
+            height: auto;
+            overflow: visible;
+            clip-path: none;
+            z-index: 100;
+            background: var(--search-bar-bg);
+            color: var(--search-text);
+            border: 1px solid var(--search-border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 12px;
+        }
+
         .xterm,
         .xterm .xterm-screen,
         .xterm .xterm-viewport {
@@ -203,6 +231,7 @@
         <button class="search-btn" id="search-next" title="{{TERMINAL_SEARCH_NEXT_LABEL}}" aria-label="{{TERMINAL_SEARCH_NEXT_LABEL}}">&#x25BC;</button>
         <button class="search-btn" id="search-close" title="{{TERMINAL_SEARCH_CLOSE_LABEL}}" aria-label="{{TERMINAL_SEARCH_CLOSE_LABEL}}">&#x2715;</button>
     </div>
+    <div id="copy-indicator" role="status" aria-live="polite"></div>
     <div id="terminal"></div>
     <script>
         (function () {
@@ -212,6 +241,7 @@
             var loadingElement = document.getElementById('loading');
             var searchBar = document.getElementById('search-bar');
             var searchInput = document.getElementById('search-input');
+            var copyIndicator = document.getElementById('copy-indicator');
             var term = null;
             var fitAddon = null;
             var ready = false;
@@ -307,6 +337,17 @@
             var maskedCopyKeyCode = 77;
             // keyCode of the L key, the key of the save-to-library chord (Ctrl+Shift+L).
             var libraryCaptureKeyCode = 76;
+            // keyCode of the C key, for the Ctrl+C copy-or-interrupt gesture.
+            var copyKeyCode = 67;
+            // How long the "Copied" indicator stays on screen.
+            var copyIndicatorShowMilliseconds = 1500;
+            // How long after an explicit copy the host's confirmation is still accepted.
+            var copyConfirmationTimeoutMilliseconds = 3000;
+            // True from an explicit copy request until the host confirms the clipboard write, or it times out.
+            var copyConfirmationExpectedAt = 0;
+            var copyIndicatorHandle = 0;
+            // True while the selection was made by the user (search matches never count).
+            var userSelectionActive = false;
             var utf8ContinuationMask = 0xC0;
             var utf8ContinuationBits = 0x80;
             var searchContextRows = 5;
@@ -317,6 +358,8 @@
             var searchCountFormat = /*{{TERMINAL_SEARCH_COUNT_FORMAT_LITERAL}}*/;
             var searchInvalidRegexText = /*{{TERMINAL_SEARCH_INVALID_REGEX_LITERAL}}*/;
             var suppressSelectionCopy = false;
+            var copyOnSelect = /*{{TERMINAL_COPY_ON_SELECT}}*/;
+            var copiedIndicatorText = /*{{TERMINAL_COPIED_LITERAL}}*/;
             var sessionEndedMarked = 'marked';
             var sessionEndedText = /*{{TERMINAL_SESSION_ENDED_LITERAL}}*/;
             var sessionEndedColor = '\x1b[33m';
@@ -1091,6 +1134,63 @@
                 searchCountFormat = labels.countFormat;
                 searchInvalidRegexText = labels.invalidRegex;
                 sessionEndedText = labels.sessionEnded;
+                copiedIndicatorText = labels.copied;
+                if (copyIndicator.classList.contains('visible')) {
+                    copyIndicator.textContent = copiedIndicatorText;
+                }
+            }
+
+            // Marks that an explicit copy was posted: the indicator waits for the host's confirmation.
+            function expectCopyConfirmation() {
+                copyConfirmationExpectedAt = Date.now();
+            }
+
+            // Shows the indicator for a short time, only when an explicit copy is waiting for it.
+            function showCopyConfirmation() {
+                if (copyConfirmationExpectedAt === 0
+                    || Date.now() - copyConfirmationExpectedAt > copyConfirmationTimeoutMilliseconds) {
+                    copyConfirmationExpectedAt = 0;
+                    return;
+                }
+                copyConfirmationExpectedAt = 0;
+                copyIndicator.textContent = copiedIndicatorText;
+                copyIndicator.classList.add('visible');
+                clearTimeout(copyIndicatorHandle);
+                copyIndicatorHandle = setTimeout(function () {
+                    copyIndicator.classList.remove('visible');
+                    copyIndicator.textContent = '';
+                }, copyIndicatorShowMilliseconds);
+            }
+
+            // True when the selection overlaps the rows on screen. Selection positions are 0-based
+            // absolute buffer rows (xterm 5.5.0), the same base as buffer.active.viewportY.
+            function selectionIsInViewport() {
+                var position = term.getSelectionPosition();
+                if (!position) {
+                    return false;
+                }
+                // xterm 5.5.0 returns the ordered pair (finalSelectionStart / finalSelectionEnd).
+                var firstRow = position.start.y;
+                var lastRow = position.end.y;
+                var viewportTop = term.buffer.active.viewportY;
+                var viewportBottom = viewportTop + term.rows - 1;
+                return lastRow >= viewportTop && firstRow <= viewportBottom;
+            }
+
+            // Windows Terminal style explicit copy: only when copy-on-select is off and the user's
+            // own selection is still visible. Copies, clears the selection, and says so.
+            function copyUserSelection() {
+                if (copyOnSelect || !userSelectionActive || !term.hasSelection() || !selectionIsInViewport()) {
+                    return false;
+                }
+                var selection = term.getSelection();
+                if (!selection) {
+                    return false;
+                }
+                postMessage('clipboard-write:' + stringToBase64(selection));
+                expectCopyConfirmation();
+                term.clearSelection();
+                return true;
             }
 
             // ── Host message handling ────────────────────────────────
@@ -1207,6 +1307,11 @@
                             // Left to the host timeout.
                         }
                     }
+                    return;
+                }
+
+                if (message.indexOf('clipboard-copied:') === 0) {
+                    showCopyConfirmation();
                     return;
                 }
 
@@ -1479,8 +1584,17 @@
                 // ── Selection auto-copy (via C# host for clipboard access) ──
                 term.onSelectionChange(function () {
                     if (suppressSelectionCopy) {
+                        // A search match replaces the selection without a clear event: the old
+                        // user selection is gone and the match is not the user's.
+                        userSelectionActive = false;
                         return;
                     }
+                    userSelectionActive = term.hasSelection();
+                    if (!copyOnSelect) {
+                        return;
+                    }
+                    // Copy-on-select never shows the indicator, whatever explicit copy came before.
+                    copyConfirmationExpectedAt = 0;
                     var selection = term.getSelection();
                     if (selection && selection.length > 0) {
                         postMessage('clipboard-write:' + stringToBase64(selection));
@@ -1508,8 +1622,20 @@
                     // Ctrl+Shift+C: explicit copy
                     if (event.ctrlKey && event.shiftKey && event.code === 'KeyC') {
                         var sel = term.getSelection();
-                        if (sel) postMessage('clipboard-write:' + stringToBase64(sel));
+                        if (sel) {
+                            postMessage('clipboard-write:' + stringToBase64(sel));
+                            expectCopyConfirmation();
+                        }
                         return false;
+                    }
+
+                    // Ctrl+C: copies a visible user selection when copy-on-select is off; otherwise
+                    // it falls through to the shell as an interrupt. keyCode so that every layout matches.
+                    if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.keyCode === copyKeyCode) {
+                        if (copyUserSelection()) {
+                            event.preventDefault();
+                            return false;
+                        }
                     }
 
                     // Ctrl+Shift+V or Ctrl+V: paste from host clipboard
@@ -1598,6 +1724,9 @@
                     event.preventDefault();
                     if (event.shiftKey) {
                         postMessage('library-menu:' + stringToBase64(term.getSelection()));
+                        return;
+                    }
+                    if (copyUserSelection()) {
                         return;
                     }
                     postMessage('clipboard-read:');

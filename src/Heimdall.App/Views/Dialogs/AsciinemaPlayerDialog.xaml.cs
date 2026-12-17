@@ -642,6 +642,23 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         UpdateSliderAndClock();
     }
 
+    private void PostClipboardCopied()
+    {
+        if (_disposed || !_webViewReady || PlayerWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        try
+        {
+            PlayerWebView.CoreWebView2.PostWebMessageAsString(EmbeddedSshView.MsgClipboardCopied);
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn("[AsciinemaPlayerDialog] PostClipboardCopied failed", ex);
+        }
+    }
+
     private void PostTerminalResize(int cols, int rows)
     {
         if (_disposed || !_webViewReady || PlayerWebView.CoreWebView2 is null)
@@ -694,6 +711,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         {
             string text = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
             Clipboard.SetText(text);
+            PostClipboardCopied();
         }
         catch (Exception ex) when (ex is FormatException or System.Runtime.InteropServices.ExternalException)
         {

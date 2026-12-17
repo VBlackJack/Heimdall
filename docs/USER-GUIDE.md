@@ -608,6 +608,10 @@ Press **F1** at any time for the full list. The ones that pay for themselves imm
 | `F11` | Fullscreen, `Escape` to leave it |
 | `Ctrl+Shift+T` | Switch the left panel between Sessions and Tools |
 | `Ctrl+Shift+M` | In a terminal tab, copy its output with secrets masked, after a preview |
+| `Ctrl+Shift+C` | In a terminal tab, copy the selection |
+| `Ctrl+C` | In a terminal tab, copy and clear a selection you made that is still visible; with no such selection it reaches the shell and interrupts as usual |
+| `Ctrl+V`, `Ctrl+Shift+V` or `Shift+Insert` | In a terminal tab, paste (multi-line or dangerous text asks for confirmation first) |
+| Right-click | In a terminal tab, copy the selection and clear it when you made one that is still visible; otherwise paste. `Shift`+right-click opens the Heimdall menu |
 | `Ctrl+Tab` | Next tab, `Ctrl+Shift+Tab` for the previous one; a collapsed folder is skipped |
 | `Ctrl+PgDn` / `Ctrl+PgUp` | Next or previous tab, from a terminal too; inside an RDP session they go to the remote computer |
 | `Ctrl+Shift+PgDn` / `Ctrl+Shift+PgUp` | Move the open tab right or left, within its pinned block and its folder |
@@ -619,6 +623,8 @@ Press **F1** at any time for the full list. The ones that pay for themselves imm
 | `Ctrl+A` | In the sessions tree, select every session in the open folders |
 | `Alt+Up` / `Alt+Down` | Move the focused session or folder one step among its siblings |
 | `F2` | Rename the selected session or folder |
+
+Selecting text in a terminal does not copy it. To copy as soon as you select, and to make right-click always paste and `Ctrl+C` always interrupt, turn on **Copy text as soon as it is selected** in Settings, Terminal section (off by default; it applies to terminals opened after you change it).
 
 **Known issue: `Alt+R` does not reach Reconnect.** GPU overlay software binds `Alt+R` globally by default
 (AMD Software: Adrenalin calls it "Toggle Radeon Software", and the NVIDIA overlay uses it too), so the key
