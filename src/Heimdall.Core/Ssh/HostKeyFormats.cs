@@ -24,6 +24,8 @@ namespace Heimdall.Core.Ssh;
 /// </summary>
 public static class HostKeyFormats
 {
+    private const int DefaultSshPort = 22;
+
     /// <summary>
     /// Compute an OpenSSH-style SHA256 fingerprint from the raw host key blob.
     /// Format: "SHA256:&lt;base64-no-padding&gt;".
@@ -48,6 +50,46 @@ public static class HostKeyFormats
         return host.Contains(':', StringComparison.Ordinal)
             ? $"[{host}]:{port}"
             : $"{host}:{port}";
+    }
+
+    /// <summary>
+    /// Read a key of the persisted trust store when it is loaded. Unlike <see cref="TryParseKey"/>
+    /// it accepts a key without a port (port 22) and a key built from a host name that was itself
+    /// bracketed (<c>[[2001:db8::1]]:2222</c>), whose host keeps its brackets.
+    /// </summary>
+    public static void ParseStoredKey(string key, out string host, out int port)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        port = DefaultSshPort;
+
+        if (key.StartsWith('['))
+        {
+            // The last bracket closes the one MakeKey added; the host may hold its own pair.
+            int closing = key.LastIndexOf(']');
+            if (closing > 0)
+            {
+                host = key[1..closing];
+                if (closing + 2 < key.Length && key[closing + 1] == ':')
+                {
+                    int.TryParse(key[(closing + 2)..], out port);
+                }
+
+                return;
+            }
+        }
+
+        // Split on the last colon only: a bare IPv6 address holds others.
+        int separator = key.LastIndexOf(':');
+        if (separator > 0 && int.TryParse(key[(separator + 1)..], out int parsedPort))
+        {
+            host = key[..separator];
+            port = parsedPort;
+        }
+        else
+        {
+            host = key;
+        }
     }
 
     public static bool TryParseKey(string hostPortKey, out string host, out int port)

@@ -362,10 +362,28 @@ public sealed class KnownHostsExporter(
             : [];
 
         var entries = _trustService.GetAllEntries();
-        var writableEntries = entries
-            .Where(static entry => TryExportLine(entry.HostPort, entry.Entry, out _))
-            .ToDictionary(static entry => entry.HostPort, static entry => entry.Entry, StringComparer.Ordinal);
+        // Keyed by the host field of the line, which is what an existing line is matched on: a
+        // pin filed under a bracketed address and one filed under the bare address share it.
+        Dictionary<string, List<string>> writableEntries = new(StringComparer.Ordinal);
+        int skipped = 0;
+        foreach (var (hostPort, entry) in entries)
+        {
+            if (!TryExportLine(hostPort, entry, out string key, out string exported))
+            {
+                skipped++;
+                continue;
+            }
+
+            if (!writableEntries.TryGetValue(key, out List<string>? lines))
+            {
+                writableEntries[key] = lines = [];
+            }
+
+            lines.Add(exported);
+        }
+
         var written = new HashSet<string>(StringComparer.Ordinal);
+        int writtenCount = 0;
         var output = new List<string>();
         var preserved = 0;
 
@@ -384,25 +402,26 @@ public sealed class KnownHostsExporter(
 
             foreach (string matchedKey in managedKeys)
             {
-                if (written.Add(matchedKey)
-                    && TryExportLine(matchedKey, writableEntries[matchedKey], out var replacement))
-                {
-                    output.Add(replacement);
-                }
+                WriteHost(matchedKey);
             }
         }
 
-        foreach (var (hostPort, entry) in writableEntries)
+        foreach (string key in writableEntries.Keys)
         {
-            if (written.Add(hostPort) && TryExportLine(hostPort, entry, out var line))
-            {
-                output.Add(line);
-            }
+            WriteHost(key);
         }
 
-        var skipped = entries.Count - writableEntries.Count;
         WriteAtomic(path, string.Join(Environment.NewLine, output) + Environment.NewLine);
-        return new KnownHostsExportReport(written.Count, preserved, skipped);
+        return new KnownHostsExportReport(writtenCount, preserved, skipped);
+
+        void WriteHost(string key)
+        {
+            if (written.Add(key))
+            {
+                output.AddRange(writableEntries[key]);
+                writtenCount += writableEntries[key].Count;
+            }
+        }
     }
 
     private void WriteAtomic(string path, string content)
@@ -434,7 +453,7 @@ public sealed class KnownHostsExporter(
     /// </summary>
     private static IReadOnlyList<string> FindFullyManagedHostKeys(
         string line,
-        IReadOnlyDictionary<string, HostKeyEntry> entries)
+        IReadOnlyDictionary<string, List<string>> entries)
     {
         KnownHostsParseResult parsed = KnownHostsParser.Parse(line);
         if (parsed.Diagnostics.Count > 0 || parsed.Entries.Count == 0)
@@ -462,18 +481,42 @@ public sealed class KnownHostsExporter(
         return keys;
     }
 
-    private static bool TryExportLine(string hostPort, HostKeyEntry entry, out string line)
+    private static bool TryExportLine(string hostPort, HostKeyEntry entry, out string key, out string line)
     {
+        key = string.Empty;
         line = string.Empty;
         if (string.IsNullOrWhiteSpace(entry.PublicKeyBase64)
-            || !HostKeyFormats.TryParseKey(hostPort, out var host, out var port)
+            || !TryReadExportHost(hostPort, out string host, out int port)
             || host.StartsWith("|1|", StringComparison.Ordinal))
         {
             return false;
         }
 
+        key = HostKeyFormats.MakeKey(host, port);
         var hostField = port == 22 ? host : $"[{host}]:{port}";
         line = $"{hostField} {entry.Algorithm} {entry.PublicKeyBase64}";
         return true;
+    }
+
+    /// <summary>
+    /// The bare host and port of a stored key. A host name that was itself bracketed gives
+    /// <c>[[address]]:port</c>, which OpenSSH would not read back with its own brackets kept.
+    /// </summary>
+    private static bool TryReadExportHost(string hostPort, out string host, out int port)
+    {
+        if (!hostPort.StartsWith("[[", StringComparison.Ordinal))
+        {
+            return HostKeyFormats.TryParseKey(hostPort, out host, out port);
+        }
+
+        HostKeyFormats.ParseStoredKey(hostPort, out host, out port);
+        if (host.Length < 2 || host[0] != '[' || host[^1] != ']')
+        {
+            // A damaged key: TryParseKey keeps reading it as it always has.
+            return HostKeyFormats.TryParseKey(hostPort, out host, out port);
+        }
+
+        host = host[1..^1];
+        return port is >= 1 and <= 65535;
     }
 }
