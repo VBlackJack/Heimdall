@@ -431,12 +431,13 @@ public static partial class OpenSshConfigParser
     }
 
     /// <summary>
-    /// The jump routes of a file: each ProxyJump is parsed once, and the loops of the whole file are
+    /// The jump routes of a file: each distinct ProxyJump is parsed once, and the loops of the whole file are
     /// found once, so a long chain costs neither stack depth nor one walk per host.
     /// </summary>
     private sealed class RouteTable
     {
-        private readonly Dictionary<HostBlockState, IReadOnlyList<RawProxyJumpHop>?> _hops = [];
+        // Keyed by the value: every host inheriting a ProxyJump has a resolved block of its own.
+        private readonly Dictionary<(string Value, bool Quoted), IReadOnlyList<RawProxyJumpHop>?> _hops = [];
         private readonly Dictionary<string, int> _nameNodes = new(StringComparer.OrdinalIgnoreCase);
         private readonly int[] _component;
 
@@ -463,7 +464,8 @@ public static partial class OpenSshConfigParser
                     blockNodes[block] = node;
                     var next = new List<int>();
                     edges.Add(next);
-                    if (TryGetHops(block, out var hops))
+                    // A route past the hop limit is never followed, so it adds no edge.
+                    if (TryGetHops(block, out var hops) && hops.Count <= MaxProxyJumpHops)
                     {
                         foreach (var hop in hops)
                         {
@@ -485,15 +487,20 @@ public static partial class OpenSshConfigParser
 
         public bool TryGetHops(HostBlockState block, [NotNullWhen(true)] out IReadOnlyList<RawProxyJumpHop>? hops)
         {
-            if (!_hops.TryGetValue(block, out hops))
+            var value = block.ProxyJumpValue;
+            if (string.IsNullOrWhiteSpace(value)
+                || value.Length > MaxProxyJumpValueLength
+                || value.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
-                var value = block.ProxyJumpValue;
-                hops = !string.IsNullOrWhiteSpace(value)
-                    && !value.Equals("none", StringComparison.OrdinalIgnoreCase)
-                    && TryParseProxyJump(value, block.ProxyJumpWasQuoted, out var parsed)
-                        ? parsed
-                        : null;
-                _hops[block] = hops;
+                hops = null;
+                return false;
+            }
+
+            var key = (value, block.ProxyJumpWasQuoted);
+            if (!_hops.TryGetValue(key, out hops))
+            {
+                hops = TryParseProxyJump(value, block.ProxyJumpWasQuoted, out var parsed) ? parsed : null;
+                _hops[key] = hops;
             }
 
             return hops is not null;
