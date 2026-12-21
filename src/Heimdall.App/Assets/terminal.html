@@ -1717,6 +1717,15 @@
                     }
                 }, { passive: false });
 
+                // Any other native paste (a keyboard Paste key, an input method) takes the same
+                // road: captured before xterm's own listeners, which would send the clipboard to
+                // the shell without the host's paste guard seeing it.
+                terminalElement.addEventListener('paste', function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    postMessage('clipboard-read:');
+                }, true);
+
                 // ── Right-click paste (via C# host clipboard) ─────
                 // Shift+right-click asks the host for its menu instead, carrying the selection
                 // so the menu can tell whether there is anything to save.

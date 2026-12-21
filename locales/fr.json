@@ -2848,6 +2848,8 @@
   "PasteWarningMessage": "Le presse-papiers contient une commande potentiellement dangereuse.\n\nColler quand m\u00eame ?",
   "PasteMultiLineTitle": "Collage multi-lignes",
   "PasteMultiLineMessage": "Coller {0} lignes dans le terminal ?\n\nLe collage multi-lignes ex\u00e9cute automatiquement les commandes.",
+  "PasteControlCharactersTitle": "Caract\u00e8res de contr\u00f4le dans le collage",
+  "PasteControlCharactersMessage": "Caract\u00e8res de contr\u00f4le dans le presse-papiers : {0}. Ils sont \u00e9crits sous forme de codes dans l'aper\u00e7u. Les s\u00e9quences qui mettraient fin au collage encadr\u00e9 sont retir\u00e9es ; les autres caract\u00e8res sont coll\u00e9s tels quels.",
   "PasteConfirmTruncationNotice": "L'aper\u00e7u est tronqu\u00e9. Le contenu complet du presse-papiers sera coll\u00e9 si vous continuez.",
   "RdpAutofillFailed": "Impossible de remplir l'invite automatiquement - saisissez le mot de passe manuellement.",
   "RdpAutofillFilled": "Mot de passe enregistr\u00e9 envoy\u00e9.",

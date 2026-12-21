@@ -78,6 +78,28 @@ public sealed class TerminalHtmlPasteRoutingTests
     }
 
     /// <summary>
+    /// A native paste event, whatever raised it, is stopped before xterm.js sees it (capture
+    /// phase) and takes the guarded road instead.
+    /// </summary>
+    [Fact]
+    public void ANativePasteEventIsRoutedThroughTheHostClipboardRead()
+    {
+        string html = TerminalAssetsLoader.TerminalHtml;
+        string listener = ExtractBlock(html, "terminalElement.addEventListener('paste', function (event)");
+
+        Assert.Equal(
+            [
+                "{",
+                "event.preventDefault();",
+                "event.stopPropagation();",
+                "postMessage('clipboard-read:');",
+                "}",
+            ],
+            ExecutableLines(listener));
+        Assert.Contains(listener + ", true);", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Guards the guard: the vendored xterm.js has the API the page now relies on.
     /// </summary>
     [Fact]

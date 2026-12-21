@@ -2850,6 +2850,8 @@
   "PasteWarningMessage": "The clipboard contains a potentially dangerous command.\n\nPaste anyway?",
   "PasteMultiLineTitle": "Multi-line Paste",
   "PasteMultiLineMessage": "Paste {0} lines into terminal?\n\nMulti-line paste executes commands automatically.",
+  "PasteControlCharactersTitle": "Control characters in paste",
+  "PasteControlCharactersMessage": "Control characters in the clipboard: {0}. They are written as codes in the preview. Sequences that would end the bracketed paste are removed; the other characters are pasted as they are.",
   "PasteConfirmTruncationNotice": "Preview is truncated. The full clipboard content will be pasted if you continue.",
   "RdpAutofillFailed": "Couldn't fill the credentials prompt automatically - type your password manually.",
   "RdpAutofillFilled": "Saved password sent.",

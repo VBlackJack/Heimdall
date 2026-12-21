@@ -1498,29 +1498,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                     string text = Clipboard.GetText();
                     if (!string.IsNullOrEmpty(text))
                     {
-                        Heimdall.Terminal.SmartPasteGuard.PasteRisk risk =
-                            Heimdall.Terminal.SmartPasteGuard.Evaluate(text);
+                        Heimdall.Terminal.ClipboardPasteReview review =
+                            Heimdall.Terminal.SmartPasteGuard.ReviewClipboard(text);
 
-                        if (risk == Heimdall.Terminal.SmartPasteGuard.PasteRisk.Dangerous)
+                        if (review.RequiresConfirmation && !ConfirmPaste(review))
                         {
-                            if (!ConfirmPaste(
-                                text,
-                                AppDialogViewModels.PasteRisk.Dangerous))
-                            {
-                                return;
-                            }
-                        }
-                        else if (risk == Heimdall.Terminal.SmartPasteGuard.PasteRisk.MultiLine)
-                        {
-                            if (!ConfirmPaste(
-                                text,
-                                AppDialogViewModels.PasteRisk.MultiLine))
-                            {
-                                return;
-                            }
+                            return;
                         }
 
-                        string base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+                        string base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(review.Text));
                         PostTerminalMessage(MsgClipboardPaste + base64);
                     }
                 }
@@ -1794,8 +1780,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         return text[..LoggedWebViewTextLimit] + "...";
     }
 
-    private bool ConfirmPaste(string text, AppDialogViewModels.PasteRisk risk)
+    private bool ConfirmPaste(Heimdall.Terminal.ClipboardPasteReview review)
     {
+        AppDialogViewModels.PasteRisk risk = review.Risk switch
+        {
+            Heimdall.Terminal.SmartPasteGuard.PasteRisk.Dangerous => AppDialogViewModels.PasteRisk.Dangerous,
+            _ when review.ControlCharacterCount > 0 => AppDialogViewModels.PasteRisk.ControlCharacters,
+            _ => AppDialogViewModels.PasteRisk.MultiLine,
+        };
+
         if (_localizer is null)
         {
             // Themed PasteConfirmDialog needs a localizer; if the field is not set
@@ -1803,13 +1796,14 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // dialog routed through IDialogService. Use locale keys via the
             // application-level LocalizationManager when accessible, otherwise
             // refuse the paste to avoid an unthemed native dialog.
-            return ConfirmPasteViaDialogService(text, risk);
+            return ConfirmPasteViaDialogService(review.Preview, risk);
         }
 
         var viewModel = new AppDialogViewModels.PasteConfirmDialogViewModel(
             risk,
-            text,
-            _localizer);
+            review.Preview,
+            _localizer,
+            review.ControlCharacterCount);
         var dialog = new AppDialogs.PasteConfirmDialog
         {
             Owner = Window.GetWindow(this),
@@ -1833,9 +1827,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             return false;
         }
 
-        string titleKey = risk == AppDialogViewModels.PasteRisk.Dangerous
-            ? "PasteConfirmDangerousTitle"
-            : "PasteConfirmMultiLineTitle";
+        string titleKey = risk switch
+        {
+            AppDialogViewModels.PasteRisk.Dangerous => "PasteConfirmDangerousTitle",
+            AppDialogViewModels.PasteRisk.ControlCharacters => "PasteControlCharactersTitle",
+            _ => "PasteConfirmMultiLineTitle",
+        };
 
         var localizer = services?.GetService(typeof(Core.Localization.LocalizationManager))
             as Core.Localization.LocalizationManager;
