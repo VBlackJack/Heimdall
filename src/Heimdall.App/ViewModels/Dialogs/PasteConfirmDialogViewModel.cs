@@ -80,12 +80,15 @@ public sealed partial class PasteConfirmDialogViewModel : ObservableObject
         PasteRisk.Dangerous when ControlCharacterCount > 0 =>
             ControlCharactersMessage + "\n\n" + _localizer["PasteWarningMessage"],
         PasteRisk.Dangerous => _localizer["PasteWarningMessage"],
+        PasteRisk.ControlCharacters when LineCount > 1 => ControlCharactersMessage + "\n\n" + MultiLineMessage,
         PasteRisk.ControlCharacters => ControlCharactersMessage,
-        _ => string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            _localizer["PasteMultiLineMessage"],
-            LineCount),
+        _ => MultiLineMessage,
     };
+
+    private string MultiLineMessage => string.Format(
+        System.Globalization.CultureInfo.CurrentCulture,
+        _localizer["PasteMultiLineMessage"],
+        LineCount);
 
     private string ControlCharactersMessage => string.Format(
         System.Globalization.CultureInfo.CurrentCulture,

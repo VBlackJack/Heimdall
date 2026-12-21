@@ -51,6 +51,18 @@ public sealed class PasteConfirmDialogViewModelTests
         Assert.Contains(localizer["PasteWarningMessage"], viewModel.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task MultiLineTextWithControlCharacters_AlsoSaysThatLinesRun()
+    {
+        LocalizationManager localizer = await LoadEnglishAsync();
+
+        PasteConfirmDialogViewModel viewModel =
+            new(PasteRisk.ControlCharacters, "echo a\n\\u{000c}echo b", localizer, controlCharacterCount: 1);
+
+        Assert.Contains(localizer.Format("PasteControlCharactersMessage", 1), viewModel.Message, StringComparison.Ordinal);
+        Assert.Contains(localizer.Format("PasteMultiLineMessage", 2), viewModel.Message, StringComparison.Ordinal);
+    }
+
     private static async Task<LocalizationManager> LoadEnglishAsync()
     {
         LocalizationManager localizer = new();
