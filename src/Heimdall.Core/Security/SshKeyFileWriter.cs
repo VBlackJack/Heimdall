@@ -60,6 +60,8 @@ public static class SshKeyFileWriter
     /// <summary>
     /// Writes a PEM-encoded private key with a restrictive ACL, replacing any existing file in one
     /// step: a failure leaves the existing key as it was and surfaces the error.
+    /// The file ends with exactly one LF whatever the input ends with, because OpenSSH refuses a
+    /// private key without it.
     /// </summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static void WritePrivateKey(string filePath, string privateKeyPem)
@@ -69,7 +71,8 @@ public static class SshKeyFileWriter
 
         try
         {
-            SecureFileWriter.WriteTextAtomic(filePath, NormalizeLineEndings(privateKeyPem));
+            string text = NormalizeLineEndings(privateKeyPem).TrimEnd('\n') + LineFeed;
+            SecureFileWriter.WriteTextAtomic(filePath, text);
         }
         catch (SecureFileWriter.AclCreationNotSupportedException ex)
         {

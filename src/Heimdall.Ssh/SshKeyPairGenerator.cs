@@ -831,7 +831,8 @@ public static class SshKeyPairGenerator
             sb.AppendLine(base64.Substring(i, chunkLength));
         }
 
-        sb.Append("-----END ").Append(label).Append("-----");
+        // ssh-keygen refuses a key whose closing marker has no line break after it.
+        sb.Append("-----END ").Append(label).AppendLine("-----");
         return sb.ToString();
     }
 
