@@ -167,6 +167,11 @@ public static partial class OpenSshConfigParser
                 continue;
             }
 
+            if (directive.Equals("remotecommand", StringComparison.OrdinalIgnoreCase))
+            {
+                value = ReadCommandValue(lines[index]);
+            }
+
             ApplyDirective(targetBlock, directive, value, valueWasQuoted, userProfile, lineNumber, diagnostics);
         }
 
@@ -454,7 +459,7 @@ public static partial class OpenSshConfigParser
         if (directive.Equals("remotecommand", StringComparison.OrdinalIgnoreCase))
         {
             if (block.RemoteCommand is null &&
-                SshStartupCommandPolicy.TryNormalizeStartupCommand(value, out string normalizedCommand))
+                SshStartupCommandPolicy.TryNormalizeStartupCommand(UnescapePercent(value), out string normalizedCommand))
             {
                 block.RemoteCommand = normalizedCommand;
             }
@@ -464,7 +469,8 @@ public static partial class OpenSshConfigParser
 
         if (directive.Equals("setenv", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (string token in SplitTokens(value))
+            // The outer quotes belong to the first and last assignment, not to the line.
+            foreach (string token in SplitTokens(valueWasQuoted ? $"\"{value}\"" : value))
             {
                 if (block.EnvironmentVariables.Count >= SshStartupCommandPolicy.MaxEnvironmentVariables)
                 {
@@ -485,11 +491,62 @@ public static partial class OpenSshConfigParser
             return;
         }
 
+        // Heimdall always allocates a terminal, so asking for one changes nothing.
+        if (directive.Equals("requesttty", StringComparison.OrdinalIgnoreCase)
+            && value.Equals("yes", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         diagnostics.Add(new OpenSshImportDiagnostic(
             OpenSshDiagnosticLevel.Info,
             lineNumber,
             OpenSshDiagnosticCode.UnknownDirectiveIgnored,
             Truncate(directive)));
+    }
+
+    /// <summary>
+    /// Reads a RemoteCommand from its raw line. The value is shell text: a hash inside quotes is part
+    /// of it, and quotes are only removed when a single pair wraps the whole command.
+    /// </summary>
+    private static string ReadCommandValue(string line)
+    {
+        var end = line.Length;
+        var quote = '\0';
+        for (var index = 0; index < line.Length; index++)
+        {
+            var current = line[index];
+            if (current == '\\' && quote != '\'')
+            {
+                index++;
+            }
+            else if (quote != '\0')
+            {
+                quote = current == quote ? '\0' : quote;
+            }
+            else if (current is '"' or '\'')
+            {
+                quote = current;
+            }
+            else if (current == '#' && index > 0 && char.IsWhiteSpace(line[index - 1]))
+            {
+                end = index;
+                break;
+            }
+        }
+
+        if (!TrySplitDirective(line[..end].Trim(), out _, out var value, out var wasQuoted))
+        {
+            return string.Empty;
+        }
+
+        return wasQuoted && value.Contains('"', StringComparison.Ordinal) ? $"\"{value}\"" : value;
+    }
+
+    /// <summary>Turns <c>%%</c> into <c>%</c>; a real token is left as written.</summary>
+    private static string UnescapePercent(string value)
+    {
+        return value.Replace("%%", "%", StringComparison.Ordinal);
     }
 
     private static bool TryParseYesNo(string value, out bool result)

@@ -174,19 +174,22 @@ public static class SshConfigExporter
                 if (SshStartupCommandPolicy.TryParseEnvAssignment(rawEnv, out string envName, out string envVal)
                     && !envVal.Contains('"', StringComparison.Ordinal))
                 {
-                    string pair = $"{envName}={envVal}";
                     sb.Append(ConfigIndent)
                         .Append("SetEnv ")
-                        .AppendLine(FormatDirectiveValue(pair));
+                        .AppendLine(FormatEnvironmentPair($"{envName}={envVal}"));
                 }
             }
         }
 
         if (SshStartupCommandPolicy.TryNormalizeStartupCommand(entry.StartupCommand, out string startupCmd))
         {
+            // RemoteCommand expands % tokens, and OpenSSH refuses the whole host on an unknown one.
             sb.Append(ConfigIndent)
                 .Append("RemoteCommand ")
-                .AppendLine(startupCmd);
+                .AppendLine(startupCmd.Replace("%", "%%", StringComparison.Ordinal));
+
+            // A command runs without a terminal unless one is asked for.
+            sb.Append(ConfigIndent).AppendLine("RequestTTY yes");
         }
 
         return sb.ToString().TrimEnd();
@@ -464,6 +467,12 @@ public static class SshConfigExporter
         }
 
         return sb.ToString().Trim();
+    }
+
+    /// <summary>An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.</summary>
+    private static string FormatEnvironmentPair(string pair)
+    {
+        return pair.Any(ch => char.IsWhiteSpace(ch) || ch == '\'') ? $"\"{pair}\"" : pair;
     }
 
     private static string FormatDirectiveValue(string value)
