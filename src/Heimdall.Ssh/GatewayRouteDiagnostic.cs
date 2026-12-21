@@ -15,6 +15,7 @@
  */
 
 using System.Diagnostics;
+using Heimdall.Core.Ssh;
 
 namespace Heimdall.Ssh;
 
@@ -43,13 +44,15 @@ public static class GatewayRouteDiagnostic
         TimeSpan stepTimeout, string? targetHost, int targetPort,
         IProgress<GatewayDiagnosticStep>? progress, CancellationToken ct,
         Func<IGatewayDiagnosticSession>? createSession = null,
-        Func<SshConnectionParams, string, bool>? isRevoked = null)
+        Func<SshConnectionParams, string, bool>? isRevoked = null,
+        IHostCertificateRules? certificateRules = null)
     {
         ArgumentNullException.ThrowIfNull(chain);
         if (chain.Count == 0) throw new ArgumentException("A route must contain a gateway.", nameof(chain));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(stepTimeout, TimeSpan.Zero);
         List<GatewayDiagnosticStep> results = [];
-        using IGatewayDiagnosticSession session = (createSession ?? (() => new SshGatewayDiagnosticSession()))();
+        using IGatewayDiagnosticSession session = (createSession
+            ?? (() => new SshGatewayDiagnosticSession(certificateRules)))();
         for (int index = 0; index < chain.Count; index++)
         {
             SshConnectionParams hop = chain[index];

@@ -25,7 +25,8 @@ using Renci.SshNet.Common;
 namespace Heimdall.Ssh;
 
 /// <summary>Uses pinned SSH.NET clients and owned loopback listeners for a diagnostic route.</summary>
-internal sealed class SshGatewayDiagnosticSession : IGatewayDiagnosticSession
+internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certificateRules = null)
+    : IGatewayDiagnosticSession
 {
     private readonly List<SshClient> _clients = [];
     private readonly List<ForwardedPort> _ports = [];
@@ -46,7 +47,7 @@ internal sealed class SshGatewayDiagnosticSession : IGatewayDiagnosticSession
         _clients.Add(client);
         client.KeepAliveInterval = TimeSpan.FromSeconds(hop.KeepAliveIntervalSeconds ?? 0);
         SshConnectionFactory.AttachPinnedHostKeyVerification(client, hop.Host, hop.Port,
-            new PinnedFingerprintVerifier(hop.Host, hop.Port, fingerprint));
+            new PinnedFingerprintVerifier(hop.Host, hop.Port, fingerprint) { CertificateRules = certificateRules });
         await client.ConnectAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }

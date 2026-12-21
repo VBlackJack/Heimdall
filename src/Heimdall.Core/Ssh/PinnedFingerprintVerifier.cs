@@ -41,6 +41,12 @@ public sealed class PinnedFingerprintVerifier(
     /// </summary>
     public byte[]? HostKeyBlob { get; } = hostKeyBlob is { Length: > 0 } ? hostKeyBlob.ToArray() : null;
 
+    /// <summary>
+    /// The certificate rules applied when a server answers the pinned connect with a host
+    /// certificate. Without them a certificate is refused: nothing could check its revocation.
+    /// </summary>
+    public IHostCertificateRules? CertificateRules { get; init; }
+
     public bool Matches(string host, int port, string fingerprint)
     {
         ArgumentNullException.ThrowIfNull(host);

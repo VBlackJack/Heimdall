@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\RefusedLoopbackPort.cs" Link="Shared\RefusedLoopbackPort.cs" />
     <Compile Include="..\Heimdall.Sftp.Tests\ScriptedFtpServer.cs" Link="Shared\ScriptedFtpServer.cs" />
+    <Compile Include="..\Shared\TestHostAuthority.cs" Link="Shared\TestHostAuthority.cs" />
   </ItemGroup>
 
   <!--

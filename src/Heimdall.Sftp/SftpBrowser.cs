@@ -537,7 +537,10 @@ public sealed class SftpBrowser
             return null;
         }
 
-        return new PinnedFingerprintVerifier(verifyHost, verifyPort, candidate);
+        return new PinnedFingerprintVerifier(verifyHost, verifyPort, candidate)
+        {
+            CertificateRules = HostCertificateRules.FromStore(hostKeyStore),
+        };
     }
 
     /// <summary>

@@ -27,7 +27,30 @@ namespace Heimdall.App.Services;
 internal sealed record PlinkHostKeyPresentation(
     string Algorithm,
     string Fingerprint,
-    string? PublicKeyBase64 = null);
+    string? PublicKeyBase64 = null,
+    string? CertificateBase64 = null)
+{
+    /// <summary>
+    /// The raw host certificate the probe saw: null without one, empty when it cannot be decoded,
+    /// which the certificate rules refuse.
+    /// </summary>
+    internal byte[]? CertificateBlob()
+    {
+        if (CertificateBase64 is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Convert.FromBase64String(CertificateBase64);
+        }
+        catch (FormatException)
+        {
+            return [];
+        }
+    }
+}
 
 /// <summary>
 /// Shared plink host key probing helper used by embedded SSH and tunnel fallbacks.

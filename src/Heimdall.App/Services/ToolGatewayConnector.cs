@@ -199,7 +199,10 @@ internal static class ToolGatewayConnector
             parentRoute = null;
             client.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveSeconds);
             SshConnectionFactory.AttachPinnedHostKeyVerification(client, target.Host, target.Port,
-                new PinnedFingerprintVerifier(target.Host, target.Port, fingerprints[(target.Host, target.Port)]));
+                new PinnedFingerprintVerifier(target.Host, target.Port, fingerprints[(target.Host, target.Port)])
+                {
+                    CertificateRules = HostCertificateRules.FromTrustService(trust),
+                });
             await connectClient(client, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Heimdall.Core.Logging.FileLogger.Info(

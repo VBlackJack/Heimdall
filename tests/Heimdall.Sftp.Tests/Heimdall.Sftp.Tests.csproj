@@ -22,4 +22,8 @@
     <ProjectReference Include="..\..\src\Heimdall.Sftp\Heimdall.Sftp.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\TestHostAuthority.cs" Link="Shared\TestHostAuthority.cs" />
+  </ItemGroup>
+
 </Project>

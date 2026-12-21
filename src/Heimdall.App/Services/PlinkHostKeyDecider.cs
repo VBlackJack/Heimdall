@@ -140,6 +140,12 @@ internal static class PlinkHostKeyDecider
             ? null
             : storedFingerprint;
         PlinkHostKeyPresentation? presentation = await presentationProvider(ct).ConfigureAwait(false);
+        if (presentation is not null
+            && EvaluateCertificate(verificationHost, verificationPort, presentation, trustService)
+                is { } certificateDecision)
+        {
+            return certificateDecision;
+        }
 
         // Trusted keys stored under two spellings of this host name that disagree are a changed
         // key: no stored fingerprint may be proceeded on, and the user is shown the disagreeing one.
@@ -195,6 +201,50 @@ internal static class PlinkHostKeyDecider
                 trustService,
                 ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The outcome the certificate rules settle on their own, before any stored key is looked at;
+    /// null when the presented plain key decides.
+    /// </summary>
+    private static PlinkHostKeyDecision? EvaluateCertificate(
+        string host,
+        int port,
+        PlinkHostKeyPresentation presentation,
+        IHostKeyTrustService trustService)
+    {
+        byte[] hostKey = DecodeBlob(presentation).ToArray();
+        byte[]? certificate = HostCertificateRules.CertificateOf(presentation.CertificateBlob(), hostKey);
+        if (certificate is null)
+        {
+            return null;
+        }
+
+        // A revoked plain key is refused whatever the certificate says about it.
+        if (trustService.IsRevoked(host, port, presentation.Fingerprint))
+        {
+            return Reject(
+                SshFailureCode.HostKeyRevoked,
+                SshLocalizationKeys.ErrorSshHostKeyRevoked,
+                null,
+                presentation.Fingerprint);
+        }
+
+        return HostCertificateRules.FromTrustService(trustService).Evaluate(certificate, hostKey, host, port) switch
+        {
+            HostCertificateDecision.Revoked => Reject(
+                SshFailureCode.HostKeyRevoked,
+                SshLocalizationKeys.ErrorSshHostKeyRevoked,
+                null,
+                presentation.Fingerprint),
+            HostCertificateDecision.Invalid => Reject(
+                SshFailureCode.HostCertificateInvalid,
+                SshLocalizationKeys.ErrorSshHostCertificateInvalid,
+                null,
+                presentation.Fingerprint),
+            HostCertificateDecision.Trusted => Proceed(presentation.Fingerprint, null, presentation.Fingerprint),
+            _ => null,
+        };
     }
 
     private static async Task<PlinkHostKeyDecision> DecideWithStoredFingerprintAsync(

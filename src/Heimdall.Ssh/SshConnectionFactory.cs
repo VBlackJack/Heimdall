@@ -50,13 +50,15 @@ public static class SshConnectionFactory
     /// <param name="Port">Port used for trust lookup.</param>
     /// <param name="Algorithm">Presented host key algorithm.</param>
     /// <param name="Fingerprint">Presented SHA256 fingerprint.</param>
-    /// <param name="HostKey">Raw host key bytes.</param>
+    /// <param name="HostKey">Raw host key bytes: the plain key, also when a certificate certifies it.</param>
+    /// <param name="CertificateBlob">The raw host certificate the server presented, if any.</param>
     public sealed record HostKeyPresentation(
         string Host,
         int Port,
         string Algorithm,
         string Fingerprint,
-        byte[] HostKey);
+        byte[] HostKey,
+        byte[]? CertificateBlob = null);
 
     /// <summary>
     /// Creates a <see cref="ConnectionInfo"/> suitable for interactive sessions
@@ -397,9 +399,16 @@ public static class SshConnectionFactory
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(verifier);
 
+        HostCertificateCapture.Attach(client.ConnectionInfo);
         client.HostKeyReceived += (sender, e) =>
         {
-            var outcome = EvaluatePinnedHostKey(host, port, e.HostKeyName, e.HostKey, verifier);
+            HostKeyPinEvaluation outcome = EvaluatePinnedHostKey(
+                host,
+                port,
+                e.HostKeyName,
+                e.HostKey,
+                verifier,
+                HostCertificateCapture.BlobOf(e));
             e.CanTrust = outcome.Trusted;
             if (!outcome.Trusted)
             {
@@ -408,7 +417,8 @@ public static class SshConnectionFactory
                     port,
                     outcome.Algorithm,
                     outcome.Fingerprint,
-                    verifier.Fingerprint);
+                    outcome.Rejection is null ? verifier.Fingerprint : null,
+                    outcome.Rejection);
             }
         };
     }
@@ -515,6 +525,7 @@ public static class SshConnectionFactory
         Exception? connectFailure = null;
 
         using var client = new SshClient(connectionInfo);
+        HostCertificateCapture.Attach(client.ConnectionInfo);
         client.HostKeyReceived += (_, e) =>
         {
             var hostKey = e.HostKey.ToArray();
@@ -523,7 +534,8 @@ public static class SshConnectionFactory
                 verificationPort,
                 ExtractKeyAlgorithm(e.HostKeyName, hostKey),
                 HostKeyStore.ComputeFingerprint(hostKey),
-                hostKey);
+                hostKey,
+                HostCertificateCapture.BlobOf(e));
             e.CanTrust = false;
         };
 
@@ -724,33 +736,33 @@ public static class SshConnectionFactory
                 HostKeyRejectionReason.Revoked);
         }
 
-        var certStatus = OpenSshCertificateVerifier.VerifyHostCertificate(
-            presentation.HostKey,
-            verificationHost,
-            verificationPort,
-            hostKeyStore);
-        if (certStatus is HostCertificateVerificationStatus.Revoked
-            or HostCertificateVerificationStatus.InvalidForTrustedCertAuthority)
+        HostCertificateRules certificateRules = HostCertificateRules.FromStore(hostKeyStore);
+        byte[]? certificate = HostCertificateRules.CertificateOf(presentation.CertificateBlob, presentation.HostKey);
+        HostCertificateDecision certificateDecision = certificate is null
+            ? HostCertificateDecision.PlainKeyDecides
+            : certificateRules.Evaluate(certificate, presentation.HostKey, verificationHost, verificationPort);
+        if (certificateDecision is HostCertificateDecision.Revoked or HostCertificateDecision.Invalid)
         {
-            var reason = certStatus == HostCertificateVerificationStatus.Revoked
-                ? HostKeyRejectionReason.Revoked
-                : HostKeyRejectionReason.CertificateInvalid;
             throw new HostKeyRejectedException(
                 verificationHost,
                 verificationPort,
                 presentation.Algorithm,
                 presentation.Fingerprint,
                 storedFingerprint: null,
-                reason);
+                ReasonFor(certificateDecision));
         }
 
-        if (certStatus == HostCertificateVerificationStatus.TrustedByCertAuthority)
+        // Every pin handed out keeps the rules: the certificate presented on the pinned connect
+        // need not be the one the probe saw.
+        PinnedFingerprintVerifier PinFor(string fingerprint, byte[]? blob = null)
+            => new(verificationHost, verificationPort, fingerprint, blob)
+            {
+                CertificateRules = certificateRules,
+            };
+
+        if (certificateDecision == HostCertificateDecision.Trusted)
         {
-            return new PinnedFingerprintVerifier(
-                verificationHost,
-                verificationPort,
-                presentation.Fingerprint,
-                presentation.HostKey);
+            return PinFor(presentation.Fingerprint, certificate);
         }
 
         var trustService = new HostKeyTrustService(hostKeyStore);
@@ -761,7 +773,7 @@ public static class SshConnectionFactory
             presentation.Algorithm);
         if (!result.FirstUse && result.Trusted)
         {
-            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+            return PinFor(result.Fingerprint);
         }
 
         bool isNewAlgorithm = result.IsNewAlgorithm && result.StoredFingerprint is not null;
@@ -818,7 +830,7 @@ public static class SshConnectionFactory
                 }
             }
 
-            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+            return PinFor(result.Fingerprint);
         }
 
         if (decision == HostKeyDecision.Accept)
@@ -830,7 +842,7 @@ public static class SshConnectionFactory
                 presentation.Algorithm,
                 HostKeySource.UserConfirmed,
                 Convert.ToBase64String(presentation.HostKey));
-            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+            return PinFor(result.Fingerprint);
         }
 
         if (decision == HostKeyDecision.TrustOnce)
@@ -841,7 +853,7 @@ public static class SshConnectionFactory
                 result.Fingerprint,
                 presentation.Algorithm,
                 Convert.ToBase64String(presentation.HostKey));
-            return new PinnedFingerprintVerifier(verificationHost, verificationPort, result.Fingerprint);
+            return PinFor(result.Fingerprint);
         }
 
         // Declining to add a new key type is a refusal, not a changed key.
@@ -859,7 +871,8 @@ public static class SshConnectionFactory
         int port,
         string? hostKeyName,
         byte[] hostKey,
-        PinnedFingerprintVerifier verifier)
+        PinnedFingerprintVerifier verifier,
+        byte[]? certificateBlob = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(hostKey);
@@ -867,16 +880,41 @@ public static class SshConnectionFactory
 
         var fingerprint = HostKeyStore.ComputeFingerprint(hostKey);
         var trusted = verifier.Matches(host, port, fingerprint);
+        HostKeyRejectionReason? rejection = null;
+        byte[]? certificate = HostCertificateRules.CertificateOf(certificateBlob, hostKey);
+        if (certificate is not null)
+        {
+            HostCertificateDecision decision = verifier.CertificateRules?.Evaluate(certificate, hostKey, host, port)
+                ?? HostCertificateDecision.Invalid;
+            if (decision is HostCertificateDecision.Revoked or HostCertificateDecision.Invalid)
+            {
+                trusted = false;
+                rejection = ReasonFor(decision);
+            }
+            else if (decision == HostCertificateDecision.Trusted)
+            {
+                // The authority vouches for this key on this host, pinned or not.
+                trusted = verifier.Port == port && string.Equals(verifier.Host, host, StringComparison.Ordinal);
+            }
+        }
+
         return new HostKeyPinEvaluation(
             trusted,
             ExtractKeyAlgorithm(hostKeyName, hostKey),
-            fingerprint);
+            fingerprint,
+            rejection);
     }
+
+    private static HostKeyRejectionReason ReasonFor(HostCertificateDecision refusal)
+        => refusal == HostCertificateDecision.Revoked
+            ? HostKeyRejectionReason.Revoked
+            : HostKeyRejectionReason.CertificateInvalid;
 
     internal sealed record HostKeyPinEvaluation(
         bool Trusted,
         string Algorithm,
-        string Fingerprint);
+        string Fingerprint,
+        HostKeyRejectionReason? Rejection = null);
 
     internal static string ExtractKeyAlgorithm(string? hostKeyName, byte[] hostKey)
     {

@@ -35,6 +35,9 @@ public enum ScanHostKeyRefusalReason
 
     /// <summary>The check itself failed (for example the trust store threw), so the key was not trusted.</summary>
     CheckFailed,
+
+    /// <summary>The server presented a host certificate its certificate authority rules refuse.</summary>
+    CertificateInvalid,
 }
 
 /// <summary>A host key a scanner refused, kept so the scan can report it.</summary>
@@ -90,7 +93,9 @@ public sealed class ScanHostKeyPins
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(host);
 
-        client.HostKeyReceived += (_, e) => e.CanTrust = Evaluate(host, port, e.HostKeyName, e.HostKey);
+        HostCertificateCapture.Attach(client.ConnectionInfo);
+        client.HostKeyReceived += (_, e) => e.CanTrust =
+            Evaluate(host, port, e.HostKeyName, e.HostKey, HostCertificateCapture.BlobOf(e));
     }
 
     /// <summary>
@@ -103,7 +108,7 @@ public sealed class ScanHostKeyPins
     /// <param name="hostKeyName">The key type SSH.NET reported, when known.</param>
     /// <param name="hostKey">The raw host key blob.</param>
     /// <returns>True when the key is acceptable for the scan.</returns>
-    internal bool Evaluate(string host, int port, string? hostKeyName, byte[] hostKey)
+    internal bool Evaluate(string host, int port, string? hostKeyName, byte[] hostKey, byte[]? certificateBlob = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(hostKey);
@@ -111,7 +116,7 @@ public sealed class ScanHostKeyPins
         string slot = Slot(host, port);
         try
         {
-            return EvaluateCore(slot, host, port, hostKeyName, hostKey);
+            return EvaluateCore(slot, host, port, hostKeyName, hostKey, certificateBlob);
         }
         catch (Exception ex)
         {
@@ -124,7 +129,13 @@ public sealed class ScanHostKeyPins
     /// <summary>Every refusal recorded so far by this scan.</summary>
     public IReadOnlyCollection<ScanHostKeyRefusal> Refusals => _refusals.Values.ToArray();
 
-    private bool EvaluateCore(string slot, string host, int port, string? hostKeyName, byte[] hostKey)
+    private bool EvaluateCore(
+        string slot,
+        string host,
+        int port,
+        string? hostKeyName,
+        byte[] hostKey,
+        byte[]? certificateBlob)
     {
         // A refusal sticks for the rest of the scan, even for a key type the store does not hold.
         if (_refusals.ContainsKey(slot))
@@ -140,6 +151,20 @@ public sealed class ScanHostKeyPins
             if (_trust.IsRevoked(host, port, fingerprint))
             {
                 return Refuse(slot, host, port, algorithm, fingerprint, ScanHostKeyRefusalReason.Revoked);
+            }
+
+            byte[]? certificate = HostCertificateRules.CertificateOf(certificateBlob, hostKey);
+            if (certificate is not null)
+            {
+                switch (HostCertificateRules.FromTrustService(_trust).Evaluate(certificate, hostKey, host, port))
+                {
+                    case HostCertificateDecision.Revoked:
+                        return Refuse(slot, host, port, algorithm, fingerprint, ScanHostKeyRefusalReason.Revoked);
+                    case HostCertificateDecision.Invalid:
+                        return Refuse(slot, host, port, algorithm, fingerprint, ScanHostKeyRefusalReason.CertificateInvalid);
+                    case HostCertificateDecision.Trusted:
+                        return Accept(slot, algorithm, fingerprint);
+                }
             }
 
             if (_trust.FindSpellingConflict(host, port, fingerprint, algorithm) is not null)

@@ -72,7 +72,8 @@ internal sealed class DefaultPlinkHostKeyProbe : IPlinkHostKeyProbe
             return new PlinkHostKeyPresentation(
                 presentation.Algorithm,
                 presentation.Fingerprint,
-                Convert.ToBase64String(presentation.HostKey));
+                Convert.ToBase64String(presentation.HostKey),
+                presentation.CertificateBlob is { } certificate ? Convert.ToBase64String(certificate) : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
