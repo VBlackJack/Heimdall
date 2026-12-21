@@ -1017,8 +1017,9 @@ public static partial class OpenSshConfigParser
         var hasProxyCommand = !string.IsNullOrWhiteSpace(block.ProxyCommandValue) && !IsNoneValue(block.ProxyCommandValue);
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
-            // A ProxyJump written with no value is not "none": what was meant is unknown.
-            routeNotUnderstood = hasProxyCommand || block.ProxyJumpValue is not null;
+            // A directive written with no value is not "none": what was meant is unknown.
+            routeNotUnderstood = block.ProxyJumpValue is not null
+                || (block.ProxyCommandValue is not null && !IsNoneValue(block.ProxyCommandValue));
             if (hasProxyCommand)
             {
                 diagnostics.AddUnique(new OpenSshImportDiagnostic(

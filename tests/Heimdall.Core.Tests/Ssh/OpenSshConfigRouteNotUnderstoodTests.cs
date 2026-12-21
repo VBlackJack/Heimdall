@@ -140,4 +140,14 @@ public sealed class OpenSshConfigRouteNotUnderstoodTests
             result.Diagnostics.Any(d => d.Code == OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened
                 && d.Context!.StartsWith("web -> bastion -> ", StringComparison.Ordinal)));
     }
+
+    [Theory]
+    [InlineData("ProxyCommand")]
+    [InlineData("ProxyCommand \"\"")]
+    public void Parse_ProxyCommandWithoutAValue_MarksTheHost(string directive)
+    {
+        OpenSshParseResult result = OpenSshConfigParser.Parse($"Host web\n  {directive}\n");
+
+        Assert.True(Assert.Single(result.Candidates).RouteNotUnderstood);
+    }
 }
