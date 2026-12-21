@@ -91,6 +91,10 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IncludeNoMatch => "DiagIncludeNoMatch",
             OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened => "WarnProxyJumpNestedHopFlattened",
             OpenSshDiagnosticCode.RemoteForwardNeedsConsent => "DiagRemoteForwardNeedsConsent",
+            OpenSshDiagnosticCode.HostLimitReached => "DiagImportHostLimitReached",
+            OpenSshDiagnosticCode.ProxyJumpLimitReached => "WarnProxyJumpLimitReached",
+            OpenSshDiagnosticCode.LocalForwardLimitReached => "DiagLocalForwardLimitReached",
+            OpenSshDiagnosticCode.HostNameTooLong => "DiagHostNameTooLong",
             _ => null
         };
 

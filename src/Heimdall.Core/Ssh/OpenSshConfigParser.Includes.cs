@@ -30,7 +30,10 @@ public static partial class OpenSshConfigParser
     /// <c>Host *</c> <c>Include</c> directives (including glob patterns such as <c>config.d/*.conf</c>)
     /// with depth, file-count, size, ancestor-symlink, UNC/traversal, and cycle guards.
     /// </summary>
-    public static OpenSshParseResult ParseFile(string configFilePath, string? userProfileOverride = null)
+    public static OpenSshParseResult ParseFile(
+        string configFilePath,
+        string? userProfileOverride = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(configFilePath);
 
@@ -41,13 +44,13 @@ public static partial class OpenSshConfigParser
             : userProfileOverride;
 
         var expanded = new StringBuilder();
-        var state = new IncludeExpansionState(rootDir, userProfile);
+        var state = new IncludeExpansionState(rootDir, userProfile) { CancellationToken = cancellationToken };
         ExpandFileRecursive(fullRootFile, depth: 0, state, expanded, isRoot: true, site: null);
 
         // The merged text ends with a newline, so the parser sees one trailing empty line.
         state.Origins.Add(state.Origins.Count > 0 ? state.Origins[^1] : new LineOrigin(null, 1));
 
-        var parsed = Parse(expanded.ToString());
+        var parsed = Parse(expanded.ToString(), cancellationToken);
         return new OpenSshParseResult(parsed.Candidates, RemapDiagnostics(parsed.Diagnostics, state));
     }
 
@@ -165,6 +168,7 @@ public static partial class OpenSshConfigParser
 
             for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
             {
+                state.CancellationToken.ThrowIfCancellationRequested();
                 var line = lines[lineIndex];
                 var lineOrigin = new LineOrigin(fileOrigin, lineIndex + 1);
                 var trimmed = StripComments(line).Trim();
@@ -204,6 +208,7 @@ public static partial class OpenSshConfigParser
                         var capReached = false;
                         foreach (var pattern in SplitTokens(value))
                         {
+                            state.CancellationToken.ThrowIfCancellationRequested();
                             var includeSite = new IncludeSite(fileOrigin, lineIndex + 1, pattern);
                             if (state.IncludedFileCount >= MaxIncludedFiles)
                             {
@@ -500,8 +505,12 @@ public static partial class OpenSshConfigParser
         /// <summary>One entry per line of the merged text, in order.</summary>
         public List<LineOrigin> Origins { get; } = [];
 
+        public CancellationToken CancellationToken { get; init; }
+
         /// <summary>Diagnostics about Include directives, kept out of the line-oriented parser.</summary>
         public List<OpenSshImportDiagnostic> IncludeDiagnostics { get; } = [];
+
+        private readonly HashSet<OpenSshImportDiagnostic> _reported = [];
 
         public void ReportInclude(IncludeSite? site, OpenSshDiagnosticLevel level, OpenSshDiagnosticCode code)
         {
@@ -511,7 +520,7 @@ public static partial class OpenSshConfigParser
             }
 
             var diagnostic = new OpenSshImportDiagnostic(level, site.Line, code, site.Pattern, site.File);
-            if (!IncludeDiagnostics.Contains(diagnostic))
+            if (_reported.Add(diagnostic))
             {
                 IncludeDiagnostics.Add(diagnostic);
             }

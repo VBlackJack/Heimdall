@@ -55,7 +55,11 @@ public enum OpenSshDiagnosticCode
     IncludeRefused,
     IncludeNoMatch,
     ProxyJumpNestedHopFlattened,
-    RemoteForwardNeedsConsent
+    RemoteForwardNeedsConsent,
+    HostLimitReached,
+    ProxyJumpLimitReached,
+    LocalForwardLimitReached,
+    HostNameTooLong
 }
 
 /// <summary>
