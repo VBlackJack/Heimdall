@@ -111,6 +111,30 @@ public sealed class FtpCrossPasteCutTests
         Assert.Equal(localizer["SftpStatusPasteComplete"], viewModel.StatusText);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cut_OfANameEndingInWhiteSpace_RemovesNeitherItNorItsSibling(bool folder)
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        using ScriptedFtpServer server = new(new ScriptedFtpOptions { AdvertiseMlsd = true });
+        string tail = folder ? "/a.txt" : string.Empty;
+        server.AddFile("/src/data" + tail);
+        server.AddFile("/src/data " + tail);
+        using FtpBrowser source = await ConnectAsync(server);
+        NoClobberTargetBrowser target = new();
+        (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard) = RefusedNamesCrossPasteTests.Arrange(
+            target, source, SftpClipboardMode.Cut, localizer, RefusedNamesCrossPasteTests.SourceEndpoint,
+            folder ? SftpTestKit.Directory("/src/data ") : SftpTestKit.File("/src/data ", 3));
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.True(server.Exists("/src/data" + tail));
+        Assert.True(server.Exists("/src/data " + tail));
+        Assert.True(viewModel.IsErrorStatus);
+        Assert.NotNull(clipboard.Current);
+    }
+
     private static async Task<FtpBrowser> ConnectAsync(ScriptedFtpServer server)
     {
         FtpBrowser browser = new();

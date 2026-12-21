@@ -678,7 +678,8 @@ public sealed class FtpBrowser
         List<FtpListItem> children = items.Where(static item => item.Name is not ("." or "..")).ToList();
 
         // Checked before the first removal, so a refused name leaves this folder as it was.
-        if (children.Exists(static item => !SftpPathGuard.IsValidChildName(item.Name)))
+        if (children.Exists(static item =>
+                !SftpPathGuard.IsValidChildName(item.Name) || item.Name != item.Name.TrimEnd()))
         {
             throw new IOException($"Refused to delete '{path}': it holds an entry with an unsafe name.");
         }
@@ -790,17 +791,31 @@ public sealed class FtpBrowser
         }
     }
 
+    /// <summary>
+    /// Refuses a path that would not reach the server, or its listing, as written. FluentFTP 55.1.0
+    /// silently trims the white space around a whole path and turns a backslash into a separator, so
+    /// the command would act on another entry. White space ending any segment is refused too, since
+    /// that segment is the end of the path whenever its own folder is listed or removed.
+    /// </summary>
+    private static void ThrowIfRewritten(string path, string operation)
+    {
+        if (path.Any(static c => c == '\\' || char.IsControl(c))
+            || path != path.TrimStart()
+            || path.Split('/').Any(static segment => segment != segment.TrimEnd()))
+        {
+            throw new IOException(
+                $"Refused to {operation}: the name holds a backslash, a control character or white space " +
+                "that the FTP client would change.");
+        }
+    }
+
     /// <summary>Checks a path that is about to be removed and returns its normalized form.</summary>
     private static string PrepareDeletePath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
 
-        // A backslash is refused too: FluentFTP turns it into a separator and would hit another entry.
-        if (path.Any(static c => c == '\\' || char.IsControl(c)))
-        {
-            throw new IOException("Refused to delete: the path holds a backslash or a control character.");
-        }
+        ThrowIfRewritten(path, "delete");
 
         string normalizedPath = NormalizePath(path);
 
@@ -821,6 +836,8 @@ public sealed class FtpBrowser
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oldPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(newPath);
+        ThrowIfRewritten(oldPath, "rename");
+        ThrowIfRewritten(newPath, "rename");
 
         await _opLock.WaitAsync(ct).ConfigureAwait(false);
         try
