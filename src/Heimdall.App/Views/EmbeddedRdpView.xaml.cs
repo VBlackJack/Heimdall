@@ -2961,6 +2961,13 @@ public partial class EmbeddedRdpView
             // painted as if the user had asked for it. A session dying in silence.
             _userInitiatedDisconnect = false;
 
+            // Left raised, the same lost cancel would also turn down every later automatic
+            // reconnect. Not reset in OnRdpAutoReconnecting: the control reads it right after that.
+            if (_rdpHost is not null)
+            {
+                _rdpHost.CancelAutoReconnect = false;
+            }
+
             // And the machine has to be told the session came back. The two lines below already
             // declare this view Connected; without this the state machine would still be reporting
             // the disconnect it was told about, and everything that counts live sessions from it -
