@@ -140,6 +140,15 @@ internal sealed class RdpHandler : IProtocolHandler
     }
 
     /// <summary>
+    /// The account name the Windows credential is stored under. The client looks the entry up with
+    /// the domain it reads from the .rdp file, so a domain kept in its own field has to be part of it.
+    /// </summary>
+    private static string QualifyUserName(string userName, string? domain) =>
+        string.IsNullOrWhiteSpace(domain) || userName.Contains('\\') || userName.Contains('@')
+            ? userName
+            : $"{domain.Trim()}\\{userName}";
+
+    /// <summary>
     /// The native error number of a failed process start, which tells apart the causes that share
     /// one HResult. A number only, never the text of the exception.
     /// </summary>
@@ -332,7 +341,7 @@ internal sealed class RdpHandler : IProtocolHandler
                 string ownershipMarker = _credentialManager.CreateOwnershipMarker();
                 if (!_credentialManager.WriteDomainCredential(
                     credentialTarget,
-                    server.RdpUsername,
+                    QualifyUserName(server.RdpUsername, server.RdpDomain),
                     rdpPassword,
                     ownershipMarker,
                     out Heimdall.Rdp.DomainCredentialWriteOutcome credentialOutcome,
