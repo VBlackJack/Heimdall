@@ -156,6 +156,25 @@ public sealed class TerminalCopyGestureTests
         Assert.Equal("return true;", lines[clear + 1]);
     }
 
+    /// <summary>
+    /// xterm.js raises no selection change when the cells of the previous selection are dragged
+    /// again, so the next Ctrl+C would interrupt instead of copying. A zero-length selection
+    /// before clearing resets that memory.
+    /// </summary>
+    [Fact]
+    public void TheExplicitCopyForgetsTheSelectionSoThatTheSameOneCanBeMadeAgain()
+    {
+        string[] lines = ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, CopyHelperAnchor));
+
+        int reset = Array.FindIndex(lines, line => line == "term.select(0, 0, 0);");
+        int clear = Array.FindIndex(lines, line => line == "term.clearSelection();");
+
+        Assert.True(reset >= 0 && clear == reset + 1, "The selection memory must be reset right before the clear.");
+
+        // Guards the guard: the vendored xterm.js compares a selection with the previous one.
+        Assert.Contains("e[0]===this._oldSelectionStart[0]", TerminalAssetsLoader.XtermJs, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheIndicatorShowsOnlyOnTheHostConfirmationOfAnExpectedCopy()
     {

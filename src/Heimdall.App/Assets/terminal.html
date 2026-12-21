@@ -1189,6 +1189,9 @@
                 }
                 postMessage('clipboard-write:' + stringToBase64(selection));
                 expectCopyConfirmation();
+                // A zero-length selection first: xterm raises no change when the cells of its
+                // previous selection are selected again, and would leave this one untracked.
+                term.select(0, 0, 0);
                 term.clearSelection();
                 return true;
             }
