@@ -63,7 +63,8 @@ public sealed record OpenSshImportCandidate
 
     /// <summary>
     /// Gets whether the file gives this host a jump host that is missing from
-    /// <see cref="ProxyJumpChain"/>: importing it as is would connect directly.
+    /// <see cref="ProxyJumpChain"/>: importing it as is would connect without it, directly when the
+    /// chain is empty.
     /// </summary>
     public bool RouteNotUnderstood { get; init; }
 

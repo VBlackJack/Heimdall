@@ -1807,6 +1807,7 @@
   "DiagLocalForwardLimitReached": "Demasiadas l\u00edneas LocalForward para Host {0}; solo se importan las primeras.",
   "DiagHostNameTooLong": "Nombre de host demasiado largo, host no importado: {0}",
   "WarnImportRouteNotUnderstood": "Host {0}: no se entendi\u00f3 su host de salto. Se conectar\u00eda directamente, sin \u00e9l, por lo que queda sin marcar.",
+  "WarnImportRouteOverridden": "Host {0}: un bloque Host anterior que le afecta define tambi\u00e9n un host de salto. Se conectar\u00eda por el que se muestra, por lo que queda sin marcar.",
   "DiagLocalForwardNotImported": "LocalForward no importado (el valor no es un puerto de escucha y un destino v\u00e1lidos): {0}",
   "DiagDynamicForwardNotImported": "DynamicForward no importado (el valor no tiene un puerto v\u00e1lido): {0}",
   "DiagDynamicForwardBindAddressIgnored": "Direcci\u00f3n de escucha de DynamicForward omitida (Heimdall siempre escucha en la direcci\u00f3n de bucle local): {0}",

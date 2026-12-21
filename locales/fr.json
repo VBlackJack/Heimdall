@@ -1807,6 +1807,7 @@
   "DiagLocalForwardLimitReached": "Trop de lignes LocalForward pour Host {0} ; seules les premi\u00e8res sont import\u00e9es.",
   "DiagHostNameTooLong": "Nom d'h\u00f4te trop long, h\u00f4te non import\u00e9 : {0}",
   "WarnImportRouteNotUnderstood": "H\u00f4te {0} : son rebond n'a pas \u00e9t\u00e9 compris. Il se connecterait en direct, sans son rebond ; il reste donc d\u00e9coch\u00e9.",
+  "WarnImportRouteOverridden": "H\u00f4te {0} : un bloc Host plus haut qui le concerne d\u00e9finit aussi un rebond. Il se connecterait par celui affich\u00e9 ; il reste donc d\u00e9coch\u00e9.",
   "DiagLocalForwardNotImported": "LocalForward non import\u00e9 (la valeur n'est pas un port d'\u00e9coute et une cible valides) : {0}",
   "DiagDynamicForwardNotImported": "DynamicForward non import\u00e9 (la valeur n'a pas de port valide) : {0}",
   "DiagDynamicForwardBindAddressIgnored": "Adresse d'\u00e9coute de DynamicForward ignor\u00e9e (Heimdall \u00e9coute toujours sur l'adresse de bouclage) : {0}",

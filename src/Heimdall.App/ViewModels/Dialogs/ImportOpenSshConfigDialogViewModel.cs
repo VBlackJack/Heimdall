@@ -70,9 +70,11 @@ public sealed class ImportOpenSshConfigDialogViewModel(
 
     private ImportSessionDiagnosticViewModel BuildRouteWarning(OpenSshImportCandidate candidate)
     {
-        return new ImportSessionDiagnosticViewModel(
-            isWarning: true,
-            Localizer.Format("WarnImportRouteNotUnderstood", candidate.Alias));
+        // A marked host that still has a chain would not connect directly: saying so would be untrue.
+        var key = candidate.ProxyJumpChain.Count == 0
+            ? "WarnImportRouteNotUnderstood"
+            : "WarnImportRouteOverridden";
+        return new ImportSessionDiagnosticViewModel(isWarning: true, Localizer.Format(key, candidate.Alias));
     }
 
     private ImportSessionDiagnosticViewModel BuildDiagnostic(OpenSshImportDiagnostic diagnostic)

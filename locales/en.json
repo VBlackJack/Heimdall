@@ -1807,6 +1807,7 @@
   "DiagLocalForwardLimitReached": "Too many LocalForward lines for Host {0}; only the first ones are imported.",
   "DiagHostNameTooLong": "Host name too long, host not imported: {0}",
   "WarnImportRouteNotUnderstood": "Host {0}: its jump host was not understood. It would connect directly, without its jump host, so it is left unticked.",
+  "WarnImportRouteOverridden": "Host {0}: an earlier Host block that applies to it also sets a jump host. It would connect through the one shown, so it is left unticked.",
   "DiagLocalForwardNotImported": "LocalForward not imported (the value is not a valid listener and target): {0}",
   "DiagDynamicForwardNotImported": "DynamicForward not imported (the value has no valid port): {0}",
   "DiagDynamicForwardBindAddressIgnored": "DynamicForward bind address ignored (Heimdall always listens on the loopback address): {0}",

@@ -61,6 +61,19 @@ public sealed class ImportOpenSshConfigRouteWarningTests
         Assert.Equal("[2001:db8::1]:2200", Assert.Single(viewModel.Items).GatewayChain);
     }
 
+    [Fact]
+    public async Task Initialize_MarkedHostThatStillHasAJumpHost_IsNotSaidToConnectDirectly()
+    {
+        ImportOpenSshConfigDialogViewModel viewModel = await PreviewAsync(
+            "Host *.corp\n  ProxyJump gw\nHost web.corp\n  ProxyJump other\n");
+
+        Assert.False(Assert.Single(viewModel.Items).IsSelected);
+        ImportSessionDiagnosticViewModel first = viewModel.Diagnostics[0];
+        Assert.Contains("web.corp", first.Message, StringComparison.Ordinal);
+        Assert.Contains("through the one shown", first.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("directly", first.Message, StringComparison.Ordinal);
+    }
+
     private static async Task<ImportOpenSshConfigDialogViewModel> PreviewAsync(string config)
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "heimdall-route-warning-tests", Guid.NewGuid().ToString("N"));
