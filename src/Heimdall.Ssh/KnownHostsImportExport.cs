@@ -361,26 +361,7 @@ public sealed class KnownHostsExporter(
             ? File.ReadAllLines(path, Encoding.UTF8).ToList()
             : [];
 
-        var entries = _trustService.GetAllEntries();
-        // Keyed by the host field of the line, which is what an existing line is matched on: a
-        // pin filed under a bracketed address and one filed under the bare address share it.
-        Dictionary<string, List<string>> writableEntries = new(StringComparer.Ordinal);
-        int skipped = 0;
-        foreach (var (hostPort, entry) in entries)
-        {
-            if (!TryExportLine(hostPort, entry, out string key, out string exported))
-            {
-                skipped++;
-                continue;
-            }
-
-            if (!writableEntries.TryGetValue(key, out List<string>? lines))
-            {
-                writableEntries[key] = lines = [];
-            }
-
-            lines.Add(exported);
-        }
+        Dictionary<string, List<string>> writableEntries = CollectExportLines(out int skipped);
 
         var written = new HashSet<string>(StringComparer.Ordinal);
         int writtenCount = 0;
@@ -406,7 +387,7 @@ public sealed class KnownHostsExporter(
             }
         }
 
-        foreach (string key in writableEntries.Keys)
+        foreach (string key in writableEntries.Keys.Order(StringComparer.Ordinal))
         {
             WriteHost(key);
         }
@@ -422,6 +403,47 @@ public sealed class KnownHostsExporter(
                 writtenCount += writableEntries[key].Count;
             }
         }
+    }
+
+    /// <summary>
+    /// Every approved key as known_hosts lines, grouped by the host field of the line, which is
+    /// what an existing line is matched on: a pin filed under a bracketed address and one filed
+    /// under the bare address share it. One line per key type, the primary pin first in line for
+    /// it, ordered by type so that two exports of the same store give the same file.
+    /// </summary>
+    private Dictionary<string, List<string>> CollectExportLines(out int skipped)
+    {
+        skipped = 0;
+        Dictionary<string, SortedDictionary<string, string>> hosts = new(StringComparer.Ordinal);
+        foreach ((string hostPort, HostKeyEntry entry, bool _) in _trustService.GetAllAlgorithmEntries()
+            .OrderBy(static pin => pin.IsAdditional)
+            .ThenBy(static pin => pin.HostPort, StringComparer.Ordinal))
+        {
+            if (!TryExportLine(hostPort, entry, out string key, out string line))
+            {
+                skipped++;
+                continue;
+            }
+
+            // A revoked key is no longer approved: ssh must not be told to accept it.
+            TryReadExportHost(hostPort, out string host, out int port);
+            if (_trustService.IsRevoked(host, port, entry.Fingerprint))
+            {
+                continue;
+            }
+
+            if (!hosts.TryGetValue(key, out SortedDictionary<string, string>? byType))
+            {
+                hosts[key] = byType = new(StringComparer.Ordinal);
+            }
+
+            byType.TryAdd(KnownHostsParser.CanonicalizeKeyType(entry.Algorithm), line);
+        }
+
+        return hosts.ToDictionary(
+            static pair => pair.Key,
+            static pair => pair.Value.Values.ToList(),
+            StringComparer.Ordinal);
     }
 
     private void WriteAtomic(string path, string content)
