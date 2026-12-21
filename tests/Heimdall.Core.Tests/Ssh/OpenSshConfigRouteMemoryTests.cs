@@ -52,4 +52,25 @@ public sealed class OpenSshConfigRouteMemoryTests
         Assert.All(result.Candidates, candidate => Assert.True(candidate.RouteNotUnderstood));
         Assert.Contains(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.ProxyJumpLimitReached);
     }
+
+    [Fact]
+    public async Task Parse_ManyPatternBlocksWithoutAJumpHost_AreNotWalkedForEveryHost()
+    {
+        var text = new StringBuilder();
+        for (var i = 0; i < 200_000; i++)
+        {
+            text.Append("Host *.lab\n");
+        }
+
+        for (var i = 0; i < OpenSshConfigParser.MaxImportedHosts; i++)
+        {
+            text.Append("Host h").Append(i).Append('\n');
+        }
+
+        string contents = text.ToString();
+
+        OpenSshParseResult result = await Task.Run(() => OpenSshConfigParser.Parse(contents)).WaitAsync(Patience);
+
+        Assert.Equal(OpenSshConfigParser.MaxImportedHosts, result.Candidates.Count);
+    }
 }

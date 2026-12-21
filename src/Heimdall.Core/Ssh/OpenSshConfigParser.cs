@@ -180,6 +180,7 @@ public static partial class OpenSshConfigParser
 
         AddCurrentBlock(currentBlock, blocks);
 
+        patternRoutes.DropSectionsWithoutJump();
         var candidates = BuildCandidates(blocks, globalSections, patternRoutes, diagnostics, cancellationToken);
         return new OpenSshParseResult(candidates, diagnostics.Items);
     }

@@ -402,6 +402,12 @@ public static partial class OpenSshConfigParser
         }
 
         /// <summary>
+        /// Called once the file is read: <see cref="JumpFor"/> runs for every host, and a file can hold
+        /// any number of pattern blocks that set no jump host.
+        /// </summary>
+        public void DropSectionsWithoutJump() => _sections.RemoveAll(section => section.Jump is null);
+
+        /// <summary>
         /// The jump host a pattern block gives to <paramref name="alias"/> before the section found at
         /// <paramref name="slotOrder"/> sets one, or null. Past the matching limits the answer is the
         /// jump host, so that the user is warned rather than the route lost.
@@ -416,11 +422,6 @@ public static partial class OpenSshConfigParser
                     break;
                 }
 
-                if (section.Jump is null)
-                {
-                    continue;
-                }
-
                 patterns += section.Patterns.Count;
                 var tooLarge = patterns > MaxRoutePatterns
                     || alias.Length > MaxMatchedNameLength
@@ -428,7 +429,7 @@ public static partial class OpenSshConfigParser
                 if (tooLarge || section.Matches(alias))
                 {
                     // The first match wins, so "none" ends the search.
-                    return IsNoneValue(section.Jump) && !tooLarge ? null : Truncate(section.Jump);
+                    return IsNoneValue(section.Jump) && !tooLarge ? null : Truncate(section.Jump!);
                 }
             }
 
