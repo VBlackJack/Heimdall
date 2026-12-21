@@ -1614,6 +1614,8 @@
   "DialogImportRdpStatusPartialMapping": "Mapping partiel",
   "WarningImportRdpNoValidFiles": "Aucun fichier .rdp valide \u00e0 importer.",
   "WarningImportRdpInvalidAddress": "Adresse cible RDP manquante ou invalide.",
+  "ImportWarningPasswordsCleared": "{0} mots de passe enregistr\u00e9s ont \u00e9t\u00e9 effac\u00e9s parce que la destination de profils remplac\u00e9s a chang\u00e9. Saisissez-les \u00e0 nouveau dans les profils.",
+  "ImportWarningPasswordsClearedOne": "{0} mot de passe enregistr\u00e9 a \u00e9t\u00e9 effac\u00e9 parce que la destination d'un profil remplac\u00e9 a chang\u00e9. Saisissez-le \u00e0 nouveau dans le profil.",
   "StatusImportRdpSummary": "{0}, {1}, {2}, {3}, {4}.",
   "StatusImportProfileSummary": "{0}, {1}, {2}, {3}.",
   "ImportCountImported": "{0} import\u00e9s",

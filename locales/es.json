@@ -1614,6 +1614,8 @@
   "DialogImportRdpStatusPartialMapping": "Asignaci\u00f3n parcial",
   "WarningImportRdpNoValidFiles": "No se encontraron archivos .rdp v\u00e1lidos para importar.",
   "WarningImportRdpInvalidAddress": "Falta la direcci\u00f3n de destino RDP o no es v\u00e1lida.",
+  "ImportWarningPasswordsCleared": "Se borraron {0} contrase\u00f1as guardadas porque cambi\u00f3 el destino de perfiles reemplazados. Vuelva a introducirlas en los perfiles.",
+  "ImportWarningPasswordsClearedOne": "Se borr\u00f3 {0} contrase\u00f1a guardada porque cambi\u00f3 el destino de un perfil reemplazado. Vuelva a introducirla en el perfil.",
   "StatusImportRdpSummary": "{0}, {1}, {2}, {3}, {4}.",
   "StatusImportProfileSummary": "{0}, {1}, {2}, {3}.",
   "ImportCountImported": "{0} importados",

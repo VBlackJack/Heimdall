@@ -1614,6 +1614,8 @@
   "DialogImportRdpStatusPartialMapping": "Partial mapping",
   "WarningImportRdpNoValidFiles": "No valid .rdp files were found to import.",
   "WarningImportRdpInvalidAddress": "Missing or invalid RDP target address.",
+  "ImportWarningPasswordsCleared": "{0} saved passwords were cleared because the destination of replaced profiles changed. Enter them again in the profiles.",
+  "ImportWarningPasswordsClearedOne": "{0} saved password was cleared because the destination of a replaced profile changed. Enter it again in the profile.",
   "StatusImportRdpSummary": "{0}, {1}, {2}, {3}, {4}.",
   "StatusImportProfileSummary": "{0}, {1}, {2}, {3}.",
   "ImportCountImported": "{0} imported",
