@@ -1172,7 +1172,8 @@ public static partial class OpenSshConfigParser
                 continue;
             }
 
-            if (current == '#' && !inQuotes)
+            // As in OpenSSH, a hash starts a comment only where a word starts: "k#1" is a file name.
+            if (current == '#' && !inQuotes && (i == 0 || char.IsWhiteSpace(line[i - 1])))
             {
                 break;
             }
