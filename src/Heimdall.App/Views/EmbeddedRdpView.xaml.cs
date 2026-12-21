@@ -236,6 +236,9 @@ public partial class EmbeddedRdpView
     private int _lastAppliedHeight;
     private int _manualResolutionWidth;
     private int _manualResolutionHeight;
+
+    /// <summary>The size, or Fit to window, the user picked from the session menu; null until then.</summary>
+    private ResolutionChoice? _sessionResolutionPick;
     private DateTime _connectedAtUtc;
 
     // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
@@ -404,12 +407,60 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        string reason = $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}";
+
+        // The resolver only knows the profile. A size the session already has of its own stays.
+        if (_sessionResolutionPick is not null || UsesFixedLocalResolution())
+        {
+            _ = KeepSessionSizeAcrossFullscreenAsync(reason);
+            return;
+        }
+
         _ = ApplyResolvedResolutionAsync(
             effective.Width,
             effective.Height,
-            $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}",
+            reason,
             force: true,
             userDriven: true);
+    }
+
+    private async Task KeepSessionSizeAcrossFullscreenAsync(string reason)
+    {
+        try
+        {
+            // Scaling depends on the pane's size, which the toggle has not laid out yet.
+            await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+            if (_disposed || _rdpHost is null)
+            {
+                return;
+            }
+
+            if (_sessionResolutionPick is { } choice)
+            {
+                bool exceedsSurface = choice.Kind == ResolutionChoiceKind.Fixed
+                    && IsResolutionLargerThanSurface(choice.Width, choice.Height);
+                _rdpHost.SetSmartSizing(RdpSmartSizingPolicy.ShouldEnable(choice.Kind, exceedsSurface));
+            }
+
+            ApplyHostLayout();
+
+            var (width, height) = GetDisplayDimensions();
+            RdpFullscreenSizeAction action = RdpFullscreenRetriggerPolicy.ResolveSizeAction(
+                hasSessionSize: true,
+                width,
+                height,
+                _lastAppliedWidth,
+                _lastAppliedHeight);
+            if (action == RdpFullscreenSizeAction.Resize)
+            {
+                await ApplyResolvedResolutionAsync(width, height, reason, force: true, userDriven: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"[EmbeddedRdpView] {reason}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
@@ -4626,6 +4677,7 @@ public partial class EmbeddedRdpView
             case ResolutionChoiceKind.MatchWindow:
                 _manualResolutionWidth = 0;
                 _manualResolutionHeight = 0;
+                _sessionResolutionPick = choice;
                 UpdateResolutionButtonState();
 
                 // Stated, not merely turned on: SmartSizing lives on the native control and
@@ -4646,6 +4698,7 @@ public partial class EmbeddedRdpView
 
                 _manualResolutionWidth = choice.Width;
                 _manualResolutionHeight = choice.Height;
+                _sessionResolutionPick = choice;
                 UpdateResolutionButtonState();
 
                 bool exceedsSurface = IsResolutionLargerThanSurface(choice.Width, choice.Height);
