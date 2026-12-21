@@ -83,6 +83,9 @@ public partial class EmbeddedRdpView
     private const int DisconnectReasonNoInformation = 0;
     private const int DisconnectReasonLocalUser = 1;
     private const int DisconnectReasonRemoteUserLogoff = 2;
+
+    /// <summary>The server refused the user name or the password.</summary>
+    private const int DisconnectReasonBadCredentials = 2055;
     private const int DisconnectReasonSocketClosed = 2308;
     private const int DisconnectReasonSocketConnectFailed = 516;
     private const int DisconnectReasonConnectionTimeout = 264;
@@ -239,6 +242,9 @@ public partial class EmbeddedRdpView
 
     /// <summary>The size, or Fit to window, the user picked from the session menu; null until then.</summary>
     private ResolutionChoice? _sessionResolutionPick;
+
+    /// <summary>The protected form of the saved password the last connect handed to the control.</summary>
+    private string? _sentStoredPassword;
     private DateTime _connectedAtUtc;
 
     // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
@@ -482,6 +488,7 @@ public partial class EmbeddedRdpView
         internal const string ErrorEventSinkAttachFailed = "RdpErrorEventSinkAttachFailed";
         internal const string CertificateNotVerifiableToast = "RdpCertificateNotVerifiableToast";
         internal const string StoredPasswordWithheldToast = "RdpStoredPasswordWithheldToast";
+        internal const string RefusedPasswordWithheldToast = "RdpRefusedPasswordWithheldToast";
         internal const string ResolutionHeaderFormat = "RdpResolutionHeaderFormat";
         internal const string ResolutionHeaderWithSizeFormat = "RdpResolutionHeaderWithSizeFormat";
         internal const string LetterboxHintFormat = "RdpLetterboxHintFormat";
@@ -2323,6 +2330,20 @@ public partial class EmbeddedRdpView
 
                 password = null;
             }
+            else if (!string.IsNullOrEmpty(password)
+                && RdpRefusedPasswordMemory.Shared.TakeRefusal(
+                    _server.InventoryProfileId,
+                    _server.RdpPasswordEncrypted,
+                    DecryptPassword))
+            {
+                // Sending it again would only be refused again, and counts toward a lockout.
+                Core.Logging.FileLogger.Warn(
+                    "EmbeddedRDP stored password withheld: the server refused it on the previous attempt.");
+                ShowTransientToast(L(LocaleKeys.RefusedPasswordWithheldToast));
+                password = null;
+            }
+
+            _sentStoredPassword = string.IsNullOrEmpty(password) ? null : _server.RdpPasswordEncrypted;
 
             var (width, height) = GetDisplayDimensions();
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
@@ -2766,6 +2787,11 @@ public partial class EmbeddedRdpView
             _userInitiatedDisconnect = false;
             Dispatcher.Invoke(ForgetSignIn);
             return;
+        }
+
+        if (reason == DisconnectReasonBadCredentials && _server is not null)
+        {
+            RdpRefusedPasswordMemory.Shared.Remember(_server.InventoryProfileId, _sentStoredPassword);
         }
 
         // Record the end of the session segment. Idempotent: a no-op if the auto-reconnect bounce
