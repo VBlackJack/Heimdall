@@ -318,6 +318,19 @@ public sealed class TerminalCopyGestureTests
         Assert.True(clear >= 0 && show > clear);
     }
 
+    /// <summary>Nothing opens from a recording, so its hyperlink hint says only the address.</summary>
+    [Fact]
+    public void TheReadOnlyPageDoesNotOfferToOpenLinks()
+    {
+        string html = EmbeddedSshView.BuildReadOnlyTerminalHtml(null, null);
+
+        Assert.Contains("var linksOpenable = true;", ExecutableLines(TerminalAssetsLoader.TerminalHtml));
+        Assert.Contains("var linksOpenable = false;", ExecutableLines(html));
+        Assert.Contains(
+            "linkHintAction.textContent = linksOpenable ? linkHintText : '';",
+            ExecutableLines(ExtractBlock(html, "function showLinkHint(event, uri)")));
+    }
+
     private static void AssertPageShowsFailure(string hostMessage, string expectedMessage, string textVariable)
     {
         Assert.Equal(expectedMessage, hostMessage);

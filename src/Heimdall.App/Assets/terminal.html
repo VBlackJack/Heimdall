@@ -397,6 +397,8 @@
             var copiedIndicatorText = /*{{TERMINAL_COPIED_LITERAL}}*/;
             var copyFailedText = /*{{TERMINAL_COPY_FAILED_LITERAL}}*/;
             var copyTooLargeText = /*{{TERMINAL_COPY_TOO_LARGE_LITERAL}}*/;
+            // False on the recording player, where no link opens.
+            var linksOpenable = true;
             var linkHintText = /*{{TERMINAL_LINK_HINT_LITERAL}}*/;
             // Longest address the hyperlink hint writes; scheme and host come first and are kept.
             var linkHintMaxChars = 300;
@@ -1215,7 +1217,7 @@
 
             function showLinkHint(event, uri) {
                 linkHintAddress.textContent = describeLinkAddress(uri);
-                linkHintAction.textContent = linkHintText;
+                linkHintAction.textContent = linksOpenable ? linkHintText : '';
                 // In the half away from the pointer, so it does not cover the link.
                 linkHint.classList.toggle('top', event.clientY > window.innerHeight / 2);
                 linkHint.classList.add('visible');
