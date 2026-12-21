@@ -46,7 +46,8 @@ namespace Heimdall.App.Services;
 /// </para>
 /// </remarks>
 public sealed class LoggingRemoteBrowser
-    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals
+    : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals,
+        IRemoteCopiedTreeDeleteCapability
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -93,6 +94,12 @@ public sealed class LoggingRemoteBrowser
         NoClobberPublisher = innerPublisher is null
             ? null
             : new LoggingNoClobberPublisher(this, innerPublisher);
+
+        IRemoteCopiedTreeDeleter? innerDeleter =
+            (inner as IRemoteCopiedTreeDeleteCapability)?.CopiedTreeDeleter;
+        CopiedTreeDeleter = innerDeleter is null
+            ? null
+            : new LoggingCopiedTreeDeleter(this, innerDeleter);
     }
 
     /// <inheritdoc />
@@ -101,6 +108,10 @@ public sealed class LoggingRemoteBrowser
     /// replacing, so a caller that refuses on a null capability refuses for the right reason.
     /// </remarks>
     public IRemoteNoClobberPublisher? NoClobberPublisher { get; }
+
+    /// <inheritdoc />
+    /// <remarks>Mirrors the inner browser's answer, like <see cref="NoClobberPublisher"/>.</remarks>
+    public IRemoteCopiedTreeDeleter? CopiedTreeDeleter { get; }
 
     /// <inheritdoc />
     /// <remarks>
@@ -316,6 +327,40 @@ public sealed class LoggingRemoteBrowser
     }
 
     private static long FileLength(string localPath) => new FileInfo(localPath).Length;
+
+    /// <summary>
+    /// Records the removal of a copied source as one Delete record naming the root that was cut.
+    /// </summary>
+    private sealed class LoggingCopiedTreeDeleter : IRemoteCopiedTreeDeleter
+    {
+        private readonly LoggingRemoteBrowser _owner;
+        private readonly IRemoteCopiedTreeDeleter _inner;
+
+        internal LoggingCopiedTreeDeleter(LoggingRemoteBrowser owner, IRemoteCopiedTreeDeleter inner)
+        {
+            _owner = owner;
+            _inner = inner;
+        }
+
+        /// <inheritdoc />
+        public Task DeleteCopiedTreeAsync(
+            IReadOnlyList<string> filePaths,
+            IReadOnlyList<string> directoryPaths,
+            CancellationToken ct = default)
+        {
+            // The shortest directory path is the root of a copied tree; a single file has none.
+            string root = directoryPaths.MinBy(static path => path.Length)
+                ?? filePaths.FirstOrDefault()
+                ?? string.Empty;
+
+            return _owner.RunLoggedAsync(
+                () => _inner.DeleteCopiedTreeAsync(filePaths, directoryPaths, ct),
+                ms => SessionOperationRecord.Delete.Success(_owner._protocol, _owner._host, root, ms),
+                ms => SessionOperationRecord.Delete.Cancelled(_owner._protocol, _owner._host, root, ms),
+                (ms, category) => SessionOperationRecord.Delete.Error(
+                    _owner._protocol, _owner._host, root, ms, category));
+        }
+    }
 
     /// <summary>
     /// Records a no-clobber publication through the same single-record path as every other operation.

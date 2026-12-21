@@ -33,7 +33,8 @@ namespace Heimdall.Sftp;
 /// Provides the same <see cref="IRemoteBrowser"/> surface as <see cref="SftpBrowser"/>
 /// so the embedded file browser view can work with both SFTP and FTP.
 /// </summary>
-public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
+public sealed class FtpBrowser
+    : IRemoteBrowser, IRemoteListingWithRefusals, IRemoteCopiedTreeDeleter, IRemoteCopiedTreeDeleteCapability
 {
     private const int DefaultTimeoutMilliseconds = 30_000;
 
@@ -550,14 +551,7 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
     /// </remarks>
     public async Task DeleteAsync(string path, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-
-        SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
-        ThrowIfUnsafeDeletePath(path);
-        string normalizedPath = NormalizePath(path);
-
-        // Collapsing ".." can turn an innocent looking path into the root.
-        SftpPathGuard.ThrowIfProtectedRoot(normalizedPath, "delete");
+        string normalizedPath = PrepareDeletePath(path);
 
         await _opLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -574,6 +568,68 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
                 default:
                     await DeleteWithoutRecursionAsync(client, normalizedPath, ct).ConfigureAwait(false);
                     break;
+            }
+        }
+        finally
+        {
+            _opLock.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    IRemoteCopiedTreeDeleter? IRemoteCopiedTreeDeleteCapability.CopiedTreeDeleter => this;
+
+    /// <inheritdoc/>
+    public async Task DeleteCopiedTreeAsync(
+        IReadOnlyList<string> filePaths,
+        IReadOnlyList<string> directoryPaths,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filePaths);
+        ArgumentNullException.ThrowIfNull(directoryPaths);
+
+        // Every path is checked before the first removal.
+        List<string> files = filePaths.Select(PrepareDeletePath).ToList();
+        List<string> directories = directoryPaths
+            .Select(PrepareDeletePath)
+            .OrderByDescending(static path => path.Count(static c => c == '/'))
+            .ToList();
+
+        await _opLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            AsyncFtpClient client = GetConnectedClient();
+            int refused = 0;
+
+            foreach (string file in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await client.DeleteFile(file, ct).ConfigureAwait(false);
+                }
+                catch (FtpCommandException)
+                {
+                    refused++;
+                }
+            }
+
+            foreach (string directory in directories)
+            {
+                try
+                {
+                    await RemoveEmptyDirectoryAsync(client, directory, ct).ConfigureAwait(false);
+                }
+                catch (FtpCommandException)
+                {
+                    // Not empty: something in it was not copied, so it stays.
+                    refused++;
+                }
+            }
+
+            if (refused > 0)
+            {
+                throw new RemoteCopiedTreeNotRemovedException(refused);
             }
         }
         finally
@@ -718,7 +774,7 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
 
     /// <summary>
     /// A bare RMD: FluentFTP only offers a recursive folder delete. Callers pass paths that have been
-    /// through <see cref="ThrowIfUnsafeDeletePath"/> or the child name guard, so no line break can
+    /// through <see cref="PrepareDeletePath"/> or the child name guard, so no line break can
     /// reach the command channel.
     /// </summary>
     private static async Task RemoveEmptyDirectoryAsync(
@@ -734,13 +790,23 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
         }
     }
 
-    private static void ThrowIfUnsafeDeletePath(string path)
+    /// <summary>Checks a path that is about to be removed and returns its normalized form.</summary>
+    private static string PrepareDeletePath(string path)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
+
         // A backslash is refused too: FluentFTP turns it into a separator and would hit another entry.
         if (path.Any(static c => c == '\\' || char.IsControl(c)))
         {
             throw new IOException("Refused to delete: the path holds a backslash or a control character.");
         }
+
+        string normalizedPath = NormalizePath(path);
+
+        // Collapsing ".." can turn an innocent looking path into the root.
+        SftpPathGuard.ThrowIfProtectedRoot(normalizedPath, "delete");
+        return normalizedPath;
     }
 
     /// <inheritdoc/>
