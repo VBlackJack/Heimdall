@@ -1104,8 +1104,11 @@ public static partial class OpenSshConfigParser
             }
 
             var settings = routes.BlockByAlias.TryGetValue(raw.Host, out var hopSettings) ? hopSettings : globalOnly;
-            var hopJump = patternRoutes.JumpFor(raw.Host, settings.ProxySlotOrder) ?? settings.ProxyJumpValue;
-            if (!string.IsNullOrWhiteSpace(hopJump) && !hopJump.Equals("none", StringComparison.OrdinalIgnoreCase))
+            // A ProxyCommand is a route of the jump host's own too, and it is dropped the same way.
+            var hopJump = patternRoutes.JumpFor(raw.Host, settings.ProxySlotOrder)
+                ?? settings.ProxyJumpValue
+                ?? settings.ProxyCommandValue;
+            if (!string.IsNullOrWhiteSpace(hopJump) && !IsNoneValue(hopJump))
             {
                 // Heimdall chains only the hops written on the target's own ProxyJump: say so instead of
                 // importing a route that silently drops the jump host's own gateway.

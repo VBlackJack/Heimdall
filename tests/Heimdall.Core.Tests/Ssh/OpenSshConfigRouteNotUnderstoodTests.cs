@@ -126,4 +126,18 @@ public sealed class OpenSshConfigRouteNotUnderstoodTests
 
         Assert.False(Assert.Single(result.Candidates).RouteNotUnderstood);
     }
+
+    [Theory]
+    [InlineData("ProxyCommand nc %h %p", true)]
+    [InlineData("ProxyCommand none", false)]
+    public void Parse_JumpHostWithItsOwnProxyCommand_IsReportedAsFlattened(string directive, bool reported)
+    {
+        OpenSshParseResult result = OpenSshConfigParser.Parse(
+            $"Host web\n  ProxyJump bastion\nHost bastion\n  {directive}\n");
+
+        Assert.Equal(
+            reported,
+            result.Diagnostics.Any(d => d.Code == OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened
+                && d.Context!.StartsWith("web -> bastion -> ", StringComparison.Ordinal)));
+    }
 }
