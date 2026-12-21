@@ -305,7 +305,10 @@ public static partial class OpenSshConfigParser
         }
     }
 
-    /// <summary>A Host line with patterns, and the jump host its block gives to the names they match.</summary>
+    /// <summary>
+    /// A Host line that applies to names its block is not listed for (a pattern, or a host listed
+    /// earlier), and the jump host it gives to the names it matches.
+    /// </summary>
     private sealed class PatternSection(int order, IReadOnlyList<string> patterns)
     {
         public int Order { get; } = order;
@@ -377,15 +380,18 @@ public static partial class OpenSshConfigParser
         }
     }
 
-    /// <summary>The pattern blocks of a file, in file order.</summary>
+    /// <summary>Those Host lines, in file order.</summary>
     private sealed class PatternRoutes
     {
         private readonly List<PatternSection> _sections = [];
 
-        /// <summary>Returns the section to fill for a Host line, or null when the line holds no pattern.</summary>
-        public PatternSection? Open(IReadOnlyList<string> tokens, int order)
+        /// <summary>
+        /// Returns the section to fill for a Host line, or null when every name it applies to got a
+        /// block of its own (<paramref name="ownAliases"/> of them).
+        /// </summary>
+        public PatternSection? Open(IReadOnlyList<string> tokens, int ownAliases, int order)
         {
-            if (!tokens.Any(token => !token.StartsWith('!') && IsWildcardAlias(token)))
+            if (tokens.Count(token => !token.StartsWith('!')) <= ownAliases)
             {
                 return null;
             }

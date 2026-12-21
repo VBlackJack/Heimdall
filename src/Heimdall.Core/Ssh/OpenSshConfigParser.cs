@@ -121,7 +121,10 @@ public static partial class OpenSshConfigParser
                         currentBlock.Order = nextOrder++;
                     }
 
-                    currentPattern = patternRoutes.Open(hostTokens, currentBlock?.Order ?? nextOrder++);
+                    currentPattern = patternRoutes.Open(
+                        hostTokens,
+                        currentBlock?.Aliases.Count ?? 0,
+                        currentBlock?.Order ?? nextOrder++);
                 }
                 continue;
             }

@@ -103,4 +103,27 @@ public sealed class OpenSshConfigRouteNotUnderstoodTests
 
         Assert.Contains(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.MatchBlockRouteIgnored);
     }
+
+    [Theory]
+    [InlineData(
+        "Host web1\n  HostName 10.0.0.1\nHost web2\n  HostName 10.0.0.2\nHost web1 web2\n  ProxyJump bastion\n",
+        "web1,web2")]
+    [InlineData("Host web1\n  HostName 10.0.0.1\nHost web1 newhost\n  ProxyJump bastion\n", "web1")]
+    public void Parse_LaterHostLineNamingAKnownHost_DoesNotLoseItsJumpHost(string config, string marked)
+    {
+        OpenSshParseResult result = OpenSshConfigParser.Parse(config);
+
+        Assert.Equal(
+            marked.Split(','),
+            result.Candidates.Where(c => c.RouteNotUnderstood).Select(c => c.Alias));
+    }
+
+    [Fact]
+    public void Parse_HostWhoseFirstBlockHasItsOwnProxyJump_IsNotMarkedByALaterLine()
+    {
+        OpenSshParseResult result = OpenSshConfigParser.Parse(
+            "Host web1\n  ProxyJump gw\nHost web1\n  ProxyJump other\n");
+
+        Assert.False(Assert.Single(result.Candidates).RouteNotUnderstood);
+    }
 }
