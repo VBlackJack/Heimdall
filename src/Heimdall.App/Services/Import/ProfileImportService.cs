@@ -128,7 +128,18 @@ public sealed class ProfileImportService(
             summary = string.Join(Environment.NewLine, [summary, .. sanitizationWarnings]);
         }
 
-        if ((result.ImportedCount > 0 || result.ReplacedCount > 0) && sanitizationWarnings.Count == 0)
+        if (result.PasswordsClearedCount > 0)
+        {
+            summary = string.Join(Environment.NewLine, summary, _localizer.FormatCount(
+                result.PasswordsClearedCount,
+                "ImportWarningPasswordsClearedOne",
+                "ImportWarningPasswordsCleared",
+                result.PasswordsClearedCount));
+        }
+
+        if ((result.ImportedCount > 0 || result.ReplacedCount > 0)
+            && result.PasswordsClearedCount == 0
+            && sanitizationWarnings.Count == 0)
         {
             _dialogService.ShowInfo(_localizer["DialogImportRdpTitle"], summary);
         }
