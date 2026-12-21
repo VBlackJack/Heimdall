@@ -4347,6 +4347,8 @@
   "ToolSshKeyGenPrivOpenSshFilter": "Clave privada OpenSSH (*.*)|*.*|Clave privada PEM (*.pem)|*.pem",
   "ToolSshKeyGenGenerateFailed": "Error al generar la clave: {0}",
   "ToolSshConfigGenerateAllEmpty": "No hay servidores SSH ni pasarelas configurados en Heimdall.",
+  "ToolSshConfigWarnMissingGateway": "{0}: la puerta de enlace SSH de este host ya no existe; ssh se conectar\u00eda sin ella.",
+  "ToolSshConfigWarnOutboundProxy": "{0}: el proxy de salida de este host no se puede escribir aqu\u00ed; ssh se conectar\u00eda sin \u00e9l.",
   "ToolSshAuditBtnLoadAgent": "Desde agente SSH",
   "ToolSshAuditBtnRemoveAgent": "Quitar del agente",
   "ToolSshAuditAgentRemovePrompt": "Selecciona una clave para descargar del agente SSH:",

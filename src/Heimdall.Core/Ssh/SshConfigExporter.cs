@@ -43,6 +43,14 @@ public sealed record SshConfigHostEntry(
     string? StartupCommand = null);
 
 /// <summary>
+/// The text of the warnings written above a host the file cannot describe faithfully; <c>{0}</c> is
+/// the host alias. The defaults serve a caller that has no localizer.
+/// </summary>
+public sealed record SshConfigExportWarnings(
+    string MissingGateway = "{0}: the SSH gateway this host goes through no longer exists; ssh would connect without it.",
+    string OutboundProxy = "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.");
+
+/// <summary>
 /// Pure OpenSSH <c>~/.ssh/config</c> exporter for single hosts and full Heimdall inventories.
 /// Never exports secrets (passwords or key passphrases).
 /// </summary>
@@ -51,6 +59,7 @@ public static class SshConfigExporter
     private const string ConfigIndent = "    ";
     private const string LoopbackHost = "127.0.0.1";
     private const string SshConnectionType = "SSH";
+    private const string WarningPrefix = "# WARNING: ";
 
     /// <summary>
     /// Exports a single OpenSSH <c>Host</c> block, omitting default values and neutralizing
@@ -186,12 +195,15 @@ public static class SshConfigExporter
     /// <summary>
     /// Exports all SSH gateways and SSH server profiles from a Heimdall inventory as a single
     /// OpenSSH configuration document. Gateway parent chains and server gateway assignments
-    /// are resolved to <c>ProxyJump</c> references.
+    /// are resolved to <c>ProxyJump</c> references, and each server is written as it connects: with
+    /// what it inherits from <paramref name="groupDefaults"/>. The profiles are not modified.
     /// </summary>
     public static string ExportInventory(
         IEnumerable<ServerProfileDto> servers,
         IEnumerable<SshGatewayDto> gateways,
-        int defaultServerAliveInterval = 60)
+        int defaultServerAliveInterval = 60,
+        IReadOnlyDictionary<string, GroupDefaultsDto>? groupDefaults = null,
+        SshConfigExportWarnings? warnings = null)
     {
         ArgumentNullException.ThrowIfNull(servers);
         ArgumentNullException.ThrowIfNull(gateways);
@@ -199,7 +211,9 @@ public static class SshConfigExporter
         var gatewayList = gateways
             .Where(g => !string.IsNullOrWhiteSpace(g.Host))
             .ToList();
+        warnings ??= new SshConfigExportWarnings();
         var sshServers = servers
+            .Select(s => ResolveEffective(s, groupDefaults))
             .Where(s => string.Equals(s.ConnectionType, SshConnectionType, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(s.RemoteServer))
             .ToList();
@@ -238,6 +252,18 @@ public static class SshConfigExporter
                 parentAlias = resolvedParent;
             }
 
+            var gatewayWarnings = new List<string>();
+            if (SshGatewayRoute.IsAssigned(gw.ParentGatewayId) && parentAlias is null)
+            {
+                gatewayWarnings.Add(warnings.MissingGateway);
+            }
+
+            // Only the first hop of a chain dials out: behind a parent the proxy is not used.
+            if (parentAlias is null && gw.SshProxyType != SshProxyType.None)
+            {
+                gatewayWarnings.Add(warnings.OutboundProxy);
+            }
+
             var block = ExportSingleHost(new SshConfigHostEntry(
                 Alias: alias,
                 HostName: gw.Host,
@@ -250,7 +276,7 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(block);
+                blocks.Add(PrependWarnings(block, alias, gatewayWarnings));
             }
         }
 
@@ -260,11 +286,22 @@ public static class SshConfigExporter
             var alias = ReserveUniqueAlias(SanitizeAlias(rawAlias, server.RemoteServer), usedAliases);
 
             string? proxyJump = null;
-            if (!server.UseDirectConnection
-                && !string.IsNullOrWhiteSpace(server.SshGatewayId)
-                && gatewayAliases.TryGetValue(server.SshGatewayId, out var resolvedGateway))
+            var serverWarnings = new List<string>();
+            var gatewayId = SshGatewayRoute.GatewayIdFor(server, groupDefaults);
+            if (gatewayId is null)
+            {
+                if (server.SshProxyType != SshProxyType.None)
+                {
+                    serverWarnings.Add(warnings.OutboundProxy);
+                }
+            }
+            else if (gatewayAliases.TryGetValue(gatewayId, out var resolvedGateway))
             {
                 proxyJump = resolvedGateway;
+            }
+            else
+            {
+                serverWarnings.Add(warnings.MissingGateway);
             }
 
             var block = ExportSingleHost(new SshConfigHostEntry(
@@ -288,11 +325,39 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(block);
+                blocks.Add(PrependWarnings(block, alias, serverWarnings));
             }
         }
 
         return string.Join(Environment.NewLine + Environment.NewLine, blocks);
+    }
+
+    private static ServerProfileDto ResolveEffective(
+        ServerProfileDto profile,
+        IReadOnlyDictionary<string, GroupDefaultsDto>? groupDefaults)
+    {
+        if (groupDefaults is null)
+        {
+            return profile;
+        }
+
+        var copy = profile.CloneFaithfully();
+        GroupDefaultsDto.ApplyInherited(copy, groupDefaults);
+        return copy;
+    }
+
+    private static string PrependWarnings(string block, string alias, IReadOnlyList<string> templates)
+    {
+        var sb = new StringBuilder();
+        foreach (var template in templates)
+        {
+            var text = string.Format(System.Globalization.CultureInfo.CurrentCulture, template, alias);
+
+            // A comment ends at the line break: what follows one would be read as a directive.
+            sb.Append(WarningPrefix).AppendLine(new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()));
+        }
+
+        return sb.Append(block).ToString();
     }
 
     private static string ReserveUniqueAlias(string baseAlias, HashSet<string> usedAliases)
