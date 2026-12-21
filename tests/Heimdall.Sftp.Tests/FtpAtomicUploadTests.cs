@@ -55,6 +55,70 @@ public sealed class FtpAtomicUploadTests
         Assert.DoesNotContain("/srv/app/config.txt.part", remote);
     }
 
+    [Theory]
+    [InlineData("/srv/app/config.txt")]
+    [InlineData("/srv/app/config.txt.part")]
+    public async Task CommitRenameAsync_PublishesTheNewContent_WhenCancelledDuringAMove(string cancelledSource)
+    {
+        Dictionary<string, string> remote = new(StringComparer.Ordinal)
+        {
+            ["/srv/app/config.txt"] = "old",
+            ["/srv/app/config.txt.part"] = "new"
+        };
+        using CancellationTokenSource cancellation = new();
+
+        await FtpAtomicUpload.CommitRenameAsync(
+            "/srv/app/config.txt.part",
+            "/srv/app/config.txt",
+            (path, _) => Task.FromResult(remote.ContainsKey(path)),
+            (source, destination, token) =>
+            {
+                // The server has applied the move when the cancellation cuts off its reply.
+                remote[destination] = remote[source];
+                remote.Remove(source);
+                if (source == cancelledSource)
+                {
+                    cancellation.Cancel();
+                }
+
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(true);
+            },
+            (path, _) =>
+            {
+                remote.Remove(path);
+                return Task.CompletedTask;
+            },
+            cancellation.Token);
+
+        Assert.Equal("new", Assert.Contains("/srv/app/config.txt", (IDictionary<string, string>)remote));
+    }
+
+    [Fact]
+    public async Task CommitRenameAsync_LeavesTheOriginal_WhenCancelledBeforeTheBackupMove()
+    {
+        using CancellationTokenSource cancellation = new();
+        int moves = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FtpAtomicUpload.CommitRenameAsync(
+            "/srv/app/config.txt.part",
+            "/srv/app/config.txt",
+            (_, _) =>
+            {
+                cancellation.Cancel();
+                return Task.FromResult(true);
+            },
+            (_, _, _) =>
+            {
+                moves++;
+                return Task.FromResult(true);
+            },
+            (_, _) => Task.CompletedTask,
+            cancellation.Token));
+
+        Assert.Equal(0, moves);
+    }
+
     [Fact]
     public async Task CommitRenameAsync_BackupsCommitsAndCleansUp_InOrder_WhenFinalPathExists()
     {
