@@ -128,7 +128,9 @@ public sealed class ImportOpenSshConfigDialogViewModel(
     private string FormatGatewayStep(OpenSshGatewayPreviewStep step)
     {
         var userPrefix = string.IsNullOrWhiteSpace(step.User) ? string.Empty : $"{step.User}@";
-        var display = $"{userPrefix}{step.Host}:{step.Port}";
+        // An IPv6 address needs brackets, else its last group reads as the port.
+        var host = step.Host.Contains(':', StringComparison.Ordinal) ? $"[{step.Host}]" : step.Host;
+        var display = $"{userPrefix}{host}:{step.Port}";
         return string.IsNullOrWhiteSpace(step.ReusedGatewayName)
             ? display
             : $"{display} ({Localizer.Format("InfoProxyJumpReusingGateway", step.ReusedGatewayName)})";

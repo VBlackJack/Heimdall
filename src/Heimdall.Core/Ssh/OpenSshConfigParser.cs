@@ -849,6 +849,7 @@ public static partial class OpenSshConfigParser
         return value is not null && value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
     }
 
+    private const string SshUriScheme = "ssh://";
     private const char TokenIntroducer = '%';
     private const char HostAliasToken = 'h';
 
@@ -1108,6 +1109,27 @@ public static partial class OpenSshConfigParser
             return false;
         }
 
+        if (value.StartsWith(SshUriScheme, StringComparison.Ordinal))
+        {
+            value = value[SshUriScheme.Length..];
+            if (value.EndsWith('/'))
+            {
+                value = value[..^1];
+            }
+
+            // ";name=value" parameters are part of the URI grammar, not of the user name.
+            if (value.Contains(';', StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        // No user or host name holds a slash: this is a path, or a scheme OpenSSH does not take here.
+        if (value.Contains('/', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         string? user = null;
         var hostPort = value;
         var atIndex = value.IndexOf('@', StringComparison.Ordinal);
@@ -1122,34 +1144,66 @@ public static partial class OpenSshConfigParser
             hostPort = value[(atIndex + 1)..];
         }
 
-        string host;
-        int? port = null;
-        var colonIndex = hostPort.LastIndexOf(':');
-        if (colonIndex >= 0)
-        {
-            if (colonIndex == 0 ||
-                colonIndex == hostPort.Length - 1 ||
-                hostPort.IndexOf(':') != colonIndex ||
-                !int.TryParse(hostPort[(colonIndex + 1)..], out var parsedPort) ||
-                parsedPort is < 1 or > 65535)
-            {
-                return false;
-            }
-
-            host = hostPort[..colonIndex];
-            port = parsedPort;
-        }
-        else
-        {
-            host = hostPort;
-        }
-
-        if (string.IsNullOrWhiteSpace(host))
+        if (!TrySplitHostAndPort(hostPort, out string host, out int? port))
         {
             return false;
         }
 
         hop = new RawProxyJumpHop(host, user, port);
+        return true;
+    }
+
+    /// <summary>Splits <c>host[:port]</c>; an IPv6 address must be written between brackets.</summary>
+    private static bool TrySplitHostAndPort(string value, out string host, out int? port)
+    {
+        port = null;
+        string portText;
+        if (value.StartsWith('['))
+        {
+            var closing = value.IndexOf(']', StringComparison.Ordinal);
+            host = closing > 0 ? value[1..closing] : string.Empty;
+            if (!System.Net.IPAddress.TryParse(host, out var address)
+                || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                return false;
+            }
+
+            var rest = value[(closing + 1)..];
+            if (rest.Length == 0)
+            {
+                return true;
+            }
+
+            if (rest[0] != ':')
+            {
+                return false;
+            }
+
+            portText = rest[1..];
+        }
+        else
+        {
+            var colonIndex = value.IndexOf(':', StringComparison.Ordinal);
+            host = colonIndex < 0 ? value : value[..colonIndex];
+            if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny(['[', ']']) >= 0)
+            {
+                return false;
+            }
+
+            if (colonIndex < 0)
+            {
+                return true;
+            }
+
+            portText = value[(colonIndex + 1)..];
+        }
+
+        if (!int.TryParse(portText, out var parsedPort) || parsedPort is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        port = parsedPort;
         return true;
     }
 
