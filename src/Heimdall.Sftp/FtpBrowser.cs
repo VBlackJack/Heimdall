@@ -677,11 +677,14 @@ public sealed class FtpBrowser
         FtpListItem[] items = await client.GetListing(path, listOption, ct).ConfigureAwait(false);
         List<FtpListItem> children = items.Where(static item => item.Name is not ("." or "..")).ToList();
 
-        // Checked before the first removal, so a refused name leaves this folder as it was.
+        // Checked before the first removal, so a refused name leaves this folder as it was. Two
+        // entries under one name are refused as well: LIST parsers trim names, and the path would
+        // then lead to whichever of them carries the trimmed one.
         if (children.Exists(static item =>
-                !SftpPathGuard.IsValidChildName(item.Name) || item.Name != item.Name.TrimEnd()))
+                !SftpPathGuard.IsValidChildName(item.Name) || item.Name != item.Name.TrimEnd())
+            || children.Select(static item => item.Name).Distinct(StringComparer.Ordinal).Count() != children.Count)
         {
-            throw new IOException($"Refused to delete '{path}': it holds an entry with an unsafe name.");
+            throw new IOException($"Refused to delete '{path}': it holds an entry with an unsafe or repeated name.");
         }
 
         foreach (FtpListItem child in children)
@@ -723,8 +726,12 @@ public sealed class FtpBrowser
         List<RemoteEntryKind> kinds = items
             .Where(item => string.Equals(item.Name, name, StringComparison.Ordinal))
             .Select(ClassifyForDelete)
-            .Distinct()
             .ToList();
+
+        if (kinds.Count > 1)
+        {
+            throw new IOException($"Refused to delete '{path}': the listing shows that name more than once.");
+        }
 
         return kinds.Count == 1 ? kinds[0] : RemoteEntryKind.Unknown;
     }

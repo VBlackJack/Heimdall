@@ -99,6 +99,45 @@ public sealed class FtpBrowserNameSafetyTests
         Assert.True(server.Exists("/parent/notes.txt "));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TwoEntriesTheListingGivesOneName_RefuseTheDelete(bool otherIsFile)
+    {
+        using ScriptedFtpServer server = new(new ScriptedFtpOptions());
+        if (otherIsFile)
+        {
+            server.AddFile("/parent/data");
+        }
+        else
+        {
+            server.AddFile("/parent/data/a.txt");
+        }
+
+        server.AddFile("/parent/data /b.txt");
+        using FtpBrowser browser = await ConnectAsync(server);
+
+        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/data").WaitAsync(Backstop));
+
+        Assert.True(server.Exists(otherIsFile ? "/parent/data" : "/parent/data/a.txt"));
+        Assert.True(server.Exists("/parent/data /b.txt"));
+    }
+
+    [Fact]
+    public async Task InsideADeletedFolder_AFolderAndALinkGivenOneName_DoNotReachTheLinkTarget()
+    {
+        using ScriptedFtpServer server = new(new ScriptedFtpOptions());
+        server.AddFile("/elsewhere/kept/a.txt");
+        server.AddFile("/parent/target/x /b.txt");
+        server.AddLink("/parent/target/x", "/elsewhere/kept");
+        using FtpBrowser browser = await ConnectAsync(server);
+
+        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
+
+        Assert.True(server.Exists("/elsewhere/kept/a.txt"));
+        Assert.True(server.Exists("/parent/target/x"));
+    }
+
     [Fact]
     public async Task RemovingACopiedTreeThatHoldsSuchAName_RemovesNothing()
     {
