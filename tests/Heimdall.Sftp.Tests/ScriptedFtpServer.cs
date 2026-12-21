@@ -36,6 +36,15 @@ internal sealed record ScriptedFtpOptions
     /// <summary>Files whose DELE is always refused with 550.</summary>
     public IReadOnlySet<string> RefusedDele { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The MLSD type fact of a link. The default is a form FluentFTP reports as a link; a
+    /// "OS.unix=slink:" value followed by a target is one it drops from the listing.
+    /// </summary>
+    public string MlsdLinkType { get; init; } = "OS.unix=symlink";
+
+    /// <summary>Whether MLSD also returns the current and parent folder facts, as most servers do.</summary>
+    public bool MlsdReturnsCurrentAndParent { get; init; }
+
     /// <summary>Called with each command line right after it is logged and before it is answered.</summary>
     public Action<string>? OnCommand { get; init; }
 }
@@ -52,7 +61,9 @@ internal sealed class ScriptedFtpServer : IDisposable
     private readonly ScriptedFtpOptions _options;
     private readonly object _gate = new();
     private readonly Dictionary<string, bool> _tree = new(StringComparer.Ordinal) { ["/"] = true };
+    private readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
     private readonly List<string> _commands = [];
+    private string? _renameSource;
 
     public ScriptedFtpServer(ScriptedFtpOptions options)
     {
@@ -100,11 +111,22 @@ internal sealed class ScriptedFtpServer : IDisposable
         }
     }
 
+    /// <summary>A symbolic link: listed as a link, followed by CWD and listing, removed by DELE.</summary>
+    public void AddLink(string path, string target)
+    {
+        int slash = path.LastIndexOf('/');
+        AddDirectory(slash <= 0 ? "/" : path[..slash]);
+        lock (_gate)
+        {
+            _links[path] = target;
+        }
+    }
+
     public bool Exists(string path)
     {
         lock (_gate)
         {
-            return _tree.ContainsKey(path);
+            return _tree.ContainsKey(path) || _links.ContainsKey(path);
         }
     }
 
@@ -173,7 +195,7 @@ internal sealed class ScriptedFtpServer : IDisposable
                             break;
                         case "CWD":
                             string target = Resolve(cwd, argument);
-                            if (IsDirectory(target))
+                            if (IsDirectory(Follow(target)))
                             {
                                 cwd = target;
                                 await WriteAsync(stream, "250 ok", ct);
@@ -183,6 +205,10 @@ internal sealed class ScriptedFtpServer : IDisposable
                                 await WriteAsync(stream, "550 no such directory", ct);
                             }
 
+                            break;
+                        case "RETR":
+                            await RetrieveAsync(stream, Follow(Resolve(cwd, argument)), data, ct);
+                            data = null;
                             break;
                         case "QUIT":
                             await WriteAsync(stream, "221 bye", ct);
@@ -232,9 +258,20 @@ internal sealed class ScriptedFtpServer : IDisposable
                 AddDirectory(Resolve(cwd, argument));
                 return $"257 \"{Resolve(cwd, argument)}\" created";
             case "DELE":
-                return Delete(Resolve(cwd, argument));
+                return Delete(FollowParent(Resolve(cwd, argument)));
             case "RMD":
-                return RemoveDirectory(Resolve(cwd, argument));
+                return RemoveDirectory(FollowParent(Resolve(cwd, argument)));
+            case "RNFR":
+                string source = Resolve(cwd, argument);
+                if (!Exists(source))
+                {
+                    return "550 no such entry";
+                }
+
+                _renameSource = source;
+                return "350 ready";
+            case "RNTO":
+                return Rename(Resolve(cwd, argument));
             default:
                 return "502 not implemented";
         }
@@ -244,6 +281,11 @@ internal sealed class ScriptedFtpServer : IDisposable
     {
         lock (_gate)
         {
+            if (!_options.RefusedDele.Contains(path) && _links.Remove(path))
+            {
+                return "250 deleted";
+            }
+
             if (_options.RefusedDele.Contains(path) || !_tree.TryGetValue(path, out bool isDir) || isDir)
             {
                 return "550 cannot delete";
@@ -264,7 +306,7 @@ internal sealed class ScriptedFtpServer : IDisposable
             }
 
             string prefix = path.TrimEnd('/') + "/";
-            if (_tree.Keys.Any(key => key.StartsWith(prefix, StringComparison.Ordinal)))
+            if (_tree.Keys.Concat(_links.Keys).Any(key => key.StartsWith(prefix, StringComparison.Ordinal)))
             {
                 return "550 directory not empty";
             }
@@ -272,6 +314,78 @@ internal sealed class ScriptedFtpServer : IDisposable
             _tree.Remove(path);
             return "250 removed";
         }
+    }
+
+    /// <summary>RNTO as most servers do it: it moves a file or a whole folder, and replaces.</summary>
+    private string Rename(string destination)
+    {
+        lock (_gate)
+        {
+            if (_renameSource is not { } source)
+            {
+                return "503 RNFR first";
+            }
+
+            _renameSource = null;
+            string prefix = source + "/";
+            foreach (string key in _tree.Keys.Where(k => k == source || k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+            {
+                bool isDirectory = _tree[key];
+                _tree.Remove(key);
+                _tree[destination + key[source.Length..]] = isDirectory;
+            }
+
+            return "250 renamed";
+        }
+    }
+
+    private async Task RetrieveAsync(NetworkStream control, string path, TcpListener? data, CancellationToken ct)
+    {
+        if (data is null || !IsFile(path))
+        {
+            data?.Stop();
+            await WriteAsync(control, "550 cannot retrieve", ct);
+            return;
+        }
+
+        await WriteAsync(control, "150 opening data connection", ct);
+        using (TcpClient dataClient = await data.AcceptTcpClientAsync(ct))
+        {
+            await using NetworkStream dataStream = dataClient.GetStream();
+            await dataStream.WriteAsync("abc"u8.ToArray(), ct);
+        }
+
+        data.Stop();
+        await WriteAsync(control, "226 transfer complete", ct);
+    }
+
+    /// <summary>The real location of a path that goes through a link.</summary>
+    private string Follow(string path)
+    {
+        lock (_gate)
+        {
+            foreach ((string link, string target) in _links)
+            {
+                if (path == link)
+                {
+                    return target;
+                }
+
+                if (path.StartsWith(link + "/", StringComparison.Ordinal))
+                {
+                    return target + path[link.Length..];
+                }
+            }
+
+            return path;
+        }
+    }
+
+    /// <summary>Follows the links above the last segment only: DELE and RMD act on the entry itself.</summary>
+    private string FollowParent(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        return slash <= 0 ? path : Follow(path[..slash]) + path[slash..];
     }
 
     private async Task ListAsync(NetworkStream control, string command, string argument, string cwd, TcpListener? data, CancellationToken ct)
@@ -296,7 +410,7 @@ internal sealed class ScriptedFtpServer : IDisposable
             }
         }
 
-        string folder = pathArgument is null ? cwd : Resolve(cwd, pathArgument);
+        string folder = Follow(pathArgument is null ? cwd : Resolve(cwd, pathArgument));
         if (!IsDirectory(folder))
         {
             data.Stop();
@@ -322,16 +436,25 @@ internal sealed class ScriptedFtpServer : IDisposable
         bool mlsd = command == "MLSD";
         string prefix = folder.TrimEnd('/') + "/";
         List<KeyValuePair<string, bool>> children;
+        List<KeyValuePair<string, string>> links;
+        bool IsChild(string key) => key.Length > prefix.Length
+            && key.StartsWith(prefix, StringComparison.Ordinal)
+            && key.IndexOf('/', prefix.Length) < 0;
         lock (_gate)
         {
-            children = [.. _tree.Where(pair => pair.Key.Length > prefix.Length
-                && pair.Key.StartsWith(prefix, StringComparison.Ordinal)
-                && pair.Key.IndexOf('/', prefix.Length) < 0)];
+            children = [.. _tree.Where(pair => IsChild(pair.Key))];
+            links = [.. _links.Where(pair => IsChild(pair.Key))];
         }
 
         if (!mlsd && all && _options.ListAllReturnsDotEntries)
         {
             text.Append(UnixLine(true, ".")).Append("\r\n").Append(UnixLine(true, "..")).Append("\r\n");
+        }
+
+        if (mlsd && _options.MlsdReturnsCurrentAndParent)
+        {
+            text.Append($"type=cdir;modify=20260101000000; {folder}\r\n")
+                .Append("type=pdir;modify=20260101000000; ..\r\n");
         }
 
         foreach (KeyValuePair<string, bool> child in children)
@@ -345,6 +468,19 @@ internal sealed class ScriptedFtpServer : IDisposable
             text.Append(mlsd
                 ? string.Create(CultureInfo.InvariantCulture, $"type={(child.Value ? "dir" : "file")};size=3;modify=20260101000000; {name}")
                 : UnixLine(child.Value, name)).Append("\r\n");
+        }
+
+        foreach ((string path, string target) in links)
+        {
+            string name = path[prefix.Length..];
+            if (!mlsd && !all && name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            text.Append(mlsd
+                ? $"type={_options.MlsdLinkType};size=3;modify=20260101000000; {name}"
+                : $"lrwxrwxrwx   1 owner group        3 Jan 01  2026 {name} -> {target}").Append("\r\n");
         }
 
         return text.ToString();

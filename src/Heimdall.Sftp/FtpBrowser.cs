@@ -17,6 +17,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using FluentFTP;
@@ -38,12 +39,6 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
 
     /// <summary>The directory used when the server's working directory cannot be used as a path.</summary>
     private const string FallbackInitialDirectory = "/";
-
-    /// <summary>
-    /// The listing option FluentFTP 55.1.0 uses for DeleteDirectory(path, token) (measured from its IL);
-    /// the retry adds AllFiles to exactly this value.
-    /// </summary>
-    private const FtpListOption RecursiveDeleteListOption = FtpListOption.Recursive;
 
     /// <summary>Length of a permission string that carries the entry type as its first character.</summary>
     private const int TypedPermissionsLength = 10;
@@ -547,44 +542,204 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Only an entry that the parent listing reports as a directory is emptied. A link, an entry of
+    /// unknown kind or one the listing does not show is never entered, because FTP commands follow a
+    /// link to a folder and a recursive delete would empty its target. A server that presents a link
+    /// as an ordinary folder cannot be detected.
+    /// </remarks>
     public async Task DeleteAsync(string path, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        // FluentFTP's DeleteDirectory is recursive; the SFTP browser refuses the root here
-        // and this one relied on its callers to.
         SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
+        ThrowIfUnsafeDeletePath(path);
         string normalizedPath = NormalizePath(path);
+
+        // Collapsing ".." can turn an innocent looking path into the root.
+        SftpPathGuard.ThrowIfProtectedRoot(normalizedPath, "delete");
 
         await _opLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             AsyncFtpClient client = GetConnectedClient();
-            if (await client.DirectoryExists(normalizedPath, ct).ConfigureAwait(false))
+            switch (await ReadEntryKindAsync(client, normalizedPath, ct).ConfigureAwait(false))
             {
-                try
-                {
-                    await client.DeleteDirectory(normalizedPath, ct).ConfigureAwait(false);
-                }
-                catch (FtpCommandException ex) when (!ct.IsCancellationRequested && !client.HasFeature(FtpCapability.MLST))
-                {
-                    // Without MLSD (FluentFTP gates it on the MLST capability) the listing is a
-                    // plain LIST, which many servers answer without dot entries, so the recursive
-                    // delete never sees a hidden file and the final RMD of the folder is refused.
-                    // Retry once with the full listing (LIST -a); the first attempt stays as it was
-                    // so servers that list everything are untouched.
-                    FileLogger.Warn($"FtpBrowser: recursive delete failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); retrying once with a full listing.");
-                    await client.DeleteDirectory(normalizedPath, RecursiveDeleteListOption | FtpListOption.AllFiles, ct).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                await client.DeleteFile(normalizedPath, ct).ConfigureAwait(false);
+                case RemoteEntryKind.Directory:
+                    await DeleteDirectoryWithHiddenRetryAsync(client, normalizedPath, ct).ConfigureAwait(false);
+                    break;
+                case RemoteEntryKind.File:
+                    await client.DeleteFile(normalizedPath, ct).ConfigureAwait(false);
+                    break;
+                default:
+                    await DeleteWithoutRecursionAsync(client, normalizedPath, ct).ConfigureAwait(false);
+                    break;
             }
         }
         finally
         {
             _opLock.Release();
+        }
+    }
+
+    private static async Task DeleteDirectoryWithHiddenRetryAsync(
+        AsyncFtpClient client,
+        string path,
+        CancellationToken ct)
+    {
+        try
+        {
+            await DeleteDirectoryTreeAsync(client, path, FtpListOption.Auto, depth: 0, ct).ConfigureAwait(false);
+        }
+        catch (FtpCommandException ex) when (!ct.IsCancellationRequested && !client.HasFeature(FtpCapability.MLST))
+        {
+            // Without MLSD (FluentFTP gates it on the MLST capability) the listing is a
+            // plain LIST, which many servers answer without dot entries, so the recursive
+            // delete never sees a hidden file and the final RMD of the folder is refused.
+            // Retry once with the full listing (LIST -a); the first attempt stays as it was
+            // so servers that list everything are untouched.
+            FileLogger.Warn($"FtpBrowser: recursive delete failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}); retrying once with a full listing.");
+            await DeleteDirectoryTreeAsync(client, path, FtpListOption.AllFiles, depth: 0, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task DeleteDirectoryTreeAsync(
+        AsyncFtpClient client,
+        string path,
+        FtpListOption listOption,
+        int depth,
+        CancellationToken ct)
+    {
+        // The listing is the server's word, so an endless tree must not exhaust the stack.
+        if (depth > RemoteTransferTreePlanner.MaxTransferDepth)
+        {
+            throw new IOException(
+                $"Refused to delete: remote directory depth exceeds {RemoteTransferTreePlanner.MaxTransferDepth}.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        FtpListItem[] items = await client.GetListing(path, listOption, ct).ConfigureAwait(false);
+        List<FtpListItem> children = items.Where(static item => item.Name is not ("." or "..")).ToList();
+
+        // Checked before the first removal, so a refused name leaves this folder as it was.
+        if (children.Exists(static item => !SftpPathGuard.IsValidChildName(item.Name)))
+        {
+            throw new IOException($"Refused to delete '{path}': it holds an entry with an unsafe name.");
+        }
+
+        foreach (FtpListItem child in children)
+        {
+            ct.ThrowIfCancellationRequested();
+            string childPath = path.TrimEnd('/') + "/" + child.Name;
+            switch (ClassifyForDelete(child))
+            {
+                case RemoteEntryKind.Directory:
+                    await DeleteDirectoryTreeAsync(client, childPath, listOption, depth + 1, ct)
+                        .ConfigureAwait(false);
+                    break;
+                case RemoteEntryKind.File:
+                    await client.DeleteFile(childPath, ct).ConfigureAwait(false);
+                    break;
+                default:
+                    await DeleteWithoutRecursionAsync(client, childPath, ct).ConfigureAwait(false);
+                    break;
+            }
+        }
+
+        await RemoveEmptyDirectoryAsync(client, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The kind of an entry as the listing of its parent reports it, matched by exact name. An entry
+    /// that is not listed is unknown: FluentFTP drops some link forms from its listings.
+    /// </summary>
+    private static async Task<RemoteEntryKind> ReadEntryKindAsync(
+        AsyncFtpClient client,
+        string path,
+        CancellationToken ct)
+    {
+        int slash = path.LastIndexOf('/');
+        string parent = slash <= 0 ? "/" : path[..slash];
+        string name = path[(slash + 1)..];
+
+        FtpListItem[] items = await client.GetListing(parent, FtpListOption.Auto, ct).ConfigureAwait(false);
+        List<RemoteEntryKind> kinds = items
+            .Where(item => string.Equals(item.Name, name, StringComparison.Ordinal))
+            .Select(ClassifyForDelete)
+            .Distinct()
+            .ToList();
+
+        return kinds.Count == 1 ? kinds[0] : RemoteEntryKind.Unknown;
+    }
+
+    /// <summary>
+    /// Like the listing classification, but a directory must be stated as one by every source that
+    /// speaks: it is the only kind whose contents get deleted.
+    /// </summary>
+    private static RemoteEntryKind ClassifyForDelete(FtpListItem item)
+    {
+        if (!string.IsNullOrEmpty(item.LinkTarget))
+        {
+            return RemoteEntryKind.SymbolicLink;
+        }
+
+        RemoteEntryKind kind = ClassifyListItem(item);
+        bool contradicted = item.Type != FtpObjectType.Directory
+            || item.RawPermissions is { Length: >= TypedPermissionsLength } permissions && permissions[0] != 'd';
+
+        return kind == RemoteEntryKind.Directory && contradicted ? RemoteEntryKind.Unknown : kind;
+    }
+
+    /// <summary>
+    /// Removes what may be a link: one DELE, then one RMD that only succeeds on an empty folder.
+    /// When both are refused, the refusal of the DELE is the one reported.
+    /// </summary>
+    private static async Task DeleteWithoutRecursionAsync(
+        AsyncFtpClient client,
+        string path,
+        CancellationToken ct)
+    {
+        try
+        {
+            await client.DeleteFile(path, ct).ConfigureAwait(false);
+        }
+        catch (FtpCommandException deleteRefusal)
+        {
+            try
+            {
+                await RemoveEmptyDirectoryAsync(client, path, ct).ConfigureAwait(false);
+            }
+            catch (FtpCommandException)
+            {
+                ExceptionDispatchInfo.Throw(deleteRefusal);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A bare RMD: FluentFTP only offers a recursive folder delete. Callers pass paths that have been
+    /// through <see cref="ThrowIfUnsafeDeletePath"/> or the child name guard, so no line break can
+    /// reach the command channel.
+    /// </summary>
+    private static async Task RemoveEmptyDirectoryAsync(
+        AsyncFtpClient client,
+        string path,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        FtpReply reply = await client.Execute("RMD " + path, ct).ConfigureAwait(false);
+        if (!reply.Success)
+        {
+            throw new FtpCommandException(reply);
+        }
+    }
+
+    private static void ThrowIfUnsafeDeletePath(string path)
+    {
+        // A backslash is refused too: FluentFTP turns it into a separator and would hit another entry.
+        if (path.Any(static c => c == '\\' || char.IsControl(c)))
+        {
+            throw new IOException("Refused to delete: the path holds a backslash or a control character.");
         }
     }
 
@@ -1020,6 +1175,14 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
         return type == FtpObjectType.File ? RemoteEntryKind.File : RemoteEntryKind.Unknown;
     }
 
+    private static RemoteEntryKind ClassifyListItem(FtpListItem item)
+        => item.Type switch
+        {
+            FtpObjectType.Link => RemoteEntryKind.SymbolicLink,
+            FtpObjectType.Directory => RemoteEntryKind.Directory,
+            _ => ClassifyFtpEntry(item.Type, item.RawPermissions),
+        };
+
     /// <summary>
     /// Maps a raw listing: the kept entries, the raw names, and how many names were refused.
     /// The dot entries are skipped and are not a refusal.
@@ -1068,12 +1231,7 @@ public sealed class FtpBrowser : IRemoteBrowser, IRemoteListingWithRefusals
             return null;
         }
 
-        RemoteEntryKind kind = item.Type switch
-        {
-            FtpObjectType.Link => RemoteEntryKind.SymbolicLink,
-            FtpObjectType.Directory => RemoteEntryKind.Directory,
-            _ => ClassifyFtpEntry(item.Type, item.RawPermissions),
-        };
+        RemoteEntryKind kind = ClassifyListItem(item);
         bool isDirectory = kind == RemoteEntryKind.Directory;
         long size = isDirectory ? 0 : Math.Max(0, item.Size);
         DateTime lastModified = item.Modified == default
