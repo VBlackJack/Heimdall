@@ -35,7 +35,7 @@ public enum RemoteTransferOpKind
 /// <param name="SourceRemotePath">
 /// The source remote path. For <see cref="RemoteTransferOpKind.TransferFile"/> this is the file to
 /// download; for <see cref="RemoteTransferOpKind.MakeDirectory"/> it is the originating source
-/// directory, informational only.
+/// directory, which a cut removes once it has been copied.
 /// </param>
 /// <param name="DestinationRemotePath">The destination remote path.</param>
 public sealed record RemoteTransferOp(

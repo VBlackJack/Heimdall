@@ -546,8 +546,8 @@ public sealed class FtpBrowser
     /// <remarks>
     /// Only an entry that the parent listing reports as a directory is emptied. A link, an entry of
     /// unknown kind or one the listing does not show is never entered, because FTP commands follow a
-    /// link to a folder and a recursive delete would empty its target. A server that presents a link
-    /// as an ordinary folder cannot be detected.
+    /// link to a folder and a recursive delete would empty its target.
+    /// A folder whose real type the server hides (a link shown as a folder) cannot be detected.
     /// </remarks>
     public async Task DeleteAsync(string path, CancellationToken ct = default)
     {
