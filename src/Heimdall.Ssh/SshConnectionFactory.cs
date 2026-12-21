@@ -920,7 +920,11 @@ public static class SshConnectionFactory
     {
         if (!string.IsNullOrWhiteSpace(hostKeyName))
         {
-            return hostKeyName;
+            // A certificate name says how the key was certified, not what type it is, and a pin
+            // is filed under the key type.
+            return OpenSshHostKeyTypes.IsCertificateAlgorithm(hostKeyName)
+                ? OpenSshHostKeyTypes.ResolvePinnedKeyType(hostKey) ?? "unknown"
+                : hostKeyName;
         }
 
         if (hostKey.Length < sizeof(uint))

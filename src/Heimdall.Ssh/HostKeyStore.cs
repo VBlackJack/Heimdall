@@ -257,12 +257,7 @@ public sealed class HostKeyStore
     /// </summary>
     public void LoadAdditionalEntriesFromConfig(IEnumerable<KeyValuePair<string, HostKeyEntry>>? entries)
     {
-        if (entries is null)
-        {
-            return;
-        }
-
-        foreach (var (compositeKey, entry) in entries)
+        foreach ((string compositeKey, HostKeyEntry entry) in entries ?? [])
         {
             if (string.IsNullOrWhiteSpace(compositeKey)
                 || entry is null
@@ -274,6 +269,88 @@ public sealed class HostKeyStore
 
             _additionalAlgorithmKeys[compositeKey] = NormalizeEntry(entry);
         }
+
+        // Only now are all the pins known that could forbid a repair.
+        RepairCertificateTypeLabels();
+    }
+
+    /// <summary>
+    /// Gives back its key type to a primary entry that was filed under the certificate algorithm
+    /// name the server negotiated. The fingerprint never changes, and the entry is left as it is
+    /// unless its own stored key proves the type and no pin of that host contradicts it.
+    /// </summary>
+    private void RepairCertificateTypeLabels()
+    {
+        foreach ((string hostPort, HostKeyEntry entry) in _trustedKeys.ToList())
+        {
+            if (ProvenKeyType(entry) is { } type && !IsContradicted(hostPort, type, entry.Fingerprint))
+            {
+                _trustedKeys.TryUpdate(hostPort, entry with { Algorithm = type }, entry);
+            }
+        }
+    }
+
+    private static string? ProvenKeyType(HostKeyEntry entry)
+    {
+        if (!OpenSshHostKeyTypes.IsCertificateAlgorithm(entry.Algorithm)
+            || string.IsNullOrWhiteSpace(entry.PublicKeyBase64))
+        {
+            return null;
+        }
+
+        byte[] blob;
+        try
+        {
+            blob = Convert.FromBase64String(entry.PublicKeyBase64);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        string type = LabelledType(entry);
+        return KnownHostsParser.IsSupportedKeyType(type)
+            && string.Equals(OpenSshHostKeyTypes.ReadBlobKeyType(blob), type, StringComparison.Ordinal)
+            && ConstantTimeEquals(ComputeFingerprint(blob), entry.Fingerprint)
+                ? type
+                : null;
+    }
+
+    /// <summary>
+    /// The key type an entry stands for, also when it was filed under a certificate name and could
+    /// not be repaired: it must still be compared with keys of that type.
+    /// </summary>
+    internal static string LabelledType(HostKeyEntry entry)
+        => KnownHostsParser.CanonicalizeKeyType(OpenSshHostKeyTypes.WithoutCertificateSuffix(entry.Algorithm));
+
+    private bool IsContradicted(string hostPort, string type, string fingerprint)
+    {
+        // The plain hosts behind a hashed token are unknown, so its pins cannot be compared.
+        if (!HostKeyFormats.TryParseKey(hostPort, out string host, out int port)
+            || KnownHostsHash.IsHashedToken(host))
+        {
+            return true;
+        }
+
+        IReadOnlyList<string> hashedTexts = KnownHostsHash.HashedTexts(host, port);
+        bool IsHashedPinOfHost(string storedHostPort)
+            => HostKeyFormats.TryParseKey(storedHostPort, out string storedHost, out _)
+                && KnownHostsHash.IsHashedToken(storedHost)
+                && KnownHostsHash.MatchesAny(storedHost, hashedTexts);
+
+        IEnumerable<HostKeyEntry> pinsOfHost = FindPrimarySpellings(host, port)
+            .Select(static pin => pin.Entry)
+            .Concat(FindAdditionalSpellings(host, port).Select(static pin => pin.Entry))
+            .Concat(_trustedKeys
+                .Where(pin => IsHashedPinOfHost(pin.Key))
+                .Select(static pin => pin.Value))
+            .Concat(_additionalAlgorithmKeys
+                .Where(pin => IsHashedPinOfHost(pin.Key[..pin.Key.LastIndexOf('|')]))
+                .Select(static pin => pin.Value));
+
+        // A pin of unknown type may be of this type, so it counts.
+        return pinsOfHost.Any(pin => !ConstantTimeEquals(pin.Fingerprint, fingerprint)
+            && KnownHostsParser.KeyTypesConflict(type, LabelledType(pin)));
     }
 
     /// <summary>Returns all additional algorithm entries keyed by <c>host:port|algorithm</c>.</summary>
