@@ -245,6 +245,41 @@ public sealed class TerminalCopyGestureTests
     }
 
     [Fact]
+    public void AFailedClipboardWriteIsReportedToThePage()
+    {
+        string source = ReadHostSource("EmbeddedSshView.xaml.cs");
+        string[] lines = ExecutableLines(ExtractBlock(source, "if (message.StartsWith(MsgClipboardWrite, StringComparison.Ordinal))"));
+
+        int catchIndex = Array.FindIndex(lines, line => line.StartsWith("catch (Exception", StringComparison.Ordinal));
+        int report = Array.FindIndex(lines, line => line == "PostTerminalMessage(MsgClipboardCopyFailed);");
+
+        Assert.True(report > catchIndex, "The failure must be reported from the catch.");
+
+        string[] page = ExecutableLines(ExtractBlock(
+            TerminalAssetsLoader.TerminalHtml,
+            "if (message.indexOf('clipboard-copy-failed:') === 0)"));
+        Assert.Contains("showCopyFailure();", page);
+        Assert.Contains(
+            "copyIndicator.textContent = copyFailedText;",
+            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function showCopyFailure()")));
+    }
+
+    [Fact]
+    public void TheCopyFailureLabelTravelsWithTheOtherPageTexts()
+    {
+        Func<string, string?> localize = key => key == "RdpCopyErrorFailedToast" ? "Echec" : null;
+
+        string html = TerminalHtmlLocalizer.Localize(TerminalAssetsLoader.TerminalHtml, localize);
+        string json = TerminalHtmlLocalizer.BuildLabelsJson(localize);
+
+        Assert.Single(ExecutableLines(html), line => line == "var copyFailedText = \"Echec\";");
+        Assert.Contains("\"copyFailed\":\"Echec\"", json, StringComparison.Ordinal);
+        Assert.Contains(
+            "copyFailedText = labels.copyFailed;",
+            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function applyLabels(labels)")));
+    }
+
+    [Fact]
     public void ThePlayerDialogConfirmsTheCopyThroughTheSameHostMessage()
     {
         string source = ReadHostSource(Path.Combine("Dialogs", "AsciinemaPlayerDialog.xaml.cs"));

@@ -65,6 +65,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgClipboardWrite = "clipboard-write:";
     private const string MsgClipboardRead = "clipboard-read:";
     internal const string MsgClipboardCopied = "clipboard-copied:";
+    private const string MsgClipboardCopyFailed = "clipboard-copy-failed:";
     private const string MsgFileDrop = "file-drop:";
     private const string MsgLastCmdOutput = "last-cmd-output:";
     private const string MsgCopyLastCommandOutput = "copy-last-command-output:";
@@ -1462,6 +1463,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                PostTerminalMessage(MsgClipboardCopyFailed);
             }
             return;
         }
