@@ -243,8 +243,8 @@ internal sealed class ScriptedFtpServer : IDisposable
                 return "215 UNIX Type: L8";
             case "FEAT":
                 return _options.AdvertiseMlsd
-                    ? "211-Features:\r\n MLST type*;size*;modify*;\r\n MLSD\r\n UTF8\r\n211 End"
-                    : "211-Features:\r\n UTF8\r\n211 End";
+                    ? "211-Features:\r\n MLST type*;size*;modify*;\r\n MLSD\r\n SIZE\r\n UTF8\r\n211 End"
+                    : "211-Features:\r\n SIZE\r\n UTF8\r\n211 End";
             case "PWD":
                 return $"257 \"{cwd}\" is current directory.";
             case "OPTS":

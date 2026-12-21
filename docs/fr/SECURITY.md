@@ -1446,10 +1446,11 @@ existante et rapporte un succès : toute vérification préalable manquée deven
 donc une perte de données silencieuse. `CopyAsync` sur le navigateur FTP lève
 désormais toujours une exception, et l'utilisateur est orienté vers le SFTP
 avec une commande de copie côté serveur fonctionnelle, seule voie qui réserve
-la destination de façon exclusive. Le couper et le déplacer FTP ne font aucune
-promesse de ce type et émettent toujours un renommage simple : ils peuvent donc
-écraser silencieusement. Ne comptez pas non plus sur un déplacement pour
-préserver une destination existante.
+la destination de façon exclusive. Le renommage, le couper et le déplacer FTP
+vérifient la destination et refusent celle qui contient déjà un fichier ou un
+dossier, puis émettent un renommage simple. Une courte fenêtre subsiste entre
+cette vérification et le renommage : une entrée créée pendant cet intervalle
+peut encore être écrasée.
 
 La remontée FTP conserve le remplacement en deux étapes et n'est pas atomique.
 FluentFTP n'expose pas de remplacement atomique, donc

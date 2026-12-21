@@ -827,22 +827,31 @@ public sealed class FtpBrowser
         {
             AsyncFtpClient client = GetConnectedClient();
 
-            // MoveFile with Skip rather than the low-level Rename: RNFR/RNTO is free to
-            // replace the destination on many servers, and a plain rename onto a name
-            // taken from a stale listing silently lost the file that was there. The
-            // existence check is the client's and the window between it and the rename
-            // remains; it is the strongest guarantee FTP can give.
-            bool moved = await client.MoveFile(oldPath, newPath, FtpRemoteExists.Skip, ct).ConfigureAwait(false);
-            if (!moved)
+            // RNFR/RNTO is free to replace the destination on many servers, so an existing
+            // file or folder there is refused first. The window between this check and the
+            // rename remains; it is the strongest guarantee FTP can give. MoveFile is not
+            // used: it only finds a file at the source, so no folder could be renamed.
+            if (await EntryExistsAsync(client, newPath, ct).ConfigureAwait(false))
             {
                 throw new IOException($"Refused to rename: destination already exists: {newPath}");
             }
+
+            if (!await EntryExistsAsync(client, oldPath, ct).ConfigureAwait(false))
+            {
+                throw new FileNotFoundException($"Cannot rename: source not found: {oldPath}", oldPath);
+            }
+
+            await client.Rename(oldPath, newPath, ct).ConfigureAwait(false);
         }
         finally
         {
             _opLock.Release();
         }
     }
+
+    private static async Task<bool> EntryExistsAsync(AsyncFtpClient client, string path, CancellationToken ct)
+        => await client.FileExists(path, ct).ConfigureAwait(false)
+            || await client.DirectoryExists(path, ct).ConfigureAwait(false);
 
     /// <inheritdoc/>
     /// <remarks>
