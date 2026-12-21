@@ -39,6 +39,12 @@ public static partial class OpenSshConfigParser
     /// <summary>Length kept of a file value quoted in a diagnostic, which can be repeated per host.</summary>
     internal const int MaxDiagnosticTextLength = 256;
 
+    /// <summary>Host patterns that carry a jump host, over the whole file.</summary>
+    internal const int MaxRoutePatterns = 256;
+
+    /// <summary>Length of a pattern, or of an alias, that is still matched against the other.</summary>
+    internal const int MaxMatchedNameLength = 256;
+
     private const string TruncationMark = "...";
 
     private static string Truncate(string value)
@@ -226,6 +232,7 @@ public static partial class OpenSshConfigParser
                 merged.ProxyJumpWasQuoted = section.ProxyJumpWasQuoted;
                 merged.ProxyCommandValue = section.ProxyCommandValue;
                 merged.ProxyCommandLineNumber = section.ProxyCommandLineNumber;
+                merged.ProxySlotOrder = section.ProxySlotOrder ?? section.Order;
             }
 
             merged.DynamicForwardPort ??= section.DynamicForwardPort;
@@ -295,6 +302,131 @@ public static partial class OpenSshConfigParser
                         OpenSshDiagnosticCode.DynamicForwardExtraIgnored,
                         DescribeBlockValue(section, section.DynamicForwardValue ?? string.Empty)));
             }
+        }
+    }
+
+    /// <summary>A Host line with patterns, and the jump host its block gives to the names they match.</summary>
+    private sealed class PatternSection(int order, IReadOnlyList<string> patterns)
+    {
+        public int Order { get; } = order;
+
+        public IReadOnlyList<string> Patterns { get; } = patterns;
+
+        /// <summary>The first ProxyJump or ProxyCommand value of the block, "none" included.</summary>
+        public string? Jump { get; private set; }
+
+        public void Take(string value) => Jump ??= value;
+
+        public bool Matches(string alias)
+        {
+            var matched = false;
+            foreach (var pattern in Patterns)
+            {
+                if (pattern.StartsWith('!'))
+                {
+                    if (Glob(pattern.AsSpan(1), alias, ignoreCase: false))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    matched |= Glob(pattern, alias, ignoreCase: true);
+                }
+            }
+
+            return matched;
+        }
+
+        /// <summary>The <c>*</c> and <c>?</c> matching of ssh_config(5), without recursion.</summary>
+        private static bool Glob(ReadOnlySpan<char> pattern, ReadOnlySpan<char> name, bool ignoreCase)
+        {
+            int p = 0, n = 0, star = -1, resume = 0;
+            while (n < name.Length)
+            {
+                if (p < pattern.Length && pattern[p] == '*')
+                {
+                    star = p++;
+                    resume = n;
+                }
+                else if (p < pattern.Length
+                    && (pattern[p] == '?'
+                        || pattern[p] == name[n]
+                        || (ignoreCase && char.ToUpperInvariant(pattern[p]) == char.ToUpperInvariant(name[n]))))
+                {
+                    p++;
+                    n++;
+                }
+                else if (star >= 0)
+                {
+                    p = star + 1;
+                    n = ++resume;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            while (p < pattern.Length && pattern[p] == '*')
+            {
+                p++;
+            }
+
+            return p == pattern.Length;
+        }
+    }
+
+    /// <summary>The pattern blocks of a file, in file order.</summary>
+    private sealed class PatternRoutes
+    {
+        private readonly List<PatternSection> _sections = [];
+
+        /// <summary>Returns the section to fill for a Host line, or null when the line holds no pattern.</summary>
+        public PatternSection? Open(IReadOnlyList<string> tokens, int order)
+        {
+            if (!tokens.Any(token => !token.StartsWith('!') && IsWildcardAlias(token)))
+            {
+                return null;
+            }
+
+            var section = new PatternSection(order, tokens);
+            _sections.Add(section);
+            return section;
+        }
+
+        /// <summary>
+        /// The jump host a pattern block gives to <paramref name="alias"/> before the section found at
+        /// <paramref name="slotOrder"/> sets one, or null. Past the matching limits the answer is the
+        /// jump host, so that the user is warned rather than the route lost.
+        /// </summary>
+        public string? JumpFor(string alias, int? slotOrder)
+        {
+            var patterns = 0;
+            foreach (var section in _sections)
+            {
+                if (section.Order >= (slotOrder ?? int.MaxValue))
+                {
+                    break;
+                }
+
+                if (section.Jump is null)
+                {
+                    continue;
+                }
+
+                patterns += section.Patterns.Count;
+                var tooLarge = patterns > MaxRoutePatterns
+                    || alias.Length > MaxMatchedNameLength
+                    || section.Patterns.Any(pattern => pattern.Length > MaxMatchedNameLength);
+                if (tooLarge || section.Matches(alias))
+                {
+                    // The first match wins, so "none" ends the search.
+                    return IsNoneValue(section.Jump) && !tooLarge ? null : Truncate(section.Jump);
+                }
+            }
+
+            return null;
         }
     }
 

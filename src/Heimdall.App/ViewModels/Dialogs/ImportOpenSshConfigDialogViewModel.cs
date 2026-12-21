@@ -48,8 +48,15 @@ public sealed class ImportOpenSshConfigDialogViewModel(
                 assessment.Candidate.IdentityFile,
                 FormatGatewayChain(assessment.GatewayPreviewSteps),
                 assessment.Status,
-                Localizer)),
-            parseResult.Diagnostics.Select(BuildDiagnostic));
+                Localizer,
+                leaveUnticked: assessment.Candidate.RouteNotUnderstood)),
+            parseResult.Candidates
+                .Where(candidate => candidate.RouteNotUnderstood)
+                .Select(BuildRouteWarning)
+                .Concat(parseResult.Diagnostics.Select(BuildDiagnostic)));
+
+        // A warning nobody sees warns nobody.
+        IsDiagnosticsExpanded = Diagnostics.Any(diagnostic => diagnostic.IsWarning);
     }
 
     protected override Task<ImportOutcome> PerformImportAsync(IReadOnlyList<ImportSessionItemViewModel> selectedItems)
@@ -59,6 +66,13 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             .OfType<OpenSshImportCandidate>()
             .ToList();
         return _importer.ImportSelectedAsync(selected);
+    }
+
+    private ImportSessionDiagnosticViewModel BuildRouteWarning(OpenSshImportCandidate candidate)
+    {
+        return new ImportSessionDiagnosticViewModel(
+            isWarning: true,
+            Localizer.Format("WarnImportRouteNotUnderstood", candidate.Alias));
     }
 
     private ImportSessionDiagnosticViewModel BuildDiagnostic(OpenSshImportDiagnostic diagnostic)
@@ -95,6 +109,7 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.ProxyJumpLimitReached => "WarnProxyJumpLimitReached",
             OpenSshDiagnosticCode.LocalForwardLimitReached => "DiagLocalForwardLimitReached",
             OpenSshDiagnosticCode.HostNameTooLong => "DiagHostNameTooLong",
+            OpenSshDiagnosticCode.MatchBlockRouteIgnored => "DiagMatchBlockRouteIgnored",
             _ => null
         };
 

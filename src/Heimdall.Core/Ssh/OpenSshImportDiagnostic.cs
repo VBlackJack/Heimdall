@@ -59,7 +59,8 @@ public enum OpenSshDiagnosticCode
     HostLimitReached,
     ProxyJumpLimitReached,
     LocalForwardLimitReached,
-    HostNameTooLong
+    HostNameTooLong,
+    MatchBlockRouteIgnored
 }
 
 /// <summary>

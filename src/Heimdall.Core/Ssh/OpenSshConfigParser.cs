@@ -44,6 +44,8 @@ public static partial class OpenSshConfigParser
         HostBlockState? currentGlobal = AddGlobalSection(globalSections, nextOrder++);
         HostBlockState? currentBlock = null;
         var isInsideMatchBlock = false;
+        var patternRoutes = new PatternRoutes();
+        PatternSection? currentPattern = null;
 
         var lines = contents.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         for (var index = 0; index < lines.Length; index++)
@@ -54,6 +56,7 @@ public static partial class OpenSshConfigParser
             {
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
+                currentPattern = null;
                 isInsideMatchBlock = false;
                 currentGlobal = AddGlobalSection(globalSections, nextOrder++);
                 continue;
@@ -86,6 +89,15 @@ public static partial class OpenSshConfigParser
                 }
                 else
                 {
+                    if (IsRouteDirective(directive) && !IsNoneValue(value))
+                    {
+                        diagnostics.Add(new OpenSshImportDiagnostic(
+                            OpenSshDiagnosticLevel.Warning,
+                            lineNumber,
+                            OpenSshDiagnosticCode.MatchBlockRouteIgnored,
+                            Truncate(directive)));
+                    }
+
                     continue;
                 }
             }
@@ -94,6 +106,7 @@ public static partial class OpenSshConfigParser
             {
                 AddCurrentBlock(currentBlock, blocks);
                 var hostTokens = SplitTokens(value);
+                currentPattern = null;
                 if (hostTokens.Count == 1 && hostTokens[0] == "*")
                 {
                     currentBlock = null;
@@ -107,6 +120,8 @@ public static partial class OpenSshConfigParser
                     {
                         currentBlock.Order = nextOrder++;
                     }
+
+                    currentPattern = patternRoutes.Open(hostTokens, currentBlock?.Order ?? nextOrder++);
                 }
                 continue;
             }
@@ -116,6 +131,7 @@ public static partial class OpenSshConfigParser
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
                 currentGlobal = null;
+                currentPattern = null;
                 diagnostics.Add(new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
@@ -134,6 +150,12 @@ public static partial class OpenSshConfigParser
                 continue;
             }
 
+            // A pattern block is not imported, but the jump host it gives to a listed host must not be lost.
+            if (currentPattern is not null && IsRouteDirective(directive))
+            {
+                currentPattern.Take(value);
+            }
+
             var targetBlock = currentBlock ?? currentGlobal;
             if (targetBlock is null)
             {
@@ -150,7 +172,7 @@ public static partial class OpenSshConfigParser
 
         AddCurrentBlock(currentBlock, blocks);
 
-        var candidates = BuildCandidates(blocks, globalSections, diagnostics, cancellationToken);
+        var candidates = BuildCandidates(blocks, globalSections, patternRoutes, diagnostics, cancellationToken);
         return new OpenSshParseResult(candidates, diagnostics.Items);
     }
 
@@ -683,6 +705,7 @@ public static partial class OpenSshConfigParser
     private static IReadOnlyList<OpenSshImportCandidate> BuildCandidates(
         IReadOnlyList<HostBlockState> blocks,
         IReadOnlyList<HostBlockState> globalSections,
+        PatternRoutes patternRoutes,
         DiagnosticLog diagnostics,
         CancellationToken cancellationToken)
     {
@@ -745,7 +768,9 @@ public static partial class OpenSshConfigParser
                     block,
                     routes,
                     globalOnly,
+                    patternRoutes,
                     diagnostics,
+                    out var routeNotUnderstood,
                     out var skipCandidate);
                 if (skipCandidate)
                 {
@@ -777,6 +802,8 @@ public static partial class OpenSshConfigParser
                     CertificateFile = effectiveCertificateFile,
                     SourceLineNumber = block.SourceLineNumber,
                     ProxyJumpChain = proxyJumpChain,
+                    RouteNotUnderstood = routeNotUnderstood
+                        || patternRoutes.JumpFor(alias, block.ProxySlotOrder) is not null,
                     ForwardAgent = effectiveForwardAgent,
                     Compression = effectiveCompression,
                     DynamicForwardPort = effectiveDynamicForward,
@@ -849,6 +876,12 @@ public static partial class OpenSshConfigParser
         return value is not null && value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsRouteDirective(string directive)
+    {
+        return directive.Equals("proxyjump", StringComparison.OrdinalIgnoreCase)
+            || directive.Equals("proxycommand", StringComparison.OrdinalIgnoreCase);
+    }
+
     private const string SshUriScheme = "ssh://";
     private const char TokenIntroducer = '%';
     private const char HostAliasToken = 'h';
@@ -911,15 +944,20 @@ public static partial class OpenSshConfigParser
         HostBlockState block,
         RouteTable routes,
         HostBlockState globalOnly,
+        PatternRoutes patternRoutes,
         DiagnosticLog diagnostics,
+        out bool routeNotUnderstood,
         out bool skipCandidate)
     {
         skipCandidate = false;
+        routeNotUnderstood = false;
 
         // "none" takes the first-match slot but is no value: it disables the keyword.
         var hasProxyCommand = !string.IsNullOrWhiteSpace(block.ProxyCommandValue) && !IsNoneValue(block.ProxyCommandValue);
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
+            // A ProxyJump written with no value is not "none": what was meant is unknown.
+            routeNotUnderstood = hasProxyCommand || block.ProxyJumpValue is not null;
             if (hasProxyCommand)
             {
                 diagnostics.AddUnique(new OpenSshImportDiagnostic(
@@ -932,6 +970,8 @@ public static partial class OpenSshConfigParser
             return [];
         }
 
+        // Every exit below that keeps no hop leaves this set, "none" excepted.
+        routeNotUnderstood = true;
         if (hasProxyCommand)
         {
             diagnostics.AddUnique(new OpenSshImportDiagnostic(
@@ -944,6 +984,7 @@ public static partial class OpenSshConfigParser
 
         if (block.ProxyJumpValue.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
+            routeNotUnderstood = false;
             return [];
         }
 
@@ -1001,7 +1042,8 @@ public static partial class OpenSshConfigParser
                 return [];
             }
 
-            var hopJump = (routes.BlockByAlias.TryGetValue(raw.Host, out var hopSettings) ? hopSettings : globalOnly).ProxyJumpValue;
+            var settings = routes.BlockByAlias.TryGetValue(raw.Host, out var hopSettings) ? hopSettings : globalOnly;
+            var hopJump = patternRoutes.JumpFor(raw.Host, settings.ProxySlotOrder) ?? settings.ProxyJumpValue;
             if (!string.IsNullOrWhiteSpace(hopJump) && !hopJump.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 // Heimdall chains only the hops written on the target's own ProxyJump: say so instead of
@@ -1016,6 +1058,7 @@ public static partial class OpenSshConfigParser
             hops.Add(hop);
         }
 
+        routeNotUnderstood = false;
         return hops;
     }
 
@@ -1365,6 +1408,9 @@ public static partial class OpenSshConfigParser
         public int? ProxyJumpLineNumber { get; set; }
 
         public bool ProxyJumpWasQuoted { get; set; }
+
+        /// <summary>On a merged block, the position of the section that set ProxyJump or ProxyCommand.</summary>
+        public int? ProxySlotOrder { get; set; }
 
         public string? ProxyCommandValue { get; set; }
 
