@@ -28,13 +28,25 @@ namespace Heimdall.App.Services;
 /// </summary>
 public static class BroadcastFanout
 {
+    /// <summary>What xterm.js sends for the Enter key.</summary>
+    private const byte TypedEnter = (byte)'\r';
+
     /// <summary>
     /// Evaluates a broadcast payload by decoding it as UTF-8 text and delegating
     /// to <see cref="SmartPasteGuard.Evaluate(string, bool)"/>.
     /// </summary>
+    /// <remarks>
+    /// A lone carriage return is the Enter key being typed, not a multi-line paste. The
+    /// exemption is here and not in the guard: a clipboard holding only a return must still ask.
+    /// </remarks>
     public static SmartPasteGuard.PasteRisk Evaluate(byte[] data, bool isProduction = false)
     {
         ArgumentNullException.ThrowIfNull(data);
+        if (data is [TypedEnter])
+        {
+            return SmartPasteGuard.PasteRisk.Safe;
+        }
+
         return SmartPasteGuard.Evaluate(Encoding.UTF8.GetString(data), isProduction);
     }
 
