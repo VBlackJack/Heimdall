@@ -100,6 +100,24 @@ public sealed class FtpBrowserNameSafetyTests
     }
 
     [Theory]
+    [InlineData("/a/b/b")]
+    [InlineData("/a/b/c/d")]
+    [InlineData("/a/b")]
+    public async Task MovingAFolderIntoItself_IsRefused_AndNothingIsSent(string destination)
+    {
+        using ScriptedFtpServer server = new(new ScriptedFtpOptions { AdvertiseMlsd = true });
+        server.AddFile("/a/b/x.txt");
+        server.AddDirectory("/a/b/c");
+        using FtpBrowser browser = await ConnectAsync(server);
+        int before = server.Commands.Count;
+
+        await Assert.ThrowsAsync<IOException>(
+            () => browser.RenameAsync("/a/b", destination).WaitAsync(Backstop));
+
+        Assert.Equal(before, server.Commands.Count);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TwoEntriesTheListingGivesOneName_RefuseTheDelete(bool otherIsFile)

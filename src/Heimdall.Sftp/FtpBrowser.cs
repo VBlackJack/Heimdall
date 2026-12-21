@@ -846,6 +846,14 @@ public sealed class FtpBrowser
         ThrowIfRewritten(oldPath, "rename");
         ThrowIfRewritten(newPath, "rename");
 
+        // The server is free to accept a folder moved under itself, and the tree is then unreachable.
+        string source = NormalizePath(oldPath);
+        string destination = NormalizePath(newPath);
+        if (destination == source || destination.StartsWith(source.TrimEnd('/') + "/", StringComparison.Ordinal))
+        {
+            throw new IOException($"Refused to rename: the destination is the source or inside it: {newPath}");
+        }
+
         await _opLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
