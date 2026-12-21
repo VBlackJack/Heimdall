@@ -396,6 +396,7 @@
             var copyOnSelect = /*{{TERMINAL_COPY_ON_SELECT}}*/;
             var copiedIndicatorText = /*{{TERMINAL_COPIED_LITERAL}}*/;
             var copyFailedText = /*{{TERMINAL_COPY_FAILED_LITERAL}}*/;
+            var copyTooLargeText = /*{{TERMINAL_COPY_TOO_LARGE_LITERAL}}*/;
             var linkHintText = /*{{TERMINAL_LINK_HINT_LITERAL}}*/;
             // Longest address the hyperlink hint writes; scheme and host come first and are kept.
             var linkHintMaxChars = 300;
@@ -1178,11 +1179,16 @@
                 sessionEndedText = labels.sessionEnded;
                 copiedIndicatorText = labels.copied;
                 if (copyIndicator.classList.contains('visible')) {
-                    copyIndicator.textContent = copyIndicator.textContent === copyFailedText
-                        ? labels.copyFailed
-                        : copiedIndicatorText;
+                    if (copyIndicator.textContent === copyFailedText) {
+                        copyIndicator.textContent = labels.copyFailed;
+                    } else if (copyIndicator.textContent === copyTooLargeText) {
+                        copyIndicator.textContent = labels.copyTooLarge;
+                    } else {
+                        copyIndicator.textContent = copiedIndicatorText;
+                    }
                 }
                 copyFailedText = labels.copyFailed;
+                copyTooLargeText = labels.copyTooLarge;
                 linkHintText = labels.linkHint;
             }
 
@@ -1241,17 +1247,27 @@
                 }, copyIndicatorShowMilliseconds);
             }
 
-            // The host could not write the clipboard: said for every copy, copy-on-select
+            // The host did not write the clipboard: said for every copy, copy-on-select
             // included, since the user would otherwise paste something else.
-            function showCopyFailure() {
+            function showCopyFailure(text) {
                 copyConfirmationExpectedAt = 0;
-                copyIndicator.textContent = copyFailedText;
+                copyIndicator.textContent = text;
                 copyIndicator.classList.add('visible');
                 clearTimeout(copyIndicatorHandle);
                 copyIndicatorHandle = setTimeout(function () {
                     copyIndicator.classList.remove('visible');
                     copyIndicator.textContent = '';
                 }, copyFailureShowMilliseconds);
+            }
+
+            // Copy-on-select confirms nothing, so a later copy that worked has to take the
+            // failure text down itself.
+            function clearCopyFailure() {
+                if (copyIndicator.textContent === copyFailedText || copyIndicator.textContent === copyTooLargeText) {
+                    clearTimeout(copyIndicatorHandle);
+                    copyIndicator.classList.remove('visible');
+                    copyIndicator.textContent = '';
+                }
             }
 
             // True when the selection overlaps the rows on screen. Selection positions are 0-based
@@ -1406,12 +1422,18 @@
                 }
 
                 if (message.indexOf('clipboard-copied:') === 0) {
+                    clearCopyFailure();
                     showCopyConfirmation();
                     return;
                 }
 
                 if (message.indexOf('clipboard-copy-failed:') === 0) {
-                    showCopyFailure();
+                    showCopyFailure(copyFailedText);
+                    return;
+                }
+
+                if (message.indexOf('clipboard-copy-too-large:') === 0) {
+                    showCopyFailure(copyTooLargeText);
                     return;
                 }
 

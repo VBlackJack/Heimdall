@@ -37,6 +37,8 @@ public sealed class TerminalCopyGestureTests
     // The inlined vendored xterm.js legitimately contains "{{" in its own template strings, so
     // the unreplaced-token check is on the page's token shape, not on the bare pair.
     private const string UnreplacedTokenPattern = @"\{\{[A-Z0-9_]+\}\}";
+    private const string PostCopyFailedStatement =
+        "PlayerWebView.CoreWebView2.PostWebMessageAsString(EmbeddedSshView.MsgClipboardCopyFailed);";
     private const string PlaceholderLine = "var copyOnSelect = /*{{TERMINAL_COPY_ON_SELECT}}*/;";
     private const string SelectionAnchor = "term.onSelectionChange(function ()";
     private const string KeyHandlerAnchor = "term.attachCustomKeyEventHandler(function (event)";
@@ -253,15 +255,80 @@ public sealed class TerminalCopyGestureTests
         int catchIndex = Array.FindIndex(lines, line => line.StartsWith("catch (Exception", StringComparison.Ordinal));
         int report = Array.FindIndex(lines, line => line == "PostTerminalMessage(MsgClipboardCopyFailed);");
 
-        Assert.True(report > catchIndex, "The failure must be reported from the catch.");
+        Assert.True(catchIndex >= 0 && report > catchIndex, "The failure must be reported from the catch.");
+        AssertPageShowsFailure(EmbeddedSshView.MsgClipboardCopyFailed, "clipboard-copy-failed:", "copyFailedText");
+    }
 
-        string[] page = ExecutableLines(ExtractBlock(
-            TerminalAssetsLoader.TerminalHtml,
-            "if (message.indexOf('clipboard-copy-failed:') === 0)"));
-        Assert.Contains("showCopyFailure();", page);
+    [Fact]
+    public void ACopyOverTheSizeLimitIsReportedToThePageAsTooLarge()
+    {
+        string source = ReadHostSource("EmbeddedSshView.xaml.cs");
+        string[] lines = ExecutableLines(ExtractBlock(
+            source,
+            "if (!TryAcceptInboundBase64Payload(\"clipboard-write\", base64))"));
+
+        Assert.Equal(
+            ["{", "PostTerminalMessage(MsgClipboardCopyTooLarge);", "return;", "}"],
+            lines);
+        AssertPageShowsFailure(
+            EmbeddedSshView.MsgClipboardCopyTooLarge,
+            "clipboard-copy-too-large:",
+            "copyTooLargeText");
+    }
+
+    [Fact]
+    public void TheCopyTooLargeLabelTravelsWithTheOtherPageTexts()
+    {
+        Func<string, string?> localize = key => key == "TerminalCopyTooLarge" ? "Trop" : null;
+
+        string html = TerminalHtmlLocalizer.Localize(TerminalAssetsLoader.TerminalHtml, localize);
+        string json = TerminalHtmlLocalizer.BuildLabelsJson(localize);
+
+        Assert.Contains("var copyTooLargeText = \"Trop\";", ExecutableLines(html));
+        Assert.Contains("\"copyTooLarge\":\"Trop\"", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThePlayerDialogReportsAFailedCopyToThePage()
+    {
+        string source = ReadHostSource(Path.Combine("Dialogs", "AsciinemaPlayerDialog.xaml.cs"));
+        string[] lines = ExecutableLines(source);
+
+        int setText = Array.FindIndex(lines, line => line == "Clipboard.SetText(text);");
+        int catchIndex = Array.FindIndex(lines, setText + 1, line => line.StartsWith("catch (Exception", StringComparison.Ordinal));
+        int report = Array.FindIndex(lines, line => line == "PostClipboardCopyFailed();");
+
+        Assert.True(catchIndex > setText && report > catchIndex, "The failure must be reported from the catch.");
+        string post = ViewSource.WithoutCommentsAndLiterals(
+            ExtractBlock(ExtractBlock(source, "private void PostClipboardCopyFailed()"), "try"));
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(post, PostCopyFailedStatement),
+            "The player does not post the failure to its page.");
+    }
+
+    /// <summary>A copy that works after one that did not takes the failure text off the screen.</summary>
+    [Fact]
+    public void ASuccessfulCopyClearsAnEarlierFailureText()
+    {
+        string[] message = ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, CopiedMessageAnchor));
+
+        int clear = Array.FindIndex(message, line => line == "clearCopyFailure();");
+        int show = Array.FindIndex(message, line => line == "showCopyConfirmation();");
+
+        Assert.True(clear >= 0 && show > clear);
+    }
+
+    private static void AssertPageShowsFailure(string hostMessage, string expectedMessage, string textVariable)
+    {
+        Assert.Equal(expectedMessage, hostMessage);
         Assert.Contains(
-            "copyIndicator.textContent = copyFailedText;",
-            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function showCopyFailure()")));
+            $"showCopyFailure({textVariable});",
+            ExecutableLines(ExtractBlock(
+                TerminalAssetsLoader.TerminalHtml,
+                $"if (message.indexOf('{hostMessage}') === 0)")));
+        Assert.Contains(
+            "copyIndicator.textContent = text;",
+            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function showCopyFailure(text)")));
     }
 
     [Fact]

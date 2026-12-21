@@ -5583,6 +5583,7 @@
   "TerminalSearchRegex": "Usar expresi\u00f3n regular (.*)",
   "TerminalSearchInvalidRegex": "Regex no v\u00e1lida",
   "TerminalCopiedIndicator": "Copiado",
+  "TerminalCopyTooLarge": "No se pudo copiar: la selecci\u00f3n es demasiado grande.",
   "TerminalLinkHint": "Ctrl+clic para abrir",
   "TerminalSchemeDefault": "Predeterminado",
   "TerminalSchemeDracula": "Dracula",

@@ -37,6 +37,7 @@ internal static class TerminalHtmlLocalizer
     internal const string FallbackSearchInvalidRegex = "Invalid regex";
     internal const string FallbackCopied = "Copied";
     internal const string FallbackLinkHint = "Ctrl+click to open";
+    internal const string FallbackCopyTooLarge = "Could not copy: the selection is too large.";
     internal const string FallbackCopyFailed = "Could not copy: another application is holding the clipboard.";
 
     internal const string KeyLoadingLabel = "TerminalLoadingLabel";
@@ -52,6 +53,7 @@ internal static class TerminalHtmlLocalizer
     internal const string KeySearchInvalidRegex = "TerminalSearchInvalidRegex";
     internal const string KeyCopied = "TerminalCopiedIndicator";
     internal const string KeyLinkHint = "TerminalLinkHint";
+    internal const string KeyCopyTooLarge = "TerminalCopyTooLarge";
     internal const string KeyCopyFailed = "RdpCopyErrorFailedToast";
 
     internal const string MarkerLoadingLabel = "Initializing terminal&#x2026;";
@@ -67,6 +69,7 @@ internal static class TerminalHtmlLocalizer
     internal const string MarkerSearchInvalidRegexLiteral = "/*{{TERMINAL_SEARCH_INVALID_REGEX_LITERAL}}*/";
     internal const string MarkerCopiedLiteral = "/*{{TERMINAL_COPIED_LITERAL}}*/";
     internal const string MarkerLinkHintLiteral = "/*{{TERMINAL_LINK_HINT_LITERAL}}*/";
+    internal const string MarkerCopyTooLargeLiteral = "/*{{TERMINAL_COPY_TOO_LARGE_LITERAL}}*/";
     internal const string MarkerCopyFailedLiteral = "/*{{TERMINAL_COPY_FAILED_LITERAL}}*/";
 
     public static string Localize(string html, Func<string, string?> localize)
@@ -128,6 +131,10 @@ internal static class TerminalHtmlLocalizer
             JsonSerializer.Serialize(ResolveOrFallback(localize, KeyCopied, FallbackCopied)),
             StringComparison.Ordinal);
         localizedHtml = localizedHtml.Replace(
+            MarkerCopyTooLargeLiteral,
+            JsonSerializer.Serialize(ResolveOrFallback(localize, KeyCopyTooLarge, FallbackCopyTooLarge)),
+            StringComparison.Ordinal);
+        localizedHtml = localizedHtml.Replace(
             MarkerLinkHintLiteral,
             JsonSerializer.Serialize(ResolveOrFallback(localize, KeyLinkHint, FallbackLinkHint)),
             StringComparison.Ordinal);
@@ -162,6 +169,7 @@ internal static class TerminalHtmlLocalizer
             ["copied"] = ResolveOrFallback(localize, KeyCopied, FallbackCopied),
             ["copyFailed"] = ResolveOrFallback(localize, KeyCopyFailed, FallbackCopyFailed),
             ["linkHint"] = ResolveOrFallback(localize, KeyLinkHint, FallbackLinkHint),
+            ["copyTooLarge"] = ResolveOrFallback(localize, KeyCopyTooLarge, FallbackCopyTooLarge),
         });
     }
 

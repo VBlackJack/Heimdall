@@ -65,7 +65,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgClipboardWrite = "clipboard-write:";
     private const string MsgClipboardRead = "clipboard-read:";
     internal const string MsgClipboardCopied = "clipboard-copied:";
-    private const string MsgClipboardCopyFailed = "clipboard-copy-failed:";
+    internal const string MsgClipboardCopyFailed = "clipboard-copy-failed:";
+    internal const string MsgClipboardCopyTooLarge = "clipboard-copy-too-large:";
     private const string MsgFileDrop = "file-drop:";
     private const string MsgLastCmdOutput = "last-cmd-output:";
     private const string MsgCopyLastCommandOutput = "copy-last-command-output:";
@@ -1446,6 +1447,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             string base64 = message[MsgClipboardWrite.Length..];
             if (!TryAcceptInboundBase64Payload("clipboard-write", base64))
             {
+                PostTerminalMessage(MsgClipboardCopyTooLarge);
                 return;
             }
 
