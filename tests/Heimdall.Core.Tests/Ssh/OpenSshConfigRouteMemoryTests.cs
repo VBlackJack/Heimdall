@@ -73,4 +73,21 @@ public sealed class OpenSshConfigRouteMemoryTests
 
         Assert.Equal(OpenSshConfigParser.MaxImportedHosts, result.Candidates.Count);
     }
+
+    [Fact]
+    public async Task Parse_OversizedHostNameOnAJumpHost_IsNotReadForEveryHostThatUsesIt()
+    {
+        var text = new StringBuilder("Host jump\n HostName ").Append('x', 4_000_000).Append('\n');
+        for (var i = 0; i < OpenSshConfigParser.MaxImportedHosts; i++)
+        {
+            text.Append("Host h").Append(i).Append("\n ProxyJump jump\n");
+        }
+
+        string contents = text.ToString();
+
+        OpenSshParseResult result = await Task.Run(() => OpenSshConfigParser.Parse(contents)).WaitAsync(Patience);
+
+        Assert.Contains(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.HostNameTooLong);
+        Assert.Empty(result.Candidates);
+    }
 }

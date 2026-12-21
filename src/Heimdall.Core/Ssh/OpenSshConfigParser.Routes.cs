@@ -530,7 +530,10 @@ public static partial class OpenSshConfigParser
 
                 if (BlockByAlias.TryGetValue(hop.Host, out var hopBlock))
                 {
-                    if (!string.IsNullOrWhiteSpace(hopBlock.HostName) && !seen.Add(hopBlock.HostName))
+                    // An oversized name is refused when the hop is resolved; hashing it per host is not free.
+                    if (!string.IsNullOrWhiteSpace(hopBlock.HostName)
+                        && hopBlock.HostName.Length <= MaxHostNameLength
+                        && !seen.Add(hopBlock.HostName))
                     {
                         return true;
                     }
