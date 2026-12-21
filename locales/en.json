@@ -5583,6 +5583,7 @@
   "TerminalSearchRegex": "Use regular expression (.*)",
   "TerminalSearchInvalidRegex": "Invalid regex",
   "TerminalCopiedIndicator": "Copied",
+  "TerminalLinkHint": "Ctrl+click to open",
   "TerminalSchemeDefault": "Default",
   "TerminalSchemeDracula": "Dracula",
   "TerminalSchemeSolarizedDark": "Solarized Dark",

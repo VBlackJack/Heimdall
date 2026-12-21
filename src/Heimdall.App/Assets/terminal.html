@@ -150,6 +150,35 @@
             pointer-events: none;
         }
 
+        #link-hint {
+            display: none;
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            bottom: 8px;
+            width: fit-content;
+            max-width: calc(100% - 24px);
+            box-sizing: border-box;
+            overflow-wrap: anywhere;
+            pointer-events: none;
+            z-index: 100;
+            background: var(--search-bar-bg);
+            color: var(--search-text);
+            border: 1px solid var(--search-border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 12px;
+        }
+
+        #link-hint.visible {
+            display: block;
+        }
+
+        #link-hint.top {
+            top: 8px;
+            bottom: auto;
+        }
+
         #copy-indicator.visible {
             bottom: 8px;
             right: 12px;
@@ -232,6 +261,7 @@
         <button class="search-btn" id="search-close" title="{{TERMINAL_SEARCH_CLOSE_LABEL}}" aria-label="{{TERMINAL_SEARCH_CLOSE_LABEL}}">&#x2715;</button>
     </div>
     <div id="copy-indicator" role="status" aria-live="polite"></div>
+    <div id="link-hint" role="tooltip"><div id="link-hint-address" dir="ltr"></div><div id="link-hint-action"></div></div>
     <div id="terminal"></div>
     <script>
         (function () {
@@ -242,6 +272,9 @@
             var searchBar = document.getElementById('search-bar');
             var searchInput = document.getElementById('search-input');
             var copyIndicator = document.getElementById('copy-indicator');
+            var linkHint = document.getElementById('link-hint');
+            var linkHintAddress = document.getElementById('link-hint-address');
+            var linkHintAction = document.getElementById('link-hint-action');
             var term = null;
             var fitAddon = null;
             var ready = false;
@@ -363,6 +396,12 @@
             var copyOnSelect = /*{{TERMINAL_COPY_ON_SELECT}}*/;
             var copiedIndicatorText = /*{{TERMINAL_COPIED_LITERAL}}*/;
             var copyFailedText = /*{{TERMINAL_COPY_FAILED_LITERAL}}*/;
+            var linkHintText = /*{{TERMINAL_LINK_HINT_LITERAL}}*/;
+            // Longest address the hyperlink hint writes; scheme and host come first and are kept.
+            var linkHintMaxChars = 300;
+            // Characters that would hide or reorder part of an address: controls, format
+            // characters (bidirectional overrides, zero width), line separators, odd spaces.
+            var linkHintHiddenCharacters = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]|(?! )\p{Zs}/gu;
             var sessionEndedMarked = 'marked';
             var sessionEndedText = /*{{TERMINAL_SESSION_ENDED_LITERAL}}*/;
             var sessionEndedColor = '\x1b[33m';
@@ -1144,6 +1183,40 @@
                         : copiedIndicatorText;
                 }
                 copyFailedText = labels.copyFailed;
+                linkHintText = labels.linkHint;
+            }
+
+            // The address of a hyperlink as it is safe to show.
+            function describeLinkAddress(uri) {
+                var address = uri;
+                try {
+                    var parsed = new URL(uri);
+                    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                        // Without the user part: "https://bank.example@evil.example" reads
+                        // as the bank and leads elsewhere.
+                        address = parsed.protocol + '//' + parsed.host + parsed.pathname + parsed.search + parsed.hash;
+                    }
+                } catch (error) {
+                    // Not parsable: shown as written.
+                }
+                address = address.replace(linkHintHiddenCharacters, function (character) {
+                    return '\\u{' + character.codePointAt(0).toString(16) + '}';
+                });
+                return address.length > linkHintMaxChars
+                    ? address.substring(0, linkHintMaxChars) + '...'
+                    : address;
+            }
+
+            function showLinkHint(event, uri) {
+                linkHintAddress.textContent = describeLinkAddress(uri);
+                linkHintAction.textContent = linkHintText;
+                // In the half away from the pointer, so it does not cover the link.
+                linkHint.classList.toggle('top', event.clientY > window.innerHeight / 2);
+                linkHint.classList.add('visible');
+            }
+
+            function hideLinkHint() {
+                linkHint.classList.remove('visible');
             }
 
             // Marks that an explicit copy was posted: the indicator waits for the host's confirmation.
@@ -1369,8 +1442,18 @@
                     fontSize: baseFontSize,
                     scrollback: scrollbackLines,
                     linkHandler: {
+                        // A hyperlink's text need not be its address: opened only with a
+                        // modifier, as plain URLs are, and the address shown on hover.
                         activate: function (event, uri) {
-                            postMessage('open-url:' + uri);
+                            if (event.ctrlKey || event.metaKey) {
+                                postMessage('open-url:' + uri);
+                            }
+                        },
+                        hover: function (event, uri) {
+                            showLinkHint(event, uri);
+                        },
+                        leave: function () {
+                            hideLinkHint();
                         }
                     },
                     theme: /*{{TERMINAL_THEME}}*/

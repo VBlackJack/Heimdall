@@ -100,6 +100,42 @@ public sealed class TerminalHtmlPasteRoutingTests
     }
 
     /// <summary>
+    /// An OSC 8 hyperlink hides its address behind any text: it opens on Ctrl or Meta+click
+    /// only, and hovering it shows where it leads, written as text.
+    /// </summary>
+    [Fact]
+    public void AHyperlinkShowsItsAddressAndOpensOnlyWithAModifier()
+    {
+        string html = TerminalAssetsLoader.TerminalHtml;
+        string handler = ExtractBlock(html, "linkHandler:");
+        string[] activate = ExecutableLines(ExtractBlock(handler, "activate: function (event, uri)"));
+        string[] show = ExecutableLines(ExtractBlock(html, "function showLinkHint(event, uri)"));
+
+        Assert.Equal(
+            ["{", "if (event.ctrlKey || event.metaKey) {", "postMessage('open-url:' + uri);", "}", "}"],
+            activate);
+        Assert.Contains("showLinkHint(event, uri);", ExecutableLines(ExtractBlock(handler, "hover: function (event, uri)")));
+        Assert.Contains("hideLinkHint();", ExecutableLines(ExtractBlock(handler, "leave: function ()")));
+        Assert.Contains("linkHintAddress.textContent = describeLinkAddress(uri);", show);
+        Assert.DoesNotContain(show, line => line.Contains("innerHTML", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheHyperlinkHintTravelsWithTheOtherPageTexts()
+    {
+        Func<string, string?> localize = key => key == "TerminalLinkHint" ? "Ouvrir" : null;
+
+        string html = TerminalHtmlLocalizer.Localize(TerminalAssetsLoader.TerminalHtml, localize);
+        string json = TerminalHtmlLocalizer.BuildLabelsJson(localize);
+
+        Assert.Contains("var linkHintText = \"Ouvrir\";", ExecutableLines(html));
+        Assert.Contains("\"linkHint\":\"Ouvrir\"", json, StringComparison.Ordinal);
+        Assert.Contains(
+            "linkHintText = labels.linkHint;",
+            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function applyLabels(labels)")));
+    }
+
+    /// <summary>
     /// Guards the guard: the vendored xterm.js has the API the page now relies on.
     /// </summary>
     [Fact]
