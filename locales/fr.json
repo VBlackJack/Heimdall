@@ -4350,6 +4350,7 @@
   "ToolSshConfigGenerateAllEmpty": "Aucun serveur SSH ni aucune passerelle n'est configur\u00e9 dans Heimdall.",
   "ToolSshConfigWarnMissingGateway": "{0} : la passerelle SSH de cet h\u00f4te n'existe plus ; ssh se connecterait sans elle.",
   "ToolSshConfigWarnOutboundProxy": "{0} : le proxy sortant de cet h\u00f4te ne peut pas \u00eatre \u00e9crit ici ; ssh se connecterait sans lui.",
+  "ToolSshConfigWarnSkippedVariable": "{0} : la variable d'environnement {1} ne peut pas \u00eatre \u00e9crite dans ce format ; elle a \u00e9t\u00e9 omise.",
   "ToolSshAuditBtnLoadAgent": "Depuis l'agent SSH",
   "ToolSshAuditBtnRemoveAgent": "Retirer de l'agent",
   "ToolSshAuditAgentRemovePrompt": "S\u00e9lectionnez une cl\u00e9 \u00e0 d\u00e9charger de l'agent SSH :",

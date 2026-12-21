@@ -44,11 +44,13 @@ public sealed record SshConfigHostEntry(
 
 /// <summary>
 /// The text of the warnings written above a host the file cannot describe faithfully; <c>{0}</c> is
-/// the host alias. The defaults serve a caller that has no localizer.
+/// the host alias and, for a variable, <c>{1}</c> is its name. The defaults serve a caller that has
+/// no localizer.
 /// </summary>
 public sealed record SshConfigExportWarnings(
     string MissingGateway = "{0}: the SSH gateway this host goes through no longer exists; ssh would connect without it.",
-    string OutboundProxy = "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.");
+    string OutboundProxy = "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.",
+    string SkippedVariable = "{0}: {1}");
 
 /// <summary>
 /// Pure OpenSSH <c>~/.ssh/config</c> exporter for single hosts and full Heimdall inventories.
@@ -60,6 +62,7 @@ public static class SshConfigExporter
     private const string LoopbackHost = "127.0.0.1";
     private const string SshConnectionType = "SSH";
     private const string WarningPrefix = "# WARNING: ";
+    private const string UnnamedVariable = "?";
 
     /// <summary>
     /// Exports a single OpenSSH <c>Host</c> block, omitting default values and neutralizing
@@ -171,12 +174,9 @@ public static class SshConfigExporter
         {
             foreach (var rawEnv in entry.EnvironmentVariables)
             {
-                if (SshStartupCommandPolicy.TryParseEnvAssignment(rawEnv, out string envName, out string envVal)
-                    && !envVal.Contains('"', StringComparison.Ordinal))
+                if (TryFormatEnvironmentPair(rawEnv, out string pair))
                 {
-                    sb.Append(ConfigIndent)
-                        .Append("SetEnv ")
-                        .AppendLine(FormatEnvironmentPair($"{envName}={envVal}"));
+                    sb.Append(ConfigIndent).Append("SetEnv ").AppendLine(pair);
                 }
             }
         }
@@ -258,13 +258,13 @@ public static class SshConfigExporter
             var gatewayWarnings = new List<string>();
             if (SshGatewayRoute.IsAssigned(gw.ParentGatewayId) && parentAlias is null)
             {
-                gatewayWarnings.Add(warnings.MissingGateway);
+                gatewayWarnings.Add(FormatWarning(warnings.MissingGateway, alias));
             }
 
             // Only the first hop of a chain dials out: behind a parent the proxy is not used.
             if (parentAlias is null && gw.SshProxyType != SshProxyType.None)
             {
-                gatewayWarnings.Add(warnings.OutboundProxy);
+                gatewayWarnings.Add(FormatWarning(warnings.OutboundProxy, alias));
             }
 
             var block = ExportSingleHost(new SshConfigHostEntry(
@@ -279,7 +279,7 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(PrependWarnings(block, alias, gatewayWarnings));
+                blocks.Add(PrependWarnings(block, gatewayWarnings));
             }
         }
 
@@ -295,7 +295,7 @@ public static class SshConfigExporter
             {
                 if (server.SshProxyType != SshProxyType.None)
                 {
-                    serverWarnings.Add(warnings.OutboundProxy);
+                    serverWarnings.Add(FormatWarning(warnings.OutboundProxy, alias));
                 }
             }
             else if (gatewayAliases.TryGetValue(gatewayId, out var resolvedGateway))
@@ -304,7 +304,15 @@ public static class SshConfigExporter
             }
             else
             {
-                serverWarnings.Add(warnings.MissingGateway);
+                serverWarnings.Add(FormatWarning(warnings.MissingGateway, alias));
+            }
+
+            foreach (var rawEnv in server.SshEnvironmentVariables ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(rawEnv) && !TryFormatEnvironmentPair(rawEnv, out _))
+                {
+                    serverWarnings.Add(FormatWarning(warnings.SkippedVariable, alias, VariableName(rawEnv)));
+                }
             }
 
             var block = ExportSingleHost(new SshConfigHostEntry(
@@ -328,7 +336,7 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(PrependWarnings(block, alias, serverWarnings));
+                blocks.Add(PrependWarnings(block, serverWarnings));
             }
         }
 
@@ -349,13 +357,49 @@ public static class SshConfigExporter
         return copy;
     }
 
-    private static string PrependWarnings(string block, string alias, IReadOnlyList<string> templates)
+    private static string FormatWarning(string template, params object[] values)
+        => string.Format(System.Globalization.CultureInfo.CurrentCulture, template, values);
+
+    /// <summary>The name of an assignment, never its value: a warning is no place for a secret.</summary>
+    private static string VariableName(string assignment)
+    {
+        var equals = assignment.IndexOf('=', StringComparison.Ordinal);
+        return equals > 0 && SshStartupCommandPolicy.TryParseEnvAssignment(assignment[..(equals + 1)], out string name, out _)
+            ? name
+            : UnnamedVariable;
+    }
+
+    /// <summary>
+    /// Writes one assignment as SetEnv takes it, or refuses it: OpenSSH has no way to hold a double
+    /// quote here, and a backslash before the closing quote makes it refuse the whole file.
+    /// </summary>
+    private static bool TryFormatEnvironmentPair(string? assignment, out string formatted)
+    {
+        formatted = string.Empty;
+        if (!SshStartupCommandPolicy.TryParseEnvAssignment(assignment, out string name, out string value)
+            || value.Contains('"', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var pair = $"{name}={value}";
+
+        // An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.
+        var quoted = pair.Any(ch => char.IsWhiteSpace(ch) || ch == '\'');
+        if (quoted && pair.EndsWith('\\'))
+        {
+            return false;
+        }
+
+        formatted = quoted ? $"\"{pair}\"" : pair;
+        return true;
+    }
+
+    private static string PrependWarnings(string block, IReadOnlyList<string> texts)
     {
         var sb = new StringBuilder();
-        foreach (var template in templates)
+        foreach (var text in texts)
         {
-            var text = string.Format(System.Globalization.CultureInfo.CurrentCulture, template, alias);
-
             // A comment ends at the line break: what follows one would be read as a directive.
             sb.Append(WarningPrefix).AppendLine(new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()));
         }
@@ -467,12 +511,6 @@ public static class SshConfigExporter
         }
 
         return sb.ToString().Trim();
-    }
-
-    /// <summary>An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.</summary>
-    private static string FormatEnvironmentPair(string pair)
-    {
-        return pair.Any(ch => char.IsWhiteSpace(ch) || ch == '\'') ? $"\"{pair}\"" : pair;
     }
 
     private static string FormatDirectiveValue(string value)

@@ -4350,6 +4350,7 @@
   "ToolSshConfigGenerateAllEmpty": "No SSH servers or gateways are configured in Heimdall.",
   "ToolSshConfigWarnMissingGateway": "{0}: the SSH gateway this host goes through no longer exists; ssh would connect without it.",
   "ToolSshConfigWarnOutboundProxy": "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.",
+  "ToolSshConfigWarnSkippedVariable": "{0}: the environment variable {1} cannot be written in this format; it was left out.",
   "ToolSshAuditBtnLoadAgent": "From SSH Agent",
   "ToolSshAuditBtnRemoveAgent": "Remove from Agent",
   "ToolSshAuditAgentRemovePrompt": "Select a key to unload from the running SSH agent:",

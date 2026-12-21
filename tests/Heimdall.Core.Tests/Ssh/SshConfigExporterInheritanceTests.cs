@@ -161,4 +161,33 @@ public sealed class SshConfigExporterInheritanceTests
         Assert.True(start >= 0);
         return exported[start..];
     }
+
+    [Theory]
+    [InlineData("SECRET_A=two words\\")]
+    [InlineData("SECRET_A=it's\\")]
+    [InlineData("SECRET_A=say \"hi\"")]
+    [InlineData("SECRET_A=line\nbreak")]
+    public void ExportInventory_AVariableThatCannotBeWritten_IsSkippedAndNamedWithoutItsValue(string variable)
+    {
+        ServerProfileDto server = Server();
+        server.SshEnvironmentVariables = [variable, "KEPT=1"];
+
+        string exported = Export(server);
+
+        Assert.Contains("SetEnv KEPT=1", exported, StringComparison.Ordinal);
+        Assert.DoesNotContain("SetEnv \"SECRET_A", exported, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET_A=", exported, StringComparison.Ordinal);
+        string warning = Assert.Single(
+            exported.Split('\n'), line => line.StartsWith("# WARNING", StringComparison.Ordinal));
+        Assert.Equal("# WARNING: web: SECRET_A", warning.TrimEnd());
+    }
+
+    [Fact]
+    public void ExportInventory_AnUnquotedTrailingBackslash_IsKept()
+    {
+        ServerProfileDto server = Server();
+        server.SshEnvironmentVariables = [@"A=C:\dir\"];
+
+        Assert.Contains(@"SetEnv A=C:\dir\", Export(server), StringComparison.Ordinal);
+    }
 }
