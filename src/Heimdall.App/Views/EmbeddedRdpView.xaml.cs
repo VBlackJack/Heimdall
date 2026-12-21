@@ -1333,6 +1333,11 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        // Read before the phase below is cleared.
+        bool endsWithoutDisconnectEvent = RdpConnectionPhasePolicy.CancelEndsWithoutDisconnectEvent(
+            _connectionPhase,
+            _rdpHost.IsEventSinkAttached);
+
         // Outside the try, like the sibling handler: a throw from any statement below must not
         // leave the view describing a connection in progress the user has just abandoned - the
         // connect-cancel button would stay on screen carrying the same label, and the watchdog
@@ -1359,6 +1364,12 @@ public partial class EmbeddedRdpView
             StopReconnectElapsedTracking();
             _rdpHost.CancelAutoReconnect = true;
             TryTransitionConnectionState(ConnectionState.Disconnecting);
+            if (endsWithoutDisconnectEvent)
+            {
+                EndCancelledBeforeConnect();
+                return;
+            }
+
             UpdateSessionStatus(RdpSessionStatus.Disconnecting);
             _rdpHost.Disconnect();
         }
@@ -1366,6 +1377,20 @@ public partial class EmbeddedRdpView
         {
             HandleFailure(L(LocaleKeys.ErrorCancelConnectFailed), ex);
         }
+    }
+
+    /// <summary>
+    /// Ends a cancelled attempt whose control was never started. No disconnect event can follow,
+    /// so this does what that event would have done, and leaves the control alone.
+    /// </summary>
+    private void EndCancelledBeforeConnect()
+    {
+        _userInitiatedDisconnect = false;
+        TryTransitionConnectionState(ConnectionState.Disconnected);
+        ClearPaneDiagnostic();
+        UpdateSessionStatus(RdpSessionStatus.Disconnected);
+        UpdateHealthDot(true);
+        ShowReconnectOverlay();
     }
 
     private void OnFullscreenButtonClick(object sender, RoutedEventArgs e)

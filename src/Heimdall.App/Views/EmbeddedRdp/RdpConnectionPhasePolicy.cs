@@ -60,6 +60,14 @@ internal static class RdpConnectionPhasePolicy
     /// write only a status line and show no overlay; without this the only way back was the tab
     /// context menu.
     /// </remarks>
+    /// <summary>
+    /// Whether a cancel has to end the session itself. While the server certificate is checked,
+    /// the control has no event sink and Connect was never called, so the disconnect event a
+    /// cancel normally ends on never arrives.
+    /// </summary>
+    public static bool CancelEndsWithoutDisconnectEvent(RdpConnectionPhase phase, bool eventSinkAttached)
+        => phase == RdpConnectionPhase.Preparing && !eventSinkAttached;
+
     public static bool IsReconnectActionVisible(RdpSessionStatus status, bool overlayVisible)
         => !overlayVisible
             && status is RdpSessionStatus.Error or RdpSessionStatus.Disconnected;
