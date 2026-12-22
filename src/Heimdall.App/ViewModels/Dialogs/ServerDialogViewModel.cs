@@ -977,9 +977,9 @@ public partial class ServerDialogViewModel : ObservableValidator
     }
 
     /// <summary>
-    /// Rebuilds the list from the last probe and the saved fingerprint. The selected entry exists
-    /// before the control sees the new list, and the saved value is kept even when no loaded key
-    /// matches it (agent down, probe failed, key not loaded).
+    /// Rebuilds the list from the last probe and the saved fingerprint. The control gets the new
+    /// list before the new selection, and the saved value is kept even when no loaded key matches
+    /// it (agent down, probe failed, key not loaded).
     /// </summary>
     private void RebuildSshAgentKeyChoices()
     {
@@ -1010,9 +1010,11 @@ public partial class ServerDialogViewModel : ObservableValidator
                     choices.Add(selected);
                 }
 
-                _selectedSshAgentKeyChoice = selected;
                 _sshAgentKeyChoices = choices;
                 OnPropertyChanged(nameof(SshAgentKeyChoices));
+                // The selection comes last: a control that reads it while replacing its items keeps
+                // the entry but draws an empty box when the entry's text has changed.
+                _selectedSshAgentKeyChoice = selected;
                 OnPropertyChanged(nameof(SelectedSshAgentKeyChoice));
             }
             finally

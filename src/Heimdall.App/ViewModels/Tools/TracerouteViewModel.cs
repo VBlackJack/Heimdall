@@ -125,10 +125,10 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
             }
             else if (!ct.IsCancellationRequested)
             {
+                // Text first, here and below: the view copies it when ShowError changes and
+                // ignores later changes.
+                ErrorText = Lk("ToolTraceGatewayNoRoute");
                 ShowError = true;
-                ErrorText = FormatMessage(
-                    _gatewayConfigured ? "ToolTunnelFailed" : "ToolTraceErrorResolve",
-                    "Unknown error");
             }
         }
         catch (OperationCanceledException)
@@ -137,10 +137,10 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ShowError = true;
             ErrorText = FormatMessage(
                 _gatewayConfigured ? "ToolTunnelFailed" : "ToolTraceErrorResolve",
                 ex.Message);
+            ShowError = true;
         }
         finally
         {

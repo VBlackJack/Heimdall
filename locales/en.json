@@ -6053,6 +6053,7 @@
   "ToolTraceComplete": "Trace complete - {0} hops",
   "ToolTraceCompleteOne": "Trace complete - {0} hop",
   "ToolTraceErrorResolve": "Could not resolve hostname: {0}",
+  "ToolTraceGatewayNoRoute": "The gateway answered but returned no route. Check that traceroute is installed on it and that it can resolve this host.",
   "ToolHelpTCPTRACE": "TCP Traceroute\n\nTraces the network path to a destination host by sending ICMP packets with incrementing TTL values.\n\nUsage:\n1. Enter a hostname or IP address\n2. Optionally adjust max hops (default: 30)\n3. Click Trace\n\nEach hop is probed 3 times. The response IP, hostname (reverse DNS), and average latency are displayed. Timeouts are shown as *.\n\nVia Tunnel:\nSelect an SSH gateway to trace routes from the gateway's perspective using the traceroute command.",
   "PaletteToolDnsSec": "DNS Security Checker",
   "PaletteToolDnsSecWith": "DNS Security Checker: {0}",

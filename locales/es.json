@@ -6053,6 +6053,7 @@
   "ToolTraceComplete": "Trazado completo - {0} saltos",
   "ToolTraceCompleteOne": "Trazado completo - {0} salto",
   "ToolTraceErrorResolve": "No se pudo resolver el nombre de host: {0}",
+  "ToolTraceGatewayNoRoute": "La pasarela respondi\u00f3, pero no devolvi\u00f3 ninguna ruta. Comprueba que traceroute est\u00e9 instalado en ella y que pueda resolver este host.",
   "ToolHelpTCPTRACE": "Traceroute TCP\n\nTraza la ruta de red hasta un host de destino enviando paquetes ICMP con valores TTL incrementales.\n\nUso:\n1. Introduce un nombre de host o direcci\u00f3n IP\n2. Opcionalmente ajusta los saltos m\u00e1ximos (predeterminado: 30)\n3. Haz clic en Trazar\n\nCada salto se sondea 3 veces. Se muestran la IP de respuesta, el nombre de host (DNS inverso) y la latencia media. Los tiempos de espera agotados se muestran como *.\n\nV\u00eda t\u00fanel:\nSelecciona una pasarela SSH para trazar rutas desde la perspectiva de la pasarela usando el comando traceroute.",
   "PaletteToolDnsSec": "Comprobador de seguridad DNS",
   "PaletteToolDnsSecWith": "Comprobador de seguridad DNS: {0}",

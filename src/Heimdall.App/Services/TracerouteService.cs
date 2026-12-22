@@ -35,6 +35,10 @@ public interface ITracerouteService
     /// <summary>
     /// Executes a traceroute and reports hops, progress, and reverse DNS updates.
     /// </summary>
+    /// <returns>
+    /// False when the gateway was reached but its traceroute command printed nothing; true
+    /// otherwise. Failures to resolve or connect are thrown.
+    /// </returns>
     Task<bool> TraceAsync(
         TraceInputs inputs,
         IProgress<TraceHopResult>? onHop,

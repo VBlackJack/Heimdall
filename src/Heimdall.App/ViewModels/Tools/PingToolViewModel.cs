@@ -111,10 +111,11 @@ public sealed partial class PingToolViewModel : ObservableObject, IDisposable
             {
                 await _service.StartSessionAsync(ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                ShowError = true;
+                // Text first: the view copies it when ShowError changes and ignores later changes.
                 ErrorText = FormatMessage("ToolPingGatewayError", ex.Message);
+                ShowError = true;
                 return;
             }
 
