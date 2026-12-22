@@ -112,7 +112,7 @@ What to expect:
 
 - Only that key is offered to the server. A stored password, a key file and keyboard-interactive sign-in work as before: the choice limits agent keys only.
 - If the key is not loaded in an agent Heimdall is set to use, the connection is refused before any prompt, with a message that names the key's SHA256 fingerprint. Heimdall does not fall back to the other keys. See [Troubleshooting](TROUBLESHOOTING.md#ssh-agent-key-not-loaded).
-- It applies to the SSH terminal, to SFTP sessions and to the SFTP side panel of a session. It does not apply to gateway hops and tunnels: they still offer every agent key.
+- It applies to the SSH terminal, to SFTP sessions and to the SFTP side panel of a session. The session's choice does not apply to gateway hops and tunnels: each gateway has its own **SSH Agent Key** choice, and a gateway without one offers every agent key.
 - The choice stays on this machine. It is not written to shared session files, any import clears it, and the settings export leaves it out. An older Heimdall ignores it and offers every key.
 - With agent forwarding on, the remote host can still use every key of the agent. The dialog warns you.
 - When "Confirm before SSH agent signs authentication" is on and you decline the chosen key, the attempt ends as a declined signature, unless a sign-in method the server still accepts has not been tried yet; the key file and the password are tried before the agent key. The chosen key is not asked about again, and no retry signs it without asking.
