@@ -74,6 +74,12 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
     /// </summary>
     private RemoteTextDocument? _localDocument;
 
+    // The Latin-1 document the user agreed to save as UTF-8, and what replaced it: a save that was
+    // queued behind that question still holds the old one.
+    private (RemoteTextDocument From, RemoteTextDocument To)? _utf8Replacement;
+
+    private bool _convertedToUtf8;
+
     [ObservableProperty]
     private string _displayTitle = "";
 
@@ -187,6 +193,7 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         CanSave = true;
         NoticeText = string.Empty;
         ClearSaveFailure();
+        _convertedToUtf8 = false;
         UpdateDisplayTitle();
 
         try
@@ -249,6 +256,7 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         }
 
         ClearSaveFailure();
+        _convertedToUtf8 = false;
         SyntaxName = string.IsNullOrWhiteSpace(syntaxOverride) ? "Plain Text" : syntaxOverride;
         UpdateDisplayTitle();
     }
@@ -304,6 +312,29 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Records that the Latin-1 document is now written as UTF-8, so the notice saying it is
+    /// written back as Latin-1 goes with the next save that succeeds.
+    /// </summary>
+    internal void NoteConvertedToUtf8() => _convertedToUtf8 = true;
+
+    /// <summary>
+    /// Asks whether to save as UTF-8 a text Latin-1 cannot hold. Keeping on editing takes Enter and
+    /// Escape, and is the answer when <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    internal static Task<bool> ConfirmSaveAsUtf8Async(
+        IDialogService dialogService,
+        Func<string, string> localize,
+        CancellationToken cancellationToken)
+        => dialogService.ShowConfirmAsync(
+            localize("EditorEncodingConvertTitle"),
+            localize("EditorEncodingConvertMessage"),
+            "warning",
+            localize("EditorEncodingConvertConfirm"),
+            localize("EditorEncodingConvertKeep"),
+            topmost: false,
+            cancellationToken);
+
+    /// <summary>
     /// Saves a revisioned snapshot of the current content.
     /// </summary>
     /// <param name="currentText">The current editor text to persist.</param>
@@ -340,8 +371,12 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
                 RemoteTextDocument target = loadedDocument is null
                     ? new RemoteTextDocument(currentText, LocalFallbackEncoding, ReadOnlyMemory<byte>.Empty)
                     : loadedDocument;
-                await RemoteTextFileCodec.WriteAsync(filePath, currentText, target);
-                persisted = true;
+                if (_utf8Replacement is { } replacement && ReferenceEquals(replacement.From, target))
+                {
+                    target = replacement.To;
+                }
+
+                persisted = await WriteLocalAsync(filePath, currentText, target);
             }
             else
             {
@@ -351,6 +386,11 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
             if (persisted)
             {
                 RestoreNoticeAfterSaveFailure();
+                if (_convertedToUtf8
+                    && string.Equals(NoticeText, L("EditorEncodingFallbackNotice"), StringComparison.Ordinal))
+                {
+                    NoticeText = string.Empty;
+                }
             }
 
             if (persisted && saveRevision == Interlocked.Read(ref _contentRevision))
@@ -383,6 +423,35 @@ public sealed partial class EmbeddedEditorViewModel : ObservableObject
         finally
         {
             _saveGate.Release();
+        }
+    }
+
+    // False when the user keeps editing rather than convert the file: nothing was written and
+    // nothing failed. Every other encoding failure is an ordinary save failure.
+    private async Task<bool> WriteLocalAsync(string filePath, string text, RemoteTextDocument target)
+    {
+        try
+        {
+            await RemoteTextFileCodec.WriteAsync(filePath, text, target);
+            return true;
+        }
+        catch (EncoderFallbackException) when (target.DecodedWithFallback && _dialogService is not null)
+        {
+            if (!await ConfirmSaveAsUtf8Async(_dialogService, L, CancellationToken.None))
+            {
+                return false;
+            }
+
+            RemoteTextDocument converted = RemoteTextFileCodec.Utf8Document(text);
+            await RemoteTextFileCodec.WriteAsync(filePath, text, converted);
+            _utf8Replacement = (target, converted);
+            if (ReferenceEquals(_localDocument, target))
+            {
+                _localDocument = converted;
+            }
+
+            NoteConvertedToUtf8();
+            return true;
         }
     }
 

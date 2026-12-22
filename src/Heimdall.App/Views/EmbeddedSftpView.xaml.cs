@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -2466,6 +2467,23 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                         {
                             return false;
                         }
+                        catch (EncoderFallbackException encodingEx)
+                        {
+                            RemoteTextDocument? converted = await SaveAsUtf8OnConsentAsync(
+                                localPath,
+                                savedContent,
+                                document,
+                                encodingEx,
+                                ReportInlineSaveFailure,
+                                inlineEditorCancellation);
+                            if (converted is null)
+                            {
+                                return false;
+                            }
+
+                            document = converted;
+                            editorView.NoteConvertedToUtf8();
+                        }
                         catch (Exception localWriteEx)
                         {
                             if (_disposed || inlineEditorCancellation.IsCancellationRequested)
@@ -3538,6 +3556,55 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP could not read the remote stamp ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The staged copy could not hold a character of the edit. For a file read as Latin-1, asks
+    /// whether to make it UTF-8 and returns the document it was then written with; null when the
+    /// save stops here.
+    /// </summary>
+    private async Task<RemoteTextDocument?> SaveAsUtf8OnConsentAsync(
+        string localPath,
+        string text,
+        RemoteTextDocument document,
+        EncoderFallbackException refusal,
+        Action<Exception> report,
+        CancellationToken ct)
+    {
+        if (_disposed || ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        IDialogService? dialogService = _dialogService;
+        if (!document.DecodedWithFallback || dialogService is null)
+        {
+            report(refusal);
+            return null;
+        }
+
+        try
+        {
+            if (!await EmbeddedEditorViewModel.ConfirmSaveAsUtf8Async(dialogService, L, ct)
+                || _disposed
+                || ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            RemoteTextDocument converted = RemoteTextFileCodec.Utf8Document(text);
+            await RemoteTextFileCodec.WriteAsync(localPath, text, converted, ct);
+            return converted;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            report(ex);
             return null;
         }
     }

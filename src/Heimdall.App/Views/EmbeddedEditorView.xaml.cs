@@ -176,6 +176,9 @@ public partial class EmbeddedEditorView : UserControl, ICloseGuard
         _viewModel.NoticeText = message;
     }
 
+    /// <summary>The document is now written as UTF-8; see the view model.</summary>
+    internal void NoteConvertedToUtf8() => _viewModel.NoteConvertedToUtf8();
+
     /// <summary>Says in the editor's own status bar that a save did not happen, and why.</summary>
     /// <param name="reason">The localized reason shown to the user.</param>
     /// <param name="logDetail">What the log keeps: a type name and a path, never the reason.</param>
