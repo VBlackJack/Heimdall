@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: A gateway limited to one agent key is never retried through Plink
+
+- SSH gateways: when a gateway names one agent key and refuses the sign-in, the connection is no longer tried again through Plink, which offered every key held by Pageant. The refusal is shown at once. A gateway that names a key and refuses it, but would accept a Kerberos sign-in from Plink, has to be set back to "Any key".
+- SSH gateways and tunnels: the refusal message of a gateway that names a key speaks of that key only, instead of counting every key of the agent.
+
 ## 2026-12-22: SFTP and FTP panes keep transfers, text and bookmarks
 
 - Editor: saving a file opened as Latin-1 no longer loses the characters Latin-1 cannot hold. The editor asks whether to save it as UTF-8.

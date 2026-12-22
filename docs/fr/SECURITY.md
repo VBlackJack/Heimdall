@@ -1599,8 +1599,9 @@ par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
 essai après un échec du client intégré), la clé est remise à Plink sous la forme
 d'un fichier de clé publique d'une ligne, seulement si la clé est dans Pageant,
 d'un type que Plink sait lire, si aucun fichier de clé n'est configuré et si
-Plink est la version fournie ; sinon la session est refusée. Le mode PuTTY
-externe avec une clé choisie est refusé.
+Plink est la version fournie ; sinon la session est refusée. Une passerelle qui
+désigne une clé n'est pas réessayée par Plink après un refus du client intégré.
+Le mode PuTTY externe avec une clé choisie est refusé.
 
 `OpenSshPipeAgent.SendRequest` repose sur des entrées/sorties de tube
 asynchrones (`NamedPipeClientStream` ouvert avec `PipeOptions.Asynchronous`) et
@@ -1625,7 +1626,7 @@ SFTP, chaînes de tunnels multi-sauts, outils via passerelle, tunnels manuels,
 déploiement de clé publique et rotation de clé. Les connexions qui passent par plink
 (toutes les sessions avec transfert d'agent activé, et le nouvel essai par plink
 après un refus du client intégré, pour une session ou pour une passerelle SSH
-unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
+unique qui ne désigne aucune clé d'agent), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
 l'agent sans cette confirmation ; utilisez la confirmation propre à
 l'agent s'il en a une. Heimdall essaie le fichier de clé et
 le mot de passe avant les clés de l'agent. Refuser une clé passe à la clé d'agent
@@ -1693,11 +1694,11 @@ d'éviter toute fuite DNS split-horizon.
   (`ToolGatewayConnector` appliquant aussi `HostKeyStore`, `SshCryptoPolicy` et
   `@revoked`), déploiement de clé publique, rotation de clé et gestion distante
   de `authorized_keys` (client SSH intégré seulement ; les sessions plink et le
-  nouvel essai plink d'une passerelle SSH unique, PuTTY externe et `ssh.exe` sont
+  nouvel essai plink d'une passerelle SSH unique qui ne désigne aucune clé d'agent, PuTTY externe et `ssh.exe` sont
   signés par l'agent sans elle). Quand le réglage est activé et qu'un profil utilise
   Plink, PuTTY externe, OpenSSH natif (`ssh.exe`) ou le transfert d'agent, l'éditeur de
   profil affiche un avertissement et le statut de connexion le répète ; rien n'est
-  refusé. Le nouvel essai plink d'une passerelle SSH unique n'est couvert que par la
+  refusé. Le nouvel essai plink d'une passerelle SSH unique qui ne désigne aucune clé d'agent n'est couvert que par la
   documentation (pas d'avertissement par connexion). `ImportedProfileSanitizer` réinitialise toute surcharge
   `SshCryptoPolicy` autre que `StrictModern` (`LegacyCompatible` et `Standard`)
   sur les profils et passerelles importés pour empêcher tout affaiblissement

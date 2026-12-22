@@ -148,6 +148,46 @@ public sealed class SshAuthFailureDiagnoserTests
         Assert.Equal(notSoleSource.ContextMessageKey, soleSource.ContextMessageKey);
     }
 
+    private static SshConnectionParams ChosenKeyHop() => new SshConnectionParams
+    {
+        Host = "gw.example.test",
+        Username = "ssh-user",
+        AgentKeyFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    };
+
+    [Fact]
+    public void WhenEveryHopNamesAKey_AtMostThatOneKeyWasOffered()
+    {
+        SshAuthFailureDiagnosis diagnosis = SshAuthFailureDiagnoser.Diagnose(
+            [ChosenKeyHop(), ChosenKeyHop()],
+            agentIdentityCount: 3);
+
+        Assert.Equal(1, diagnosis.AgentIdentityCount);
+        Assert.Equal(SshAuthFailureLocaleKeys.ChosenAgentKeyRefused, diagnosis.ContextMessageKey);
+    }
+
+    [Fact]
+    public void WhenEveryHopNamesAKeyAndNoneIsLoaded_NoKeyWasOffered()
+    {
+        SshAuthFailureDiagnosis diagnosis = SshAuthFailureDiagnoser.Diagnose(
+            [ChosenKeyHop()],
+            agentIdentityCount: 0);
+
+        Assert.Equal(0, diagnosis.AgentIdentityCount);
+        Assert.Equal(SshAuthFailureLocaleKeys.NoAgentKeyLoaded, diagnosis.ContextMessageKey);
+    }
+
+    [Fact]
+    public void AChainWithOneHopThatNamesNoKey_KeepsTheAgentCount()
+    {
+        SshAuthFailureDiagnosis diagnosis = SshAuthFailureDiagnoser.Diagnose(
+            [ChosenKeyHop(), KeyFileHop()],
+            agentIdentityCount: 3);
+
+        Assert.Equal(3, diagnosis.AgentIdentityCount);
+        Assert.Equal(SshAuthFailureLocaleKeys.ManyAgentKeysRefused, diagnosis.ContextMessageKey);
+    }
+
     [Fact]
     public void ANegativeIdentityCount_IsRejected()
     {

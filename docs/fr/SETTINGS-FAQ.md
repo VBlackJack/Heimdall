@@ -487,7 +487,7 @@ le type de clé, l'empreinte et le commentaire avant qu'un agent SSH ne signe un
 par le client SSH intégré de Heimdall (sessions, SFTP, passerelles, tunnels, déploiement et rotation
 de clé). Les connexions qui passent par plink (toutes les sessions avec transfert d'agent activé, et le
 nouvel essai par plink après un refus du client intégré, pour une session ou pour une passerelle
-SSH unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
+SSH unique qui ne désigne aucune clé d'agent), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par l'agent sans
 cette confirmation ; utilisez la confirmation propre à
 l'agent s'il en a une. Heimdall essaie le fichier de clé et le mot de passe avant les clés de
 l'agent. Si vous refusez une clé, il passe à la clé d'agent suivante, et à toute méthode du profil que

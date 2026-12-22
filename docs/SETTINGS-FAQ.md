@@ -428,7 +428,7 @@ key that is revoked, are refused and counted in the import status.
 host, key type, fingerprint, and comment before an SSH agent signs a sign-in made by Heimdall's
 built-in SSH client (sessions, SFTP, gateways, tunnels, key deployment, and rotation). Connections that
 run through plink (every session with agent forwarding on, and the retry through plink after the
-built-in client is refused, for a session or for a single SSH gateway), external PuTTY or Windows
+built-in client is refused, for a session or for a single SSH gateway that names no agent key), external PuTTY or Windows
 OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
 use the agent's own confirmation if it has one. Heimdall tries the key file and the password before the
 agent keys. If you decline a key, it moves on to the next agent key, and to any method of the profile

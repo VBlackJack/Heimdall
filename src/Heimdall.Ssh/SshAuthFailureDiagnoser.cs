@@ -30,7 +30,8 @@ namespace Heimdall.Ssh;
 /// How many identities were offered to the gateway. That is the identity count
 /// of the one agent whose keys authentication presents, not the sum over every
 /// agent running - see <see cref="SshAgentRegistry.OfferableIdentityCount"/> -
-/// and it is read before the dial, not after the refusal comes back.
+/// and it is read before the dial, not after the refusal comes back. At most one
+/// when every hop names its agent key.
 /// </param>
 /// <param name="ContextMessageKey">
 /// Localization key for the sentence appended after the server's own wording.
@@ -120,13 +121,21 @@ public static class SshAuthFailureDiagnoser
         bool agentIsSoleSource = gatewayChain.Count > 0
             && gatewayChain.Any(AgentIsSoleAuthSource);
 
-        string contextKey = agentIdentityCount switch
+        // A hop that names a key offers that one only, whatever else the agent holds.
+        bool everyHopNamesItsKey = gatewayChain.Count > 0
+            && gatewayChain.All(hop => hop.AgentKeyFingerprint is not null);
+        int offeredCount = everyHopNamesItsKey
+            ? Math.Min(agentIdentityCount, 1)
+            : agentIdentityCount;
+
+        string contextKey = offeredCount switch
         {
             0 => SshAuthFailureLocaleKeys.NoAgentKeyLoaded,
+            1 when everyHopNamesItsKey => SshAuthFailureLocaleKeys.ChosenAgentKeyRefused,
             1 => SshAuthFailureLocaleKeys.OneAgentKeyRefused,
             _ => SshAuthFailureLocaleKeys.ManyAgentKeysRefused
         };
 
-        return new SshAuthFailureDiagnosis(agentIsSoleSource, agentIdentityCount, contextKey);
+        return new SshAuthFailureDiagnosis(agentIsSoleSource, offeredCount, contextKey);
     }
 }
