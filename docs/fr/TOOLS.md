@@ -185,8 +185,9 @@ n'ont pas accès à l'injection de dépendances.
 
 Le routage par passerelle se joue au niveau de la vue, et pas uniquement au
 niveau du registre. `ToolGatewayConnector` crée un client SSH pour l'exécution
-de commandes distantes à travers une passerelle SSH et exige une clé d'hôte de
-passerelle épinglée avant de se connecter. Les vues qui exposent actuellement un
+de commandes distantes à travers une passerelle SSH et exige, avant de se
+connecter, une clé d'hôte de passerelle épinglée ou une règle `@cert-authority`
+approuvée qui couvre la passerelle. Les vues qui exposent actuellement un
 sélecteur de route `CmbRouteVia` sont les suivantes :
 
 - `BannerGrabberView`
@@ -1173,10 +1174,12 @@ Exécuter `scripts/Vendor-DrawIo.ps1` sur une copie amont de `src/main/webapp`.
 Le script copie le sous-ensemble livré, réapplique les deux modifications
 Heimdall (le hook `heimdallDrawioApp` dans `js/bootstrap.js`, la
 Content-Security-Policy dans `index.html`) et réécrit les lignes de version de
-`VENDORED.md` et des deux fichiers `THIRD-PARTY-NOTICES`.
+`VENDORED.md` et des fichiers `THIRD-PARTY-NOTICES` anglais et français.
 `DrawioAssetGuardTests` vérifie ensuite que ces manifestes correspondent à la
-version que le bundle déclare. Faire un test de fumée complet de l'outil avant
-de commiter : les gardes lisent le source, pas le comportement.
+version que le bundle déclare. Mettre à jour à la main la ligne de
+`THIRD-PARTY-NOTICES.es.md` : ni le script ni le test ne la couvrent. Faire un
+test de fumée complet de l'outil avant de commiter : les gardes lisent le
+source, pas le comportement.
 
 ## Command Library et TwinShell
 

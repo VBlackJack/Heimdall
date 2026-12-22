@@ -42,7 +42,7 @@ la liste des sections la reprend :
   l'accent s'affichent dès que vous les choisissez ; Annuler les modifications revient à
   l'apparence enregistrée.
 - **S'applique aux sessions ouvertes après l'enregistrement** (Terminal) : un terminal déjà ouvert
-  garde sa police et ses couleurs.
+  garde sa police, ses couleurs et sa façon de copier le texte.
 - **S'applique aux connexions ouvertes après l'enregistrement** (les valeurs par défaut SSH et RDP,
   et Sécurité de la connexion) : une connexion déjà ouverte garde ce avec quoi elle a été ouverte.
 - **Enregistré aussitôt, sans passer par Enregistrer** (PIN d'application, Mot de passe maître,
@@ -126,13 +126,21 @@ terminal > Taille de police : 14 -> 18"), et demande. Si vous acceptez, ils sont
 attente et vérifiés comme des valeurs saisies : rien n'est écrit avant d'appuyer sur Enregistrer,
 et Annuler les modifications rétablit tout. Un secret ajouté à la main dans le fichier est ignoré.
 
-Les réglages qui décident de ce que Heimdall exécute sur cet ordinateur viennent en premier,
-sous **Vérifiez d'abord ceux-ci**, chacun affiché en entier : le fournisseur d'identifiants et
-ses commandes, sa base et son fichier clé ; les chemins de Plink, PuTTY, Psftp, X11, de l'éditeur,
-de Sysinternals, NirSoft et NanaRun ; chaque outil externe avec son nom et son exécutable, marqué
-quand il s'exécute en administrateur ; et l'adresse de synchronisation Git. Lisez-les avant
-d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et "et N
-autres" ne compte qu'eux. Un export retire de l'adresse de synchronisation Git tout nom
+Les réglages qui décident de ce que Heimdall exécute sur cet ordinateur et de la protection de
+vos connexions et de vos secrets viennent en premier, sous **Vérifiez d'abord ceux-ci**, chacun
+affiché en entier. Ce qui s'exécute ici : le fournisseur d'identifiants et ses commandes, sa
+base et son fichier clé ; les chemins d'outils (Plink, PuTTY, Psftp, OpenSSH, X11, éditeur,
+Citrix, Sysinternals, NirSoft et NanaRun) ; chaque outil externe avec son nom et son
+exécutable, marqué quand il s'exécute en administrateur ; les sources de sessions partagées ;
+les packs d'outils et les dossiers des recettes ; la stratégie d'exécution PowerShell ; et
+l'adresse, la branche et les options de la synchronisation Git. Ce qui vous protège : NLA,
+l'authentification stricte du serveur et les redirections RDP, micro compris ; Credential
+Guard, Windows Hello, le verrouillage automatique et le délai du mot de passe maître ; la
+politique cryptographique SSH, l'agent SSH, la vérification SSHFP et l'import de
+`known_hosts` ; les opérations SFTP réessayées en root ; l'écriture du presse-papiers par le terminal ; la
+transcription des sessions ; le partage TFTP ; et la recherche de mises à jour. Lisez-les avant
+d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et
+"et N autres" ne compte qu'eux. Un export retire de l'adresse de synchronisation Git tout nom
 d'utilisateur et jeton écrits dedans.
 
 ## Verrouiller Heimdall lui-même
@@ -323,8 +331,13 @@ redimensionnement, pour qu'une session encore en train de négocier sa géométr
 redimensionnée aussitôt. 0 supprime la pause.
 
 **Délai d'attente de l'auto-remplissage des identifiants** - combien de temps Heimdall guette
-l'invite d'identifiants d'une session mstsc *externe* pour la remplir. Sans effet sur les
-sessions embarquées.
+l'invite d'identifiants d'une session RDP, embarquée ou externe, pour la remplir. Dans une
+session embarquée dont le profil a un mot de passe enregistré, il décide aussi du temps laissé
+pour s'identifier, y compris quand vous saisissez le mot de passe parce que le serveur a refusé
+celui du profil : ce délai ou celui du watchdog de connexion, le plus long des deux, plus
+15 secondes. Sans mot de passe enregistré, ou quand Heimdall ne l'envoie pas parce que
+l'identité du serveur n'est pas vérifiée et que NLA est désactivé, seul le watchdog de
+connexion s'applique. Avec le watchdog à 0, il n'y a pas de limite.
 
 **Délai de nettoyage du fichier .rdp et des identifiants** - le mode externe écrit un fichier
 `.rdp` temporaire et un identifiant ; c'est le délai avant suppression, pour laisser à
@@ -495,20 +508,31 @@ le serveur accepte encore et qui n'a pas encore été essayée ; sinon la connex
 signature refusée. Il ne redemande pas cette clé dans la même connexion. Après
 un refus, aucun nouvel essai (plink, repli plink d'une passerelle, nouvel essai du mot de passe
 SFTP) ne signe cette clé sans demander. Tant que le réglage est activé, un profil qui utilise l'un de ces chemins
-affiche un avertissement dans son éditeur et à la connexion ; la connexion n'est jamais refusée. **Délai d'interrogation
-de l'agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
+affiche un avertissement dans son éditeur et à la connexion ; la connexion n'est jamais refusée. **Délai de recherche
+agent SSH** borne l'attente lors de l'énumération des clés des agents locaux.
+Il ne borne pas la signature elle-même : l'agent a toujours 30 secondes pour signer, ce qui vous
+laisse le temps de répondre à sa fenêtre de confirmation.
 
 **Politique cryptographique SSH** (SSH & SFTP > Session) permet de choisir globalement entre
 `Standard`, `StrictModern` (algorithmes modernes ANSSI / SecNumCloud uniquement) et
-`LegacyCompatible`, avec surcharge possible par profil. **Autoriser l'écriture presse-papiers
-OSC 52** (Terminal) est désactivé par défaut et n'autorise que l'écriture bornée à 128 Kio (les
-requêtes de lecture `?` sont toujours bloquées).
+`LegacyCompatible`, avec surcharge possible par profil. **Autoriser l'écriture
+presse-papiers OSC 52 distante (opt-in)** (Terminal) est désactivé par défaut et n'autorise que
+l'écriture bornée à 128 Kio (les requêtes de lecture `?` sont toujours bloquées).
+
+**Copier le texte dès qu'il est sélectionné** (Terminal) est désactivé par défaut. Désactivé,
+sélectionner du texte ne copie rien : le clic droit ou Ctrl+C copie une sélection que vous avez
+faite et qui est encore visible, puis l'efface ; sans sélection de ce type, le clic droit colle et
+Ctrl+C interrompt. Activé, sélectionner copie aussitôt, le clic droit colle toujours et Ctrl+C
+interrompt toujours, comme dans les versions précédentes. Il s'applique aux terminaux ouverts
+après l'enregistrement des paramètres ; le lecteur de sessions enregistrées se comporte comme le
+terminal depuis lequel il est ouvert.
 
 **Tentatives max de reconnexion de tunnel** (Tunnels / SSH & SFTP, de 1 à 20, 5 par défaut)
 plafonne la reprise automatique opt-in des tunnels manuels et préréglages avec backoff exponentiel
 (`2s`-`32s`) en cas de coupure inattendue. La reconnexion s'interrompt en fail-closed sans nouvelle
-tentative sur échec de clé d'hôte, clé révoquée, rejet d'authentification, refus de signature agent
-ou annulation utilisateur. Une reconnexion en arrière-plan n'ouvre jamais d'invite : quand la clé
+tentative sur échec de clé d'hôte, clé révoquée, rejet d'authentification, refus de signature agent,
+agent SSH qui ne répond pas ou annulation utilisateur. Une reconnexion en arrière-plan n'ouvre
+jamais d'invite : quand la clé
 d'hôte du serveur n'est pas déjà approuvée, que la passerelle demande une réponse d'authentification
 ou que l'agent attend une confirmation de signature, elle s'arrête et la barre d'état dit laquelle
 (pour une clé d'hôte : "Rouvrez le tunnel pour la vérifier") ; le bouton **Reconnecter le tunnel**

@@ -148,6 +148,7 @@ These are still better as manual smokes:
 - sidebar tool ContextMenu pin/unpin flows and right-click no-launch behavior
 - command palette close on cross-process foreground change
 - Narrator or NVDA pass on newly added controls
+- terminal copy and paste: select then right-click, select then Ctrl+C, Ctrl+C with no selection, the same with **Copy text as soon as it is selected** on, a paste holding an escape character (preview and confirmation), and a hyperlink (address on hover, nothing on a plain click, opens on Ctrl+click)
 
 ## Extending The Harness
 

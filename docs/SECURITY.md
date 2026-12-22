@@ -311,11 +311,14 @@ prompt; the password never goes through that channel, it is handed over with
 
 Host-key trust decisions are resolved **before** the real `Connect()` via a
 pre-authentication probe (`SshConnectionFactory.ProbeHostKeyAsync` with
-`NoneAuthenticationMethod`). The real connection then uses a strict,
-synchronous `PinnedFingerprintVerifier` that only accepts the pre-resolved
-fingerprint. SSH.NET's `HostKeyReceived` callback performs no async work, no
-UI dispatch, and no `IHostKeyVerifier.VerifyAsync` call from inside it - this
-invariant has a dedicated regression test
+`NoneAuthenticationMethod`). The real connection then uses a strict, synchronous
+`PinnedFingerprintVerifier` that only accepts the pre-resolved fingerprint, or a
+key that a trusted `@cert-authority` vouches for on that host. It applies the
+certificate rules again (`HostCertificateRules`): a certificate that is revoked
+or not valid is refused even when its key is pinned. SSH.NET's `HostKeyReceived`
+callback performs no async work, no UI dispatch, and no
+`IHostKeyVerifier.VerifyAsync` call from inside it - this invariant has a
+dedicated regression test
 (`IHostKeyVerifierIntegrationTests.AttachHostKeyVerification_RejectsInteractiveVerifierSynchronously`).
 
 Production runtime paths require `HostKeyStore` and `IHostKeyVerifier` at the
@@ -323,10 +326,14 @@ type level for SSH, SFTP, tunnel, sudo, and remote-edit entry points.
 `RejectingHostKeyVerifier.Instance` is the safe fail-closed verifier for
 tests or non-interactive contexts; `AutoAcceptHostKeyVerifier.Instance` is
 reserved for explicit test flows that need first-use acceptance.
-`ToolGatewayConnector` refuses to route tool traffic through a gateway that
-has no pinned fingerprint yet; the user must complete a normal interactive
+`ToolGatewayConnector` refuses to route tool traffic through a gateway that has
+no pinned fingerprint yet, unless a trusted `@cert-authority` rule covers it:
+such a gateway is accepted only if it presents a valid certificate of that
+authority that names it. Otherwise the user must complete a normal interactive
 SSH session first so the host key is captured into `HostKeyStore` via the
-confirmed-trust path.
+confirmed-trust path. The refusal says whether the key is not trusted, revoked,
+or its certificate is invalid. The route test of the gateway dialog follows the
+same rule.
 
 Trust entries carry metadata (`FirstSeen`, `LastSeen`, `Algorithm`, `Source`,
 `PublicKeyBase64`) via `HostKeyEntry`. A single host may pin multiple host-key
@@ -462,8 +469,16 @@ ignored. A refused `Include` and one that matches no file are reported too.
 The import resolves settings with OpenSSH's first-match rule: for each keyword the
 first value obtained across the matching `Host` blocks in file order wins, a
 `Host *` block counting at its position, and the lines before the first `Host`
-apply to every host. A jump host that has its own `ProxyJump` is imported flat
-with a warning in the preview, so a missing parent gateway is never silent.
+apply to every host. When the first jump host of a route has its own `ProxyJump`
+or `ProxyCommand`, it is imported flat with a warning in the preview, so a missing
+parent gateway is never silent. A host whose jump host was not understood or
+cannot be applied (a `ProxyCommand`, a cycle, a pattern block, a later `Host`
+line) is listed unticked with a warning that names it, because importing it as is
+would connect directly, or through another jump host; a jump host set in a `Match`
+block is only reported. Ticking everything ticks these hosts too. The parser also
+bounds the number of hosts (10,000), of jump hosts per route (32) and of
+`LocalForward` lines per host (256), and the length of values, and the preview
+says which limit was reached.
 
 On a changed key the prompt defaults to and focuses **Reject**: the Enter
 reflex trained by the first-use prompt, where Enter accepts, must not connect
@@ -496,9 +511,13 @@ matches hashed entries, so a plain line cannot silently shadow a host already
 trusted through a hashed one. A hashed token can only match the identical
 token: its plain host is unknown, so it is never hashed under the stored
 salts. Export writes UTF-8 without a byte order mark, which OpenSSH does not
-strip, and preserves every line Heimdall did not originate (including
-`@cert-authority`, `@revoked`, hashed entries, and any multi-host line whose
-aliases are not all managed) verbatim.
+strip. It keeps verbatim `@cert-authority` and `@revoked` lines, hashed entries,
+lines of hosts Heimdall does not know, and any multi-host line whose aliases are
+not all managed. The lines of a host Heimdall manages are replaced, whoever
+wrote them, by one line per approved key type; the line of a revoked key is
+removed. A line stays when Heimdall has no key to write in its place (no stored
+public key) and its key is not revoked. A second key of the same type for one
+host cannot be written and is counted in the export status.
 
 Embedded SSH terminals support keyboard-interactive authentication, including a private
 key followed by a verification code. After host-key verification, recognized password
@@ -636,6 +655,18 @@ no certificate offered, a gateway-routed profile, a missing verifier) the sessio
 still opens, the user name stays filled in, a short notice says the password was
 not sent, and the user types the password in the session.
 
+**A refused saved password is not sent twice in a row.** When a server refuses
+the saved password of an embedded RDP session (disconnect reason 2055), the
+next connection of that profile to the same host, account and RD Gateway does
+not send it, because each refusal counts toward an account lockout. A notice
+says so and the user types the password. It is held back once only, and not at
+all when the password, the host, the account or the RD Gateway has changed (a
+change of SSH gateway does not count). Heimdall remembers the refusal in memory
+only, with the password in its protected form, until the next connection or
+until it exits. The log says that the automatic sign-in was skipped, never the
+password, the host or the account. External launches through mstsc are not
+covered.
+
 **The check is embedded-only.** `RdpCertificateGate` has call sites in
 `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs` and nowhere else. A launch that
 resolves to the external client - a profile whose RDP mode is `External`, or a
@@ -663,7 +694,10 @@ staged and filled in as before, and it is mstsc that checks the server.
 **The `TERMSRV` credential is session-scoped and swept.** When it is staged, the entry is written
 with `CRED_PERSIST_SESSION` and a Heimdall ownership marker, released after the
 configurable cleanup delay, and released at once when Heimdall exits with a
-cleanup still pending. What a crash leaves behind is reclaimed by
+cleanup still pending. When the profile keeps the domain in its own field, the
+account name is stored as `DOMAIN\user`, so that mstsc finds the entry with the
+domain it reads from the `.rdp` file; a user name that already holds `\` or `@`
+is stored as it is. What a crash leaves behind is reclaimed by
 `CredentialManagerHelper.SweepStaleOwnedCredentials`, which runs at startup and
 before every external launch: it enumerates `TERMSRV/*` and deletes the
 domain-password entries whose marker is older than the live-launch window,
@@ -884,11 +918,13 @@ descriptor it opens, that the staged file is a regular file of the caller with a
 the connecting user's own cleanup removes the staging directory, root never does.
 Accepted replacements use atomic rename; creation-only transfers publish by an
 exclusive hard link (`ln -T`, which refuses a destination that has become a
-directory instead of linking inside it). Cleanup removes only the staging files.
-Ordinary upload and download conflict decisions also reach the final commit: an
-unoccupied target or automatic rename never authorizes replacement. How each
-transport creates a new file is described under "Remote upload commit guarantees"
-below.
+directory instead of linking inside it). The content is flushed to disk before that commit
+and the folder after it, both with `sync -f`. On a server whose `sync` has no such option
+(coreutils older than 8.24, such as RHEL 7), only the content is flushed: a power loss just
+after the save can still undo it. Cleanup removes only the staging files. Ordinary upload and
+download conflict decisions also reach the final commit: an unoccupied target or automatic
+rename never authorizes replacement. How each transport creates a new file is described under
+"Remote upload commit guarantees" below.
 
 The private directory beside the destination is verified before it is used, with the
 same building blocks as the root permission change: root holds the destination's
@@ -1298,16 +1334,33 @@ already holds a file or a folder, then issue a plain rename. A small window
 remains between that check and the rename: an entry created in it may still be
 overwritten.
 
+An FTP delete does not follow a link. A recursive delete sent to a link empties
+the folder it points to, so Heimdall reads the kind of each entry in the
+listing of its parent. Only an entry listed as a folder is emptied. A link, an
+entry of unknown kind or one the listing does not show gets a single DELE and,
+if that is refused, a single RMD, which succeeds only on an empty folder. Every
+folder below is listed before the first removal, so a name that Heimdall
+refuses stops the delete before anything is removed; a removal that the server
+itself refuses can still leave the folder partly emptied. On a server without
+MLSD, a hidden entry is seen only by the second attempt, after the visible
+files are gone. A path that the FTP client library would change or reject
+(white space at the end of a name, a backslash, `%`, `;`, `|`, `..`, a text
+direction mark) is refused for a delete, a rename, a move, an upload, a
+download and a new folder, because it could reach another file. A listing that
+shows one name twice refuses the delete. Limit: a link that the server presents
+as a folder cannot be told from a folder.
+
 FTP upload keeps the two-step replacement and is not atomic. FluentFTP exposes no
 atomic replace, so `FtpAtomicUpload.CommitRenameAsync` moves an existing
 destination to a `.bak` sibling, moves the uploaded temporary file into place,
 then deletes the backup. A failed commit restores the backup, and a failed
 restore raises an `InvalidOperationException` carrying both the commit and the
 restore error. Between the two moves the destination does not exist, so a
-concurrent reader can observe a missing file and a crash can leave the payload
-under the `.bak` sibling. Heimdall does not resume from that state: a
-`<name>.<guid>.bak` sibling left by an interrupted commit is the previous
-file, to be renamed back by hand.
+concurrent reader can observe a missing file, and a crash or a lost connection
+can leave the payload under the `.bak` sibling. A cancellation cannot: it is
+honoured before the first move, and once that move has started both run to their
+end. Heimdall does not resume from that state: a `<name>.<guid>.bak` sibling
+left by an interrupted commit is the previous file, to be renamed back by hand.
 
 Heimdall does now name it. Listing a directory reports each `.bak` sibling it
 recognises as its own, once per connection, saying which of two things it is: a
@@ -1370,25 +1423,13 @@ revocation status can no longer be determined: the one adversary a pin exists
 against holds a stolen, since-revoked key and blocks OCSP and CRL. A
 self-signed pin the user confirmed never had a checkable status and keeps its
 behaviour. A refused pin is reported as such, in different words from a Reject
-click. The data channel has a third-party limitation in FluentFTP 54.2.0:
-`FtpDataStream` installs an unconditional certificate-acceptance handler, so
-Heimdall cannot verify that channel's identity. This behavior is also present
-in the current upstream source. No `FtpConfig` option exposes data-channel
-certificate validation, and supplying a second callback through
-`ConfigureAuthentication` is rejected by .NET because `SslStream` has already
-been constructed with FluentFTP's callback.
-
-The exact user-facing guarantee is:
-
-*FTPS ne peut etre considere comme liant l'identite du canal de donnees a
-celle du canal de controle que si le serveur exige la reprise de session TLS
-et qu'un transfert reel reussit sous cette politique. Sans cette exigence
-serveur, la garantie est indisponible.*
-
-.NET allows session resumption but exposes no API for Heimdall to require it
-or observe whether it occurred. Active FTPS sessions therefore display a
-persistent, non-blocking notice that the data channel identity is not
-verified.
+click. The data channel certificate is checked too since FluentFTP 55.1.0: the
+certificate accepted on the control channel is accepted again, and any other
+certificate goes through Heimdall's validation callback, which refuses one that
+differs from the pin. Up to FluentFTP 54.2.0 the library accepted any
+certificate on that channel. Active FTPS sessions still display the persistent
+notice written for that older behavior, which says that the data channel
+identity is not verified.
 
 ### SSH agent identity enumeration
 
@@ -1397,10 +1438,15 @@ when enabled with Pageant compatibility) never hold IPC handles across requests.
 Every `GetIdentities`, `Sign`, and mutable key-management call opens a new
 shared-memory mapping (Pageant) or named-pipe connection (OpenSSH Agent) and
 disposes it before returning. Availability probes have a 250 ms timeout; real
-requests have a 5 s timeout. Pipe-not-found, timeout and an untrusted pipe
-server all return "unavailable" without raising. User preference between agents is a runtime
-setting (`AppSettings.SshAgentPreference`); changes take effect on the next
-connection attempt without app restart.
+requests have a 5 s timeout, except a signing request, which waits up to 30 s
+because the agent may be asking its user to confirm. An agent that stays silent
+is reported as such (`SshAgentTimeoutException`), never as a cancellation, a
+tunnel's auto-reconnect does not retry on it, and cancelling a session, a tunnel
+or a tool's gateway connection ends the wait. For probes and key lists,
+pipe-not-found, timeout and an untrusted pipe server all return "unavailable"
+without raising. User preference between agents is a runtime setting
+(`AppSettings.SshAgentPreference`); changes take effect on the next connection
+attempt without app restart.
 
 Active agent management (`IMutableSshAgent` via `SshAgentManager`) supports
 adding keys (with optional TTL), removing an individual key, and removing all
@@ -1477,11 +1523,12 @@ the server's login grace time, which fails the connection safely; skipping the
 prompt because the server lists no public keys also lifts the decline that
 withheld the plink fallback of a single SSH gateway, so the gap described above
 (plink signs without the prompt) is reachable in one more case; a refusal by the
-agent itself is not a decline and is not covered here. Hardware FIDO2 (`sk-*`) keys and certificates use a 30 s signing
-timeout (omitting Win32 `SMTO_ABORTIFHUNG` on Pageant so touch waits are not
-aborted early) and display a touch prompt in the status bar. Because SSH.NET
-`2026.0.1` rejects `auth-agent@openssh.com` channel opens natively, `-A` agent
-forwarding remains on the Plink path rather than using reflection hacks.
+agent itself is not a decline and is not covered here. Every agent key has a 30 s
+signing timeout (on Pageant without Win32 `SMTO_ABORTIFHUNG`, so a confirmation or
+a touch wait is not aborted early); hardware FIDO2 (`sk-*`) keys and certificates
+also display a touch prompt in the status bar. Because SSH.NET `2026.0.1` rejects
+`auth-agent@openssh.com` channel opens natively, `-A` agent forwarding remains on
+the Plink path rather than using reflection hacks.
 
 ### Advisory DNS SSHFP verification
 
@@ -1535,7 +1582,23 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   (`mktemp` + `mv -f`, cleaning up `$tmp` on any failure) while refusing symlinks
   (`-L`), replacing the file only when the old key was really found and removed
   (a missing old key is reported, never a success), and enforcing
-  `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
+  `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`. Before it installs the new key,
+  the rotation reads `~/.ssh/authorized_keys` and `~/.ssh/authorized_keys2` on the
+  same connection and copies the options found in front of the old key (`from=`,
+  `restrict`, `no-pty`, `expiry-time=` and others) to the new one, so a rotation
+  does not widen an access. It stops with nothing changed on the server when the
+  options cannot be carried over exactly (unexpected answer of the server; a file
+  that is a symbolic link, unreadable or too large; an unreadable line that holds
+  the old key; several lines with different options; `command=`, `cert-authority` or
+  `principals=`; a backslash, a control character, an excessive length or an
+  unreadable date) or when the old key has already expired. Copied options are shown
+  in the dialog and never logged. Without a readable old public key (`.pub`), no
+  restriction is looked for and the dialog says so. The touch or PIN protection of
+  an old hardware key is not carried over, and the dialog says so. An old key that
+  is still in `authorized_keys2` after the removal step is reported; the rotation
+  never rewrites that file. When the folder of the session still hands out the old
+  key, the removal box starts unticked. Known limit: only these two default files
+  are read, not another `AuthorizedKeysFile`.
 - **Remote `authorized_keys` manager** (`SshAuthorizedKeysService`,
   `SshAuthorizedKeysDialogViewModel`): parses OpenSSH entries with quoted options
   and SHA-256 fingerprints, validates option strings against unquoted whitespace
@@ -1634,7 +1697,11 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
 - **Offline SSH Fleet Compliance** (`SshFleetComplianceAnalyzer`): performs zero
   network I/O, blocks both `\\` and `//` UNC key paths, bounds local file reads to
   256 KiB, audits OpenSSH keys, FIDO2 (`sk-*`) keys/certs, and PuTTY PPK v2/v3
-  files, flags corrupt/unparseable key files, and neutralizes CSV formula cells.
+  files, flags corrupt/unparseable key files and goes on with the scan, and
+  neutralizes CSV formula cells. A pinned RSA host key is judged on its size: under
+  2048 bits it is reported as too short, from 2048 bits it is not flagged. When the
+  stored key does not give its size, a key stored as `ssh-rsa` is reported as a
+  legacy algorithm.
 - **Proactive SSH user certificate alerts, outbound proxies, `RemoteCommand`/`SetEnv`, and `.cast` replay**:
   `SshCertificateExpiryEvaluator` checks explicit or sibling `-cert.pub` user
   certificates on connect (blocking UNC/device paths, bounded to 64 KiB) and
@@ -1917,8 +1984,11 @@ only the switches the file would turn on, so a switch the user had already turne
 on stays on. `RemoteCommand` and `SetEnv` are kept, but only the
 `ExecutionConfirmed` approval above lets them run; an automatic reconnect never
 asks for it and stops instead (see the automatic reconnect rule above). NLA is
-imported as the file says, but the import preview flags a profile whose file
-turns it off.
+imported as the file says, but the import preview flags a profile whose file turns
+it off. When an `.rdp` file replaces an existing profile and changes its protocol,
+host, port, RD Gateway or account, the passwords saved for that host are cleared,
+so that a file cannot redirect a stored password to another machine; the import
+summary says how many were cleared.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 
@@ -2011,10 +2081,10 @@ classified as unclassifiable, and this skip should not be read as producing that
 ### Opening a link outside Heimdall
 
 Three surfaces hand a URL to the shell: the update banner, from a GitHub release feed; the
-terminal, when a remote host prints an `open-url` message; and the diagram editor, when a cell in
-a possibly imported file carries a link. All three end at `Process.Start` with
-`UseShellExecute = true`, which is the call that lets Windows pick a handler by scheme, so a
-`javascript:` or a `file:` reaching it is a handler Heimdall never chose.
+terminal, when you Ctrl+click a URL or a hyperlink that the remote host printed; and the diagram
+editor, when a cell in a possibly imported file carries a link. All three end at `Process.Start`
+with `UseShellExecute = true`, which is the call that lets Windows pick a handler by scheme, so
+a `javascript:` or a `file:` reaching it is a handler Heimdall never chose.
 
 One decision stands in front of all three. `ExternalUrlPolicy.TryResolveLaunchable` parses the
 string as an **absolute** URI, requires the scheme to be `http` or `https`, and hands back the
@@ -2027,6 +2097,12 @@ are connected to chose to print, so it is the only one of the three whose input 
 selects. It was also the surface furthest from anyone's attention: the barrier was found while
 looking at the update banner.
 
+The text of a terminal hyperlink can name one address and lead to another. A
+plain click therefore opens nothing, and hovering shows the real address: the
+user name part is left out, hidden characters are written as codes, and the
+address is cut after 300 characters. The recording player shows the address and
+opens nothing.
+
 The decision used to be spelled three times, once per site, and the class comment described that
 duplication as reusing "the canonical open-url pattern from the views". Repairing one copy would
 have left the other two, which is the failure this repository has met more than once. The three
@@ -2035,6 +2111,24 @@ because none of the three is reachable from a test.
 
 What this does not do: it decides on the scheme alone. A well-formed `https` URL to a hostile host
 is launched, as it would be from any browser. Nothing here inspects the destination.
+
+### Pasting into a terminal
+
+Every paste into an embedded terminal (Ctrl+V, Ctrl+Shift+V, Shift+Insert,
+right-click, a Paste key) is read and reviewed by Heimdall before anything is
+sent. The sequences that open or close a bracketed paste are removed, so a
+crafted clipboard cannot leave the paste and have the rest taken as typed
+input. Heimdall asks for confirmation first when the text holds a line break,
+matches a known destructive command, or holds a control character other than a
+tab or a line break. The dialog says how many such control characters there
+are, and its preview writes them as codes.
+
+What this does not do: once you confirm, the other control characters are
+pasted as they are. Invisible formatting characters (zero width, text
+direction) are not looked for. A long preview is cut, and says so. The list of
+destructive commands is a list of patterns and misses what it does not
+describe. A session opened in external PuTTY has its own window, and a paste
+there is not reviewed.
 
 ### Cross-endpoint clipboard paste
 
@@ -2082,6 +2176,15 @@ to be reloaded, and when the session and the listing are still available the ref
 you see; a refresh that fails changes nothing about the verdict. The source is kept and the clipboard
 entry is kept either way, because a failed reload never turns an unconfirmed outcome into a success
 and never authorises deleting the source.
+
+Once every node is published and nothing was left out, the source of the cut is
+removed. An SFTP source is deleted as a whole, including a file added to it
+during the copy. An FTP source loses only the files that were copied, then each
+copied folder that is empty: a hidden file the listing did not show, or a file
+added during the copy, stays with its folder, and the pane says that the source
+folder could not be removed. An SFTP folder whose removal ran over the
+ten-minute limit is reported the same way, because part of it may already be
+gone.
 
 Atomicity is per node, not transactional across a tree. A paste interrupted partway can leave a
 partial tree on the destination. This is deliberate: recursively cleaning up a directory the paste

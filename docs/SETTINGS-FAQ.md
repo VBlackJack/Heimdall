@@ -36,8 +36,8 @@ glyph's name, and the legend under the list of sections repeats it:
 
 - **Applies immediately, kept on Save** (Appearance): the language, theme and accent are shown as
   you pick them; Undo changes returns to the saved look.
-- **Applies to sessions opened after Save** (Terminal): a terminal already open keeps its font and
-  colours.
+- **Applies to sessions opened after Save** (Terminal): a terminal already open keeps its font,
+  its colours and the way it copies text.
 - **Applies to connections opened after Save** (the SSH and RDP defaults, and Connection
   security): a connection already open keeps what it was opened with.
 - **Saved immediately, not by Save** (Application PIN, Master password, trusted host keys, trusted
@@ -110,13 +110,19 @@ value (for example "Terminal > Terminal Appearance > Font size: 14 -> 18"), and 
 written until you press Save settings, and Undo changes puts everything back. A secret added to
 the file by hand is ignored.
 
-The settings that decide what Heimdall runs on this computer come first, under **Check these
-first**, each shown in full: the credential provider and its commands, database and key file;
-the Plink, PuTTY, Psftp, X11, editor, Sysinternals, NirSoft and NanaRun paths; each external
-tool by name and executable, marked when it runs as administrator; and the Git sync address. Read
-them before accepting a file someone else gave you. The other changes follow, and "and N more"
-counts only those. An export takes any user name and token written into the Git sync address out
-of it.
+The settings that decide what Heimdall runs on this computer and how it protects your
+connections and secrets come first, under **Check these first**, each shown in full. What runs
+here: the credential provider and its commands, database and key file; the tool paths (Plink,
+PuTTY, Psftp, OpenSSH, X11, editor, Citrix, Sysinternals, NirSoft and NanaRun); each external
+tool by name and executable, marked when it runs as administrator; the shared session sources;
+the tool packs and recipe folders; the PowerShell execution policy; and the Git sync address,
+branch and switches. What protects you: NLA, strict server authentication and the RDP
+redirections, microphone included; Credential Guard, Windows Hello, the automatic lock and the
+master password delay; the SSH cryptographic policy, the SSH agent, the SSHFP check and the
+`known_hosts` import; SFTP retries as root; clipboard writes from the terminal; session
+transcripts; TFTP sharing; and the update check. Read them before accepting a file someone else
+gave you. The other changes follow, and "and N more" counts only those. An export takes any
+user name and token written into the Git sync address out of it.
 
 ## Locking Heimdall itself
 
@@ -280,8 +286,13 @@ failed. Raise it for slow or distant servers. 0 turns the watchdog off.
 session that is still negotiating its geometry is not immediately resized again. 0 turns the
 pause off.
 
-**Credential autofill watcher timeout** - how long Heimdall watches for the credential prompt
-of an *external* mstsc session in order to fill it. It does not affect embedded sessions.
+**Credential autofill watcher timeout** - how long Heimdall watches for the credential
+prompt of an RDP session, embedded or external, in order to fill it. In an embedded session
+whose profile has a saved password, it also decides how long the connection waits for a
+sign-in, including when you type the password because the server refused the saved one: this
+delay or the connection watchdog, whichever is longer, plus 15 seconds. Without a saved
+password, or when Heimdall withholds it because the server's identity is not verified and NLA
+is off, only the connection watchdog applies. With the watchdog at 0, there is no limit.
 
 **.rdp file and credential cleanup delay** - external mode writes a temporary `.rdp` file and a
 credential; this is how long Heimdall waits before deleting them, so `mstsc.exe` has time to
@@ -436,18 +447,27 @@ that the server still accepts and that has not run yet; otherwise the connection
 signature. It does not ask about that key again in the same connection. After a decline, no retry (plink, the plink fallback of a gateway, the SFTP
 password retry) signs that key without asking. While the setting is on, a profile that uses one
 of these paths shows a warning in its editor and at connect; the connection is never refused. **SSH agent lookup timeout**
-bounds how long Heimdall waits when enumerating keys from local agents.
+bounds how long Heimdall waits when enumerating keys from local agents. It does not bound the
+signature itself: the agent always has 30 seconds to sign, which leaves you time to answer its
+confirmation window.
 
 **SSH cryptographic policy** (SSH & SFTP > Session) lets you choose between `Standard`,
 `StrictModern` (ANSSI / SecNumCloud modern algorithms only), and `LegacyCompatible` globally, with
-per-profile overrides in the session dialog. **Allow OSC 52 clipboard write** (Terminal) is off by
-default and only permits write-only clipboard updates capped at 128 KiB (read queries `?` are always
-blocked).
+per-profile overrides in the session dialog. **Allow remote OSC 52 clipboard write (opt-in)**
+(Terminal) is off by default and only permits write-only clipboard updates capped at 128 KiB (read
+queries `?` are always blocked).
+
+**Copy text as soon as it is selected** (Terminal) is off by default. Off, selecting text copies
+nothing: right-click or Ctrl+C copies a selection you made that is still visible, then clears it;
+without one, right-click pastes and Ctrl+C interrupts. On, selecting copies at once, right-click
+always pastes and Ctrl+C always interrupts, as in earlier versions. It applies to terminals opened
+after you save; the recording player behaves like the terminal it is opened from.
 
 **Tunnel auto-reconnect max attempts** (Tunnels / SSH & SFTP, 1 to 20, default 5) bounds opt-in
 automatic tunnel recovery with exponential backoff (`2s`-`32s`) when a supervised manual tunnel or
 preset drops unexpectedly. Reconnection aborts fail-closed without retrying on host-key mismatches,
-revoked keys, authentication rejections, agent signing declines, or user cancellations. A background
+revoked keys, authentication rejections, agent signing declines, an SSH agent that does not answer,
+or user cancellations. A background
 reconnect never opens a prompt: when the server's host key is not already trusted, the gateway asks
 for a sign-in answer or the agent needs a signing confirmation, it stops and the status bar says
 which (for a host key: "Open the tunnel again to review it"); use the **Reconnect tunnel** button on

@@ -27,7 +27,7 @@ All notable changes to Heimdall are documented in this file.
 ## 2026-12-22: Two network tools show their errors, and the agent key list its choice
 
 - Ping Monitor and Traceroute: when the gateway fails, the reason is shown. Both showed an empty error.
-- Traceroute: when the gateway answers but returns no route, the message says so, instead of a failed connection with "Unknown error".
+- Traceroute: when the gateway answers but returns no route, the message says so. It showed an empty error too.
 - Ping Monitor: stopping while the gateway connects is no longer treated as a failure.
 - Gateway and session dialogs: the "SSH agent key" list shows the chosen key. It was blank in the gateway dialog as soon as a key was chosen, and in the session dialog when that key was loaded. The saved choice was not affected.
 
@@ -87,7 +87,7 @@ All notable changes to Heimdall are documented in this file.
 - SSH fleet compliance: a pinned RSA host key is judged on its size when it is known. From 2048 bits it is no longer flagged as a legacy algorithm, and a shorter one is reported as too short.
 - SSH server fleet audit: two machines with the same address behind different gateways no longer share one baseline.
 - Settings import: the settings that change how connections and secrets are protected are now listed first and in full (RDP authentication and redirections, locks, Windows Hello, host key checks, session logging, the update check and others).
-- SSH audit findings and fleet verdicts are shown in the interface language. CSV exports stay in English.
+- SSH fleet compliance findings and SSH server fleet verdicts are shown in the interface language. The findings of a single server audit and the CSV and HTML exports stay in English.
 
 ## 2026-12-22: Tunnels to IPv6 targets, health panel and local terminal closing
 
@@ -99,13 +99,13 @@ All notable changes to Heimdall are documented in this file.
 
 ## 2026-12-22: FTP deletes, moves and cuts touch only what was selected
 
-- FTP: deleting a link to a folder, or a folder that holds a link, no longer empties the folder the link points to.
+- FTP: deleting a link to a folder no longer empties the folder it points to. A folder that holds a link can now be deleted: the link goes with it, and what the link points to is not touched. Before, that delete stopped halfway, without touching the target.
 - FTP: a name the FTP client would change or reject (a trailing space, `%`, `;`, `|` or `..`) is now refused with an explanation, for delete, rename, move, upload, download and new folder, instead of acting on another file or stopping halfway.
 - FTP: deleting is refused when the server's listing shows the same name twice, instead of possibly emptying the wrong folder.
 - FTP: cutting to another server now deletes from the source only what was copied. Hidden or newly added files stay, with their folder, and a warning says so.
 - FTP: renaming and moving folders now works. An existing file or folder at the destination is still refused, and so is moving a folder into itself.
 - FTP: cancelling an upload at the moment of replacement can no longer leave only the `.bak` file.
-- SFTP and FTP: when a folder delete fails part way, the pane is refreshed to show what is left.
+- FTP: when a folder delete fails part way, the pane is refreshed to show what is left. Over SFTP, this happens only when the delete ran over the time limit.
 
 ## 2026-12-22: OpenSSH config import and export say what they cannot carry
 
