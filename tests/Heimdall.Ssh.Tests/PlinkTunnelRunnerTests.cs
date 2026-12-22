@@ -67,6 +67,31 @@ public class PlinkTunnelRunnerTests : IDisposable
         Assert.DoesNotContain("13389:target.internal:3389", args);
     }
 
+    [Theory]
+    [InlineData("2001:db8::10", "[2001:db8::10]")]
+    [InlineData("::1", "[::1]")]
+    [InlineData("[2001:db8::10]", "[2001:db8::10]")]
+    public void BuildArguments_Ipv6Target_IsBracketedOnce(string remoteHost, string expectedTarget)
+    {
+        var args = _runner.BuildArguments(
+            "gateway.example.com", 22, "admin", null, null,
+            remoteHost, 3389, 13389);
+
+        Assert.Contains($"{LoopbackBinding.DefaultHost}:13389:{expectedTarget}:3389", args);
+    }
+
+    [Theory]
+    [InlineData("[::1]:22")]
+    [InlineData("[2001:db8::10]:3389")]
+    public void BuildArguments_TargetCarryingAPort_Throws(string remoteHost)
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() => _runner.BuildArguments(
+            "gateway.example.com", 22, "admin", null, null,
+            remoteHost, 3389, 13389));
+
+        Assert.Equal("remoteHost", error.ParamName);
+    }
+
     [Fact]
     public void BuildArguments_InvalidLocalBindHost_Throws()
     {
