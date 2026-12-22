@@ -140,9 +140,10 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
         Assert.DoesNotContain(ForwardingModeSentence, outcome.ErrorMessage!, StringComparison.Ordinal);
     }
 
-    // Plink offers every key of Pageant, so a gateway limited to one key is never handed to
-    // it. The SOCKS port makes the fallback refuse before plink is looked up, which tells
-    // "never reached" apart from "reached and refused" on any machine.
+    // Plink offers every key of Pageant, so a gateway limited to one key must never get the
+    // fallback's forwarding refusal, whichever check stops it: the service or the launcher.
+    // The service's own condition is pinned by the Windows agent test of
+    // TunnelServiceAuthDiagnosisTests, ..._DoesNotAskForTheKeyInPageant.
     [Fact]
     public async Task AGatewayThatNamesAKey_IsNotHandedToTheFallback()
     {
