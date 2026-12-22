@@ -56,12 +56,19 @@ public static class FtpAtomicUpload
         ArgumentNullException.ThrowIfNull(deleteRemoteAsync);
 
         string? backupRemotePath = null;
+        CancellationToken commitToken = ct;
         if (await remoteExistsAsync(finalRemotePath, ct).ConfigureAwait(false))
         {
             backupRemotePath = FtpBackupResidue.CreateBackupPath(finalRemotePath);
             Heimdall.Core.Logging.FileLogger.Warn(
                 "FTP replacement is not atomic; moving the existing target to a backup before commit.");
-            bool backupMoved = await moveRemoteAsync(finalRemotePath, backupRemotePath, ct)
+
+            // From the backup move to the commit move the destination does not exist. A
+            // cancellation in between, or one that cuts off the reply to a move the server has
+            // applied, could leave only the backup, so both moves run to their end.
+            ct.ThrowIfCancellationRequested();
+            commitToken = CancellationToken.None;
+            bool backupMoved = await moveRemoteAsync(finalRemotePath, backupRemotePath, commitToken)
                 .ConfigureAwait(false);
             if (!backupMoved)
             {
@@ -72,7 +79,7 @@ public static class FtpAtomicUpload
 
         try
         {
-            bool tempMoved = await moveRemoteAsync(tempRemotePath, finalRemotePath, ct)
+            bool tempMoved = await moveRemoteAsync(tempRemotePath, finalRemotePath, commitToken)
                 .ConfigureAwait(false);
             if (!tempMoved)
             {

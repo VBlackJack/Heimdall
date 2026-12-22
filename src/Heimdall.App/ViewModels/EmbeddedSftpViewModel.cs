@@ -1306,6 +1306,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             return L10n("SftpErrorDestinationChanged");
         }
 
+        if (ex is RemoteNameRefusedException nameRefusal)
+        {
+            return DescribeNameRefusal(nameRefusal.Reason, nameRefusal.EntryName);
+        }
+
         if (ex is RemoteNoClobberPublishUnavailableException)
         {
             return L10n("SftpErrorExclusiveUploadUnconfirmed");
@@ -1438,6 +1443,18 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         return L10n("SftpStatusTransferFailed");
+    }
+
+    private string DescribeNameRefusal(RemoteNameRefusalReason reason, string entryName)
+    {
+        string key = reason switch
+        {
+            RemoteNameRefusalReason.RepeatedName => "SftpErrorNameRepeated",
+            RemoteNameRefusalReason.DestinationInsideSource => "SftpErrorDestinationInsideSource",
+            RemoteNameRefusalReason.EntryChanged => "SftpErrorEntryNoLongerAFile",
+            _ => "SftpErrorNameNotSendable",
+        };
+        return LF(key, ExecutionTrustDescriber.Visible(entryName));
     }
 
     /// <summary>
@@ -3263,6 +3280,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         SudoBatchGuard sudoGuard = consent.Guard;
         int deletedCount = 0;
         int attemptedCount = 0;
+        bool folderFailed = false;
 
         try
         {
@@ -3281,6 +3299,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 else
                 {
                     failures.Add(failure);
+                    folderFailed |= file.IsDirectory && failure.MayBePartial;
                 }
             }
 
@@ -3294,6 +3313,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             string summary = GetDeleteFailureSummary(failures, entries.Count, sudoGuard);
             if (deletedCount == 0)
             {
+                // A folder that failed part way may be partly emptied, so the pane shows what is left.
+                if (folderFailed && !ShouldSkipRefreshAfterStoppedBatch(sudoGuard))
+                {
+                    await RefreshAfterOperationAsync().ConfigureAwait(false);
+                }
+
                 await RunOnUiAsync(() => SetErrorStatus(summary)).ConfigureAwait(false);
                 return;
             }
@@ -3416,6 +3441,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 $"EmbeddedSFTP recursive deletion refused for '{file.FullPath}' ({ex.Reason}).");
             return new DeleteEntryFailure(file.Name, ex.Reason);
         }
+        catch (RemoteNameRefusedException ex)
+        {
+            Core.Logging.FileLogger.Warn($"EmbeddedSFTP deletion refused on account of a name ({ex.Reason}).");
+            return new DeleteEntryFailure(file.Name, null, NameRefusal: ex, MayBePartial: true);
+        }
         catch (RemoteLoginShellUnsupportedException)
         {
             Core.Logging.FileLogger.Warn(
@@ -3427,7 +3457,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP deletion failed for '{file.FullPath}' "
                 + $"[{ex.GetType().Name}] 0x{ex.HResult:X8}");
-            return new DeleteEntryFailure(file.Name, null);
+            return new DeleteEntryFailure(file.Name, null, MayBePartial: true);
         }
     }
 
@@ -3515,6 +3545,22 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         DeleteEntryFailure firstFailure = failures[0];
+        RemoteNameRefusedException? nameRefusal = failures
+            .Select(failure => failure.NameRefusal)
+            .FirstOrDefault(refusal => refusal is not null);
+        if (nameRefusal is not null)
+        {
+            string why = DescribeNameRefusal(nameRefusal.Reason, nameRefusal.EntryName);
+            return failures.Count == 1
+                ? why
+                : LFC(
+                    failures.Count,
+                    "SftpDeletePartialSummaryOne",
+                    "SftpDeletePartialSummary",
+                    failures.Count,
+                    totalCount) + " " + why;
+        }
+
         if (failures.Count == 1)
         {
             if (totalCount == 1 && firstFailure.IsProtectedRoot)
@@ -4263,7 +4309,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         bool SudoNotAttempted = false,
         EntryRefusalReason? Refusal = null,
         bool LoginShellUnsupported = false,
-        bool MountRefused = false);
+        bool MountRefused = false,
+        RemoteNameRefusedException? NameRefusal = null,
+        bool MayBePartial = false);
 
     private string L10n(string key) => _localizer?.GetString(key) ?? key;
 

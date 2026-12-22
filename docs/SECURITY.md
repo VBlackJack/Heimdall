@@ -1288,9 +1288,10 @@ through the ordinary upload, whose commit replaces an existing destination and
 reports success, so any missed pre-check became silent data loss. `CopyAsync` on
 the FTP browser now always throws, and the user is pointed at SFTP with a working
 server-side copy command, which is the only route that reserves the destination
-exclusively. FTP cut and
-move make no such promise and still issue a plain rename, so they may overwrite
-silently: do not rely on a move to preserve an existing destination either.
+exclusively. FTP rename, cut and move check the destination and refuse one that
+already holds a file or a folder, then issue a plain rename. A small window
+remains between that check and the rename: an entry created in it may still be
+overwritten.
 
 FTP upload keeps the two-step replacement and is not atomic. FluentFTP exposes no
 atomic replace, so `FtpAtomicUpload.CommitRenameAsync` moves an existing
