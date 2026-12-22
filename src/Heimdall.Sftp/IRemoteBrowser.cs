@@ -162,3 +162,13 @@ public interface IRemoteBrowser : IDisposable
         return Task.Run(Disconnect, ct);
     }
 }
+
+/// <summary>
+/// A browser that records its uploads and can be told which file a sent copy stands for, so the
+/// record names the file the user edits and not the temporary copy that is read.
+/// </summary>
+public interface IRemoteCopyUpload
+{
+    /// <summary>Uploads <paramref name="copyPath"/>, a copy of <paramref name="originalPath"/>.</summary>
+    Task UploadCopyAsync(string copyPath, string originalPath, string remotePath, CancellationToken ct = default);
+}

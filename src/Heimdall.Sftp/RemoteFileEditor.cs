@@ -41,6 +41,7 @@ public sealed class RemoteFileEditor : IDisposable
     /// </remarks>
     public static TimeSpan UploadDebounceInterval { get; set; } = TimeSpan.FromSeconds(2);
     internal const long MaxSudoEditFileBytes = 16L * 1024 * 1024;
+    private const int CopyBufferBytes = 81920;
     private static readonly TimeSpan UploadDrainTimeout = TimeSpan.FromSeconds(2);
 
     private readonly IRemoteBrowser _browser;
@@ -1059,6 +1060,38 @@ public sealed class RemoteFileEditor : IDisposable
         }
     }
 
+    /// <summary>
+    /// Copies the local copy for one send and returns the stamp of what was copied. The source is
+    /// opened without write sharing, so a file that is still being written fails here with the
+    /// sharing violation and the save is retried.
+    /// </summary>
+    private static async Task<LocalCopyStamp> CopyForSendAsync(
+        string sourcePath,
+        string copyPath,
+        CancellationToken ct)
+    {
+        await using var source = new FileStream(
+            sourcePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read | FileShare.Delete,
+            bufferSize: CopyBufferBytes,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        // From the handle that is read, so the stamp cannot describe another content.
+        LocalCopyStamp stamp = new(source.Length, File.GetLastWriteTimeUtc(source.SafeFileHandle));
+
+        await using var copy = new FileStream(
+            copyPath,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: CopyBufferBytes,
+            FileOptions.Asynchronous);
+        await source.CopyToAsync(copy, ct).ConfigureAwait(false);
+        return stamp;
+    }
+
     private static void CleanupTempFile(string localPath)
     {
         try
@@ -1201,6 +1234,7 @@ public sealed class RemoteFileEditor : IDisposable
         bool success;
         Exception? refusal = null;
         SaveOutcome outcome = SaveOutcome.Uploaded;
+        string? snapshotPath = null;
         try
         {
             // Serialize uploads per file - prevents concurrent saves from overlapping. The question
@@ -1222,7 +1256,20 @@ public sealed class RemoteFileEditor : IDisposable
             }
 
             // Read before anything is asked or sent: this is the content the user's answer covers.
-            LocalCopyStamp? attempted = session.ReadLocalCopyStamp();
+            // A copy of it is what gets sent, so the editor can save again while the send runs.
+            LocalCopyStamp? attempted;
+            if (File.Exists(session.LocalPath))
+            {
+                snapshotPath = Path.Combine(
+                    Heimdall.Core.Utilities.EditorTempPaths.CreateWorkingDirectory(),
+                    Path.GetFileName(session.LocalPath));
+                attempted = await CopyForSendAsync(session.LocalPath, snapshotPath, ct).ConfigureAwait(false);
+                session.SendPath = snapshotPath;
+            }
+            else
+            {
+                attempted = session.ReadLocalCopyStamp();
+            }
 
             outcome = session.IsSudo && session.SshParams is not null
                 ? await SaveSudoAsync(session, attempted, ct).ConfigureAwait(false)
@@ -1292,6 +1339,13 @@ public sealed class RemoteFileEditor : IDisposable
         {
             if (enteredSemaphore)
             {
+                // Before the lock is given back: the next send sets its own.
+                session.SendPath = null;
+                if (snapshotPath is not null)
+                {
+                    CleanupTempFile(snapshotPath);
+                }
+
                 try
                 {
                     session.UploadSemaphore.Release();
@@ -1374,10 +1428,18 @@ public sealed class RemoteFileEditor : IDisposable
             }
         }
 
-        await _browser.UploadFileAsync(
-            session.LocalPath,
-            session.RemotePath,
-            ct).ConfigureAwait(false);
+        if (session.SendPath is { } copy && _browser is IRemoteCopyUpload copyUpload)
+        {
+            await copyUpload.UploadCopyAsync(copy, session.LocalPath, session.RemotePath, ct)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            await _browser.UploadFileAsync(
+                session.SendPath ?? session.LocalPath,
+                session.RemotePath,
+                ct).ConfigureAwait(false);
+        }
 
         // Read again, never derived from the local file: the server dates the overwritten file with
         // its own write time, so a stamp computed here would call our own save a change at the next
@@ -1410,7 +1472,8 @@ public sealed class RemoteFileEditor : IDisposable
     {
         try
         {
-            RemoteFileStamp? stamp = await UploadWithSudoAsync(session, ct, session.Baseline, checkStamp)
+            RemoteFileStamp? stamp = await UploadWithSudoAsync(
+                    session, ct, session.Baseline, checkStamp, session.SendPath)
                 .ConfigureAwait(false);
             SudoSaveCompleted?.Invoke(new RemoteEditorSudoSaveCompleted(
                 session.RemotePath, session.LocalPath, Success: true));
@@ -1618,12 +1681,14 @@ public sealed class RemoteFileEditor : IDisposable
     /// Whether to read the remote stamp before the write and refuse it when it differs from
     /// <paramref name="expected"/>.
     /// </param>
+    /// <param name="contentPath">The file to read the content from; the local copy when null.</param>
     /// <exception cref="RemoteFileChangedException">The file changed; nothing was written.</exception>
     internal static async Task<RemoteFileStamp?> UploadWithSudoAsync(
         EditSession session,
         CancellationToken ct = default,
         RemoteFileBaseline? expected = null,
-        bool checkStamp = false)
+        bool checkStamp = false,
+        string? contentPath = null)
     {
         if (session.SshParams is null)
         {
@@ -1671,7 +1736,7 @@ public sealed class RemoteFileEditor : IDisposable
             }
 
             await using var fileStream = new FileStream(
-                session.LocalPath,
+                contentPath ?? session.LocalPath,
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.Read,
@@ -2088,6 +2153,12 @@ internal sealed class EditSession : IDisposable
     /// which is never reported as holding an unsent save.
     /// </summary>
     internal LocalCopyStamp? LastSentLocalCopy { get; set; }
+
+    /// <summary>
+    /// The copy the send in progress reads, or null to read the local copy itself. Set and cleared
+    /// under <see cref="UploadSemaphore"/>.
+    /// </summary>
+    internal string? SendPath { get; set; }
 
     /// <summary>The external editor started on the staged copy, when one was.</summary>
     public Process? EditorProcess { get; set; }

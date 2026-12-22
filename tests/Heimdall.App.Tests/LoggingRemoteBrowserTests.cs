@@ -82,6 +82,23 @@ public sealed class LoggingRemoteBrowserTests : IDisposable
     }
 
     [Fact]
+    public async Task UploadCopyAsync_RecordsTheFileTheCopyStandsFor()
+    {
+        string copyPath = NewTempFileOfSize(64);
+        CapturingOperationLog sink = new();
+        LoggingRemoteBrowser decorator = Create(new FakeRemoteBrowser(), sink);
+
+        await decorator.UploadCopyAsync(copyPath, @"C:\edit\app.conf", "/srv/data/app.conf");
+
+        SessionOperationRecord record = sink.Records.Should().ContainSingle().Subject;
+        record.Op.Should().Be(SessionOperationKind.Upload);
+        record.Result.Should().Be(SessionOperationResult.Success);
+        record.LocalPath.Should().Be(@"C:\edit\app.conf");
+        record.RemotePath.Should().Be("/srv/data/app.conf");
+        record.Bytes.Should().Be(64);
+    }
+
+    [Fact]
     public async Task DownloadFileAsync_Success_LogsSuccessWithBytes()
     {
         string localPath = NewTempFileOfSize(512);

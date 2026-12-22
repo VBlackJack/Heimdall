@@ -19,7 +19,7 @@ using Heimdall.Ssh;
 
 namespace Heimdall.Sftp.Tests;
 
-/// <summary>What the external editor sends for a save: once.</summary>
+/// <summary>What the external editor sends for a save: once, from a copy, without blocking the next one.</summary>
 public sealed class RemoteFileEditorSaveSendTests
 {
     private const string RemotePath = "/srv/app.conf";
@@ -52,6 +52,48 @@ public sealed class RemoteFileEditorSaveSendTests
 
         await harness.SendAsync();
 
+        Assert.True(harness.Session.IsRetryArmed);
+    }
+
+    [Fact]
+    public async Task ASecondSaveDuringASend_IsAcceptedAndStaysUnsent()
+    {
+        using var harness = new Harness();
+        harness.Save("first edit");
+        harness.Browser.WhileSending = () => harness.Save("second edit, made while the first is sent");
+
+        await harness.SendAsync();
+
+        Assert.Equal(["first edit"], harness.Browser.Sent);
+        Assert.Equal([true], harness.Outcomes);
+        Assert.True(harness.Session.HasUnsentSave());
+    }
+
+    [Fact]
+    public async Task ASend_ReadsACopyOfTheSameNameAndRemovesItAfterwards()
+    {
+        using var harness = new Harness();
+        harness.Save("first edit");
+
+        await harness.SendAsync();
+
+        string sent = Assert.Single(harness.Browser.SentPaths);
+        Assert.NotEqual(harness.Session.LocalPath, sent);
+        Assert.Equal(FileName, Path.GetFileName(sent));
+        Assert.False(File.Exists(sent));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(sent)));
+        Assert.False(harness.Session.HasUnsentSave());
+    }
+
+    [Fact]
+    public async Task AFileStillBeingWritten_IsNotSentAndIsRetried()
+    {
+        using var harness = new Harness();
+        using var writer = new FileStream(harness.Session.LocalPath, FileMode.Open, FileAccess.Write, FileShare.Read);
+
+        await harness.SendAsync();
+
+        Assert.Empty(harness.Browser.Sent);
         Assert.True(harness.Session.IsRetryArmed);
     }
 

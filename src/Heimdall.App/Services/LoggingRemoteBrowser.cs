@@ -47,7 +47,7 @@ namespace Heimdall.App.Services;
 /// </remarks>
 public sealed class LoggingRemoteBrowser
     : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals,
-        IRemoteCopiedTreeDeleteCapability
+        IRemoteCopiedTreeDeleteCapability, IRemoteCopyUpload
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -215,6 +215,14 @@ public sealed class LoggingRemoteBrowser
             ms => SessionOperationRecord.Upload.Success(_protocol, _host, remotePath, localPath, FileLength(localPath), ms),
             ms => SessionOperationRecord.Upload.Cancelled(_protocol, _host, remotePath, localPath, ms),
             (ms, category) => SessionOperationRecord.Upload.Error(_protocol, _host, remotePath, localPath, ms, category));
+
+    /// <inheritdoc />
+    public Task UploadCopyAsync(string copyPath, string originalPath, string remotePath, CancellationToken ct = default)
+        => RunLoggedAsync(
+            () => _inner.UploadFileAsync(copyPath, remotePath, ct),
+            ms => SessionOperationRecord.Upload.Success(_protocol, _host, remotePath, originalPath, FileLength(copyPath), ms),
+            ms => SessionOperationRecord.Upload.Cancelled(_protocol, _host, remotePath, originalPath, ms),
+            (ms, category) => SessionOperationRecord.Upload.Error(_protocol, _host, remotePath, originalPath, ms, category));
 
     /// <inheritdoc />
     public Task CreateDirectoryAsync(string path, CancellationToken ct = default)
