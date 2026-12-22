@@ -194,7 +194,8 @@ public partial class SshConfigGeneratorView : UserControl, IToolView
                 new SshConfigExportWarnings(
                     L("ToolSshConfigWarnMissingGateway"),
                     L("ToolSshConfigWarnOutboundProxy"),
-                    L("ToolSshConfigWarnSkippedVariable")));
+                    L("ToolSshConfigWarnSkippedVariable"),
+                    L("ToolSshConfigWarnSkippedCommand")));
 
             TxtOutput.Text = string.IsNullOrWhiteSpace(exported)
                 ? L("ToolSshConfigGenerateAllEmpty")

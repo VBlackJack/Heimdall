@@ -50,7 +50,8 @@ public sealed record SshConfigHostEntry(
 public sealed record SshConfigExportWarnings(
     string MissingGateway = "{0}: the SSH gateway this host goes through no longer exists; ssh would connect without it.",
     string OutboundProxy = "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.",
-    string SkippedVariable = "{0}: {1}");
+    string SkippedVariable = "{0}: {1}",
+    string SkippedCommand = "{0}");
 
 /// <summary>
 /// Pure OpenSSH <c>~/.ssh/config</c> exporter for single hosts and full Heimdall inventories.
@@ -63,6 +64,12 @@ public static class SshConfigExporter
     private const string SshConnectionType = "SSH";
     private const string WarningPrefix = "# WARNING: ";
     private const string UnnamedVariable = "?";
+
+    // They separate jump hosts, users and ports in a ProxyJump, or ssh reads them as tokens.
+    private const string AliasSeparators = "@,:/[];%";
+
+    // As an alias it would turn the ProxyJump naming it into no jump at all.
+    private const string ReservedAlias = "none";
 
     /// <summary>
     /// Exports a single OpenSSH <c>Host</c> block, omitting default values and neutralizing
@@ -81,12 +88,12 @@ public static class SshConfigExporter
 
         var sb = new StringBuilder();
         sb.Append("Host ").AppendLine(alias);
-        sb.Append(ConfigIndent).Append("HostName ").AppendLine(hostName);
+        sb.Append(ConfigIndent).Append("HostName ").AppendLine(FormatDirectiveValue(hostName));
 
         var user = SanitizeToken(entry.User);
         if (!string.IsNullOrWhiteSpace(user))
         {
-            sb.Append(ConfigIndent).Append("User ").AppendLine(user);
+            sb.Append(ConfigIndent).Append("User ").AppendLine(FormatDirectiveValue(user));
         }
 
         if (entry.Port is > 0 and <= 65535 && entry.Port != DefaultPorts.Ssh)
@@ -181,7 +188,8 @@ public static class SshConfigExporter
             }
         }
 
-        if (SshStartupCommandPolicy.TryNormalizeStartupCommand(entry.StartupCommand, out string startupCmd))
+        if (SshStartupCommandPolicy.TryNormalizeStartupCommand(entry.StartupCommand, out string startupCmd)
+            && CanSshRead(startupCmd))
         {
             // RemoteCommand expands % tokens, and OpenSSH refuses the whole host on an unknown one.
             sb.Append(ConfigIndent)
@@ -226,7 +234,7 @@ public static class SshConfigExporter
             return string.Empty;
         }
 
-        var usedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReservedAlias };
         var gatewayAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var gw in gatewayList)
@@ -315,6 +323,12 @@ public static class SshConfigExporter
                 }
             }
 
+            if (SshStartupCommandPolicy.TryNormalizeStartupCommand(server.SshStartupCommand, out string command)
+                && !CanSshRead(command))
+            {
+                serverWarnings.Add(FormatWarning(warnings.SkippedCommand, alias));
+            }
+
             var block = ExportSingleHost(new SshConfigHostEntry(
                 Alias: alias,
                 HostName: server.RemoteServer,
@@ -370,8 +384,15 @@ public static class SshConfigExporter
     }
 
     /// <summary>
-    /// Writes one assignment as SetEnv takes it, or refuses it: OpenSSH has no way to hold a double
-    /// quote here, and a backslash before the closing quote makes it refuse the whole file.
+    /// OpenSSH splits every line into words before reading its keyword, a RemoteCommand included: one
+    /// quote left open there makes it refuse the whole file.
+    /// </summary>
+    private static bool CanSshRead(string command) => OpenSshWords.TrySplit(command, out _);
+
+    /// <summary>
+    /// Writes one assignment as SetEnv takes it, or refuses it. OpenSSH reads <c>\"</c> and <c>\\</c>
+    /// inside quotes, but this export escapes neither: a value holding a double quote is left out, and
+    /// so is one whose final backslash would take the closing quote with it.
     /// </summary>
     private static bool TryFormatEnvironmentPair(string? assignment, out string formatted)
     {
@@ -446,7 +467,7 @@ public static class SshConfigExporter
                 continue;
             }
 
-            if (char.IsWhiteSpace(ch))
+            if (char.IsWhiteSpace(ch) || AliasSeparators.Contains(ch))
             {
                 if (!lastWasSeparator && sb.Length > 0)
                 {
@@ -480,7 +501,7 @@ public static class SshConfigExporter
                 break;
             }
 
-            if (!char.IsControl(ch) && ch != '#' && !char.IsWhiteSpace(ch))
+            if (!char.IsControl(ch) && ch is not '#' and not '"' && !char.IsWhiteSpace(ch))
             {
                 sb.Append(ch);
             }
@@ -515,6 +536,14 @@ public static class SshConfigExporter
 
     private static string FormatDirectiveValue(string value)
     {
-        return value.Any(char.IsWhiteSpace) ? $"\"{value}\"" : value;
+        // An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.
+        if (!value.Any(ch => char.IsWhiteSpace(ch) || ch == '\''))
+        {
+            return value;
+        }
+
+        // Before the closing quote, each final backslash must be doubled or it takes the quote.
+        var trailing = value.Length - value.TrimEnd('\\').Length;
+        return $"\"{value}{new string('\\', trailing)}\"";
     }
 }
