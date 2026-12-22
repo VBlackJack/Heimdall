@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: Four tools follow a language change while they are open
+
+- Network Cartography: changing the interface language translates the knowledge base, statistics and comparison lines and the "No comparison" entry. A comparison you closed no longer comes back.
+- SecNumCloud Audit: the "Detected" line and the gateway note are translated, and the button still reads "Stop" during an audit.
+- Password generator: the chosen preset stays selected. The list went back to "Custom", although the settings had not changed.
+- Ping Monitor: the button still reads "Stop" during a ping, and the count of sent pings is no longer erased.
+
 ## 2026-12-22: Three tools keep a choice when the language changes
 
 - DNS Lookup: changing the interface language while the tool is open keeps the chosen DNS server. It went back to "System" without a word, so the next lookup was sent to another server.
