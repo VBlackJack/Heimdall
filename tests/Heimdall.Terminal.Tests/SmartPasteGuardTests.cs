@@ -269,4 +269,102 @@ public class SmartPasteGuardTests
         Assert.Contains("wget | sh", patterns);
         Assert.Contains(":(){ :|:&};:", patterns);
     }
+
+    private const string PasteStart = "\u001b[200~";
+    private const string PasteEnd = "\u001b[201~";
+
+    [Theory]
+    [InlineData("\u000f")]
+    [InlineData("\u000d")]
+    public void ReviewClipboard_EndOfPasteFollowedBySubmit_AsksAndCannotLeaveThePaste(string submit)
+    {
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard("id" + PasteEnd + submit);
+
+        Assert.True(review.RequiresConfirmation);
+        Assert.Equal("id" + submit, review.Text);
+        Assert.DoesNotContain("\u001b", review.Preview, StringComparison.Ordinal);
+        Assert.Contains("\\u{001b}[201~", review.Preview);
+    }
+
+    [Theory]
+    [InlineData("a" + PasteStart + "b", "ab")]
+    [InlineData("a" + PasteEnd + "b", "ab")]
+    [InlineData("a\u009b200~b\u009b201~c", "abc")]
+    [InlineData("a\u001b[20" + PasteEnd + "1~b", "ab")]
+    [InlineData("a\u001b[2" + "\u001b[20" + PasteStart + "1~" + "01~b", "ab")]
+    public void ReviewClipboard_NeutralisesEveryPasteMarker(string clipboard, string expected)
+    {
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard(clipboard);
+
+        Assert.Equal(expected, review.Text);
+        Assert.True(review.RequiresConfirmation);
+    }
+
+    [Theory]
+    [InlineData("\u0003")]
+    [InlineData("\u000c")]
+    [InlineData("\u001b")]
+    [InlineData("\u007f")]
+    [InlineData("\u0085")]
+    [InlineData("\u009b")]
+    [InlineData("\0")]
+    public void ReviewClipboard_ControlCharacter_AsksAndKeepsIt(string control)
+    {
+        string clipboard = "echo a" + control + "b";
+
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard(clipboard);
+
+        Assert.True(review.RequiresConfirmation);
+        Assert.Equal(1, review.ControlCharacterCount);
+        Assert.Equal(clipboard, review.Text);
+        Assert.DoesNotContain(control, review.Preview, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReviewClipboard_DangerousCommandHiddenByAMarker_IsDangerous()
+    {
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard("rm -r" + PasteEnd + "f /");
+
+        Assert.Equal(SmartPasteGuard.PasteRisk.Dangerous, review.Risk);
+    }
+
+    [Theory]
+    [InlineData("ls -la")]
+    [InlineData("printf 'a\tb'")]
+    [InlineData("echo \u00e9\u00e8\u00e0 \u65e5\u672c")]
+    public void ReviewClipboard_TabAndAccents_StaySafe(string clipboard)
+    {
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard(clipboard);
+
+        Assert.False(review.RequiresConfirmation);
+        Assert.Equal(clipboard, review.Text);
+        Assert.Equal(clipboard, review.Preview);
+    }
+
+    [Fact]
+    public void ReviewClipboard_NormalMultiLineText_IsUnchanged()
+    {
+        const string Clipboard = "if true; then\r\n\techo a\r\nfi\n";
+
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard(Clipboard);
+
+        Assert.Equal(SmartPasteGuard.PasteRisk.MultiLine, review.Risk);
+        Assert.Equal(0, review.ControlCharacterCount);
+        Assert.Equal(Clipboard, review.Text);
+        Assert.Equal(Clipboard, review.Preview);
+    }
+
+    [Fact]
+    public void ReviewClipboard_LoneCarriageReturn_Asks()
+    {
+        Assert.True(SmartPasteGuard.ReviewClipboard("\r").RequiresConfirmation);
+    }
+
+    [Fact]
+    public void ReviewClipboard_PreviewKeepsLineBreaksAndTabs()
+    {
+        ClipboardPasteReview review = SmartPasteGuard.ReviewClipboard("a\tb\r\n\u000cc\rd");
+
+        Assert.Equal("a\tb\n\\u{000c}c\nd", review.Preview);
+    }
 }

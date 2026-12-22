@@ -150,6 +150,35 @@
             pointer-events: none;
         }
 
+        #link-hint {
+            display: none;
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            bottom: 8px;
+            width: fit-content;
+            max-width: calc(100% - 24px);
+            box-sizing: border-box;
+            overflow-wrap: anywhere;
+            pointer-events: none;
+            z-index: 100;
+            background: var(--search-bar-bg);
+            color: var(--search-text);
+            border: 1px solid var(--search-border);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 12px;
+        }
+
+        #link-hint.visible {
+            display: block;
+        }
+
+        #link-hint.top {
+            top: 8px;
+            bottom: auto;
+        }
+
         #copy-indicator.visible {
             bottom: 8px;
             right: 12px;
@@ -232,6 +261,7 @@
         <button class="search-btn" id="search-close" title="{{TERMINAL_SEARCH_CLOSE_LABEL}}" aria-label="{{TERMINAL_SEARCH_CLOSE_LABEL}}">&#x2715;</button>
     </div>
     <div id="copy-indicator" role="status" aria-live="polite"></div>
+    <div id="link-hint" role="tooltip"><div id="link-hint-address" dir="ltr"></div><div id="link-hint-action"></div></div>
     <div id="terminal"></div>
     <script>
         (function () {
@@ -242,6 +272,9 @@
             var searchBar = document.getElementById('search-bar');
             var searchInput = document.getElementById('search-input');
             var copyIndicator = document.getElementById('copy-indicator');
+            var linkHint = document.getElementById('link-hint');
+            var linkHintAddress = document.getElementById('link-hint-address');
+            var linkHintAction = document.getElementById('link-hint-action');
             var term = null;
             var fitAddon = null;
             var ready = false;
@@ -341,6 +374,8 @@
             var copyKeyCode = 67;
             // How long the "Copied" indicator stays on screen.
             var copyIndicatorShowMilliseconds = 1500;
+            // A failure is a sentence to read, so it stays longer than "Copied".
+            var copyFailureShowMilliseconds = 4000;
             // How long after an explicit copy the host's confirmation is still accepted.
             var copyConfirmationTimeoutMilliseconds = 3000;
             // True from an explicit copy request until the host confirms the clipboard write, or it times out.
@@ -360,6 +395,16 @@
             var suppressSelectionCopy = false;
             var copyOnSelect = /*{{TERMINAL_COPY_ON_SELECT}}*/;
             var copiedIndicatorText = /*{{TERMINAL_COPIED_LITERAL}}*/;
+            var copyFailedText = /*{{TERMINAL_COPY_FAILED_LITERAL}}*/;
+            var copyTooLargeText = /*{{TERMINAL_COPY_TOO_LARGE_LITERAL}}*/;
+            // False on the recording player, where no link opens.
+            var linksOpenable = true;
+            var linkHintText = /*{{TERMINAL_LINK_HINT_LITERAL}}*/;
+            // Longest address the hyperlink hint writes; scheme and host come first and are kept.
+            var linkHintMaxChars = 300;
+            // Characters that would hide or reorder part of an address: controls, format
+            // characters (bidirectional overrides, zero width), line separators, odd spaces.
+            var linkHintHiddenCharacters = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]|(?! )\p{Zs}/gu;
             var sessionEndedMarked = 'marked';
             var sessionEndedText = /*{{TERMINAL_SESSION_ENDED_LITERAL}}*/;
             var sessionEndedColor = '\x1b[33m';
@@ -1136,8 +1181,50 @@
                 sessionEndedText = labels.sessionEnded;
                 copiedIndicatorText = labels.copied;
                 if (copyIndicator.classList.contains('visible')) {
-                    copyIndicator.textContent = copiedIndicatorText;
+                    if (copyIndicator.textContent === copyFailedText) {
+                        copyIndicator.textContent = labels.copyFailed;
+                    } else if (copyIndicator.textContent === copyTooLargeText) {
+                        copyIndicator.textContent = labels.copyTooLarge;
+                    } else {
+                        copyIndicator.textContent = copiedIndicatorText;
+                    }
                 }
+                copyFailedText = labels.copyFailed;
+                copyTooLargeText = labels.copyTooLarge;
+                linkHintText = labels.linkHint;
+            }
+
+            // The address of a hyperlink as it is safe to show.
+            function describeLinkAddress(uri) {
+                var address = uri;
+                try {
+                    var parsed = new URL(uri);
+                    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                        // Without the user part: "https://bank.example@evil.example" reads
+                        // as the bank and leads elsewhere.
+                        address = parsed.protocol + '//' + parsed.host + parsed.pathname + parsed.search + parsed.hash;
+                    }
+                } catch (error) {
+                    // Not parsable: shown as written.
+                }
+                address = address.replace(linkHintHiddenCharacters, function (character) {
+                    return '\\u{' + character.codePointAt(0).toString(16) + '}';
+                });
+                return address.length > linkHintMaxChars
+                    ? address.substring(0, linkHintMaxChars) + '...'
+                    : address;
+            }
+
+            function showLinkHint(event, uri) {
+                linkHintAddress.textContent = describeLinkAddress(uri);
+                linkHintAction.textContent = linksOpenable ? linkHintText : '';
+                // In the half away from the pointer, so it does not cover the link.
+                linkHint.classList.toggle('top', event.clientY > window.innerHeight / 2);
+                linkHint.classList.add('visible');
+            }
+
+            function hideLinkHint() {
+                linkHint.classList.remove('visible');
             }
 
             // Marks that an explicit copy was posted: the indicator waits for the host's confirmation.
@@ -1160,6 +1247,29 @@
                     copyIndicator.classList.remove('visible');
                     copyIndicator.textContent = '';
                 }, copyIndicatorShowMilliseconds);
+            }
+
+            // The host did not write the clipboard: said for every copy, copy-on-select
+            // included, since the user would otherwise paste something else.
+            function showCopyFailure(text) {
+                copyConfirmationExpectedAt = 0;
+                copyIndicator.textContent = text;
+                copyIndicator.classList.add('visible');
+                clearTimeout(copyIndicatorHandle);
+                copyIndicatorHandle = setTimeout(function () {
+                    copyIndicator.classList.remove('visible');
+                    copyIndicator.textContent = '';
+                }, copyFailureShowMilliseconds);
+            }
+
+            // Copy-on-select confirms nothing, so a later copy that worked has to take the
+            // failure text down itself.
+            function clearCopyFailure() {
+                if (copyIndicator.textContent === copyFailedText || copyIndicator.textContent === copyTooLargeText) {
+                    clearTimeout(copyIndicatorHandle);
+                    copyIndicator.classList.remove('visible');
+                    copyIndicator.textContent = '';
+                }
             }
 
             // True when the selection overlaps the rows on screen. Selection positions are 0-based
@@ -1189,6 +1299,9 @@
                 }
                 postMessage('clipboard-write:' + stringToBase64(selection));
                 expectCopyConfirmation();
+                // A zero-length selection first: xterm raises no change when the cells of its
+                // previous selection are selected again, and would leave this one untracked.
+                term.select(0, 0, 0);
                 term.clearSelection();
                 return true;
             }
@@ -1311,7 +1424,18 @@
                 }
 
                 if (message.indexOf('clipboard-copied:') === 0) {
+                    clearCopyFailure();
                     showCopyConfirmation();
+                    return;
+                }
+
+                if (message.indexOf('clipboard-copy-failed:') === 0) {
+                    showCopyFailure(copyFailedText);
+                    return;
+                }
+
+                if (message.indexOf('clipboard-copy-too-large:') === 0) {
+                    showCopyFailure(copyTooLargeText);
                     return;
                 }
 
@@ -1342,8 +1466,18 @@
                     fontSize: baseFontSize,
                     scrollback: scrollbackLines,
                     linkHandler: {
+                        // A hyperlink's text need not be its address: opened only with a
+                        // modifier, as plain URLs are, and the address shown on hover.
                         activate: function (event, uri) {
-                            postMessage('open-url:' + uri);
+                            if (event.ctrlKey || event.metaKey) {
+                                postMessage('open-url:' + uri);
+                            }
+                        },
+                        hover: function (event, uri) {
+                            showLinkHint(event, uri);
+                        },
+                        leave: function () {
+                            hideLinkHint();
                         }
                     },
                     theme: /*{{TERMINAL_THEME}}*/
@@ -1716,6 +1850,15 @@
                         }
                     }
                 }, { passive: false });
+
+                // Any other native paste (a keyboard Paste key, an input method) takes the same
+                // road: captured before xterm's own listeners, which would send the clipboard to
+                // the shell without the host's paste guard seeing it.
+                terminalElement.addEventListener('paste', function (event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    postMessage('clipboard-read:');
+                }, true);
 
                 // ── Right-click paste (via C# host clipboard) ─────
                 // Shift+right-click asks the host for its menu instead, carrying the selection

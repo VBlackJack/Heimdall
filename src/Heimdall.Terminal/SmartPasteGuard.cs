@@ -14,9 +14,32 @@
  * limitations under the License.
  */
 
+using System.Text;
 using System.Text.RegularExpressions;
+using Heimdall.Core.Utilities;
 
 namespace Heimdall.Terminal;
+
+/// <summary>
+/// What a clipboard paste would send, and what the user must be shown before it does.
+/// </summary>
+/// <param name="Text">The text to hand to the terminal, without bracketed-paste markers.</param>
+/// <param name="Preview">
+/// The clipboard text itself, or, when it holds control characters, a copy with each of them
+/// written out.
+/// </param>
+/// <param name="Risk">The risk level of <paramref name="Text"/>.</param>
+/// <param name="ControlCharacterCount">How many control characters the clipboard held.</param>
+public sealed record ClipboardPasteReview(
+    string Text,
+    string Preview,
+    SmartPasteGuard.PasteRisk Risk,
+    int ControlCharacterCount)
+{
+    /// <summary>Whether the user has to agree before anything is sent.</summary>
+    public bool RequiresConfirmation =>
+        Risk != SmartPasteGuard.PasteRisk.Safe || ControlCharacterCount > 0;
+}
 
 /// <summary>
 /// Evaluates clipboard text before pasting into a terminal session.
@@ -25,6 +48,16 @@ namespace Heimdall.Terminal;
 /// </summary>
 public static partial class SmartPasteGuard
 {
+    /// <summary>
+    /// The sequences that open and close a bracketed paste, with the 7-bit and the 8-bit CSI.
+    /// A paste holding the closing one leaves the bracket, and what follows is typed input.
+    /// </summary>
+    private static readonly string[] BracketedPasteMarkers =
+        ["\u001b[200~", "\u001b[201~", "\u009b200~", "\u009b201~"];
+
+    /// <summary>The character every bracketed-paste marker ends with.</summary>
+    private const char PasteMarkerEnd = '~';
+
     /// <summary>
     /// Risk level of pasted text.
     /// </summary>
@@ -113,6 +146,102 @@ public static partial class SmartPasteGuard
             return isProduction ? PasteRisk.Dangerous : PasteRisk.MultiLine;
 
         return PasteRisk.Safe;
+    }
+
+    /// <summary>
+    /// Reviews text read from the clipboard: bracketed-paste markers are removed, and any
+    /// control character other than a tab or a line break requires the user's agreement.
+    /// </summary>
+    /// <remarks>
+    /// Clipboard only. Typed input is full of control characters (arrows, Backspace, Ctrl+C),
+    /// so <see cref="Evaluate"/>, which broadcast typing also goes through, does not look for them.
+    /// </remarks>
+    public static ClipboardPasteReview ReviewClipboard(string text, bool isProduction = false)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        string sendable = RemoveBracketedPasteMarkers(text);
+        int controlCharacterCount = text.Count(IsUnexpectedControl);
+        return new ClipboardPasteReview(
+            sendable,
+            controlCharacterCount == 0 ? text : WriteOutControls(text),
+            Evaluate(sendable, isProduction),
+            controlCharacterCount);
+    }
+
+    private static bool IsUnexpectedControl(char character)
+        => char.IsControl(character) && character is not ('\t' or '\r' or '\n');
+
+    /// <summary>
+    /// Removes every marker, including one that only forms once another is gone: each character
+    /// is checked against the end of what has been kept, so the pass stays linear.
+    /// </summary>
+    private static string RemoveBracketedPasteMarkers(string text)
+    {
+        StringBuilder kept = new(text.Length);
+        foreach (char character in text)
+        {
+            kept.Append(character);
+            if (character != PasteMarkerEnd)
+            {
+                continue;
+            }
+
+            foreach (string marker in BracketedPasteMarkers)
+            {
+                if (EndsWith(kept, marker))
+                {
+                    kept.Length -= marker.Length;
+                    break;
+                }
+            }
+        }
+
+        return kept.ToString();
+    }
+
+    private static bool EndsWith(StringBuilder builder, string suffix)
+    {
+        int offset = builder.Length - suffix.Length;
+        if (offset < 0)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < suffix.Length; index++)
+        {
+            if (builder[offset + index] != suffix[index])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Writes each control character out, leaving tabs and line breaks as they are so that the
+    /// preview keeps the shape of the text.
+    /// </summary>
+    private static string WriteOutControls(string text)
+    {
+        // Not ReplaceLineEndings: it would also turn a form feed or U+0085 into a line break
+        // and hide the very character the preview has to show.
+        string lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        StringBuilder preview = new(lines.Length);
+        foreach (char character in lines)
+        {
+            if (IsUnexpectedControl(character))
+            {
+                preview.Append(UntrustedText.MakeVisible(character.ToString(), UntrustedText.NoLengthLimit));
+            }
+            else
+            {
+                preview.Append(character);
+            }
+        }
+
+        return preview.ToString();
     }
 
     /// <summary>

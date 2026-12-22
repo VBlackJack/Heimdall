@@ -12,6 +12,14 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: Terminal paste, copy and link safety
+
+- Security: a pasted clipboard can no longer break out of bracketed paste and run a command. Paste-boundary sequences are removed, and any other control character is shown in the preview and must be confirmed.
+- Broadcast mode no longer asks for confirmation each time Enter is typed.
+- Selecting the same terminal text again right after copying it with Ctrl+C is recognised, so Ctrl+C copies instead of interrupting. Selecting it again after typing in between is still not recognised.
+- The terminal and the recording player now say when text could not be copied to the clipboard, and the terminal says when a selection is too large to copy.
+- A terminal hyperlink now shows its real address on hover and opens only with Ctrl+click. In the recording player it shows the address only.
+
 ## 2026-12-16: Terminal copy gestures follow the Windows Terminal style
 
 - Terminal: selecting text no longer copies it by default. Right-click copies the selection and clears it when you made one that is still visible on screen, and pastes otherwise; Ctrl+C copies and clears it in that same case and otherwise reaches the shell and interrupts as usual. Ctrl+Shift+C still copies; Ctrl+V, Ctrl+Shift+V and Shift+Insert still paste with the existing confirmation for multi-line or dangerous text; Shift+right-click still opens the Heimdall menu. A short "Copied" indicator appears after a copy by right-click, Ctrl+C or Ctrl+Shift+C.

@@ -121,6 +121,41 @@ public class BroadcastFanoutTests
         Assert.Equal(SmartPasteGuard.PasteRisk.Dangerous, seenRisk);
     }
 
+    [Theory]
+    [InlineData("\r", false)]
+    [InlineData("\r", true)]
+    [InlineData("\u001b[A", true)]
+    [InlineData("\u007f", true)]
+    [InlineData("\u0003", true)]
+    public void Dispatch_TypedKey_IsSentWithoutConfirming(string key, bool isProduction)
+    {
+        bool confirmConsulted = false;
+
+        int written = BroadcastFanout.Dispatch(
+            Bytes(key),
+            isProduction,
+            new List<Action<byte[]>> { _ => { } },
+            _ => { confirmConsulted = true; return false; });
+
+        Assert.Equal(1, written);
+        Assert.False(confirmConsulted);
+    }
+
+    [Theory]
+    [InlineData("\r\r")]
+    [InlineData("id\r")]
+    [InlineData("\u001b\r")]
+    public void Dispatch_MoreThanALoneReturn_StillAsks(string payload)
+    {
+        int written = BroadcastFanout.Dispatch(
+            Bytes(payload),
+            isProduction: false,
+            new List<Action<byte[]>> { _ => { } },
+            _ => false);
+
+        Assert.Equal(0, written);
+    }
+
     [Fact]
     public void Dispatch_SkipsDisposedSubscriber_AndKeepsWritingOthers()
     {

@@ -23,7 +23,8 @@ namespace Heimdall.App.ViewModels.Dialogs;
 public enum PasteRisk
 {
     MultiLine,
-    Dangerous
+    Dangerous,
+    ControlCharacters
 }
 
 /// <summary>
@@ -38,13 +39,15 @@ public sealed partial class PasteConfirmDialogViewModel : ObservableObject
     public PasteConfirmDialogViewModel(
         PasteRisk risk,
         string previewText,
-        LocalizationManager localizer)
+        LocalizationManager localizer,
+        int controlCharacterCount = 0)
     {
         ArgumentNullException.ThrowIfNull(previewText);
         ArgumentNullException.ThrowIfNull(localizer);
 
         _localizer = localizer;
         Risk = risk;
+        ControlCharacterCount = controlCharacterCount;
         LineCount = CountLines(previewText);
         PreviewText = TruncatePreview(previewText, PreviewMaxLines, PreviewMaxChars);
         IsTruncated = PreviewText.Length < previewText.Length
@@ -55,6 +58,8 @@ public sealed partial class PasteConfirmDialogViewModel : ObservableObject
 
     public int LineCount { get; }
 
+    public int ControlCharacterCount { get; }
+
     public string PreviewText { get; }
 
     public bool IsTruncated { get; }
@@ -63,15 +68,32 @@ public sealed partial class PasteConfirmDialogViewModel : ObservableObject
 
     public bool IsMultiLine => Risk == PasteRisk.MultiLine;
 
-    public string Title => _localizer[
-        IsDangerous ? "PasteWarningTitle" : "PasteMultiLineTitle"];
+    public string Title => _localizer[Risk switch
+    {
+        PasteRisk.Dangerous => "PasteWarningTitle",
+        PasteRisk.ControlCharacters => "PasteControlCharactersTitle",
+        _ => "PasteMultiLineTitle",
+    }];
 
-    public string Message => IsDangerous
-        ? _localizer["PasteWarningMessage"]
-        : string.Format(
-            System.Globalization.CultureInfo.CurrentCulture,
-            _localizer["PasteMultiLineMessage"],
-            LineCount);
+    public string Message => Risk switch
+    {
+        PasteRisk.Dangerous when ControlCharacterCount > 0 =>
+            ControlCharactersMessage + "\n\n" + _localizer["PasteWarningMessage"],
+        PasteRisk.Dangerous => _localizer["PasteWarningMessage"],
+        PasteRisk.ControlCharacters when LineCount > 1 => ControlCharactersMessage + "\n\n" + MultiLineMessage,
+        PasteRisk.ControlCharacters => ControlCharactersMessage,
+        _ => MultiLineMessage,
+    };
+
+    private string MultiLineMessage => string.Format(
+        System.Globalization.CultureInfo.CurrentCulture,
+        _localizer["PasteMultiLineMessage"],
+        LineCount);
+
+    private string ControlCharactersMessage => string.Format(
+        System.Globalization.CultureInfo.CurrentCulture,
+        _localizer["PasteControlCharactersMessage"],
+        ControlCharacterCount);
 
     public string CancelButtonText => _localizer["BtnCancel"];
 

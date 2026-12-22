@@ -65,6 +65,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private const string MsgClipboardWrite = "clipboard-write:";
     private const string MsgClipboardRead = "clipboard-read:";
     internal const string MsgClipboardCopied = "clipboard-copied:";
+    internal const string MsgClipboardCopyFailed = "clipboard-copy-failed:";
+    internal const string MsgClipboardCopyTooLarge = "clipboard-copy-too-large:";
     private const string MsgFileDrop = "file-drop:";
     private const string MsgLastCmdOutput = "last-cmd-output:";
     private const string MsgCopyLastCommandOutput = "copy-last-command-output:";
@@ -1445,6 +1447,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             string base64 = message[MsgClipboardWrite.Length..];
             if (!TryAcceptInboundBase64Payload("clipboard-write", base64))
             {
+                PostTerminalMessage(MsgClipboardCopyTooLarge);
                 return;
             }
 
@@ -1462,6 +1465,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             catch (Exception ex)
             {
                 Core.Logging.FileLogger.Warn($"EmbeddedSSH clipboard-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                PostTerminalMessage(MsgClipboardCopyFailed);
             }
             return;
         }
@@ -1498,29 +1502,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                     string text = Clipboard.GetText();
                     if (!string.IsNullOrEmpty(text))
                     {
-                        Heimdall.Terminal.SmartPasteGuard.PasteRisk risk =
-                            Heimdall.Terminal.SmartPasteGuard.Evaluate(text);
+                        Heimdall.Terminal.ClipboardPasteReview review =
+                            Heimdall.Terminal.SmartPasteGuard.ReviewClipboard(text);
 
-                        if (risk == Heimdall.Terminal.SmartPasteGuard.PasteRisk.Dangerous)
+                        if (review.RequiresConfirmation && !ConfirmPaste(review))
                         {
-                            if (!ConfirmPaste(
-                                text,
-                                AppDialogViewModels.PasteRisk.Dangerous))
-                            {
-                                return;
-                            }
-                        }
-                        else if (risk == Heimdall.Terminal.SmartPasteGuard.PasteRisk.MultiLine)
-                        {
-                            if (!ConfirmPaste(
-                                text,
-                                AppDialogViewModels.PasteRisk.MultiLine))
-                            {
-                                return;
-                            }
+                            return;
                         }
 
-                        string base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+                        string base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(review.Text));
                         PostTerminalMessage(MsgClipboardPaste + base64);
                     }
                 }
@@ -1794,8 +1784,15 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         return text[..LoggedWebViewTextLimit] + "...";
     }
 
-    private bool ConfirmPaste(string text, AppDialogViewModels.PasteRisk risk)
+    private bool ConfirmPaste(Heimdall.Terminal.ClipboardPasteReview review)
     {
+        AppDialogViewModels.PasteRisk risk = review.Risk switch
+        {
+            Heimdall.Terminal.SmartPasteGuard.PasteRisk.Dangerous => AppDialogViewModels.PasteRisk.Dangerous,
+            _ when review.ControlCharacterCount > 0 => AppDialogViewModels.PasteRisk.ControlCharacters,
+            _ => AppDialogViewModels.PasteRisk.MultiLine,
+        };
+
         if (_localizer is null)
         {
             // Themed PasteConfirmDialog needs a localizer; if the field is not set
@@ -1803,13 +1800,14 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // dialog routed through IDialogService. Use locale keys via the
             // application-level LocalizationManager when accessible, otherwise
             // refuse the paste to avoid an unthemed native dialog.
-            return ConfirmPasteViaDialogService(text, risk);
+            return ConfirmPasteViaDialogService(review.Preview, risk);
         }
 
         var viewModel = new AppDialogViewModels.PasteConfirmDialogViewModel(
             risk,
-            text,
-            _localizer);
+            review.Preview,
+            _localizer,
+            review.ControlCharacterCount);
         var dialog = new AppDialogs.PasteConfirmDialog
         {
             Owner = Window.GetWindow(this),
@@ -1833,9 +1831,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             return false;
         }
 
-        string titleKey = risk == AppDialogViewModels.PasteRisk.Dangerous
-            ? "PasteConfirmDangerousTitle"
-            : "PasteConfirmMultiLineTitle";
+        string titleKey = risk switch
+        {
+            AppDialogViewModels.PasteRisk.Dangerous => "PasteConfirmDangerousTitle",
+            AppDialogViewModels.PasteRisk.ControlCharacters => "PasteControlCharactersTitle",
+            _ => "PasteConfirmMultiLineTitle",
+        };
 
         var localizer = services?.GetService(typeof(Core.Localization.LocalizationManager))
             as Core.Localization.LocalizationManager;
@@ -2826,6 +2827,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_THEME}}*/", themeJson, StringComparison.Ordinal);
         html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", "false", StringComparison.Ordinal);
+        // The player launches nothing from a recording, so its page offers no link to open.
+        html = html.Replace("var linksOpenable = true;", "var linksOpenable = false;", StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_BG}}*/", ExtractThemeColor(themeJson, "background", "#282A36"), StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_FG}}*/", ExtractThemeColor(themeJson, "foreground", "#F8F8F2"), StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_CURSOR}}*/", ExtractThemeColor(themeJson, "cursor", "#BD93F9"), StringComparison.Ordinal);
