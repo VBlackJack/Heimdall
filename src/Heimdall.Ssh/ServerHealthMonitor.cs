@@ -199,7 +199,13 @@ public sealed class ServerHealthMonitor : IDisposable
             }
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _pollTask = PollLoopAsync(client, _commandRunnerFactory(client), _cts.Token);
+            CancellationToken token = _cts.Token;
+            IHealthCommandRunner commandRunner = _commandRunnerFactory(client);
+
+            // The first reading starts with synchronous SSH work and the caller is the UI
+            // thread. The token is not handed to Task.Run: a stop right after the start must
+            // end the task cleanly, not cancel it before the loop has run.
+            _pollTask = Task.Run(() => PollLoopAsync(client, commandRunner, token));
         }
 
         return Task.CompletedTask;

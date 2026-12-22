@@ -110,6 +110,64 @@ public sealed class ServerHealthMonitorTests
         Assert.Equal(40, data.DiskPercent);
     }
 
+    /// <summary>
+    /// The application starts the monitor from the UI thread, and the first reading begins
+    /// with synchronous SSH work. It must not run on the thread that called StartAsync.
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_FirstReading_DoesNotRunOnTheCallerThread()
+    {
+        using var client = new ConnectedTestSshClient();
+        var runner = new ThreadRecordingHealthCommandRunner();
+        using var monitor = new ServerHealthMonitor(_ => runner);
+        using var release = new ManualResetEventSlim();
+        int callerThreadId = 0;
+        Task? pollTask = null;
+
+        // A dedicated thread kept alive until the reading is seen, so that its id cannot be
+        // reused by the thread the reading runs on.
+        var caller = new Thread(() =>
+        {
+            callerThreadId = Environment.CurrentManagedThreadId;
+            monitor.StartAsync(client).GetAwaiter().GetResult();
+            pollTask = GetPollTask(monitor);
+            release.Wait(SignalBackstop);
+        });
+        caller.Start();
+
+        try
+        {
+            int readingThreadId = await runner.ReadingThreadId.WaitAsync(SignalBackstop);
+
+            Assert.NotEqual(callerThreadId, readingThreadId);
+        }
+        finally
+        {
+            release.Set();
+            caller.Join();
+            await monitor.StopAsync().WaitAsync(SignalBackstop);
+        }
+
+        Assert.NotNull(pollTask);
+    }
+
+    [Fact]
+    public async Task StopAsync_RightAfterStart_EndsThePollTaskWithoutCancelling()
+    {
+        using var client = new ConnectedTestSshClient();
+        using var cancellationSource = new CancellationTokenSource();
+        cancellationSource.Cancel();
+        var runner = new BlockingHealthCommandRunner();
+        using var monitor = new ServerHealthMonitor(_ => runner);
+
+        await monitor.StartAsync(client, cancellationSource.Token);
+        Task pollTask = GetPollTask(monitor);
+        await pollTask.WaitAsync(PollLoopExitBackstop);
+
+        Assert.True(pollTask.IsCompletedSuccessfully);
+        await monitor.StopAsync().WaitAsync(SignalBackstop);
+    }
+
     [Fact]
     public async Task StopAsync_AllowsImmediateRestart()
     {
@@ -283,6 +341,20 @@ public sealed class ServerHealthMonitorTests
         Assert.NotNull(field);
         Task? task = Assert.IsAssignableFrom<Task>(field.GetValue(monitor));
         return task;
+    }
+
+    private sealed class ThreadRecordingHealthCommandRunner : IHealthCommandRunner
+    {
+        private readonly TaskCompletionSource<int> _readingThreadId = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<int> ReadingThreadId => _readingThreadId.Task;
+
+        public async Task<string> RunAsync(string command, CancellationToken cancellationToken)
+        {
+            _readingThreadId.TrySetResult(Environment.CurrentManagedThreadId);
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return string.Empty;
+        }
     }
 
     private sealed class BlockingHealthCommandRunner : IHealthCommandRunner
