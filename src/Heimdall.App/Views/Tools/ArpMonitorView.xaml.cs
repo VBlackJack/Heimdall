@@ -216,11 +216,11 @@ public partial class ArpMonitorView : UserControl, IToolView
 
     private void SyncViewShell()
     {
-        // Every path below either hides the error or writes the view model's.
-        _viewError = null;
-
+        // The view's own error is forgotten only where it is hidden or replaced. Showing the
+        // results leaves it on screen, so there it keeps the recipe a language change needs.
         if (_vm.IsRefreshing)
         {
+            _viewError = null;
             _viewState.Begin();
             return;
         }
@@ -229,6 +229,7 @@ public partial class ArpMonitorView : UserControl, IToolView
 
         if (_vm.HasError)
         {
+            _viewError = null;
             _viewState.ShowError(
                 _vm.ErrorMessage,
                 showEmptyState: !_vm.HasResults,
@@ -242,6 +243,7 @@ public partial class ArpMonitorView : UserControl, IToolView
         }
         else
         {
+            _viewError = null;
             _viewState.Reset();
         }
     }

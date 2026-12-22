@@ -109,6 +109,23 @@ public sealed class NetworkToolViewLanguageSourceTests
         Assert.DoesNotContain(directWrite, method, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheArpViewForgetsItsOwnErrorOnlyWhereItLeavesTheScreen()
+    {
+        const string Forget = "_viewError = null;";
+        string method = Method("ArpMonitorView.xaml.cs", "private void SyncViewShell()");
+
+        SourceStatements.AssertStatementChain(method, "if (_vm.IsRefreshing)", Forget);
+        SourceStatements.AssertStatementChain(method, "if (_vm.HasError)", Forget);
+        SourceStatements.AssertStatementChain(method, "else", Forget);
+
+        // Showing the results leaves the error on screen: nothing forgets it on the way there.
+        Assert.False(ViewSource.IsStatementOfTheMethodBody(method, Forget));
+        string shown = SourceStatements.AssertStatementChain(method, "if (_vm.HasResults)");
+        string otherwise = SourceStatements.AssertStatementChain(method, "else");
+        Assert.DoesNotContain("_viewError", shown[..^otherwise.Length], StringComparison.Ordinal);
+    }
+
     private static string Method(string file, string signature) => SourceStatements.Method(
         SourceStatements.Logic("src", "Heimdall.App", "Views", "Tools", file), signature);
 }
