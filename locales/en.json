@@ -117,6 +117,7 @@
   "ErrorSshCircularChainDependency": "Circular dependency detected in the gateway chain configuration.",
   "ErrorSshCredentialUnreadable": "A password or passphrase saved for a gateway on this route cannot be read on this machine or Windows account. Enter it again in the gateway settings.",
   "ErrorSshAgentKeyNotLoaded": "The agent key chosen for this session ({0}) is not loaded in any SSH agent Heimdall is set to use. Load it, or choose another key in the session's settings.",
+  "ErrorSshGatewayAgentKeyNotLoaded": "The agent key chosen for this gateway ({0}) is not loaded in any SSH agent Heimdall is set to use. Load it, or choose another key in the gateway's settings.",
   "ErrorSshAgentKeyNotInPageant": "The agent key chosen for this session ({0}) is not loaded in Pageant, which this connection needs. Load it in Pageant, or choose another key in the session's settings.",
   "ErrorSshAgentKeyLauncherUnsupported": "This session names one agent key, and the program used for this connection cannot be limited to it. Switch the session to the embedded terminal, or clear the chosen key.",
   "ErrorSshAgentKeyPlinkKeyFile": "This session names one agent key and also a key file, and this connection goes through Plink, which takes only one of the two. Remove the key file, clear the chosen agent key, or turn off agent forwarding.",
