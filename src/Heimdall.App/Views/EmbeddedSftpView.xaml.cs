@@ -1461,21 +1461,27 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// </summary>
     private void PasteFromAnyClipboard()
     {
-        bool hasFiles = ClipboardHasFileDrop();
-        if (_viewModel.HasClipboard
-            && _viewModel.IsConnected
+        bool canPasteRemote = _viewModel.HasClipboard && _viewModel.IsConnected;
+
+        // The two numbers are compared first: reading the list of files opens the Windows clipboard,
+        // and is only needed when something may have been put there since the remote copy.
+        if (canPasteRemote
             && !EmbeddedSftpViewModel.ExplorerCopyIsNewer(
                 _viewModel.Clipboard!.WindowsClipboardSequence,
                 WindowsClipboardSequence.Current(),
-                hasFiles))
+                clipboardHoldsFiles: true))
         {
             _viewModel.PasteCommand.Execute(null);
             return;
         }
 
-        if (hasFiles)
+        if (ClipboardHasFileDrop())
         {
             OnCtxPasteFromExplorerClick(this, new RoutedEventArgs());
+        }
+        else if (canPasteRemote)
+        {
+            _viewModel.PasteCommand.Execute(null);
         }
     }
 
