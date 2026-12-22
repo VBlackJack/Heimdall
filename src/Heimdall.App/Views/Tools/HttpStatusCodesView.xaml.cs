@@ -47,7 +47,9 @@ public partial class HttpStatusCodesView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
         BuildStatusCodes();
         ApplyGrouping();
@@ -184,10 +186,67 @@ public partial class HttpStatusCodesView : UserControl, IToolView
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e)
     {
         _collectionView?.Refresh();
+        UpdateNoResults();
+    }
+
+    private void UpdateNoResults()
+    {
         var visibleCount = _collectionView?.Cast<object>().Count() ?? 0;
         TxtNoResults.Visibility = visibleCount == 0 && !string.IsNullOrEmpty(TxtFilter.Text)
             ? Visibility.Visible
             : Visibility.Collapsed;
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+        RewriteStatusCodes();
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpHTTP").Replace("\\n", "\n");
+        }
+    }
+
+    /// <summary>
+    /// Builds the entries again in the current language. The filter text is applied again, the
+    /// selected code stays selected when it is still listed, and the list does not move.
+    /// </summary>
+    private void RewriteStatusCodes()
+    {
+        int? selectedCode = (StatusListView.SelectedItem as HttpStatusEntry)?.Code;
+        ScrollViewer? scroller = FindScrollViewer(StatusListView);
+        double offset = scroller?.VerticalOffset ?? 0;
+
+        BuildStatusCodes();
+        ApplyGrouping();
+        UpdateNoResults();
+
+        if (selectedCode is not null)
+        {
+            StatusListView.SelectedItem = _collectionView?
+                .Cast<HttpStatusEntry>()
+                .FirstOrDefault(entry => entry.Code == selectedCode);
+        }
+
+        if (scroller is not null)
+        {
+            StatusListView.UpdateLayout();
+            scroller.ScrollToVerticalOffset(offset);
+        }
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+            if ((child as ScrollViewer ?? FindScrollViewer(child)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private void OnItemDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -262,6 +321,7 @@ public partial class HttpStatusCodesView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         TxtFilter.TextChanged -= OnFilterTextChanged;
         StatusListView.MouseDoubleClick -= OnItemDoubleClick;
         StatusListView.KeyDown -= OnListKeyDown;
