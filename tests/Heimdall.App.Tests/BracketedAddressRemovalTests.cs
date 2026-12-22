@@ -22,6 +22,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Heimdall.App.Tests;
 
@@ -64,6 +65,27 @@ public sealed class BracketedAddressRemovalTests
         Assert.Null(store.GetEntry(Host, Port));
         Assert.Empty(viewModel.Rows);
         Assert.Equal($"[{Host}]:{Port}", Assert.Single(removedKeys));
+    }
+
+    [Fact]
+    public async Task ClearingTheGatewayFingerprint_OfABracketedAddress_LeavesAnotherPortAlone()
+    {
+        InMemoryConfigManager config = new();
+        await config.MergeSettingAsync(settings => settings.SshGateways =
+        [
+            new SshGatewayDto { Id = "a", Name = "a", Host = Host, Port = Port, HostKeyFingerprint = Fingerprint },
+            new SshGatewayDto { Id = "b", Name = "b", Host = Host, Port = 22, HostKeyFingerprint = Fingerprint },
+        ]);
+        using HostKeyPersistenceCoalescer coalescer = new(
+            config, new FakeTimeProvider(), TimeSpan.FromMilliseconds(250));
+
+        coalescer.ClearGatewayFingerprints($"[{Host}]:{Port}");
+        await coalescer.FlushAsync();
+
+        List<SshGatewayDto> gateways = [];
+        await config.MergeSettingAsync(settings => gateways = [.. settings.SshGateways]);
+        Assert.Null(gateways.Single(gateway => gateway.Id == "a").HostKeyFingerprint);
+        Assert.Equal(Fingerprint, gateways.Single(gateway => gateway.Id == "b").HostKeyFingerprint);
     }
 
     private const string HandlerSignature = "void ForgetGatewayFingerprintWhenUntrusted(string key)";
