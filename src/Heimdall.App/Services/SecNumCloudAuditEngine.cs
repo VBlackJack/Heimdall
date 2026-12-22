@@ -561,17 +561,14 @@ public sealed class SecNumCloudAuditEngine
     //  Phase 2: Network Security (Chapter NET - 4 checks)
     // ═══════════════════════════════════════════════════════════════════
 
-    internal AuditChapter BuildNetworkChapter() => new()
+    internal AuditChapter BuildNetworkChapter() => new("NET", () => _l("AuditChapterNetwork"), "SecNumCloud 3.2 - 9.1 Network Architecture")
     {
-        Id = "NET",
-        Name = _l("AuditChapterNetwork"),
-        SecNumCloudRef = "SecNumCloud 3.2 - 9.1 Network Architecture",
         Checks =
         [
-            new() { Id = "NET-01", Name = _l("AuditCheckNet01Name"), SecNumCloudClause = "9.1.2" },
-            new() { Id = "NET-02", Name = _l("AuditCheckNet02Name"), SecNumCloudClause = "9.1.3" },
-            new() { Id = "NET-03", Name = _l("AuditCheckNet03Name"), SecNumCloudClause = "9.1.4" },
-            new() { Id = "NET-04", Name = _l("AuditCheckNet04Name"), SecNumCloudClause = "9.1.1" },
+            new("NET-01", () => _l("AuditCheckNet01Name"), "9.1.2"),
+            new("NET-02", () => _l("AuditCheckNet02Name"), "9.1.3"),
+            new("NET-03", () => _l("AuditCheckNet03Name"), "9.1.4"),
+            new("NET-04", () => _l("AuditCheckNet04Name"), "9.1.1"),
         ],
     };
 
@@ -587,7 +584,7 @@ public sealed class SecNumCloudAuditEngine
         // A target that did not answer has no services: it is reported as not tested, never counted as clean.
         var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
         var unreachedHosts = hosts.Where(h => !h.IsAlive).ToList();
-        var noHostSummary = NoReachedHostSummary(snapshot);
+        string NoHostSummary() => NoReachedHostSummary(snapshot);
 
         // NET-01: Open ports inventory
         var net01 = chapter.Checks[0];
@@ -596,11 +593,9 @@ public sealed class SecNumCloudAuditEngine
             var totalOpen = 0;
             foreach (var host in unreachedHosts)
             {
-                net01.Evidence.Add(new AuditEvidence
-                {
-                    Host = host.IpAddress,
-                    Detail = _l("AuditEvidenceHostNotReached"),
-                });
+                net01.Evidence.Add(new AuditEvidence(
+                    host.IpAddress,
+                    () => _l("AuditEvidenceHostNotReached")));
             }
 
             foreach (var host in reachedHosts)
@@ -609,46 +604,46 @@ public sealed class SecNumCloudAuditEngine
                 totalOpen += openPorts.Count;
                 if (openPorts.Count > 0)
                 {
-                    net01.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = _countLocalizer.FormatCount(
+                    net01.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => _countLocalizer.FormatCount(
                             openPorts.Count,
                             "AuditEvidenceOpenPortsOne",
                             "AuditEvidenceOpenPorts",
                             openPorts.Count,
-                            string.Join(", ", openPorts.Select(p => $"{p.Port}/{p.ServiceName ?? _l("AuditServiceUnknown")}"))),
-                    });
+                            string.Join(", ", openPorts.Select(p => $"{p.Port}/{p.ServiceName ?? _l("AuditServiceUnknown")}")))));
                 }
             }
-            var openPortsText = _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen);
+            string OpenPortsText() =>
+                _countLocalizer.FormatCount(totalOpen, "AuditCountOpenPortsOne", "AuditCountOpenPorts", totalOpen);
             if (reachedHosts.Count == 0)
             {
                 net01.Status = AuditStatus.Skipped;
-                net01.Summary = noHostSummary;
+                net01.SetSummary(() => NoHostSummary());
             }
             else if (unreachedHosts.Count > 0)
             {
                 net01.Status = AuditStatus.Warning;
-                net01.Summary = _countLocalizer.FormatCount(
+                net01.SetSummary(() => _countLocalizer.FormatCount(
                     unreachedHosts.Count,
                     "AuditCheckNet01SummaryPartlyOne",
                     "AuditCheckNet01SummaryPartly",
-                    openPortsText,
+                    OpenPortsText(),
                     CountHosts(reachedHosts.Count),
-                    unreachedHosts.Count);
+                    unreachedHosts.Count));
             }
             else
             {
                 net01.Status = AuditStatus.Pass;
-                net01.Summary = string.Format(_l("AuditCheckNet01Summary"), openPortsText, CountHosts(reachedHosts.Count));
+                net01.SetSummary(() => string.Format(_l("AuditCheckNet01Summary"), OpenPortsText(), CountHosts(reachedHosts.Count)));
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             net01.Status = AuditStatus.Error;
-            net01.Summary = string.Format(_l("AuditCheckNet01Error"), ex.Message);
+            string error = ex.Message;
+            net01.SetSummary(() => string.Format(_l("AuditCheckNet01Error"), error));
         }
         CheckCompleted?.Invoke(net01);
         PhaseProgress?.Invoke(_l("AuditPhaseNameNetwork"), ++completed, total);
@@ -667,40 +662,39 @@ public sealed class SecNumCloudAuditEngine
                 if (nonStandard.Count > 0)
                 {
                     flaggedCount += nonStandard.Count;
-                    net02.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = _countLocalizer.FormatCount(
+                    net02.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => _countLocalizer.FormatCount(
                             nonStandard.Count,
                             "AuditEvidenceNonStdPortOne",
                             "AuditEvidenceNonStdPort",
                             string.Join(", ", nonStandard.Select(p =>
-                                $"{p.Port}/{p.ServiceName ?? _l("AuditServiceUnknown")}"))),
-                    });
+                                $"{p.Port}/{p.ServiceName ?? _l("AuditServiceUnknown")}")))));
                 }
             }
 
             if (reachedHosts.Count == 0)
             {
                 net02.Status = AuditStatus.Skipped;
-                net02.Summary = noHostSummary;
+                net02.SetSummary(() => NoHostSummary());
             }
             else if (flaggedCount == 0)
             {
                 net02.Status = AuditStatus.Pass;
-                net02.Summary = _l("AuditCheckNet02SummaryPass");
+                net02.SetSummary(() => _l("AuditCheckNet02SummaryPass"));
             }
             else
             {
                 net02.Status = AuditStatus.Warning;
-                net02.Summary = _countLocalizer.FormatCount(flaggedCount, "AuditCheckNet02SummaryWarnOne", "AuditCheckNet02SummaryWarn", flaggedCount);
+                net02.SetSummary(() => _countLocalizer.FormatCount(flaggedCount, "AuditCheckNet02SummaryWarnOne", "AuditCheckNet02SummaryWarn", flaggedCount));
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             net02.Status = AuditStatus.Error;
-            net02.Summary = string.Format(_l("AuditCheckNet02Error"), ex.Message);
+            string error = ex.Message;
+            net02.SetSummary(() => string.Format(_l("AuditCheckNet02Error"), error));
         }
         CheckCompleted?.Invoke(net02);
         PhaseProgress?.Invoke(_l("AuditPhaseNameNetwork"), ++completed, total);
@@ -715,7 +709,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             net03.Status = AuditStatus.Error;
-            net03.Summary = string.Format(_l("AuditCheckNet03Error"), ex.Message);
+            string error = ex.Message;
+            net03.SetSummary(() => string.Format(_l("AuditCheckNet03Error"), error));
         }
         CheckCompleted?.Invoke(net03);
         PhaseProgress?.Invoke(_l("AuditPhaseNameNetwork"), ++completed, total);
@@ -736,25 +731,23 @@ public sealed class SecNumCloudAuditEngine
             {
                 foreach (var vlan in vlans)
                 {
-                    net04.Evidence.Add(new AuditEvidence
-                    {
-                        Host = vlan.Subnet,
-                        Detail = _countLocalizer.FormatCount(
+                    net04.Evidence.Add(new AuditEvidence(
+                        vlan.Subnet,
+                        () => _countLocalizer.FormatCount(
                             vlan.MemberIps.Count,
                             "AuditEvidenceVlanOne",
                             "AuditEvidenceVlan",
                             vlan.VlanId?.ToString() ?? "N/A",
                             vlan.Name,
-                            vlan.MemberIps.Count),
-                    });
+                            vlan.MemberIps.Count)));
                 }
             }
 
             net04.Status = reachedHosts.Count == 0
                 ? AuditStatus.Skipped
                 : subnets.Count > 1 ? AuditStatus.Pass : AuditStatus.Warning;
-            net04.Summary = reachedHosts.Count == 0
-                ? noHostSummary
+            net04.SetSummary(() => reachedHosts.Count == 0
+                ? NoHostSummary()
                 : snapshot?.DetectedVlans is { Count: > 0 }
                 ? string.Format(
                     _l("AuditCheckNet04SummaryVlan"),
@@ -764,13 +757,14 @@ public sealed class SecNumCloudAuditEngine
                         "AuditCountVlansOne",
                         "AuditCountVlans",
                         snapshot.DetectedVlans.Count))
-                : _countLocalizer.FormatCount(subnets.Count, "AuditCheckNet04SummaryNoVlanOne", "AuditCheckNet04SummaryNoVlan", subnets.Count);
+                : _countLocalizer.FormatCount(subnets.Count, "AuditCheckNet04SummaryNoVlanOne", "AuditCheckNet04SummaryNoVlan", subnets.Count));
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             net04.Status = AuditStatus.Error;
-            net04.Summary = string.Format(_l("AuditCheckNet04Error"), ex.Message);
+            string error = ex.Message;
+            net04.SetSummary(() => string.Format(_l("AuditCheckNet04Error"), error));
         }
         CheckCompleted?.Invoke(net04);
         PhaseProgress?.Invoke(_l("AuditPhaseNameNetwork"), ++completed, total);
@@ -795,8 +789,8 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _countLocalizer.FormatCount(
-                unreadCount, "AuditSummaryNoneReadOne", "AuditSummaryNoneRead", unreadCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(
+                unreadCount, "AuditSummaryNoneReadOne", "AuditSummaryNoneRead", unreadCount));
             return true;
         }
 
@@ -804,17 +798,15 @@ public sealed class SecNumCloudAuditEngine
             return false;
 
         check.Status = AuditStatus.Warning;
-        check.Summary = _countLocalizer.FormatCount(
-            unreadCount, "AuditSummaryPartlyReadOne", "AuditSummaryPartlyRead", checkedCount, unreadCount);
+        check.SetSummary(() => _countLocalizer.FormatCount(
+            unreadCount, "AuditSummaryPartlyReadOne", "AuditSummaryPartlyRead", checkedCount, unreadCount));
         return true;
     }
 
     /// <summary>The evidence line of an endpoint that was found but could not be read from this computer.</summary>
-    private AuditEvidence EndpointNotRead(string ip, int port) => new()
-    {
-        Host = ip,
-        Detail = string.Format(_l("AuditEvidenceEndpointNotRead"), port),
-    };
+    private AuditEvidence EndpointNotRead(string ip, int port) => new(
+        ip,
+        () => string.Format(_l("AuditEvidenceEndpointNotRead"), port));
 
     /// <summary>
     /// For each HTTP/HTTPS port across all hosts, fetch headers via raw TCP
@@ -851,15 +843,15 @@ public sealed class SecNumCloudAuditEngine
                     if (missing.Count > 0)
                     {
                         missingCount++;
-                        check.Evidence.Add(new AuditEvidence
-                        {
-                            Host = host.IpAddress,
-                            Detail = _countLocalizer.FormatCount(
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => _countLocalizer.FormatCount(
                                 missing.Count,
                                 "AuditEvidenceMissingHeadersOne",
                                 "AuditEvidenceMissingHeaders",
                                 svc.Port,
-                                string.Join(", ", missing)),
+                                string.Join(", ", missing)))
+                        {
                             RawData = string.Join("\n",
                                 headers.Select(kv => $"{kv.Key}: {kv.Value}")),
                         });
@@ -882,17 +874,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckNet03SummarySkip");
+            check.SetSummary(() => _l("AuditCheckNet03SummarySkip"));
         }
         else if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckNet03SummaryPassOne", "AuditCheckNet03SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckNet03SummaryPassOne", "AuditCheckNet03SummaryPass", checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckNet03SummaryFailOne", "AuditCheckNet03SummaryFail", missingCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(missingCount, "AuditCheckNet03SummaryFailOne", "AuditCheckNet03SummaryFail", missingCount, checkedCount));
         }
     }
 
@@ -900,17 +892,14 @@ public sealed class SecNumCloudAuditEngine
     //  Phase 3: Cryptography (Chapter CRY - 4 checks)
     // ═══════════════════════════════════════════════════════════════════
 
-    private AuditChapter BuildCryptoChapter() => new()
+    private AuditChapter BuildCryptoChapter() => new("CRY", () => _l("AuditChapterCrypto"), "SecNumCloud 3.2 - 10.1 Cryptographic Controls")
     {
-        Id = "CRY",
-        Name = _l("AuditChapterCrypto"),
-        SecNumCloudRef = "SecNumCloud 3.2 - 10.1 Cryptographic Controls",
         Checks =
         [
-            new() { Id = "CRY-01", Name = _l("AuditCheckCry01Name"), SecNumCloudClause = "10.1.1" },
-            new() { Id = "CRY-02", Name = _l("AuditCheckCry02Name"), SecNumCloudClause = "10.1.2" },
-            new() { Id = "CRY-03", Name = _l("AuditCheckCry03Name"), SecNumCloudClause = "10.1.3" },
-            new() { Id = "CRY-04", Name = _l("AuditCheckCry04Name"), SecNumCloudClause = "10.1.4" },
+            new("CRY-01", () => _l("AuditCheckCry01Name"), "10.1.1"),
+            new("CRY-02", () => _l("AuditCheckCry02Name"), "10.1.2"),
+            new("CRY-03", () => _l("AuditCheckCry03Name"), "10.1.3"),
+            new("CRY-04", () => _l("AuditCheckCry04Name"), "10.1.4"),
         ],
     };
 
@@ -934,7 +923,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             cry01.Status = AuditStatus.Error;
-            cry01.Summary = string.Format(_l("AuditCheckCry01Error"), ex.Message);
+            string error = ex.Message;
+            cry01.SetSummary(() => string.Format(_l("AuditCheckCry01Error"), error));
         }
         CheckCompleted?.Invoke(cry01);
         PhaseProgress?.Invoke(_l("AuditPhaseNameCrypto"), ++completed, total);
@@ -949,7 +939,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             cry02.Status = AuditStatus.Error;
-            cry02.Summary = string.Format(_l("AuditCheckCry02Error"), ex.Message);
+            string error = ex.Message;
+            cry02.SetSummary(() => string.Format(_l("AuditCheckCry02Error"), error));
         }
         CheckCompleted?.Invoke(cry02);
         PhaseProgress?.Invoke(_l("AuditPhaseNameCrypto"), ++completed, total);
@@ -964,7 +955,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             cry03.Status = AuditStatus.Error;
-            cry03.Summary = string.Format(_l("AuditCheckCry03Error"), ex.Message);
+            string error = ex.Message;
+            cry03.SetSummary(() => string.Format(_l("AuditCheckCry03Error"), error));
         }
         CheckCompleted?.Invoke(cry03);
         PhaseProgress?.Invoke(_l("AuditPhaseNameCrypto"), ++completed, total);
@@ -979,7 +971,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             cry04.Status = AuditStatus.Error;
-            cry04.Summary = string.Format(_l("AuditCheckCry04Error"), ex.Message);
+            string error = ex.Message;
+            cry04.SetSummary(() => string.Format(_l("AuditCheckCry04Error"), error));
         }
         CheckCompleted?.Invoke(cry04);
         PhaseProgress?.Invoke(_l("AuditPhaseNameCrypto"), ++completed, total);
@@ -1039,16 +1032,14 @@ public sealed class SecNumCloudAuditEngine
                 if (weakProtocols.Count > 0)
                 {
                     weakFound++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = _countLocalizer.FormatCount(
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => _countLocalizer.FormatCount(
                             weakProtocols.Count,
                             "AuditEvidenceDeprecatedProtoOne",
                             "AuditEvidenceDeprecatedProto",
                             svc.Port,
-                            string.Join(", ", weakProtocols)),
-                    });
+                            string.Join(", ", weakProtocols))));
                 }
             }
         }
@@ -1061,17 +1052,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedEndpoints == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckCry01SummarySkip");
+            check.SetSummary(() => _l("AuditCheckCry01SummarySkip"));
         }
         else if (weakFound == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedEndpoints, "AuditCheckCry01SummaryPassOne", "AuditCheckCry01SummaryPass", checkedEndpoints);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedEndpoints, "AuditCheckCry01SummaryPassOne", "AuditCheckCry01SummaryPass", checkedEndpoints));
         }
         else
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(weakFound, "AuditCheckCry01SummaryFailOne", "AuditCheckCry01SummaryFail", weakFound, checkedEndpoints);
+            check.SetSummary(() => _countLocalizer.FormatCount(weakFound, "AuditCheckCry01SummaryFailOne", "AuditCheckCry01SummaryFail", weakFound, checkedEndpoints));
         }
     }
 
@@ -1118,11 +1109,9 @@ public sealed class SecNumCloudAuditEngine
                             cipherName.Contains(p, StringComparison.OrdinalIgnoreCase)))
                     {
                         weakFound++;
-                        check.Evidence.Add(new AuditEvidence
-                        {
-                            Host = host.IpAddress,
-                            Detail = string.Format(_l("AuditEvidenceWeakCipher"), svc.Port, cipherName),
-                        });
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(_l("AuditEvidenceWeakCipher"), svc.Port, cipherName)));
                     }
                 }
                 catch (OperationCanceledException) { throw; }
@@ -1142,17 +1131,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedEndpoints == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckCry02SummarySkip");
+            check.SetSummary(() => _l("AuditCheckCry02SummarySkip"));
         }
         else if (weakFound == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedEndpoints, "AuditCheckCry02SummaryPassOne", "AuditCheckCry02SummaryPass", checkedEndpoints);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedEndpoints, "AuditCheckCry02SummaryPassOne", "AuditCheckCry02SummaryPass", checkedEndpoints));
         }
         else
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(weakFound, "AuditCheckCry02SummaryFailOne", "AuditCheckCry02SummaryFail", weakFound, checkedEndpoints);
+            check.SetSummary(() => _countLocalizer.FormatCount(weakFound, "AuditCheckCry02SummaryFailOne", "AuditCheckCry02SummaryFail", weakFound, checkedEndpoints));
         }
     }
 
@@ -1177,22 +1166,18 @@ public sealed class SecNumCloudAuditEngine
                 if (cert.IsExpired)
                 {
                     expiredCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceCertExpired"),
-                            svc.Port, cert.NotAfter.ToString("yyyy-MM-dd"), cert.Subject),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceCertExpired"),
+                            svc.Port, cert.NotAfter.ToString("yyyy-MM-dd"), cert.Subject)));
                 }
                 else if (cert.ExpiresSoon)
                 {
                     expiringSoonCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceCertExpiringSoon"),
-                            svc.Port, cert.NotAfter.ToString("yyyy-MM-dd"), cert.Subject),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceCertExpiringSoon"),
+                            svc.Port, cert.NotAfter.ToString("yyyy-MM-dd"), cert.Subject)));
                 }
 
                 // Check weak signature algorithms
@@ -1200,11 +1185,9 @@ public sealed class SecNumCloudAuditEngine
                     cert.SignatureAlgorithm.Contains(WeakSignatureMd5Token, StringComparison.OrdinalIgnoreCase))
                 {
                     weakSigCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceWeakSigAlgo"), svc.Port, cert.SignatureAlgorithm),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceWeakSigAlgo"), svc.Port, cert.SignatureAlgorithm)));
                 }
             }
         }
@@ -1212,38 +1195,38 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckCry03SummarySkip");
+            check.SetSummary(() => _l("AuditCheckCry03SummarySkip"));
         }
         else if (expiredCount > 0)
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(
+            check.SetSummary(() => _countLocalizer.FormatCount(
                 expiredCount,
                 "AuditCheckCry03SummaryFailOne",
                 "AuditCheckCry03SummaryFail",
                 expiredCount,
                 expiringSoonCount,
-                checkedCount);
+                checkedCount));
         }
         else if (weakSigCount > 0)
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(
+            check.SetSummary(() => _countLocalizer.FormatCount(
                 weakSigCount,
                 "AuditCheckCry03SummaryWeakSigOne",
                 "AuditCheckCry03SummaryWeakSig",
                 weakSigCount,
-                checkedCount);
+                checkedCount));
         }
         else if (expiringSoonCount > 0)
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(expiringSoonCount, "AuditCheckCry03SummaryWarnOne", "AuditCheckCry03SummaryWarn", expiringSoonCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(expiringSoonCount, "AuditCheckCry03SummaryWarnOne", "AuditCheckCry03SummaryWarn", expiringSoonCount, checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckCry03SummaryPassOne", "AuditCheckCry03SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckCry03SummaryPassOne", "AuditCheckCry03SummaryPass", checkedCount));
         }
     }
 
@@ -1291,21 +1274,17 @@ public sealed class SecNumCloudAuditEngine
                 var shortRsa = rsaBits is { } bits && bits < MinRsaHostKeyBits;
                 if (weakAlgorithms.Count > 0)
                 {
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceWeakSshHostKeyAlgorithms"), svc.Port, string.Join(", ", weakAlgorithms)),
-                        RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceWeakSshHostKeyAlgorithms"), svc.Port, string.Join(", ", weakAlgorithms)),
+                        () => string.Format(_l("AuditRawBanner"), snapshot.ServerBanner)));
                 }
 
                 if (shortRsa)
                 {
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceShortRsaHostKey"), svc.Port, rsaBits, MinRsaHostKeyBits),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceShortRsaHostKey"), svc.Port, rsaBits, MinRsaHostKeyBits)));
                 }
 
                 if (weakAlgorithms.Count > 0 || shortRsa)
@@ -1319,21 +1298,17 @@ public sealed class SecNumCloudAuditEngine
                 if (snapshot.HostKeys.Any(IsRsaHostKeyAlgorithm) && rsaBits is null)
                 {
                     unreadCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceRsaHostKeySizeNotRead"), svc.Port),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceRsaHostKeySizeNotRead"), svc.Port)));
                     continue;
                 }
 
                 checkedCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = host.IpAddress,
-                    Detail = string.Format(_l("AuditEvidenceSshHostKeyAlgorithms"), svc.Port, string.Join(", ", snapshot.HostKeys)),
-                    RawData = string.Format(_l("AuditRawBanner"), snapshot.ServerBanner),
-                });
+                check.Evidence.Add(new AuditEvidence(
+                    host.IpAddress,
+                    () => string.Format(_l("AuditEvidenceSshHostKeyAlgorithms"), svc.Port, string.Join(", ", snapshot.HostKeys)),
+                    () => string.Format(_l("AuditRawBanner"), snapshot.ServerBanner)));
             }
         }
 
@@ -1345,17 +1320,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckCry04SummarySkip");
+            check.SetSummary(() => _l("AuditCheckCry04SummarySkip"));
         }
         else if (weakCount > 0)
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(weakCount, "AuditCheckCry04SummaryFailOne", "AuditCheckCry04SummaryFail", weakCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(weakCount, "AuditCheckCry04SummaryFailOne", "AuditCheckCry04SummaryFail", weakCount, checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckCry04SummaryPassOne", "AuditCheckCry04SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckCry04SummaryPassOne", "AuditCheckCry04SummaryPass", checkedCount));
         }
     }
 
@@ -1374,16 +1349,13 @@ public sealed class SecNumCloudAuditEngine
     //  Phase 4: Access Control (Chapter ACC - 3 checks)
     // ═══════════════════════════════════════════════════════════════════
 
-    private AuditChapter BuildAccessChapter() => new()
+    private AuditChapter BuildAccessChapter() => new("ACC", () => _l("AuditChapterAccess"), "SecNumCloud 3.2 - 9.2 Access Management")
     {
-        Id = "ACC",
-        Name = _l("AuditChapterAccess"),
-        SecNumCloudRef = "SecNumCloud 3.2 - 9.2 Access Management",
         Checks =
         [
-            new() { Id = "ACC-01", Name = _l("AuditCheckAcc01Name"), SecNumCloudClause = "9.2.3" },
-            new() { Id = "ACC-02", Name = _l("AuditCheckAcc02Name"), SecNumCloudClause = "9.2.4" },
-            new() { Id = "ACC-03", Name = _l("AuditCheckAcc03Name"), SecNumCloudClause = "9.2.5" },
+            new("ACC-01", () => _l("AuditCheckAcc01Name"), "9.2.3"),
+            new("ACC-02", () => _l("AuditCheckAcc02Name"), "9.2.4"),
+            new("ACC-03", () => _l("AuditCheckAcc03Name"), "9.2.5"),
         ],
     };
 
@@ -1406,7 +1378,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             acc01.Status = AuditStatus.Error;
-            acc01.Summary = string.Format(_l("AuditCheckAcc01Error"), ex.Message);
+            string error = ex.Message;
+            acc01.SetSummary(() => string.Format(_l("AuditCheckAcc01Error"), error));
         }
         CheckCompleted?.Invoke(acc01);
         PhaseProgress?.Invoke(_l("AuditPhaseNameAccess"), ++completed, total);
@@ -1421,7 +1394,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             acc02.Status = AuditStatus.Error;
-            acc02.Summary = string.Format(_l("AuditCheckAcc02Error"), ex.Message);
+            string error = ex.Message;
+            acc02.SetSummary(() => string.Format(_l("AuditCheckAcc02Error"), error));
         }
         CheckCompleted?.Invoke(acc02);
         PhaseProgress?.Invoke(_l("AuditPhaseNameAccess"), ++completed, total);
@@ -1436,7 +1410,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             acc03.Status = AuditStatus.Error;
-            acc03.Summary = string.Format(_l("AuditCheckAcc03Error"), ex.Message);
+            string error = ex.Message;
+            acc03.SetSummary(() => string.Format(_l("AuditCheckAcc03Error"), error));
         }
         CheckCompleted?.Invoke(acc03);
         PhaseProgress?.Invoke(_l("AuditPhaseNameAccess"), ++completed, total);
@@ -1477,12 +1452,10 @@ public sealed class SecNumCloudAuditEngine
                     if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is { } refusal)
                     {
                         checkedCount--;
-                        check.Evidence.Add(new AuditEvidence
-                        {
-                            Host = host.IpAddress,
-                            Detail = string.Format(
-                                _l("AuditEvidenceSshHostKeyRefused"), svc.Port, refusal.Algorithm, refusal.Fingerprint),
-                        });
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(
+                                _l("AuditEvidenceSshHostKeyRefused"), svc.Port, refusal.Algorithm, refusal.Fingerprint)));
                         verdictReached = true;
                         break;
                     }
@@ -1491,11 +1464,9 @@ public sealed class SecNumCloudAuditEngine
                     {
                         vulnerableCount++;
                         verdictReached = true;
-                        check.Evidence.Add(new AuditEvidence
-                        {
-                            Host = host.IpAddress,
-                            Detail = string.Format(_l("AuditEvidenceSshDefaultCred"), svc.Port, user),
-                        });
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(_l("AuditEvidenceSshDefaultCred"), svc.Port, user)));
                         break; // One match is enough per host
                     }
 
@@ -1523,11 +1494,9 @@ public sealed class SecNumCloudAuditEngine
                 if (_hostKeyPins.TryGetRefusal(host.IpAddress, svc.Port) is null
                     && _hostKeyPins.Recorded(host.IpAddress, svc.Port) is { } pinned)
                 {
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceSshHostKey"), svc.Port, pinned.Algorithm, pinned.Fingerprint),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceSshHostKey"), svc.Port, pinned.Algorithm, pinned.Fingerprint)));
                 }
             }
 
@@ -1556,11 +1525,9 @@ public sealed class SecNumCloudAuditEngine
                 else if (httpResult.Outcome == CredCheckOutcome.Accepted)
                 {
                     vulnerableCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceHttpDefaultCred"), svc.Port),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceHttpDefaultCred"), svc.Port)));
                 }
                 else if (httpResult.Outcome == CredCheckOutcome.NotTested)
                 {
@@ -1574,47 +1541,47 @@ public sealed class SecNumCloudAuditEngine
         // A host whose key did not match the trust store was not tested: that must stand out, so it
         // is never folded into Skipped or Pass.
         int hostKeyRefusals = _hostKeyPins.Refusals.Count;
-        string hostKeyNote = hostKeyRefusals > 0
+        string HostKeyNote() => hostKeyRefusals > 0
             ? " " + _countLocalizer.FormatCount(hostKeyRefusals, "AuditCheckAcc01SummaryHostKeyMismatchOne", "AuditCheckAcc01SummaryHostKeyMismatch", hostKeyRefusals)
             : string.Empty;
 
         // A service that was not reached is not a service that passed: it is named beside the key refusals.
-        string notTestedNote = notTestedCount > 0
+        string NotTestedNote() => notTestedCount > 0
             ? " " + _countLocalizer.FormatCount(notTestedCount, "AuditCheckAcc01SummaryNotTestedOne", "AuditCheckAcc01SummaryNotTested", notTestedCount)
             : string.Empty;
 
         if (hostKeyRefusals > 0 && vulnerableCount == 0)
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = (hostKeyNote + notTestedNote).Trim();
+            check.SetSummary(() => (HostKeyNote() + NotTestedNote()).Trim());
             return;
         }
 
         if (vulnerableCount > 0)
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount) + hostKeyNote + notTestedNote;
+            check.SetSummary(() => _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc01SummaryFailOne", "AuditCheckAcc01SummaryFail", vulnerableCount) + HostKeyNote() + NotTestedNote());
         }
         else if (notTestedCount > 0)
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = notTestedNote.Trim();
+            check.SetSummary(() => NotTestedNote().Trim());
         }
         else if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = noAuthenticationCount > 0
+            check.SetSummary(() => noAuthenticationCount > 0
                 ? _countLocalizer.FormatCount(
                     noAuthenticationCount,
                     "AuditCheckAcc01SummaryNoAuthenticationOne",
                     "AuditCheckAcc01SummaryNoAuthentication",
                     noAuthenticationCount)
-                : _l("AuditCheckAcc01SummarySkip");
+                : _l("AuditCheckAcc01SummarySkip"));
         }
         else
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc01SummaryPassOne", "AuditCheckAcc01SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc01SummaryPassOne", "AuditCheckAcc01SummaryPass", checkedCount));
         }
     }
 
@@ -1656,12 +1623,10 @@ public sealed class SecNumCloudAuditEngine
                 if (!smbInfo.SigningRequired)
                 {
                     notRequiredCount++;
-                    check.Evidence.Add(new AuditEvidence
-                    {
-                        Host = host.IpAddress,
-                        Detail = string.Format(_l("AuditEvidenceSmbNoSigning"),
-                            smbInfo.DialectRevision, smbInfo.SigningEnabled),
-                    });
+                    check.Evidence.Add(new AuditEvidence(
+                        host.IpAddress,
+                        () => string.Format(_l("AuditEvidenceSmbNoSigning"),
+                            smbInfo.DialectRevision, smbInfo.SigningEnabled)));
                 }
             }
         }
@@ -1674,17 +1639,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckAcc02SummarySkip");
+            check.SetSummary(() => _l("AuditCheckAcc02SummarySkip"));
         }
         else if (notRequiredCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc02SummaryPassOne", "AuditCheckAcc02SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc02SummaryPassOne", "AuditCheckAcc02SummaryPass", checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(notRequiredCount, "AuditCheckAcc02SummaryFailOne", "AuditCheckAcc02SummaryFail", notRequiredCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(notRequiredCount, "AuditCheckAcc02SummaryFailOne", "AuditCheckAcc02SummaryFail", notRequiredCount, checkedCount));
         }
     }
 
@@ -1726,14 +1691,14 @@ public sealed class SecNumCloudAuditEngine
             if (foundCommunities.Count > 0)
             {
                 vulnerableCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = host.IpAddress,
-                    Detail = _countLocalizer.FormatCount(
+                check.Evidence.Add(new AuditEvidence(
+                    host.IpAddress,
+                    () => _countLocalizer.FormatCount(
                         foundCommunities.Count,
                         "AuditEvidenceSnmpDefaultOne",
                         "AuditEvidenceSnmpDefault",
-                        string.Join(", ", foundCommunities.Select(c => $"\"{c}\""))),
+                        string.Join(", ", foundCommunities.Select(c => $"\"{c}\""))))
+                {
                     RawData = host.SnmpInfo is not null
                         ? $"SysDescr: {host.SnmpInfo.SysDescr}, SysName: {host.SnmpInfo.SysName}"
                         : "",
@@ -1744,17 +1709,17 @@ public sealed class SecNumCloudAuditEngine
         if (checkedCount == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckAcc03SummarySkip");
+            check.SetSummary(() => _l("AuditCheckAcc03SummarySkip"));
         }
         else if (vulnerableCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc03SummaryPassOne", "AuditCheckAcc03SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckAcc03SummaryPassOne", "AuditCheckAcc03SummaryPass", checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Fail;
-            check.Summary = _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc03SummaryFailOne", "AuditCheckAcc03SummaryFail", vulnerableCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(vulnerableCount, "AuditCheckAcc03SummaryFailOne", "AuditCheckAcc03SummaryFail", vulnerableCount, checkedCount));
         }
     }
 
@@ -1762,17 +1727,14 @@ public sealed class SecNumCloudAuditEngine
     //  Phase 5: Operations Security (Chapter OPS - 4 checks)
     // ═══════════════════════════════════════════════════════════════════
 
-    private AuditChapter BuildOperationsChapter() => new()
+    private AuditChapter BuildOperationsChapter() => new("OPS", () => _l("AuditChapterOperations"), "SecNumCloud 3.2 - 12.1 Operational Procedures")
     {
-        Id = "OPS",
-        Name = _l("AuditChapterOperations"),
-        SecNumCloudRef = "SecNumCloud 3.2 - 12.1 Operational Procedures",
         Checks =
         [
-            new() { Id = "OPS-01", Name = _l("AuditCheckOps01Name"), SecNumCloudClause = "12.1.1" , IsInformational = true },
-            new() { Id = "OPS-02", Name = _l("AuditCheckOps02Name"), SecNumCloudClause = "12.1.2" , IsInformational = true },
-            new() { Id = "OPS-03", Name = _l("AuditCheckOps03Name"), SecNumCloudClause = "12.6.1" , IsInformational = true },
-            new() { Id = "OPS-04", Name = _l("AuditCheckOps04Name"), SecNumCloudClause = "12.1.3" , IsInformational = true },
+            new("OPS-01", () => _l("AuditCheckOps01Name"), "12.1.1") { IsInformational = true },
+            new("OPS-02", () => _l("AuditCheckOps02Name"), "12.1.2") { IsInformational = true },
+            new("OPS-03", () => _l("AuditCheckOps03Name"), "12.6.1") { IsInformational = true },
+            new("OPS-04", () => _l("AuditCheckOps04Name"), "12.1.3") { IsInformational = true },
         ],
     };
 
@@ -1796,7 +1758,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             ops01.Status = AuditStatus.Error;
-            ops01.Summary = string.Format(_l("AuditCheckOps01Error"), ex.Message);
+            string error = ex.Message;
+            ops01.SetSummary(() => string.Format(_l("AuditCheckOps01Error"), error));
         }
         CheckCompleted?.Invoke(ops01);
         PhaseProgress?.Invoke(_l("AuditPhaseNameOperations"), ++completed, total);
@@ -1811,7 +1774,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             ops02.Status = AuditStatus.Error;
-            ops02.Summary = string.Format(_l("AuditCheckOps02Error"), ex.Message);
+            string error = ex.Message;
+            ops02.SetSummary(() => string.Format(_l("AuditCheckOps02Error"), error));
         }
         CheckCompleted?.Invoke(ops02);
         PhaseProgress?.Invoke(_l("AuditPhaseNameOperations"), ++completed, total);
@@ -1826,7 +1790,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             ops03.Status = AuditStatus.Error;
-            ops03.Summary = string.Format(_l("AuditCheckOps03Error"), ex.Message);
+            string error = ex.Message;
+            ops03.SetSummary(() => string.Format(_l("AuditCheckOps03Error"), error));
         }
         CheckCompleted?.Invoke(ops03);
         PhaseProgress?.Invoke(_l("AuditPhaseNameOperations"), ++completed, total);
@@ -1841,7 +1806,8 @@ public sealed class SecNumCloudAuditEngine
         catch (Exception ex)
         {
             ops04.Status = AuditStatus.Error;
-            ops04.Summary = string.Format(_l("AuditCheckOps04Error"), ex.Message);
+            string error = ex.Message;
+            ops04.SetSummary(() => string.Format(_l("AuditCheckOps04Error"), error));
         }
         CheckCompleted?.Invoke(ops04);
         PhaseProgress?.Invoke(_l("AuditPhaseNameOperations"), ++completed, total);
@@ -1862,7 +1828,7 @@ public sealed class SecNumCloudAuditEngine
         if (domains.Count == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckOps01SummarySkip");
+            check.SetSummary(() => _l("AuditCheckOps01SummarySkip"));
             return;
         }
 
@@ -1880,11 +1846,9 @@ public sealed class SecNumCloudAuditEngine
             if (!spf.IsAnswered || !dmarc.IsAnswered)
             {
                 unreadCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = domain,
-                    Detail = _l("AuditEvidenceDnsLookupFailed"),
-                });
+                check.Evidence.Add(new AuditEvidence(
+                    domain,
+                    () => _l("AuditEvidenceDnsLookupFailed")));
                 continue;
             }
 
@@ -1898,15 +1862,13 @@ public sealed class SecNumCloudAuditEngine
             if (missing.Count > 0)
             {
                 missingCount++;
-                check.Evidence.Add(new AuditEvidence
-                {
-                    Host = domain,
-                    Detail = _countLocalizer.FormatCount(
+                check.Evidence.Add(new AuditEvidence(
+                    domain,
+                    () => _countLocalizer.FormatCount(
                         missing.Count,
                         "AuditEvidenceMissingEmailAuthOne",
                         "AuditEvidenceMissingEmailAuth",
-                        string.Join(", ", missing)),
-                });
+                        string.Join(", ", missing))));
             }
         }
 
@@ -1918,12 +1880,12 @@ public sealed class SecNumCloudAuditEngine
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckOps01SummaryPassOne", "AuditCheckOps01SummaryPass", checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(missingCount, "AuditCheckOps01SummaryWarnOne", "AuditCheckOps01SummaryWarn", missingCount, checkedCount));
         }
     }
 
@@ -1940,7 +1902,7 @@ public sealed class SecNumCloudAuditEngine
         if (names.Count == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckOps02SummarySkip");
+            check.SetSummary(() => _l("AuditCheckOps02SummarySkip"));
             return;
         }
 
@@ -1972,7 +1934,7 @@ public sealed class SecNumCloudAuditEngine
             if (covered is null)
             {
                 unreadCount++;
-                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceDnsLookupFailed") });
+                check.Evidence.Add(new AuditEvidence(name, () => _l("AuditEvidenceDnsLookupFailed")));
                 continue;
             }
 
@@ -1980,7 +1942,7 @@ public sealed class SecNumCloudAuditEngine
             if (covered == false)
             {
                 missingCount++;
-                check.Evidence.Add(new AuditEvidence { Host = name, Detail = _l("AuditEvidenceNoCaa") });
+                check.Evidence.Add(new AuditEvidence(name, () => _l("AuditEvidenceNoCaa")));
             }
         }
 
@@ -1992,12 +1954,12 @@ public sealed class SecNumCloudAuditEngine
         if (missingCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedCount, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedCount, "AuditCheckOps02SummaryPassOne", "AuditCheckOps02SummaryPass", checkedCount));
         }
         else
         {
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, checkedCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(missingCount, "AuditCheckOps02SummaryWarnOne", "AuditCheckOps02SummaryWarn", missingCount, checkedCount));
         }
     }
 
@@ -2050,14 +2012,12 @@ public sealed class SecNumCloudAuditEngine
                     cveCount += matching.Count;
                     foreach (var cve in matching)
                     {
-                        check.Evidence.Add(new AuditEvidence
-                        {
-                            Host = host.IpAddress,
-                            Detail = string.Format(_l("AuditEvidenceCveMatch"),
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(_l("AuditEvidenceCveMatch"),
                                 svc.Port, software, version,
                                 cve.Id, cve.CvssScore.ToString("F1"), cve.Severity, cve.Summary),
-                            RawData = string.Format(_l("AuditRawAffectedVersions"), cve.AffectedVersions),
-                        });
+                            () => string.Format(_l("AuditRawAffectedVersions"), cve.AffectedVersions)));
                     }
                 }
             }
@@ -2066,19 +2026,19 @@ public sealed class SecNumCloudAuditEngine
         if (checkedServices == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = _l("AuditCheckOps03SummarySkip");
+            check.SetSummary(() => _l("AuditCheckOps03SummarySkip"));
         }
         else if (cveCount == 0)
         {
             check.Status = AuditStatus.Pass;
-            check.Summary = _countLocalizer.FormatCount(checkedServices, "AuditCheckOps03SummaryPassOne", "AuditCheckOps03SummaryPass", checkedServices);
+            check.SetSummary(() => _countLocalizer.FormatCount(checkedServices, "AuditCheckOps03SummaryPassOne", "AuditCheckOps03SummaryPass", checkedServices));
         }
         else
         {
             // A version read from a banner misses the fixes a distribution backports: a match is a
             // lead to verify, not a proven vulnerability.
             check.Status = AuditStatus.Warning;
-            check.Summary = _countLocalizer.FormatCount(cveCount, "AuditCheckOps03SummaryFailOne", "AuditCheckOps03SummaryFail", cveCount);
+            check.SetSummary(() => _countLocalizer.FormatCount(cveCount, "AuditCheckOps03SummaryFailOne", "AuditCheckOps03SummaryFail", cveCount));
         }
     }
 
@@ -2092,7 +2052,7 @@ public sealed class SecNumCloudAuditEngine
         if (hosts.Count == 0)
         {
             check.Status = AuditStatus.Skipped;
-            check.Summary = NoReachedHostSummary(snapshot);
+            check.SetSummary(() => NoReachedHostSummary(snapshot));
             return;
         }
 
@@ -2122,41 +2082,37 @@ public sealed class SecNumCloudAuditEngine
         // Build evidence entries for top services
         foreach (var (service, count) in serviceMap.OrderByDescending(kv => kv.Value))
         {
-            check.Evidence.Add(new AuditEvidence
-            {
-                Host = "aggregate",
-                Detail = _countLocalizer.FormatCount(
+            check.Evidence.Add(new AuditEvidence(
+                "aggregate",
+                () => _countLocalizer.FormatCount(
                     count,
                     "AuditEvidenceServiceCountOne",
                     "AuditEvidenceServiceCount",
                     service,
-                    count),
-            });
+                    count)));
         }
 
         // Add OS fingerprint summary
         foreach (var (os, count) in osMap.OrderByDescending(kv => kv.Value))
         {
-            check.Evidence.Add(new AuditEvidence
-            {
-                Host = "aggregate",
-                Detail = _countLocalizer.FormatCount(count, "AuditEvidenceOsCountOne", "AuditEvidenceOsCount", os, count),
-            });
+            check.Evidence.Add(new AuditEvidence(
+                "aggregate",
+                () => _countLocalizer.FormatCount(count, "AuditEvidenceOsCountOne", "AuditEvidenceOsCount", os, count)));
         }
 
         check.Status = AuditStatus.Pass;
-        string services = _countLocalizer.FormatCount(
+        string Services() => _countLocalizer.FormatCount(
             serviceMap.Count,
             "AuditCountUniqueServicesOne",
             "AuditCountUniqueServices",
             serviceMap.Count);
-        check.Summary = osMap.Count > 0
+        check.SetSummary(() => osMap.Count > 0
             ? string.Format(
                 _l("AuditCheckOps04SummaryOs"),
-                services,
+                Services(),
                 CountHosts(hosts.Count),
                 _countLocalizer.FormatCount(osMap.Count, "AuditCountOsVariantsOne", "AuditCountOsVariants", osMap.Count))
-            : string.Format(_l("AuditCheckOps04Summary"), services, CountHosts(hosts.Count));
+            : string.Format(_l("AuditCheckOps04Summary"), Services(), CountHosts(hosts.Count)));
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -2456,11 +2412,9 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>The evidence line of a service whose credentials were not tested, with a fixed reason.</summary>
-    internal AuditEvidence NotTestedEvidence(string host, int port, CredCheckResult result) => new()
-    {
-        Host = host,
-        Detail = string.Format(_l("AuditEvidenceAcc01NotTested"), port, _l(NotTestedReasonKey(result.Reason))),
-    };
+    internal AuditEvidence NotTestedEvidence(string host, int port, CredCheckResult result) => new(
+        host,
+        () => string.Format(_l("AuditEvidenceAcc01NotTested"), port, _l(NotTestedReasonKey(result.Reason))));
 
     /// <summary>The key of the fixed text that says why a credential was not tested; never a failure message.</summary>
     private static string NotTestedReasonKey(CredCheckNotTestedReason reason) => reason switch
