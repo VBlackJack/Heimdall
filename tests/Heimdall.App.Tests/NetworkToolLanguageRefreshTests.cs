@@ -48,6 +48,14 @@ public sealed class NetworkToolLanguageRefreshTests
             FirewallTesterViewModel.DescribeSummary(localizer, new FwProbeSummary(1, 0, 0, 1)),
             vm.SummaryText);
         Assert.Equal(localizer.Format("ToolFwProgress", 1, 1), vm.ProgressCountText);
+
+        // The progress text is the same in English and French: only a third language tells.
+        string progress = vm.ProgressCountText;
+        await localizer.SwitchLocaleAsync("es");
+        vm.RefreshLocalizedTexts();
+
+        Assert.NotEqual(progress, vm.ProgressCountText);
+        Assert.Equal(localizer.Format("ToolFwProgress", 1, 1), vm.ProgressCountText);
     }
 
     [Fact]
