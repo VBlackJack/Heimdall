@@ -44,6 +44,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
     private readonly IServiceProvider _services;
     private readonly ServerProfileDto _target;
+    private readonly string? _ownKeyPath;
     private readonly AppSettings _settings;
     private readonly LocalizationManager _localizer;
     private readonly string? _oldPublicKeyLine;
@@ -56,8 +57,11 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         LocalizationManager localizer)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
-        _target = target ?? throw new ArgumentNullException(nameof(target));
+        ArgumentNullException.ThrowIfNull(target);
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        // Read before the folder's values are applied: an inherited key may not be on this server yet.
+        _ownKeyPath = target.SshKeyPath;
+        _target = SshKeyRotationOtherUsersMatcher.Effective(target, settings.GroupDefaults);
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
 
         Algorithms =

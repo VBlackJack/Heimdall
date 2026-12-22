@@ -23,6 +23,8 @@ using Heimdall.Core.Localization;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
+using Heimdall.Ssh.Agents;
+using Heimdall.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Heimdall.App.Tests;
@@ -31,6 +33,7 @@ namespace Heimdall.App.Tests;
 /// The key tools read the user name, key file and port a profile inherits from its folder, on a
 /// copy that is never saved.
 /// </summary>
+[Collection(CredentialProtectorAppCollection.Name)]
 public sealed class SshKeyInheritedSettingsTests : IDisposable
 {
     private const string Folder = "Prod";
@@ -44,6 +47,8 @@ public sealed class SshKeyInheritedSettingsTests : IDisposable
     private readonly string _folderKey;
     private readonly string _ownKey;
 
+    private readonly CredentialProtectorStateScope _protectorState = new();
+
     public SshKeyInheritedSettingsTests()
     {
         Directory.CreateDirectory(_rootDir);
@@ -53,6 +58,7 @@ public sealed class SshKeyInheritedSettingsTests : IDisposable
 
     public void Dispose()
     {
+        _protectorState.Dispose();
         try
         {
             if (Directory.Exists(_rootDir))
@@ -155,6 +161,101 @@ public sealed class SshKeyInheritedSettingsTests : IDisposable
         Assert.Equal(FolderPort, connection.Port);
     }
 
+    // A folder key may not be on a new server yet: the password is still asked, unless an agent offers a key.
+    [Fact]
+    public async Task Deployment_WithOnlyTheFolderKey_StillAsksForThePassword()
+    {
+        using RefusedLoopbackPort port = RefusedLoopbackPort.Reserve();
+        (ServiceProvider services, PromptRecorder dialog, _) = await PromptServicesAsync(port.Port, keyPath: null);
+
+        await SshPublicKeyDeployUiHelper.DeployInteractivelyAsync(
+            services, NewPublicKey(), new LocalizationManager(), (_, _) => { });
+
+        Assert.Equal(ExpectedPrompts(), dialog.Prompts);
+    }
+
+    [Fact]
+    public async Task Deployment_WithTheProfilesOwnKey_AsksNothing()
+    {
+        using RefusedLoopbackPort port = RefusedLoopbackPort.Reserve();
+        (ServiceProvider services, PromptRecorder dialog, _) = await PromptServicesAsync(port.Port, _ownKey);
+
+        await SshPublicKeyDeployUiHelper.DeployInteractivelyAsync(
+            services, NewPublicKey(), new LocalizationManager(), (_, _) => { });
+
+        Assert.Equal(0, dialog.Prompts);
+    }
+
+    [Fact]
+    public async Task Rotation_WithOnlyTheFolderKey_StillAsksForThePassword()
+    {
+        using RefusedLoopbackPort port = RefusedLoopbackPort.Reserve();
+        (ServiceProvider services, PromptRecorder dialog, ServerProfileDto stored) =
+            await PromptServicesAsync(port.Port, keyPath: null);
+        var vm = new SshKeyRotationDialogViewModel(
+            services, stored, await SettingsAsync(services), new LocalizationManager())
+        {
+            NewPrivateKeyPath = Path.Combine(_rootDir, "rotated_key")
+        };
+
+        Assert.Equal(_folderKey, vm.CurrentKeyDisplay);
+
+        await vm.StartRotationCommand.ExecuteAsync(null);
+
+        Assert.Equal(ExpectedPrompts(), dialog.Prompts);
+    }
+
+    [Fact]
+    public async Task AuthorizedKeys_WithOnlyTheFolderKey_StillAsksForThePassword()
+    {
+        using RefusedLoopbackPort port = RefusedLoopbackPort.Reserve();
+        (ServiceProvider services, PromptRecorder dialog, ServerProfileDto stored) =
+            await PromptServicesAsync(port.Port, keyPath: null);
+        var vm = new SshAuthorizedKeysDialogViewModel(
+            services, stored, await SettingsAsync(services), await CommandLibraryTestHelpers.CreateAppLocalizerAsync());
+
+        await vm.RefreshCommand.ExecuteAsync(null);
+
+        Assert.Equal(ExpectedPrompts(), dialog.Prompts);
+        if (dialog.Prompts > 0)
+        {
+            Assert.Contains($"{FolderUser}@127.0.0.1", dialog.LastMessageArguments, StringComparison.Ordinal);
+        }
+    }
+
+    private static string NewPublicKey() =>
+        SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, "deploy").PublicKeyOpenSsh;
+
+    // A machine whose agent holds a key is never asked, whatever the profile says.
+    private static int ExpectedPrompts() =>
+        SshAgentRegistry.CreateDefault(new AppSettings().SshAgentPreference)
+            .Observe().OfferableIdentityCount > 0 ? 0 : 1;
+
+    private static Task<AppSettings> SettingsAsync(IServiceProvider services) =>
+        services.GetRequiredService<IConfigManager>().LoadSettingsAsync();
+
+    private async Task<(ServiceProvider Services, PromptRecorder Dialog, ServerProfileDto Stored)> PromptServicesAsync(
+        int port,
+        string? keyPath)
+    {
+        ConfigManager config = await ConfigWithInheritingProfileAsync();
+        ServerProfileDto stored = InheritingProfile();
+        stored.RemoteServer = "127.0.0.1";
+        stored.SshPort = port;
+        stored.SshKeyPath = keyPath ?? string.Empty;
+        await config.SaveServersAsync([stored]);
+
+        IDialogService dialog = DispatchProxy.Create<IDialogService, PromptRecorder>();
+        var recorder = (PromptRecorder)(object)dialog;
+        ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IConfigManager>(config)
+            .AddSingleton(dialog)
+            .AddSingleton(new HostKeyStore())
+            .AddSingleton<IHostKeyVerifier>(RejectingHostKeyVerifier.Instance)
+            .BuildServiceProvider();
+        return (services, recorder, stored);
+    }
+
     private SshKeyRotationDialogViewModel RotationFor(string keyPath)
     {
         var target = new ServerProfileDto
@@ -206,6 +307,29 @@ public sealed class SshKeyInheritedSettingsTests : IDisposable
         File.WriteAllText(path, "not read by these tests");
         File.WriteAllText(path + ".pub", pair.PublicKeyOpenSsh);
         return path;
+    }
+
+    /// <summary>Picks the first server, counts the password prompts and cancels each.</summary>
+    public class PromptRecorder : DispatchProxy
+    {
+        public int Prompts { get; private set; }
+
+        public string LastMessageArguments { get; private set; } = string.Empty;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            switch (targetMethod?.Name)
+            {
+                case nameof(IDialogService.ShowChoiceAsync):
+                    return Task.FromResult<int?>(0);
+                case nameof(IDialogService.ShowPasswordInputAsync):
+                    Prompts++;
+                    LastMessageArguments = (string)args![1]!;
+                    return Task.FromResult<string?>(null);
+                default:
+                    throw new InvalidOperationException($"Unexpected dialog: {targetMethod?.Name}");
+            }
+        }
     }
 
     /// <summary>Records the choices offered and dismisses the dialog, so nothing is deployed.</summary>

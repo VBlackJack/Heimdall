@@ -122,7 +122,7 @@ public sealed partial class SshKeyRotationDialogViewModel
             }
 
             if (string.IsNullOrEmpty(currentPassword)
-                && string.IsNullOrWhiteSpace(Target.SshKeyPath)
+                && string.IsNullOrWhiteSpace(owner._ownKeyPath)
                 && string.IsNullOrWhiteSpace(Target.SshAgentKeyFingerprint))
             {
                 bool hasAgentKeys = false;
