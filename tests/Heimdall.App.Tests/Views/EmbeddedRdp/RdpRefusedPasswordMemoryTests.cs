@@ -19,6 +19,7 @@ using System.Runtime.ExceptionServices;
 using Heimdall.App.Views;
 using Heimdall.App.Views.EmbeddedRdp;
 using Heimdall.Core.Configuration;
+using Heimdall.Core.Security.Vault;
 
 namespace Heimdall.App.Tests.Views.EmbeddedRdp;
 
@@ -29,7 +30,7 @@ public sealed class RdpRefusedPasswordMemoryTests
 
     private const int BadCredentialsReason = 2055;
 
-    private const int SocketClosedReason = 264;
+    private const int ConnectionTimeoutReason = 264;
 
     // Stands for the protector: the same clear text seals to a different string every time.
     private static string? Unprotect(string? sealedValue) => sealedValue?.Split(':')[0];
@@ -38,43 +39,86 @@ public sealed class RdpRefusedPasswordMemoryTests
     public void TheRefusedPasswordIsWithheldOnce()
     {
         RdpRefusedPasswordMemory memory = new();
-        memory.Remember("profile", "old:1");
+        memory.Remember("profile", Sent("old:1"));
 
-        Assert.True(memory.TakeRefusal("profile", "old:1", Unprotect));
-        Assert.False(memory.TakeRefusal("profile", "old:1", Unprotect));
+        Assert.True(memory.TakeRefusal("profile", Sent("old:1"), Unprotect));
+        Assert.False(memory.TakeRefusal("profile", Sent("old:1"), Unprotect));
     }
 
     [Fact]
     public void TheSamePasswordSealedAgainIsStillTheRefusedOne()
     {
         RdpRefusedPasswordMemory memory = new();
-        memory.Remember("profile", "old:1");
+        memory.Remember("profile", Sent("old:1"));
 
-        Assert.True(memory.TakeRefusal("profile", "old:2", Unprotect));
+        Assert.True(memory.TakeRefusal("profile", Sent("old:2"), Unprotect));
     }
 
     [Fact]
     public void ANewPasswordIsSent()
     {
         RdpRefusedPasswordMemory memory = new();
-        memory.Remember("profile", "old:1");
+        memory.Remember("profile", Sent("old:1"));
 
-        Assert.False(memory.TakeRefusal("profile", "new:1", Unprotect));
+        Assert.False(memory.TakeRefusal("profile", Sent("new:1"), Unprotect));
     }
 
     [Fact]
     public void AnotherProfileIsNotConcerned()
     {
         RdpRefusedPasswordMemory memory = new();
-        memory.Remember("profile", "old:1");
+        memory.Remember("profile", Sent("old:1"));
 
-        Assert.False(memory.TakeRefusal("other", "old:1", Unprotect));
+        Assert.False(memory.TakeRefusal("other", Sent("old:1"), Unprotect));
+    }
+
+    [Theory]
+    [InlineData("other-host", "alice", "CORP", "gw")]
+    [InlineData("host", "bob", "CORP", "gw")]
+    [InlineData("host", "alice", "OTHER", "gw")]
+    [InlineData("host", "alice", "CORP", "other-gw")]
+    [InlineData("host", "alice", "CORP", null)]
+    public void ACorrectedSignInTargetGetsThePasswordAgain(
+        string host,
+        string userName,
+        string domain,
+        string? gateway)
+    {
+        RdpRefusedPasswordMemory memory = new();
+        memory.Remember("profile", Sent("old:1"));
+
+        RdpSentPassword corrected = new("old:1", host, userName, domain, gateway);
+
+        Assert.False(memory.TakeRefusal("profile", corrected, Unprotect));
+    }
+
+    [Fact]
+    public void ADifferenceOfCaseIsTheSameSignInTarget()
+    {
+        RdpRefusedPasswordMemory memory = new();
+        memory.Remember("profile", Sent("old:1"));
+
+        RdpSentPassword sameTarget = new("old:1", "HOST", "Alice", "corp", "GW");
+
+        Assert.True(memory.TakeRefusal("profile", sameTarget, Unprotect));
+    }
+
+    [Fact]
+    public void ALockedVaultDoesNotWithholdThePasswordNorFail()
+    {
+        RdpRefusedPasswordMemory memory = new();
+        memory.Remember("profile", Sent("old:1"));
+
+        Assert.False(memory.TakeRefusal(
+            "profile",
+            Sent("old:2"),
+            static _ => throw new VaultLockedException()));
     }
 
     [Theory]
     [InlineData(BadCredentialsReason, true, true)]
     [InlineData(BadCredentialsReason, false, false)]
-    [InlineData(SocketClosedReason, true, false)]
+    [InlineData(ConnectionTimeoutReason, true, false)]
     public void ADisconnectRecordsARefusalOnlyForAStoredPasswordThatWasSentAndRefused(
         int reason,
         bool storedPasswordSent,
@@ -94,7 +138,7 @@ public sealed class RdpRefusedPasswordMemoryTests
             {
                 EmbeddedRdpView view = new EmbeddedRdpView();
                 Set(view, "_server", server);
-                Set(view, "_sentStoredPassword", storedPasswordSent ? "old:1" : null);
+                Set(view, "_sentStoredPassword", storedPasswordSent ? RdpSentPassword.From(server) : null);
 
                 typeof(EmbeddedRdpView)
                     .GetMethod("OnRdpDisconnected", PrivateInstance)!
@@ -110,8 +154,14 @@ public sealed class RdpRefusedPasswordMemoryTests
 
         Assert.Equal(
             expected,
-            RdpRefusedPasswordMemory.Shared.TakeRefusal(server.InventoryProfileId, "old:1", Unprotect));
+            RdpRefusedPasswordMemory.Shared.TakeRefusal(
+                server.InventoryProfileId,
+                RdpSentPassword.From(server),
+                Unprotect));
     }
+
+    private static RdpSentPassword Sent(string protectedPassword)
+        => new(protectedPassword, "host", "alice", "CORP", "gw");
 
     private static void Set(EmbeddedRdpView view, string name, object? value)
     {

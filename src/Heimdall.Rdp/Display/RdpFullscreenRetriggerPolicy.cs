@@ -19,9 +19,6 @@ namespace Heimdall.Rdp.Display;
 /// <summary>What a fullscreen toggle does with the size of the remote desktop.</summary>
 public enum RdpFullscreenSizeAction
 {
-    /// <summary>No size was chosen for the session: the profile's display mode decides.</summary>
-    FollowProfile,
-
     /// <summary>The session already has the chosen size: nothing is sent to the server.</summary>
     KeepCurrent,
 
@@ -57,17 +54,11 @@ public static class RdpFullscreenRetriggerPolicy
     /// live resize, that alone reconnects the session.
     /// </summary>
     public static RdpFullscreenSizeAction ResolveSizeAction(
-        bool hasSessionSize,
         int targetWidth,
         int targetHeight,
         int appliedWidth,
         int appliedHeight)
     {
-        if (!hasSessionSize)
-        {
-            return RdpFullscreenSizeAction.FollowProfile;
-        }
-
         return targetWidth == appliedWidth && targetHeight == appliedHeight
             ? RdpFullscreenSizeAction.KeepCurrent
             : RdpFullscreenSizeAction.Resize;

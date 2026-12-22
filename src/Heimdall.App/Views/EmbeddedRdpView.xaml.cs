@@ -244,7 +244,7 @@ public partial class EmbeddedRdpView
     private ResolutionChoice? _sessionResolutionPick;
 
     /// <summary>The protected form of the saved password the last connect handed to the control.</summary>
-    private string? _sentStoredPassword;
+    private RdpSentPassword? _sentStoredPassword;
     private DateTime _connectedAtUtc;
 
     // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
@@ -441,18 +441,11 @@ public partial class EmbeddedRdpView
                 return;
             }
 
-            if (_sessionResolutionPick is { } choice)
-            {
-                bool exceedsSurface = choice.Kind == ResolutionChoiceKind.Fixed
-                    && IsResolutionLargerThanSurface(choice.Width, choice.Height);
-                _rdpHost.SetSmartSizing(RdpSmartSizingPolicy.ShouldEnable(choice.Kind, exceedsSurface));
-            }
-
+            ApplyPickedSizeSmartSizing();
             ApplyHostLayout();
 
             var (width, height) = GetDisplayDimensions();
             RdpFullscreenSizeAction action = RdpFullscreenRetriggerPolicy.ResolveSizeAction(
-                hasSessionSize: true,
                 width,
                 height,
                 _lastAppliedWidth,
@@ -1704,6 +1697,29 @@ public partial class EmbeddedRdpView
         }
     }
 
+    /// <summary>
+    /// Decides again whether a size picked for the session has to be scaled, which depends on
+    /// the size of the pane: a tab that was not laid out at a fullscreen toggle measured the
+    /// previous one.
+    /// </summary>
+    private void ApplyPickedSizeSmartSizing()
+    {
+        if (_rdpHost is null || _sessionResolutionPick is not { } choice)
+        {
+            return;
+        }
+
+        bool exceedsSurface = choice.Kind == ResolutionChoiceKind.Fixed
+            && IsResolutionLargerThanSurface(choice.Width, choice.Height);
+        bool enabled = RdpSmartSizingPolicy.ShouldEnable(choice.Kind, exceedsSurface);
+
+        // Sent only on a change: the pane reports a new size at every step of a window resize.
+        if (_rdpHost.InitialSmartSizing != enabled)
+        {
+            _rdpHost.SetSmartSizing(enabled);
+        }
+    }
+
     private void OnSurfaceContainerSizeChanged(object sender, SizeChangedEventArgs e)
     {
         NudgeTransientToastPopup();
@@ -1713,6 +1729,7 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        ApplyPickedSizeSmartSizing();
         ApplyHostLayout();
 
         if (!_server.RdpDynamicResolution || UsesFixedLocalResolution())
@@ -2316,6 +2333,7 @@ public partial class EmbeddedRdpView
                 _server.RdpUsername,
                 _server.RdpDomain);
             var password = TryDecryptPassword(_server);
+            bool awaitingTypedSignIn = false;
             if (!_storedPasswordMayBeSent)
             {
                 // The server's identity was not verified and nothing else verifies it (NLA off):
@@ -2324,7 +2342,7 @@ public partial class EmbeddedRdpView
                 if (!string.IsNullOrEmpty(password))
                 {
                     Core.Logging.FileLogger.Warn(
-                        "EmbeddedRDP stored password withheld: server identity not verified and NLA is off.");
+                        "EmbeddedRDP automatic sign-in skipped: server identity not verified and NLA is off.");
                     ShowTransientToast(L(LocaleKeys.StoredPasswordWithheldToast));
                 }
 
@@ -2333,17 +2351,18 @@ public partial class EmbeddedRdpView
             else if (!string.IsNullOrEmpty(password)
                 && RdpRefusedPasswordMemory.Shared.TakeRefusal(
                     _server.InventoryProfileId,
-                    _server.RdpPasswordEncrypted,
+                    RdpSentPassword.From(_server),
                     DecryptPassword))
             {
                 // Sending it again would only be refused again, and counts toward a lockout.
                 Core.Logging.FileLogger.Warn(
-                    "EmbeddedRDP stored password withheld: the server refused it on the previous attempt.");
+                    "EmbeddedRDP automatic sign-in skipped: the previous attempt ended with reason 2055.");
                 ShowTransientToast(L(LocaleKeys.RefusedPasswordWithheldToast));
                 password = null;
+                awaitingTypedSignIn = true;
             }
 
-            _sentStoredPassword = string.IsNullOrEmpty(password) ? null : _server.RdpPasswordEncrypted;
+            _sentStoredPassword = string.IsNullOrEmpty(password) ? null : RdpSentPassword.From(_server);
 
             var (width, height) = GetDisplayDimensions();
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
@@ -2403,6 +2422,8 @@ public partial class EmbeddedRdpView
             {
                 StartCredentialAutofill(password, _server.RemoteServer);
             }
+
+            WaitForTypedSignIn(awaitingTypedSignIn);
         }
         catch (RdpGatewayAttestationException ex)
         {
@@ -3139,6 +3160,18 @@ public partial class EmbeddedRdpView
 
         Core.Logging.FileLogger.Info(
             $"EmbeddedRDP EnsureHostHandle: handle=0x{_rdpHost.HostHandle.ToInt64():X} handleCreated={_rdpHost.IsHandleCreated}");
+    }
+
+    /// <summary>
+    /// When the saved password was withheld, gives the user the time to type it: typing takes
+    /// longer than the first watchdog stage allows.
+    /// </summary>
+    private void WaitForTypedSignIn(bool passwordWithheld)
+    {
+        if (passwordWithheld)
+        {
+            ArmStageTwoConnectWatchdog();
+        }
     }
 
     private void StartCredentialAutofill(string password, string hostHint)
@@ -4415,11 +4448,13 @@ public partial class EmbeddedRdpView
     /// <c>WindowsFormsHost</c> because its child HWND paints over WPF whatever the z-order, and
     /// a collapse without this restore leaves every approved session showing a blank pane,
     /// which looks exactly like a failed connection. A torn-down pane keeps it collapsed: its
-    /// own teardown collapses it anyway, and there is no session left to show.
+    /// own teardown collapses it anyway, and there is no session left to show. So does a pane
+    /// showing the reconnect overlay: a cancel raises it before the question is withdrawn, and
+    /// the native window would cover it.
     /// </remarks>
     private void RestoreRdpSurfaceAfterTrustPrompt()
     {
-        if (_disposed)
+        if (_disposed || ReconnectOverlay.Visibility == System.Windows.Visibility.Visible)
         {
             return;
         }
