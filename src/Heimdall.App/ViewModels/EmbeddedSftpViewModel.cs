@@ -1510,25 +1510,35 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     [RelayCommand]
     public void AddBookmark()
     {
-        if (Bookmarks.Contains(CurrentPath))
+        // The store is asked first: the pane's own list may be behind what another pane stored.
+        if (HasBookmarkStore && _stateStore!.AddBookmark(_endpointKey, CurrentPath) is { } stored)
+        {
+            ReplaceBookmarks(stored);
+        }
+        else if (Bookmarks.Contains(CurrentPath))
         {
             return;
         }
+        else
+        {
+            Bookmarks.Add(CurrentPath);
+        }
 
-        Bookmarks.Add(CurrentPath);
-        PersistBookmarks();
         UpdateStatus(LF("SftpBookmarkAdded", CurrentPath));
     }
 
     /// <summary>Removes a bookmark. The menu used to promise a management it did not offer.</summary>
     public void RemoveBookmark(string path)
     {
-        if (!Bookmarks.Remove(path))
+        if (HasBookmarkStore && _stateStore!.RemoveBookmark(_endpointKey, path) is { } stored)
+        {
+            ReplaceBookmarks(stored);
+        }
+        else if (!Bookmarks.Remove(path))
         {
             return;
         }
 
-        PersistBookmarks();
         UpdateStatus(LF("SftpBookmarkRemoved", path));
     }
 
@@ -1551,23 +1561,21 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// <summary>Remembers where a download went, so the next folder picker opens there.</summary>
     internal void RememberDownloadFolder(string folder) => _stateStore?.SaveLastDownloadFolder(folder);
 
-    private void LoadBookmarksFromStore()
-    {
-        if (_stateStore is null || string.IsNullOrWhiteSpace(_endpointKey))
-        {
-            return;
-        }
+    private bool HasBookmarkStore => _stateStore is not null && !string.IsNullOrWhiteSpace(_endpointKey);
 
-        Bookmarks.Clear();
-        Bookmarks.AddRange(_stateStore.LoadBookmarks(_endpointKey));
+    /// <summary>Takes the stored bookmarks, which another pane on the same server may have changed.</summary>
+    internal void LoadBookmarksFromStore()
+    {
+        if (HasBookmarkStore)
+        {
+            ReplaceBookmarks(_stateStore!.LoadBookmarks(_endpointKey));
+        }
     }
 
-    private void PersistBookmarks()
+    private void ReplaceBookmarks(IReadOnlyList<string> stored)
     {
-        if (_stateStore is not null && !string.IsNullOrWhiteSpace(_endpointKey))
-        {
-            _stateStore.SaveBookmarks(_endpointKey, Bookmarks);
-        }
+        Bookmarks.Clear();
+        Bookmarks.AddRange(stored);
     }
 
     /// <summary>

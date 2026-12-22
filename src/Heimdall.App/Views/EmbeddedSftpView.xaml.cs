@@ -1721,6 +1721,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     private void OnBookmarksClick(object sender, RoutedEventArgs e)
     {
+        _viewModel.LoadBookmarksFromStore();
         if (_viewModel.Bookmarks.Count == 0)
         {
             UpdateStatus(L("SftpBookmarkEmpty"));
