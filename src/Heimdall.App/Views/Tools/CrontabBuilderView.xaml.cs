@@ -34,6 +34,10 @@ public partial class CrontabBuilderView : UserControl, IToolView
     private LocalizationManager? _localizer;
     private bool _initialized;
     private bool _updatingFromCode;
+    private LocalizedText? _validationError;
+
+    // The list entries whose label is translated, each with the way to build it.
+    private readonly List<(ComboBoxItem Item, Func<string> Label)> _translatedItems = [];
 
     private const int NextRunsCount = 5;
     private const int CronFieldCount = 5;
@@ -61,7 +65,9 @@ public partial class CrontabBuilderView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
         PopulateComboBoxes();
 
@@ -174,70 +180,121 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
     private void PopulateComboBoxes()
     {
+        _translatedItems.Clear();
+
         // Minute options
         var minuteItems = new List<ComboBoxItem>
         {
-            MakeItem(L("ToolCronEveryMinute"), "*"),
-            MakeItem(L("ToolCronEvery5Min"), "*/5"),
-            MakeItem(L("ToolCronEvery15Min"), "*/15"),
-            MakeItem(L("ToolCronEvery30Min"), "*/30"),
+            MakeTranslatedItem(() => L("ToolCronEveryMinute"), "*"),
+            MakeTranslatedItem(() => L("ToolCronEvery5Min"), "*/5"),
+            MakeTranslatedItem(() => L("ToolCronEvery15Min"), "*/15"),
+            MakeTranslatedItem(() => L("ToolCronEvery30Min"), "*/30"),
         };
         for (var i = 0; i < 60; i++)
         {
             minuteItems.Add(MakeItem(i.ToString(), i.ToString()));
         }
-        CmbMinute.ItemsSource = minuteItems;
+        FillList(CmbMinute, minuteItems);
 
         // Hour options
         var hourItems = new List<ComboBoxItem>
         {
-            MakeItem(L("ToolCronEveryHour"), "*"),
+            MakeTranslatedItem(() => L("ToolCronEveryHour"), "*"),
         };
         for (var i = 0; i < 24; i++)
         {
             hourItems.Add(MakeItem($"{i:D2}:00", i.ToString()));
         }
-        CmbHour.ItemsSource = hourItems;
+        FillList(CmbHour, hourItems);
 
         // Day of month options
         var domItems = new List<ComboBoxItem>
         {
-            MakeItem(L("ToolCronEveryDay"), "*"),
+            MakeTranslatedItem(() => L("ToolCronEveryDay"), "*"),
         };
         for (var i = 1; i <= 31; i++)
         {
             domItems.Add(MakeItem(i.ToString(), i.ToString()));
         }
-        CmbDayOfMonth.ItemsSource = domItems;
+        FillList(CmbDayOfMonth, domItems);
 
         // Month options
         var monthItems = new List<ComboBoxItem>
         {
-            MakeItem(L("ToolCronEveryMonth"), "*"),
+            MakeTranslatedItem(() => L("ToolCronEveryMonth"), "*"),
         };
         string[] monthKeys = ["ToolCronMonJan", "ToolCronMonFeb", "ToolCronMonMar", "ToolCronMonApr", "ToolCronMonMay", "ToolCronMonJun", "ToolCronMonJul", "ToolCronMonAug", "ToolCronMonSep", "ToolCronMonOct", "ToolCronMonNov", "ToolCronMonDec"];
         for (var i = 1; i <= 12; i++)
         {
-            monthItems.Add(MakeItem($"{i} ({L(monthKeys[i - 1])})", i.ToString()));
+            int month = i;
+            monthItems.Add(MakeTranslatedItem(() => $"{month} ({L(monthKeys[month - 1])})", month.ToString()));
         }
-        CmbMonth.ItemsSource = monthItems;
+        FillList(CmbMonth, monthItems);
 
         // Day of week options
         var dowItems = new List<ComboBoxItem>
         {
-            MakeItem(L("ToolCronEveryDayOfWeek"), "*"),
+            MakeTranslatedItem(() => L("ToolCronEveryDayOfWeek"), "*"),
         };
         string[] dayAbbrKeys = ["ToolCronDayAbbrSun", "ToolCronDayAbbrMon", "ToolCronDayAbbrTue", "ToolCronDayAbbrWed", "ToolCronDayAbbrThu", "ToolCronDayAbbrFri", "ToolCronDayAbbrSat"];
         for (var i = 0; i < 7; i++)
         {
-            dowItems.Add(MakeItem($"{L(dayAbbrKeys[i])} ({i})", i.ToString()));
+            int day = i;
+            dowItems.Add(MakeTranslatedItem(() => $"{L(dayAbbrKeys[day])} ({day})", day.ToString()));
         }
-        CmbDayOfWeek.ItemsSource = dowItems;
+        FillList(CmbDayOfWeek, dowItems);
+    }
+
+    // Added one by one rather than bound as a source: an entry added this way knows its list
+    // before it was ever opened, so that renaming the chosen one also rewrites the closed box.
+    private static void FillList(System.Windows.Controls.ComboBox cmb, List<ComboBoxItem> entries)
+    {
+        cmb.Items.Clear();
+        foreach (var entry in entries)
+        {
+            cmb.Items.Add(entry);
+        }
     }
 
     private static ComboBoxItem MakeItem(string display, string value)
     {
         return new ComboBoxItem { Content = display, Tag = value };
+    }
+
+    private ComboBoxItem MakeTranslatedItem(Func<string> label, string value)
+    {
+        var item = MakeItem(label(), value);
+        _translatedItems.Add((item, label));
+        return item;
+    }
+
+    /// <summary>
+    /// Writes every text again. The five choices and the expression stay: the list entries are
+    /// renamed in place and the description is built from the expression that is shown.
+    /// </summary>
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+
+        foreach (var (item, label) in _translatedItems)
+        {
+            item.Content = label();
+        }
+
+        if (TryParseCron(TxtCronExpression.Text, out var fields))
+        {
+            TxtDescription.Text = DescribeCron(fields);
+        }
+
+        if (_validationError is not null)
+        {
+            TxtValidationError.Text = _validationError.Value;
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpCRONTAB").Replace("\\n", "\n");
+        }
     }
 
     private void OnSelectorChanged(object sender, SelectionChangedEventArgs e)
@@ -278,12 +335,12 @@ public partial class CrontabBuilderView : UserControl, IToolView
         var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != CronFieldCount)
         {
-            TxtValidationError.Text = L("ToolCronValidationFieldCount");
+            ShowValidationError(() => L("ToolCronValidationFieldCount"));
             TxtValidationError.Visibility = Visibility.Visible;
             return;
         }
 
-        string[] fieldLabels = [L("ToolCronMinute"), L("ToolCronHour"), L("ToolCronDayOfMonth"), L("ToolCronMonth"), L("ToolCronDayOfWeek")];
+        string[] fieldKeys = ["ToolCronMinute", "ToolCronHour", "ToolCronDayOfMonth", "ToolCronMonth", "ToolCronDayOfWeek"];
         (int Min, int Max)[] ranges =
         [
             (MinMinute, MaxMinute),
@@ -300,9 +357,12 @@ public partial class CrontabBuilderView : UserControl, IToolView
                 continue;
             }
 
-            TxtValidationError.Text = HasOnlyNumericCronCharacters(parts[i])
-                ? string.Format(L("ToolCronValidationOutOfRange"), fieldLabels[i], ranges[i].Min, ranges[i].Max)
-                : string.Format(L("ToolCronValidationInvalidField"), fieldLabels[i], parts[i]);
+            string fieldKey = fieldKeys[i];
+            string part = parts[i];
+            var (min, max) = ranges[i];
+            ShowValidationError(HasOnlyNumericCronCharacters(part)
+                ? () => string.Format(L("ToolCronValidationOutOfRange"), L(fieldKey), min, max)
+                : () => string.Format(L("ToolCronValidationInvalidField"), L(fieldKey), part));
             TxtValidationError.Visibility = Visibility.Visible;
             return;
         }
@@ -323,6 +383,12 @@ public partial class CrontabBuilderView : UserControl, IToolView
         {
             _updatingFromCode = false;
         }
+    }
+
+    private void ShowValidationError(Func<string> render)
+    {
+        _validationError = new LocalizedText(render);
+        TxtValidationError.Text = _validationError.Value;
     }
 
     private void UpdateFromSelectors()
@@ -358,9 +424,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
     private static void SelectByTag(System.Windows.Controls.ComboBox cmb, string value)
     {
-        if (cmb.ItemsSource is not IEnumerable<ComboBoxItem> items) return;
-
-        foreach (var item in items)
+        foreach (var item in cmb.Items.OfType<ComboBoxItem>())
         {
             if (item.Tag is string tag && tag == value)
             {
@@ -493,6 +557,7 @@ public partial class CrontabBuilderView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         TxtManualInput.KeyDown -= OnManualInputKeyDown;
         GC.SuppressFinalize(this);
     }
