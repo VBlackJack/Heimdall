@@ -2247,8 +2247,12 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     {
         if (FileListView.SelectedItem is SftpFileInfo file)
         {
-            Clipboard.SetText(file.FullPath);
-            UpdateStatus(LF("SftpStatusPathCopied", file.FullPath));
+            bool copied = VncClipboardAccess.TrySetText(
+                Clipboard.SetText,
+                file.FullPath,
+                ex => Core.Logging.FileLogger.Warn(
+                    $"[EmbeddedSftpView] copy path failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
+            UpdateStatus(copied ? LF("SftpStatusPathCopied", file.FullPath) : L("PropertiesCopyFailed"));
         }
     }
 

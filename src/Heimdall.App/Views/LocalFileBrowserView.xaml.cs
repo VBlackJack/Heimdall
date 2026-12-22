@@ -623,9 +623,14 @@ public partial class LocalFileBrowserView : UserControl
 
     private void OnCtxCopyPath(object sender, RoutedEventArgs e)
     {
-        if (FileListView.SelectedItem is LocalFileEntry entry)
+        if (FileListView.SelectedItem is LocalFileEntry entry
+            && !VncClipboardAccess.TrySetText(
+                Clipboard.SetText,
+                entry.FullPath,
+                ex => Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[LocalFileBrowser] copy path failed: {ex.GetType().Name} 0x{ex.HResult:X8}")))
         {
-            Clipboard.SetText(entry.FullPath);
+            _viewModel.ReportCopyPathFailure();
         }
     }
 
