@@ -935,9 +935,24 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// Reloads the current directory after an operation of the pane. The user did not ask for this
     /// listing, so it never raises the question of listing as root.
     /// </summary>
-    internal Task RefreshAfterOperationAsync()
+    /// <returns><see langword="false"/> when the folder was asked for and could not be listed.</returns>
+    internal async Task<bool> RefreshAfterOperationAsync()
     {
-        return LoadDirectoryCoreAsync(CurrentPath, pushToHistory: false, initiator: SftpSudoInitiator.Background);
+        LoadDirectoryOutcome outcome = await LoadDirectoryCoreAsync(
+            CurrentPath,
+            pushToHistory: false,
+            initiator: SftpSudoInitiator.Background).ConfigureAwait(false);
+        return outcome != LoadDirectoryOutcome.Failed;
+    }
+
+    // Listing first: the refresh writes its own status over whatever came before it. No success
+    // message over a listing that failed, though: its error is what says the list is out of date.
+    private async Task ReportSuccessAfterRefreshAsync(string statusKey)
+    {
+        if (await RefreshAfterOperationAsync().ConfigureAwait(false))
+        {
+            await RunOnUiAsync(() => UpdateStatus(L10n(statusKey))).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -2985,9 +3000,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
 
             RequestSelectAfterRefresh(remotePath);
-            // Listing first: the refresh writes its own status over whatever came before it.
-            await RefreshAfterOperationAsync().ConfigureAwait(false);
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessMkdir")));
+            await ReportSuccessAfterRefreshAsync("SftpSuccessMkdir").ConfigureAwait(false);
         }
         catch (SudoDestinationExistsException)
         {
@@ -3345,9 +3358,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failures.Count == 0)
             {
-                // Listing first: the refresh writes its own status over whatever came before it.
-                await RefreshAfterOperationAsync().ConfigureAwait(false);
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessDelete")));
+                await ReportSuccessAfterRefreshAsync("SftpSuccessDelete").ConfigureAwait(false);
                 return;
             }
 
@@ -3741,9 +3752,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failedNames.Count == 0)
             {
-                // Listing first: the refresh writes its own status over whatever came before it.
-                await RefreshAfterOperationAsync().ConfigureAwait(false);
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpChmodSuccess")));
+                await ReportSuccessAfterRefreshAsync("SftpChmodSuccess").ConfigureAwait(false);
                 return;
             }
 

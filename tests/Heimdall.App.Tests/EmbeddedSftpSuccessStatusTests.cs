@@ -18,6 +18,7 @@ using System.Reflection;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Localization;
+using Heimdall.Sftp;
 
 namespace Heimdall.App.Tests;
 
@@ -82,10 +83,58 @@ public sealed class EmbeddedSftpSuccessStatusTests
         pane.AssertStatus("SftpStatusPasteComplete");
     }
 
+    [Theory]
+    [InlineData("mkdir")]
+    [InlineData("delete")]
+    [InlineData("chmod")]
+    [InlineData("duplicate")]
+    [InlineData("paste")]
+    public async Task ARefreshThatFails_IsNotReplacedByTheSuccessMessage(string operation)
+    {
+        Pane pane = await Pane.OpenAsync(operation == "mkdir" ? "made" : operation == "chmod" ? "600" : string.Empty);
+        bool changed = operation is "mkdir" or "delete" or "chmod";
+        pane.Browser.CopyHandler = (_, _, _) =>
+        {
+            changed = true;
+            return Task.CompletedTask;
+        };
+        // Only the refresh fails: duplicate and paste list the folder for its names first.
+        pane.Browser.ListingFailure = _ => changed ? new InvalidOperationException("boom") : null;
+        SftpFileInfo file = SftpTestKit.File("/dest/a.txt");
+
+        switch (operation)
+        {
+            case "mkdir":
+                await pane.ViewModel.CreateFolderCommand.ExecuteAsync(null);
+                break;
+            case "delete":
+                await pane.ViewModel.DeleteEntriesAsync([file]);
+                break;
+            case "chmod":
+                await pane.ViewModel.ChmodEntriesAsync([file]);
+                break;
+            case "duplicate":
+                await pane.ViewModel.DuplicateEntriesAsync([file]);
+                break;
+            default:
+                Field("_endpointKey").SetValue(pane.ViewModel, Endpoint);
+                ((IRemoteClipboardService)Field("_remoteClipboard").GetValue(pane.ViewModel)!).Set(
+                    new SftpClipboardContent([file], "/srv", SftpClipboardMode.Copy, Endpoint));
+                await pane.ViewModel.PasteClipboardAsync();
+                break;
+        }
+
+        Assert.True(pane.ViewModel.IsErrorStatus);
+        Assert.Equal(pane.Localizer.Format("SftpErrorListingFailed", "/dest"), pane.ViewModel.StatusText);
+    }
+
     private static FieldInfo Field(string name)
         => typeof(EmbeddedSftpViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-    private sealed record Pane(EmbeddedSftpViewModel ViewModel, LocalizationManager Localizer)
+    private sealed record Pane(
+        EmbeddedSftpViewModel ViewModel,
+        LocalizationManager Localizer,
+        ScriptedRemoteBrowser Browser)
     {
         public static async Task<Pane> OpenAsync(string typed)
         {
@@ -96,7 +145,7 @@ public sealed class EmbeddedSftpSuccessStatusTests
             script.Input = (_, _, _) => typed;
             EmbeddedSftpViewModel viewModel = SftpTestKit.CreateViewModel(browser, localizer: localizer, dialogService: dialogs);
             await viewModel.LoadDirectoryAsync("/dest");
-            return new Pane(viewModel, localizer);
+            return new Pane(viewModel, localizer, browser);
         }
 
         public void AssertStatus(string key) => Assert.Equal(Localizer[key], ViewModel.StatusText);
