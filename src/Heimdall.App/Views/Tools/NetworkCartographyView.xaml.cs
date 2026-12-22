@@ -38,6 +38,10 @@ namespace Heimdall.App.Views.Tools;
 public partial class NetworkCartographyView : UserControl, IToolView
 {
     private const int LargeSubnetThreshold = 512;
+
+    /// <summary>The Quick depth, selected until the user picks another one.</summary>
+    private const int DefaultDepthIndex = 0;
+
     private const string KbClearFailedKey = "ToolNetMapErrorKbClearFailed";
 
     private LocalizationManager? _localizer;
@@ -174,11 +178,13 @@ public partial class NetworkCartographyView : UserControl, IToolView
         ColDetails.Header = L("ToolNetMapColDetails");
         ColManufacturer.Header = L("ToolNetMapColManufacturer");
 
+        // This also runs on a language change, which must not undo the chosen depth.
+        int selectedDepth = CmbDepth.SelectedIndex >= 0 ? CmbDepth.SelectedIndex : DefaultDepthIndex;
         CmbDepth.Items.Clear();
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolNetMapDepthQuick"), Tag = ScanDepth.Quick });
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolNetMapDepthStandard"), Tag = ScanDepth.Standard });
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolNetMapDepthDeep"), Tag = ScanDepth.Deep });
-        CmbDepth.SelectedIndex = 0;
+        CmbDepth.SelectedIndex = selectedDepth;
 
         System.Windows.Automation.AutomationProperties.SetName(TxtSubnet, L("ToolNetMapSubnet"));
         System.Windows.Automation.AutomationProperties.SetName(CmbDepth, L("ToolNetMapDepth"));
