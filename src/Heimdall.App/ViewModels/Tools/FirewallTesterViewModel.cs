@@ -35,6 +35,7 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
     private LocalizationManager? _localizer;
     private List<string> _lastHosts = [];
     private List<int> _lastPorts = [];
+    private LocalizedText? _errorRecipe;
 
     /// <summary>
     /// Number of the test run in progress, and of the last run that reached its final state.
@@ -184,7 +185,8 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
                 MarkFinished(run);
             }
 
-            SetError(FormatError("ToolTunnelFailed", ex.Message));
+            string reason = ex.Message;
+            SetError(() => FormatError("ToolTunnelFailed", reason));
         }
         finally
         {
@@ -239,10 +241,42 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
             : string.Empty;
     }
 
-    private void SetError(string message)
+    /// <summary>
+    /// Writes the progress count, the summary and the error again in the current language.
+    /// The results, the counters and the run itself are left as they are.
+    /// </summary>
+    public void RefreshLocalizedTexts()
     {
+        lock (_lock)
+        {
+            if (ProgressCountText.Length > 0)
+            {
+                ProgressCountText = Format("ToolFwProgress", Completed, Total);
+            }
+
+            if (SummaryText.Length > 0)
+            {
+                UpdateCountsAndSummary();
+            }
+        }
+
+        if (_errorRecipe is { } error)
+        {
+            ErrorText = error.Value;
+            _errorRecipe = error;
+        }
+    }
+
+    // A text written from outside, a route notice for one, has no recipe: it must not be replaced
+    // by an older error at the next language change.
+    partial void OnErrorTextChanged(string value) => _errorRecipe = null;
+
+    private void SetError(Func<string> render)
+    {
+        var message = new LocalizedText(render);
         ShowError = true;
-        ErrorText = message;
+        ErrorText = message.Value;
+        _errorRecipe = message;
     }
 
     private string L(string key) => _localizer?[key] ?? key;
