@@ -427,7 +427,12 @@ rejects unsupported `CriticalOptions`. A valid certificate signed by a trusted
 `@cert-authority` is auto-trusted without a TOFU prompt; conversely, an
 invalid, expired, or tampered certificate signed by a trusted `@cert-authority`
 is hard-rejected with `SshFailureCode.HostCertificateInvalid` and no TOFU
-fallback or auto-reconnect. `@revoked` entries are enforced fail-closed across
+fallback or auto-reconnect. These rules apply to every live connection, so
+connecting by IP address to a host whose certificate lists only its name is
+rejected too. A certificate that is otherwise valid but names no single host,
+because it lists a matching pattern (`*.example.com`) or no principal at all, is
+neither auto-trusted nor rejected: the stored key or the TOFU prompt decides, as
+for a certificate signed by an unknown CA. `@revoked` entries are enforced fail-closed across
 the presented certificate, its signing CA, its subject key fingerprint, hashed
 `known_hosts` tokens, and Plink host-key decisions (`SshFailureCode.HostKeyRevoked`,
 suppressing prompts and auto-reconnect). A hashed `known_hosts` row hides its port,
