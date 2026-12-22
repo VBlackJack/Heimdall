@@ -722,6 +722,10 @@ public partial class SshServerAuditView : UserControl, IToolView
     {
         ApplyLocalization();
         _routeSelector?.Relocalize();
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpSSHSERVERAUDIT").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
     });
 
     private void OnThemeChanged(string _) => Dispatcher.BeginInvoke(RefreshUiFromVm);
