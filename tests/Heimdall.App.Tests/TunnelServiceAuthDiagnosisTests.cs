@@ -52,6 +52,8 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
     private const string NoAgentKeySentence = "FIXTURE no agent key was loaded.";
     private const string OneAgentKeySentence = "FIXTURE one agent key was offered and refused.";
     private const string ManyAgentKeysSentence = "FIXTURE {0} agent keys were offered and refused.";
+    private const string ChosenAgentKeySentence = "FIXTURE only the chosen key was offered.";
+    private const string ChosenKeyFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string FallbackAgentUnusableSentence =
         "FIXTURE the Plink fallback cannot use this agent.";
     private const string FallbackHostKeyUnavailableSentence =
@@ -74,6 +76,7 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
                 [SshAuthFailureLocaleKeys.NoAgentKeyLoaded] = NoAgentKeySentence,
                 [SshAuthFailureLocaleKeys.OneAgentKeyRefused] = OneAgentKeySentence,
                 [SshAuthFailureLocaleKeys.ManyAgentKeysRefused] = ManyAgentKeysSentence,
+                [SshAuthFailureLocaleKeys.ChosenAgentKeyRefused] = ChosenAgentKeySentence,
                 [SshLocalizationKeys.ErrorPlinkOpenSshAgentUnsupported] = FallbackAgentUnusableSentence,
                 [SshLocalizationKeys.ErrorSshHostKeyUnavailable] = FallbackHostKeyUnavailableSentence
             }));
@@ -464,6 +467,42 @@ public sealed class TunnelServiceAuthDiagnosisTests : IDisposable
         Assert.Contains(NoAgentKeySentence, harness.FullReports[0], StringComparison.Ordinal);
         Assert.Contains(OneAgentKeySentence, harness.FullReports[1], StringComparison.Ordinal);
         Assert.Empty(harness.HeldBackRepeats);
+    }
+
+    // Pageant running with three keys, but the gateway names one. A Plink retry would offer
+    // all three, and the count quoted to the user would claim three were already offered.
+    [Fact]
+    public async Task ARefusedSignInOnAGatewayThatNamesAKey_IsNotRetriedAndSpeaksOfThatKeyOnly()
+    {
+        Harness harness = await HarnessRefusingAsync(
+            new SshAuthenticationException(RelayedServerRefusal),
+            agents: [AgentHolding(3, PageantAgent.AgentName)]);
+        SshGatewayDto gateway = GatewayForKeyFile(_keyFilePath);
+        gateway.SshAgentKeyFingerprint = ChosenKeyFingerprint;
+
+        TunnelSetupOutcome outcome = await harness.ConnectAsync(gateway, "server-rdp-1");
+
+        Assert.False(outcome.Success);
+        Assert.Equal(SshFailureCode.AuthRejected, outcome.FailureCode);
+        Assert.Equal($"{RelayedServerRefusal} {ChosenAgentKeySentence}", outcome.ErrorMessage);
+        Assert.Equal(
+            $"{RelayedServerRefusal} {ChosenAgentKeySentence}",
+            harness.ConnectionStates.GetStateData("server-rdp-1")?.ErrorMessage);
+        Assert.Single(harness.FullReports);
+    }
+
+    [Fact]
+    public async Task ARefusedSignInOnAGatewayThatNamesAKey_DoesNotAskForTheKeyInPageant()
+    {
+        Harness harness = await HarnessRefusingAsync(
+            new SshAuthenticationException(RelayedServerRefusal),
+            agents: [AgentHolding(3)]);
+        SshGatewayDto gateway = GatewayForKeyFile(_keyFilePath);
+        gateway.SshAgentKeyFingerprint = ChosenKeyFingerprint;
+
+        TunnelSetupOutcome outcome = await harness.ConnectAsync(gateway, "server-rdp-1");
+
+        Assert.Equal($"{RelayedServerRefusal} {ChosenAgentKeySentence}", outcome.ErrorMessage);
     }
 
     [Fact]

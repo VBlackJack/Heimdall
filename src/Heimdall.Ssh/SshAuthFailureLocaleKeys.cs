@@ -44,6 +44,12 @@ public static class SshAuthFailureLocaleKeys
     public const string OneAgentKeyRefused = "ErrorSshAuthContextAgentKeyRefused";
 
     /// <summary>
+    /// Appended instead of <see cref="OneAgentKeyRefused"/> when every hop names its
+    /// agent key: advising to load another key would be wrong there.
+    /// </summary>
+    public const string ChosenAgentKeyRefused = "ErrorSshAuthContextChosenAgentKeyRefused";
+
+    /// <summary>
     /// Appended when several agent identities were available. Carries the count
     /// as <c>{0}</c>.
     /// </summary>

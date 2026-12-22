@@ -75,6 +75,7 @@
   "ErrorSshAuthContextNoAgentKeyLoaded": "No hab\u00eda ninguna clave cargada en un agente SSH cuando Heimdall marc\u00f3 esta pasarela, as\u00ed que no se ofreci\u00f3 ninguna clave del agente. Si esta pasarela inicia sesi\u00f3n con una clave de agente, c\u00e1rgala en Pageant o en el agente OpenSSH de Windows y vuelve a conectar; si no, comprueba los datos de inicio de sesi\u00f3n guardados para esta pasarela.",
   "ErrorSshAuthContextAgentKeyRefused": "Se carg\u00f3 una clave en un agente SSH y se ofreci\u00f3 a esta pasarela; no fue aceptada. Si esta pasarela espera una clave distinta, c\u00e1rgala y vuelve a conectar.",
   "ErrorSshAuthContextAgentKeysRefused": "Se cargaron {0} claves en un agente SSH y se ofrecieron a esta pasarela; ninguna fue aceptada. Si esta pasarela espera una clave distinta, c\u00e1rgala y vuelve a conectar.",
+  "ErrorSshAuthContextChosenAgentKeyRefused": "De las claves del agente SSH, solo se ofreci\u00f3 la elegida para esta pasarela, y el inicio de sesi\u00f3n no fue aceptado. Puedes cambiar esta elecci\u00f3n en la configuraci\u00f3n de la pasarela.",
   "ErrorSshForwardingFailed": "Fall\u00f3 el reenv\u00edo de puertos. Es posible que el destino no sea accesible detr\u00e1s de la pasarela.",
   "ErrorSshKeyFileInvalid": "El archivo de clave SSH no es v\u00e1lido, falta o tiene un formato no admitido.",
   "ErrorSshKeyRejected": "El servidor rechaz\u00f3 la clave SSH. Comprueba que la clave correcta est\u00e9 configurada o cargada en un agente SSH.",
