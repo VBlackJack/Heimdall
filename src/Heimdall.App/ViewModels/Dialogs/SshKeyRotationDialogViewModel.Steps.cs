@@ -63,7 +63,11 @@ public sealed partial class SshKeyRotationDialogViewModel
     internal static IReadOnlyList<(string Key, object? Argument)> RestrictionSteps(SshKeyRotationDeployResult result)
     {
         var steps = new List<(string, object?)>();
-        if (!result.OldKeyChecked)
+        if (result.Deployment.AlreadyInstalled)
+        {
+            // The line that was there keeps whatever it had: nothing to claim.
+        }
+        else if (!result.OldKeyChecked)
         {
             steps.Add(("SshKeyRotateStepRestrictionsNotChecked", null));
         }

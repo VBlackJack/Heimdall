@@ -55,6 +55,15 @@ public sealed class SshKeyRotationRestrictionTextTests
             }));
     }
 
+    [Fact]
+    public void AKeyThatWasAlreadyThere_GetsNoLineAboutRestrictions()
+    {
+        Assert.Empty(Keys(new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(true, true))
+        {
+            OldKeyChecked = true
+        }));
+    }
+
     private static string[] Keys(SshKeyRotationDeployResult result) =>
         SshKeyRotationDialogViewModel.RestrictionSteps(result).Select(static step => step.Key).ToArray();
 }

@@ -200,10 +200,14 @@ public static class SshKeyRotator
         var (exit, output, error) = await run(
                 SshAuthorizedKeysService.BuildAddKeyCommand(newPublicKeyLine, scan.Options), ct)
             .ConfigureAwait(false);
-        return new SshKeyRotationDeployResult(ToDeployResult(exit, output, error))
+        SshPublicKeyDeployResult deployment = ToDeployResult(exit, output, error);
+
+        // A line that was already there is left as it is: nothing was copied onto it.
+        bool written = !deployment.AlreadyInstalled;
+        return new SshKeyRotationDeployResult(deployment)
         {
-            CopiedOptions = scan.Options,
-            ExpiresOn = scan.ExpiresOn,
+            CopiedOptions = written ? scan.Options : string.Empty,
+            ExpiresOn = written ? scan.ExpiresOn : null,
             HardwareProtectionLost = scan.HardwareProtectionLost,
             OldKeyChecked = true
         };

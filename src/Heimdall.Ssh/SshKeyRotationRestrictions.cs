@@ -76,6 +76,12 @@ internal sealed record SshKeyRestrictionScan(
     private const string ExpiryOption = "expiry-time";
     private const string HardwareKeyTypePrefix = "sk-";
 
+    // What a byte that is not UTF-8 reads as: copying it would write other bytes than the server holds.
+    private const char ReplacementCharacter = '\uFFFD';
+
+    // The furthest a zone is behind UTC.
+    private static readonly TimeSpan LatestZoneLag = TimeSpan.FromHours(12);
+
     // A new key cannot be tried out with a forced command, and a certificate line is not a key line.
     private static readonly string[] RefusedOptions = ["command", "cert-authority", "principals"];
 
@@ -151,6 +157,7 @@ internal sealed record SshKeyRestrictionScan(
         }
 
         if (options.Contains('\\')
+            || options.Contains(ReplacementCharacter)
             || options.Any(char.IsControl)
             || !SshAuthorizedKeysService.TryValidateOptions(options, out string normalized))
         {
@@ -167,14 +174,15 @@ internal sealed record SshKeyRestrictionScan(
         foreach ((string _, string value) in items.Where(
             static item => string.Equals(item.Name, ExpiryOption, StringComparison.OrdinalIgnoreCase)))
         {
-            if (!TryParseExpiry(value, out DateTime expiry))
+            if (!TryParseExpiry(value, out DateTime expiry, out bool inUtc))
             {
                 return new(SshKeyRestrictionRefusal.UnusableOptions);
             }
 
-            // The zone of a time without a suffix is the server's, unknown here: a key that expires within
-            // hours of now is refused by the verification of the new key instead.
-            if (expiry <= now.UtcDateTime)
+            // The zone of a time without a suffix is the server's, unknown here: it is refused only once it
+            // has passed in every zone, and the verification of the new key decides until then.
+            DateTime passedEverywhere = inUtc ? expiry : expiry + LatestZoneLag;
+            if (passedEverywhere <= now.UtcDateTime)
             {
                 return new(SshKeyRestrictionRefusal.Expired);
             }
@@ -213,9 +221,10 @@ internal sealed record SshKeyRestrictionScan(
         return items;
     }
 
-    private static bool TryParseExpiry(string value, out DateTime expiry)
+    private static bool TryParseExpiry(string value, out DateTime expiry, out bool inUtc)
     {
-        string digits = value.EndsWith('Z') ? value[..^1] : value;
+        inUtc = value.EndsWith('Z');
+        string digits = inUtc ? value[..^1] : value;
         return DateTime.TryParseExact(
             digits,
             ExpiryFormats,

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -163,6 +164,45 @@ public sealed class SshKeyRotationRestrictionsTests
         Assert.Equal(options.StartsWith("expiry", StringComparison.Ordinal) ? new DateTime(2099, 12, 31) : null, result.ExpiresOn);
     }
 
+    [Fact]
+    public async Task AKeyAlreadyOnTheServer_ClaimsNoCopy()
+    {
+        var server = new ScriptedServer
+        {
+            [Primary] = $"restrict,expiry-time=\"20991231\" {OldKey}\n",
+            AlreadyPresent = true
+        };
+
+        SshKeyRotationDeployResult result = await server.DeployAsync();
+
+        Assert.True(result.Deployment.AlreadyInstalled);
+        Assert.Empty(result.CopiedOptions);
+        Assert.Null(result.ExpiresOn);
+    }
+
+    // A time without a suffix is in the server's zone: it has passed everywhere only twelve hours later.
+    [Theory]
+    [InlineData(-6, "", SshKeyRestrictionRefusal.None)]
+    [InlineData(-13, "", SshKeyRestrictionRefusal.Expired)]
+    [InlineData(-6, "Z", SshKeyRestrictionRefusal.Expired)]
+    public async Task AnExpiryTime_IsRefusedOnlyWhenItHasPassed(int hours, string suffix, SshKeyRestrictionRefusal refusal)
+    {
+        string time = DateTime.UtcNow.AddHours(hours).ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+        var server = new ScriptedServer { [Primary] = $"expiry-time=\"{time}{suffix}\" {OldKey}\n" };
+
+        SshKeyRotationDeployResult result = await server.DeployAsync();
+
+        Assert.Equal(refusal, result.Refusal);
+    }
+
+    [Fact]
+    public async Task OptionsWithUndecodableBytes_RefuseBeforeAnyWrite()
+    {
+        var server = new ScriptedServer { [Primary] = $"environment=\"A=\uFFFD\" {OldKey}\n" };
+
+        AssertRefused(server, await server.DeployAsync(), SshKeyRestrictionRefusal.UnusableOptions);
+    }
+
     private static void AssertRefused(ScriptedServer server, SshKeyRotationDeployResult result, SshKeyRestrictionRefusal refusal)
     {
         Assert.Null(server.WrittenLine);
@@ -183,6 +223,8 @@ public sealed class SshKeyRotationRestrictionsTests
         public string? SecondaryNote { get; init; }
 
         public bool PrimaryIsSymlink { get; init; }
+
+        public bool AlreadyPresent { get; init; }
 
         public string? ForcedCommandOutput { get; init; }
 
@@ -209,7 +251,8 @@ public sealed class SshKeyRotationRestrictionsTests
 
             Match payload = Regex.Match(command, "^key=\\$\\(printf '%s' '([^']+)'");
             WrittenLine = Encoding.UTF8.GetString(Convert.FromBase64String(payload.Groups[1].Value));
-            return Answer(0, SshAuthorizedKeysService.KeyAddedMarker + "\n");
+            string answer = AlreadyPresent ? SshAuthorizedKeysService.KeyExistsMarker : SshAuthorizedKeysService.KeyAddedMarker;
+            return Answer(0, answer + "\n");
         }
 
         private string List(string nonce)
