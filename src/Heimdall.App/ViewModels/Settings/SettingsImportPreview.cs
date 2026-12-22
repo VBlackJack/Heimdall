@@ -99,6 +99,7 @@ internal static class SettingsImportPreview
         "CmdLibGitSyncOnStartup",
         "CmdLibGitSyncAutoPush",
         "CmdLibGitSyncBranch",
+        "UpdateCheckEnabled",
         SettingsTransfer.RecipesPackTurnedOnKey,
     };
 

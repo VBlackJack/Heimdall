@@ -174,6 +174,7 @@ public sealed class SettingsTransferTests
     [InlineData(nameof(AppSettings.CmdLibGitSyncOnStartup))]
     [InlineData(nameof(AppSettings.CmdLibGitSyncAutoPush))]
     [InlineData(nameof(AppSettings.CmdLibGitSyncBranch))]
+    [InlineData(nameof(AppSettings.UpdateCheckEnabled))]
     public void TheSensitiveKeys_CoverTheSettingsThatProtect(string key)
     {
         Assert.Contains(key, SettingsTransfer.TransferableKeys);
