@@ -51,6 +51,25 @@ public sealed class RdpConnectionPhaseTransitionTests
         Assert.Equal(expected, actual);
     }
 
+    // A cancel may only wait for the control's disconnect event when something can deliver it:
+    // during the certificate check the sink is not attached and Connect was never called.
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(1, false, true)]
+    [InlineData(1, true, false)]
+    [InlineData(2, true, false)]
+    [InlineData(3, true, false)]
+    [InlineData(4, true, false)]
+    public void CancelEndsWithoutADisconnectEvent_OnlyBeforeTheControlWasEverStarted(
+        int phaseValue,
+        bool eventSinkAttached,
+        bool expected)
+    {
+        RdpConnectionPhase phase = (RdpConnectionPhase)phaseValue;
+
+        Assert.Equal(expected, RdpConnectionPhasePolicy.CancelEndsWithoutDisconnectEvent(phase, eventSinkAttached));
+    }
+
     [Theory]
     [InlineData(0, null)]
     [InlineData(1, "RdpStatusPreparing")]

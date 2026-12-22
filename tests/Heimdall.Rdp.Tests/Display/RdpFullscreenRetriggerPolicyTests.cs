@@ -20,6 +20,26 @@ namespace Heimdall.Rdp.Tests.Display;
 
 public sealed class RdpFullscreenRetriggerPolicyTests
 {
+    [Theory]
+    [InlineData(1600, 900, 1600, 900, RdpFullscreenSizeAction.KeepCurrent)]
+    [InlineData(1600, 900, 1280, 900, RdpFullscreenSizeAction.Resize)]
+    [InlineData(1600, 900, 1600, 720, RdpFullscreenSizeAction.Resize)]
+    public void ResolveSizeAction_KeepsTheSessionSizeAndSendsItOnlyWhenItDiffers(
+        int targetWidth,
+        int targetHeight,
+        int appliedWidth,
+        int appliedHeight,
+        RdpFullscreenSizeAction expected)
+    {
+        RdpFullscreenSizeAction action = RdpFullscreenRetriggerPolicy.ResolveSizeAction(
+            targetWidth,
+            targetHeight,
+            appliedWidth,
+            appliedHeight);
+
+        Assert.Equal(expected, action);
+    }
+
     [Fact]
     public void ShouldRetrigger_TrueWhenConnectedAndStabilized()
     {

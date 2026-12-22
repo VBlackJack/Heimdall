@@ -246,6 +246,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
             var renamedCount = 0;
             var skippedCount = 0;
             var passwordsIgnoredCount = 0;
+            var passwordsClearedCount = 0;
             var sanitized = new List<ImportedItemSanitization>();
 
             foreach (RdpImportSelectionEntry selectionEntry in selection.Entries)
@@ -293,6 +294,10 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                             {
                                 ServerProfileDto existing = inventory[existingIndex];
                                 ServerProfileDto replaced = ReplaceExisting(existing, previewEntry);
+                                if (DestinationDiffers(existing, replaced))
+                                {
+                                    passwordsClearedCount += ClearSavedPasswords(replaced);
+                                }
 
                                 // The file is mapped onto the existing profile again here, so the
                                 // switches it would turn on are turned off again; a switch the user
@@ -327,6 +332,15 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                 LogImport(previewEntry, "imported");
             }
 
+            if (passwordsClearedCount > 0)
+            {
+                warnings.Add(_localizer.FormatCount(
+                    passwordsClearedCount,
+                    "ImportWarningPasswordsClearedOne",
+                    "ImportWarningPasswordsCleared",
+                    passwordsClearedCount));
+            }
+
             return new RdpImportResult
             {
                 ImportedCount = importedCount,
@@ -334,6 +348,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                 RenamedCount = renamedCount,
                 SkippedCount = skippedCount,
                 PasswordsIgnoredCount = passwordsIgnoredCount,
+                PasswordsClearedCount = passwordsClearedCount,
                 Warnings = warnings,
                 Sanitization = sanitized.Count == 0
                     ? ImportedProfileSanitizationReport.Empty
@@ -702,14 +717,16 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
     /// <para>The replacement used to be rebuilt from the candidate field by field, which reset
     /// everything a .rdp file cannot express: the fixed resolution the import itself reports as
     /// a skipped mapping, the domain, the aspect ratio, anti-idle, the admin and full-screen
-    /// switches, the post-connect steps, and the saved password - the file's own password blob
-    /// was announced as "not imported" while the profile's was silently erased. Three fields had
-    /// been rescued one at a time (the SSH gateway, the local port, the vault entry); the rest
-    /// had the same shape.</para>
+    /// switches, the post-connect steps and the saved password. Three fields had been rescued one
+    /// at a time (the SSH gateway, the local port, the vault entry); the rest had the same
+    /// shape.</para>
     /// <para>So the existing profile is cloned and the file's schema is mapped onto the clone by
     /// the same code the preview used. A field the file names is overwritten; a field it does
     /// not name keeps the value the user had. The identity, the name and the address are the
     /// three things a Replace always takes from the file.</para>
+    /// <para>The saved password is the one value the caller may still remove: it was given for a
+    /// destination, and is not carried to another one (<see cref="DestinationDiffers"/>). That
+    /// removal is counted and reported, never silent.</para>
     /// </remarks>
     private ServerProfileDto ReplaceExisting(ServerProfileDto existing, RdpImportPreviewEntry previewEntry)
     {
@@ -732,6 +749,69 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
         }
 
         return replaced;
+    }
+
+    /// <summary>
+    /// Whether a saved password would now go somewhere it was not given for: another protocol,
+    /// host, port, RD gateway or account. A different spelling of the same value is not a change.
+    /// </summary>
+    private static bool DestinationDiffers(ServerProfileDto stored, ServerProfileDto replaced) =>
+        !string.Equals(stored.ConnectionType, replaced.ConnectionType, StringComparison.OrdinalIgnoreCase)
+        || !SameHost(stored.RemoteServer, replaced.RemoteServer)
+        || EffectivePort(stored.RemotePort) != EffectivePort(replaced.RemotePort)
+        || !SameHost(stored.RdpGateway, replaced.RdpGateway)
+        || !SameAccount(stored, replaced);
+
+    private static bool SameHost(string? left, string? right) =>
+        string.Equals(NormalizeHost(left), NormalizeHost(right), StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeHost(string? host) => (host ?? string.Empty).Trim().TrimEnd('.');
+
+    private static int EffectivePort(int port) => port > 0 ? port : Heimdall.Core.Models.DefaultPorts.Rdp;
+
+    private static bool SameAccount(ServerProfileDto left, ServerProfileDto right)
+    {
+        (string leftDomain, string leftUser) = SplitAccount(left);
+        (string rightDomain, string rightUser) = SplitAccount(right);
+        return string.Equals(leftDomain, rightDomain, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(leftUser, rightUser, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (string Domain, string User) SplitAccount(ServerProfileDto profile)
+    {
+        string user = profile.RdpUsername?.Trim() ?? string.Empty;
+        int separator = user.IndexOf('\\');
+        return separator < 0
+            ? (profile.RdpDomain?.Trim() ?? string.Empty, user)
+            : (user[..separator], user[(separator + 1)..]);
+    }
+
+    /// <summary>
+    /// Removes every password saved for the profile's host and returns how many there were. An RD
+    /// gateway has no password of its own: it is signed in with the RDP one.
+    /// </summary>
+    private static int ClearSavedPasswords(ServerProfileDto profile)
+    {
+        string?[] saved =
+        [
+            profile.RdpPasswordEncrypted,
+            profile.SshPasswordEncrypted,
+            profile.TelnetPasswordEncrypted,
+            profile.VncPassword,
+            profile.WinRmPasswordEncrypted,
+            profile.FtpPasswordEncrypted,
+            profile.WebPasswordEncrypted
+        ];
+
+        profile.RdpPasswordEncrypted = null;
+        profile.SshPasswordEncrypted = null;
+        profile.TelnetPasswordEncrypted = null;
+        profile.VncPassword = null;
+        profile.WinRmPasswordEncrypted = null;
+        profile.FtpPasswordEncrypted = null;
+        profile.WebPasswordEncrypted = null;
+
+        return saved.Count(password => !string.IsNullOrEmpty(password));
     }
 
     private static ServerProfileDto CloneCandidate(ServerProfileDto candidate)

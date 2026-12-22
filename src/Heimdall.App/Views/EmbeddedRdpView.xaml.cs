@@ -83,6 +83,9 @@ public partial class EmbeddedRdpView
     private const int DisconnectReasonNoInformation = 0;
     private const int DisconnectReasonLocalUser = 1;
     private const int DisconnectReasonRemoteUserLogoff = 2;
+
+    /// <summary>The server refused the user name or the password.</summary>
+    private const int DisconnectReasonBadCredentials = 2055;
     private const int DisconnectReasonSocketClosed = 2308;
     private const int DisconnectReasonSocketConnectFailed = 516;
     private const int DisconnectReasonConnectionTimeout = 264;
@@ -236,6 +239,12 @@ public partial class EmbeddedRdpView
     private int _lastAppliedHeight;
     private int _manualResolutionWidth;
     private int _manualResolutionHeight;
+
+    /// <summary>The size, or Fit to window, the user picked from the session menu; null until then.</summary>
+    private ResolutionChoice? _sessionResolutionPick;
+
+    /// <summary>The protected form of the saved password the last connect handed to the control.</summary>
+    private RdpSentPassword? _sentStoredPassword;
     private DateTime _connectedAtUtc;
 
     // When the remote sign-in was reported, or null before it. Set and read on the dispatcher.
@@ -404,12 +413,53 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        string reason = $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}";
+
+        // The resolver only knows the profile. A size the session already has of its own stays.
+        if (_sessionResolutionPick is not null || UsesFixedLocalResolution())
+        {
+            _ = KeepSessionSizeAcrossFullscreenAsync(reason);
+            return;
+        }
+
         _ = ApplyResolvedResolutionAsync(
             effective.Width,
             effective.Height,
-            $"fullscreen-toggle-{(isFullscreen ? "enter" : "exit")}",
+            reason,
             force: true,
             userDriven: true);
+    }
+
+    private async Task KeepSessionSizeAcrossFullscreenAsync(string reason)
+    {
+        try
+        {
+            // Scaling depends on the pane's size, which the toggle has not laid out yet.
+            await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+            if (_disposed || _rdpHost is null)
+            {
+                return;
+            }
+
+            ApplyPickedSizeSmartSizing();
+            ApplyHostLayout();
+
+            var (width, height) = GetDisplayDimensions();
+            RdpFullscreenSizeAction action = RdpFullscreenRetriggerPolicy.ResolveSizeAction(
+                width,
+                height,
+                _lastAppliedWidth,
+                _lastAppliedHeight);
+            if (action == RdpFullscreenSizeAction.Resize)
+            {
+                await ApplyResolvedResolutionAsync(width, height, reason, force: true, userDriven: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"[EmbeddedRdpView] {reason}: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>
@@ -431,6 +481,7 @@ public partial class EmbeddedRdpView
         internal const string ErrorEventSinkAttachFailed = "RdpErrorEventSinkAttachFailed";
         internal const string CertificateNotVerifiableToast = "RdpCertificateNotVerifiableToast";
         internal const string StoredPasswordWithheldToast = "RdpStoredPasswordWithheldToast";
+        internal const string RefusedPasswordWithheldToast = "RdpRefusedPasswordWithheldToast";
         internal const string ResolutionHeaderFormat = "RdpResolutionHeaderFormat";
         internal const string ResolutionHeaderWithSizeFormat = "RdpResolutionHeaderWithSizeFormat";
         internal const string LetterboxHintFormat = "RdpLetterboxHintFormat";
@@ -1333,6 +1384,11 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        // Read before the phase below is cleared.
+        bool endsWithoutDisconnectEvent = RdpConnectionPhasePolicy.CancelEndsWithoutDisconnectEvent(
+            _connectionPhase,
+            _rdpHost.IsEventSinkAttached);
+
         // Outside the try, like the sibling handler: a throw from any statement below must not
         // leave the view describing a connection in progress the user has just abandoned - the
         // connect-cancel button would stay on screen carrying the same label, and the watchdog
@@ -1359,6 +1415,12 @@ public partial class EmbeddedRdpView
             StopReconnectElapsedTracking();
             _rdpHost.CancelAutoReconnect = true;
             TryTransitionConnectionState(ConnectionState.Disconnecting);
+            if (endsWithoutDisconnectEvent)
+            {
+                EndCancelledBeforeConnect();
+                return;
+            }
+
             UpdateSessionStatus(RdpSessionStatus.Disconnecting);
             _rdpHost.Disconnect();
         }
@@ -1366,6 +1428,20 @@ public partial class EmbeddedRdpView
         {
             HandleFailure(L(LocaleKeys.ErrorCancelConnectFailed), ex);
         }
+    }
+
+    /// <summary>
+    /// Ends a cancelled attempt whose control was never started. No disconnect event can follow,
+    /// so this does what that event would have done, and leaves the control alone.
+    /// </summary>
+    private void EndCancelledBeforeConnect()
+    {
+        _userInitiatedDisconnect = false;
+        TryTransitionConnectionState(ConnectionState.Disconnected);
+        ClearPaneDiagnostic();
+        UpdateSessionStatus(RdpSessionStatus.Disconnected);
+        UpdateHealthDot(true);
+        ShowReconnectOverlay();
     }
 
     private void OnFullscreenButtonClick(object sender, RoutedEventArgs e)
@@ -1621,6 +1697,29 @@ public partial class EmbeddedRdpView
         }
     }
 
+    /// <summary>
+    /// Decides again whether a size picked for the session has to be scaled, which depends on
+    /// the size of the pane: a tab that was not laid out at a fullscreen toggle measured the
+    /// previous one.
+    /// </summary>
+    private void ApplyPickedSizeSmartSizing()
+    {
+        if (_rdpHost is null || _sessionResolutionPick is not { } choice)
+        {
+            return;
+        }
+
+        bool exceedsSurface = choice.Kind == ResolutionChoiceKind.Fixed
+            && IsResolutionLargerThanSurface(choice.Width, choice.Height);
+        bool enabled = RdpSmartSizingPolicy.ShouldEnable(choice.Kind, exceedsSurface);
+
+        // Sent only on a change: the pane reports a new size at every step of a window resize.
+        if (_rdpHost.InitialSmartSizing != enabled)
+        {
+            _rdpHost.SetSmartSizing(enabled);
+        }
+    }
+
     private void OnSurfaceContainerSizeChanged(object sender, SizeChangedEventArgs e)
     {
         NudgeTransientToastPopup();
@@ -1630,6 +1729,7 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        ApplyPickedSizeSmartSizing();
         ApplyHostLayout();
 
         if (!_server.RdpDynamicResolution || UsesFixedLocalResolution())
@@ -2233,6 +2333,7 @@ public partial class EmbeddedRdpView
                 _server.RdpUsername,
                 _server.RdpDomain);
             var password = TryDecryptPassword(_server);
+            bool awaitingTypedSignIn = false;
             if (!_storedPasswordMayBeSent)
             {
                 // The server's identity was not verified and nothing else verifies it (NLA off):
@@ -2241,12 +2342,27 @@ public partial class EmbeddedRdpView
                 if (!string.IsNullOrEmpty(password))
                 {
                     Core.Logging.FileLogger.Warn(
-                        "EmbeddedRDP stored password withheld: server identity not verified and NLA is off.");
+                        "EmbeddedRDP automatic sign-in skipped: server identity not verified and NLA is off.");
                     ShowTransientToast(L(LocaleKeys.StoredPasswordWithheldToast));
                 }
 
                 password = null;
             }
+            else if (!string.IsNullOrEmpty(password)
+                && RdpRefusedPasswordMemory.Shared.TakeRefusal(
+                    _server.InventoryProfileId,
+                    RdpSentPassword.From(_server),
+                    DecryptPassword))
+            {
+                // Sending it again would only be refused again, and counts toward a lockout.
+                Core.Logging.FileLogger.Warn(
+                    "EmbeddedRDP automatic sign-in skipped: the previous attempt ended with reason 2055.");
+                ShowTransientToast(L(LocaleKeys.RefusedPasswordWithheldToast));
+                password = null;
+                awaitingTypedSignIn = true;
+            }
+
+            _sentStoredPassword = string.IsNullOrEmpty(password) ? null : RdpSentPassword.From(_server);
 
             var (width, height) = GetDisplayDimensions();
             var displayUpdateSettings = GetDisplayUpdateSettings(width, height);
@@ -2306,6 +2422,8 @@ public partial class EmbeddedRdpView
             {
                 StartCredentialAutofill(password, _server.RemoteServer);
             }
+
+            WaitForTypedSignIn(awaitingTypedSignIn);
         }
         catch (RdpGatewayAttestationException ex)
         {
@@ -2692,6 +2810,11 @@ public partial class EmbeddedRdpView
             return;
         }
 
+        if (reason == DisconnectReasonBadCredentials && _server is not null)
+        {
+            RdpRefusedPasswordMemory.Shared.Remember(_server.InventoryProfileId, _sentStoredPassword);
+        }
+
         // Record the end of the session segment. Idempotent: a no-op if the auto-reconnect bounce
         // already emitted a Disconnected for this segment, or if the COM stack re-fires during the
         // teardown Disconnect() call.
@@ -2936,6 +3059,13 @@ public partial class EmbeddedRdpView
             // painted as if the user had asked for it. A session dying in silence.
             _userInitiatedDisconnect = false;
 
+            // Left raised, the same lost cancel would also turn down every later automatic
+            // reconnect. Not reset in OnRdpAutoReconnecting: the control reads it right after that.
+            if (_rdpHost is not null)
+            {
+                _rdpHost.CancelAutoReconnect = false;
+            }
+
             // And the machine has to be told the session came back. The two lines below already
             // declare this view Connected; without this the state machine would still be reporting
             // the disconnect it was told about, and everything that counts live sessions from it -
@@ -3030,6 +3160,18 @@ public partial class EmbeddedRdpView
 
         Core.Logging.FileLogger.Info(
             $"EmbeddedRDP EnsureHostHandle: handle=0x{_rdpHost.HostHandle.ToInt64():X} handleCreated={_rdpHost.IsHandleCreated}");
+    }
+
+    /// <summary>
+    /// When the saved password was withheld, gives the user the time to type it: typing takes
+    /// longer than the first watchdog stage allows.
+    /// </summary>
+    private void WaitForTypedSignIn(bool passwordWithheld)
+    {
+        if (passwordWithheld)
+        {
+            ArmStageTwoConnectWatchdog();
+        }
     }
 
     private void StartCredentialAutofill(string password, string hostHint)
@@ -4306,11 +4448,13 @@ public partial class EmbeddedRdpView
     /// <c>WindowsFormsHost</c> because its child HWND paints over WPF whatever the z-order, and
     /// a collapse without this restore leaves every approved session showing a blank pane,
     /// which looks exactly like a failed connection. A torn-down pane keeps it collapsed: its
-    /// own teardown collapses it anyway, and there is no session left to show.
+    /// own teardown collapses it anyway, and there is no session left to show. So does a pane
+    /// showing the reconnect overlay: a cancel raises it before the question is withdrawn, and
+    /// the native window would cover it.
     /// </remarks>
     private void RestoreRdpSurfaceAfterTrustPrompt()
     {
-        if (_disposed)
+        if (_disposed || ReconnectOverlay.Visibility == System.Windows.Visibility.Visible)
         {
             return;
         }
@@ -4594,6 +4738,7 @@ public partial class EmbeddedRdpView
             case ResolutionChoiceKind.MatchWindow:
                 _manualResolutionWidth = 0;
                 _manualResolutionHeight = 0;
+                _sessionResolutionPick = choice;
                 UpdateResolutionButtonState();
 
                 // Stated, not merely turned on: SmartSizing lives on the native control and
@@ -4614,6 +4759,7 @@ public partial class EmbeddedRdpView
 
                 _manualResolutionWidth = choice.Width;
                 _manualResolutionHeight = choice.Height;
+                _sessionResolutionPick = choice;
                 UpdateResolutionButtonState();
 
                 bool exceedsSurface = IsResolutionLargerThanSurface(choice.Width, choice.Height);

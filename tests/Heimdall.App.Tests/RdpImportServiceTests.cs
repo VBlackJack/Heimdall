@@ -550,7 +550,8 @@ public sealed class RdpImportServiceTests
     // A .rdp file cannot carry a fixed resolution, a domain, anti-idle, an aspect ratio, the
     // post-connect steps or a saved password. Replace used to rebuild the profile from the file
     // and reset all of them; the fixed size it reset is the very mapping the preview reports as
-    // skipped, and the saved password vanished while the preview only mentioned the file's blob.
+    // skipped. A saved password is kept too, unless the file moves the profile to another
+    // destination, as it does here.
     [Fact]
     public async Task ApplyAsync_ReplaceConflict_KeepsEveryFieldTheFileCannotCarry()
     {
@@ -604,7 +605,8 @@ public sealed class RdpImportServiceTests
 
         // What it cannot carry stays.
         Assert.Equal("CORP", replaced.RdpDomain);
-        Assert.Equal("enc-secret", replaced.RdpPasswordEncrypted);
+        // The host changed, so the password saved for the old one is not carried over.
+        Assert.Null(replaced.RdpPasswordEncrypted);
         Assert.Equal(RdpResolutionMode.Fixed, replaced.RdpResolutionMode);
         Assert.Equal(1600, replaced.RdpFixedWidth);
         Assert.Equal(900, replaced.RdpFixedHeight);
@@ -618,6 +620,108 @@ public sealed class RdpImportServiceTests
         Assert.Equal("bastion", replaced.SshGatewayId);
         Assert.Equal("whoami", Assert.Single(replaced.PostConnectSteps).Input);
         Assert.True(replaced.SessionLoggingOverride);
+    }
+
+    [Theory]
+    [InlineData("full address:s:other.example.com")]
+    [InlineData("full address:s:rdp.example.com:3390")]
+    [InlineData("full address:s:rdp.example.com\ngatewayhostname:s:other-gw.example.com\ngatewayusagemethod:i:1")]
+    [InlineData("full address:s:rdp.example.com\nusername:s:bob")]
+    [InlineData("full address:s:rdp.example.com\ndomain:s:OTHER")]
+    [InlineData("full address:s:rdp.example.com\nusername:s:OTHER\\alice")]
+    public async Task ApplyAsync_ReplaceWithAnotherDestination_ClearsTheSavedPasswords(string content)
+    {
+        using RdpImportFixture fixture = new();
+
+        (RdpImportResult result, ServerProfileDto replaced) =
+            await ReplaceAsync(fixture, StoredDestination("gw.example.com"), content);
+
+        Assert.Null(replaced.RdpPasswordEncrypted);
+        Assert.Null(replaced.SshPasswordEncrypted);
+        Assert.Equal(2, result.PasswordsClearedCount);
+        Assert.Contains(fixture.Localizer.Format("ImportWarningPasswordsCleared", 2), result.Warnings);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ReplaceThatAddsAGateway_ClearsTheSavedPassword()
+    {
+        using RdpImportFixture fixture = new();
+        ServerProfileDto stored = StoredDestination(gateway: null);
+        stored.SshPasswordEncrypted = null;
+
+        (RdpImportResult result, ServerProfileDto replaced) = await ReplaceAsync(
+            fixture,
+            stored,
+            "full address:s:rdp.example.com\ngatewayhostname:s:gw.example.com\ngatewayusagemethod:i:1");
+
+        Assert.Null(replaced.RdpPasswordEncrypted);
+        Assert.Equal(1, result.PasswordsClearedCount);
+        Assert.Contains(fixture.Localizer.Format("ImportWarningPasswordsClearedOne", 1), result.Warnings);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ReplaceOfAProfileOfAnotherProtocol_ClearsTheSavedPasswords()
+    {
+        using RdpImportFixture fixture = new();
+        ServerProfileDto stored = StoredDestination("gw.example.com");
+        stored.ConnectionType = "SSH";
+
+        (RdpImportResult result, ServerProfileDto replaced) =
+            await ReplaceAsync(fixture, stored, "full address:s:rdp.example.com");
+
+        Assert.Null(replaced.RdpPasswordEncrypted);
+        Assert.Null(replaced.SshPasswordEncrypted);
+        Assert.Equal(2, result.PasswordsClearedCount);
+    }
+
+    [Theory]
+    [InlineData("full address:s:rdp.example.com")]
+    [InlineData("full address:s:rdp.example.com:3389\nusername:s:alice\ndomain:s:CORP\ngatewayhostname:s:gw.example.com\ngatewayusagemethod:i:1")]
+    [InlineData("full address:s:RDP.Example.COM.\nusername:s:ALICE\ndomain:s:corp\ngatewayhostname:s:GW.example.com.\ngatewayusagemethod:i:1")]
+    [InlineData("full address:s:rdp.example.com\nusername:s:corp\\Alice")]
+    public async Task ApplyAsync_ReplaceWithTheSameDestination_KeepsTheSavedPasswords(string content)
+    {
+        using RdpImportFixture fixture = new();
+
+        (RdpImportResult result, ServerProfileDto replaced) =
+            await ReplaceAsync(fixture, StoredDestination("gw.example.com"), content);
+
+        Assert.Equal("enc-rdp", replaced.RdpPasswordEncrypted);
+        Assert.Equal("enc-ssh", replaced.SshPasswordEncrypted);
+        Assert.Equal(0, result.PasswordsClearedCount);
+        Assert.Empty(result.Warnings);
+    }
+
+    private static ServerProfileDto StoredDestination(string? gateway) =>
+        new()
+        {
+            Id = "keep-me",
+            DisplayName = "ReplaceMe",
+            ConnectionType = "RDP",
+            RemoteServer = "rdp.example.com",
+            RemotePort = DefaultPorts.Rdp,
+            RdpUsername = "alice",
+            RdpDomain = "CORP",
+            RdpGateway = gateway,
+            RdpPasswordEncrypted = "enc-rdp",
+            SshPasswordEncrypted = "enc-ssh"
+        };
+
+    private static async Task<(RdpImportResult Result, ServerProfileDto Replaced)> ReplaceAsync(
+        RdpImportFixture fixture,
+        ServerProfileDto stored,
+        string content)
+    {
+        await fixture.SaveServersAsync(stored);
+        string path = await fixture.WriteRdpAsync("ReplaceMe.rdp", content);
+        RdpImportPreview preview = await fixture.Service.PreviewAsync([path], CancellationToken.None);
+
+        RdpImportResult result = await fixture.Service.ApplyAsync(
+            preview,
+            SelectOne(path, RdpConflictResolution.Replace),
+            CancellationToken.None);
+
+        return (result, Assert.Single(await fixture.ConfigManager.LoadServersAsync()));
     }
 
     [Fact]

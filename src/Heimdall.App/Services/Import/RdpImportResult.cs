@@ -30,6 +30,12 @@ public sealed class RdpImportResult
 
     public int PasswordsIgnoredCount { get; init; }
 
+    /// <summary>
+    /// How many saved passwords a Replace removed because the file moved the profile to another
+    /// destination.
+    /// </summary>
+    public int PasswordsClearedCount { get; init; }
+
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     /// <summary>What the import boundary turned off on the profiles that were written.</summary>

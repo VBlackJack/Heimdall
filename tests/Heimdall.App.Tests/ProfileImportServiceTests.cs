@@ -848,6 +848,39 @@ public sealed class ProfileImportServiceTests
         Assert.False(Assert.Single(await fixture.ConfigManager.LoadServersAsync()).CredentialLookupConfirmed);
     }
 
+    [Theory]
+    [InlineData(null, "1 saved password was cleared because the destination of a replaced profile changed.")]
+    [InlineData("enc-ssh", "2 saved passwords were cleared because the destination of replaced profiles changed.")]
+    public async Task ImportFromPathAsync_Rdp_ReplaceThatClearsPasswords_WarnsWithTheCount(
+        string? sshPassword,
+        string expected)
+    {
+        using var fixture = new ProfileImportFixture();
+        string path = await fixture.SeedReplacedWorkstationAsync("old.example.com", sshPassword);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        Assert.Equal(1, result.ReplacedCount);
+        Assert.Empty(fixture.Dialog.InfoCalls);
+        (_, string message) = Assert.Single(fixture.Dialog.WarningCalls);
+        Assert.Contains(expected, message, StringComparison.Ordinal);
+        Assert.Equal(message, result.UserMessage);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Rdp_ReplaceThatClearsNothing_KeepsTheUsualMessage()
+    {
+        using var fixture = new ProfileImportFixture();
+        string path = await fixture.SeedReplacedWorkstationAsync("new.example.com", sshPassword: null);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        Assert.Equal(1, result.ReplacedCount);
+        Assert.Empty(fixture.Dialog.WarningCalls);
+        (_, string message) = Assert.Single(fixture.Dialog.InfoCalls);
+        Assert.Equal(ImportSummaryText.RdpFiles(fixture.Localizer, 0, 1, 0, 0, 0), message);
+    }
+
     [Fact]
     public async Task ImportFromPathAsync_Json_ProviderOn_SummaryUsesTheSingularForOneSession()
     {
@@ -924,6 +957,8 @@ public sealed class ProfileImportServiceTests
 
         public TestDialogService Dialog { get; } = new();
 
+        public LocalizationManager Localizer { get; }
+
         public ProfileImportService Service { get; }
 
         /// <summary>
@@ -939,6 +974,7 @@ public sealed class ProfileImportServiceTests
             Directory.CreateDirectory(RootPath);
             ConfigManager = new ConfigManager(RootPath);
             LocalizationManager localizer = CreateLocalizerAsync(locale).GetAwaiter().GetResult();
+            Localizer = localizer;
             RdpImportService rdpImport = new(ConfigManager, localizer);
             InterceptingConfigManager intercepted = new(ConfigManager)
             {
@@ -952,6 +988,25 @@ public sealed class ProfileImportServiceTests
             var path = Path.Combine(RootPath, fileName);
             await File.WriteAllTextAsync(path, content);
             return path;
+        }
+
+        public async Task<string> SeedReplacedWorkstationAsync(string savedHost, string? sshPassword)
+        {
+            await ConfigManager.SaveServersAsync(
+            [
+                new ServerProfileDto
+                {
+                    Id = "keep-me",
+                    DisplayName = "Workstation",
+                    ConnectionType = "RDP",
+                    RemoteServer = savedHost,
+                    RemotePort = 3389,
+                    RdpPasswordEncrypted = "enc-rdp",
+                    SshPasswordEncrypted = sshPassword
+                }
+            ]);
+            Dialog.ConflictResolution = RdpConflictResolution.Replace;
+            return await WriteTextAsync("Workstation.rdp", "full address:s:new.example.com");
         }
 
         public async Task<string> WriteJsonAsync(string fileName, IReadOnlyList<ServerProfileDto> servers)
@@ -1001,6 +1056,9 @@ public sealed class ProfileImportServiceTests
 
         public bool SelectParseErrorRows { get; set; }
 
+        /// <summary>The answer given to every name conflict.</summary>
+        public RdpConflictResolution ConflictResolution { get; set; } = RdpConflictResolution.AutoRename;
+
         public List<(string Title, string Message)> InfoCalls { get; } = [];
 
         public List<(string Title, string Message)> WarningCalls { get; } = [];
@@ -1047,7 +1105,7 @@ public sealed class ProfileImportServiceTests
                         SourceFilePath = row.SourceFilePath,
                         IsSelected = SelectParseErrorRows || !row.HasParseError,
                         ConflictResolution = row.HasNameConflict
-                            ? RdpConflictResolution.AutoRename
+                            ? ConflictResolution
                             : RdpConflictResolution.Skip
                     })
                 ]

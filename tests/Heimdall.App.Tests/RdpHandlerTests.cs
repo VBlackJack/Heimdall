@@ -403,6 +403,40 @@ public sealed class RdpHandlerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("alice", "CORP", "CORP\\alice")]
+    [InlineData("alice", " CORP ", "CORP\\alice")]
+    [InlineData("alice", null, "alice")]
+    [InlineData("alice", "  ", "alice")]
+    [InlineData("OTHER\\alice", "CORP", "OTHER\\alice")]
+    [InlineData("alice@corp.example", "CORP", "alice@corp.example")]
+    public async Task ConnectAsync_External_StagesTheWindowsCredentialUnderTheDomainAccount(
+        string userName,
+        string? domain,
+        string expected)
+    {
+        TrackingRdpExternalClientLauncher launcher = new TrackingRdpExternalClientLauncher
+        {
+            ProcessToReturn = new FakeLaunchedRdpClientProcess(4242)
+        };
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            Outcome = Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightForAnotherAccount
+        };
+        RdpHandler handler = CreateHandler(launcher, credentialManager, new LocalizationManager());
+        ServerProfileDto server = CreateCredentialedServer();
+        server.RdpUsername = userName;
+        server.RdpDomain = domain;
+
+        await handler.ConnectAsync(
+            server,
+            new AppSettings(),
+            CancellationToken.None,
+            RdpModeOverride.ForceExternal);
+
+        Assert.Equal(expected, credentialManager.LastWriteUserName);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ConnectAsync_ExternalWithoutServerAuthentication_NeitherStagesNorAutofills(
@@ -1639,6 +1673,8 @@ public sealed class RdpHandlerTests : IDisposable
 
         public string? LastWriteMarker { get; private set; }
 
+        public string? LastWriteUserName { get; private set; }
+
         public string? LastDeleteMarker { get; private set; }
 
         public TaskCompletionSource DeleteObserved { get; } =
@@ -1658,6 +1694,7 @@ public sealed class RdpHandlerTests : IDisposable
             out string? error)
         {
             WriteCalls++;
+            LastWriteUserName = username;
             LastWriteMarker = ownershipMarker;
             outcome = Outcome ?? (CredentialWritten
                 ? Heimdall.Rdp.DomainCredentialWriteOutcome.Written
