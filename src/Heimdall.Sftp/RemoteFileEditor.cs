@@ -281,6 +281,7 @@ public sealed class RemoteFileEditor : IDisposable
                         sshParams.Password,
                         ct)
                     .ConfigureAwait(false);
+                ThrowIfSudoRefusedThePasswordAtOpen(statResult);
                 RemoteFileStamp? openedStamp = null;
                 if (statResult.ExitStatus == 0
                     && PrivilegedFileCommands.TryParseStamp(statResult.Result, out RemoteFileStamp parsedStamp))
@@ -316,8 +317,7 @@ public sealed class RemoteFileEditor : IDisposable
                         throw new PrivilegedTransferRefusedException(refusal.Value, remotePath);
                     }
 
-                    throw new InvalidOperationException(
-                        $"sudo base64 failed (exit {downloadResult.ExitStatus}): {downloadResult.Error}");
+                    throw SudoReadFailed(downloadResult);
                 }
 
                 await WriteBase64DecodedFileAsync(
@@ -1776,6 +1776,23 @@ public sealed class RemoteFileEditor : IDisposable
             sshClient.Disconnect();
         }
     }
+
+    /// <summary>
+    /// Stops an open as root when the stat that precedes the read says sudo refused the password:
+    /// going on would be a second failed sudo login for one wrong password, and a lockout policy
+    /// counts them. Any other answer goes on. The text is the one a failed read gives, which the
+    /// view model classifies.
+    /// </summary>
+    internal static void ThrowIfSudoRefusedThePasswordAtOpen(PrivilegedCommandResult result)
+    {
+        if (result.ExitStatus != 0 && PrivilegedFileTransfer.IsPasswordRejectedMessage(result.Error))
+        {
+            throw SudoReadFailed(result);
+        }
+    }
+
+    private static InvalidOperationException SudoReadFailed(PrivilegedCommandResult result)
+        => new($"sudo base64 failed (exit {result.ExitStatus}): {result.Error}");
 
     /// <summary>
     /// Reads the stamp a privileged save looked at before it writes. A stat that exited with a
