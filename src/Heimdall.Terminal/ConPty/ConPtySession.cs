@@ -44,8 +44,11 @@ public sealed class ConPtySession : ITerminalSession
     /// </summary>
     private const int UnknownExitCode = -1;
 
-    /// <summary>Failure bound on joining a lifecycle thread in <see cref="Dispose"/>.</summary>
-    private static readonly TimeSpan LoopJoinTimeout = TimeSpan.FromMilliseconds(500);
+    /// <summary>
+    /// Failure bound on the whole wait in <see cref="Dispose"/>: the console close and both
+    /// lifecycle threads together.
+    /// </summary>
+    private static readonly TimeSpan TeardownTimeout = TimeSpan.FromMilliseconds(500);
 
     private SafePseudoConsoleHandle? _pseudoConsole;
     private SafeProcessHandle? _processHandle;
@@ -71,7 +74,6 @@ public sealed class ConPtySession : ITerminalSession
     // threads parked per open shell is a starvation source this codebase already pays for.
     private Thread? _readLoop;
     private Thread? _exitWatchLoop;
-    private CancellationTokenSource? _cts;
 
     private volatile bool _disposed;
     private readonly object _disposeLock = new();
@@ -310,6 +312,12 @@ public sealed class ConPtySession : ITerminalSession
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Before Windows build 26100, closing a pseudo console does not return until its output
+    /// pipe has been drained or closed. The read loop therefore keeps reading, and discards,
+    /// until the stream ends; the console is closed away from the caller's thread; and the read
+    /// end is closed when the bound expires, which releases a close still waiting on it.
+    /// </remarks>
     public void Dispose()
     {
         lock (_disposeLock)
@@ -319,58 +327,48 @@ public sealed class ConPtySession : ITerminalSession
             _disposed = true;
         }
 
-        // Signal the read loop to stop.
-        _cts?.Cancel();
-
         // Release any unreplayed bootstrap output; no subscriber will consume it now.
         _output.Release();
 
-        // Close pseudo console first - this signals the child process to exit
-        // and unblocks any pending read on the output pipe.
-        _pseudoConsole?.Dispose();
-        _pseudoConsole = null;
+        // End the child first. The handle stays open until the lifecycle threads have been
+        // joined below: the exit watch is blocked inside an infinite wait on it, and
+        // terminating is what releases that wait.
+        TerminateIfRunning();
 
-        // Close managed streams (parent-side pipe ends).
         DisposeStream(ref _inputWriter);
-        DisposeStream(ref _outputReader);
 
-        // Close parent-side pipe handles if startup failed before FileStream
-        // construction transferred ownership.
+        // Close the handles left behind if startup failed: parent-side ones before FileStream
+        // construction transferred ownership, child-side ones before StartAsync released them.
         _pipeInputWrite?.Dispose();
         _pipeInputWrite = null;
-        _pipeOutputRead?.Dispose();
-        _pipeOutputRead = null;
-
-        // Close any child-side pipe ends the failure path left behind; on the success
-        // path StartAsync already released them to the pseudo console.
         _pipeInputRead?.Dispose();
         _pipeInputRead = null;
         _pipeOutputWrite?.Dispose();
         _pipeOutputWrite = null;
 
-        // Terminate the child process if still running. The handle stays open until the
-        // lifecycle threads have been joined below: the exit watch is blocked inside an
-        // infinite wait on it, and terminating is what releases that wait.
-        TerminateIfRunning();
+        // With no read loop nothing will ever drain the pipe, so it is closed first.
+        if (_readLoop is null)
+        {
+            CloseOutputReadEnd();
+        }
 
-        // Free the attribute list.
-        FreeAttributeList();
+        Thread? consoleClose = StartConsoleClose();
 
-        // Wait briefly for the lifecycle threads to finish.
-        JoinLoopThread(_readLoop, "read loop");
-        JoinLoopThread(_exitWatchLoop, "exit watch");
+        System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+        JoinLoopThread(consoleClose, "console close", waited);
+        JoinLoopThread(_readLoop, "read loop", waited);
+        JoinLoopThread(_exitWatchLoop, "exit watch", waited);
         _readLoop = null;
         _exitWatchLoop = null;
 
-        // Only now is no thread able to enter an interop call with this handle. The
-        // SafeProcessHandle would defer the close for an in-flight call anyway, which is
-        // the point of carrying one: a raw handle closed here could be reused by Windows
-        // for an unrelated object while another thread still held its numeric value.
+        CloseOutputReadEnd();
+        FreeAttributeList();
+
+        // The SafeProcessHandle defers the close for a call still in flight, which is the
+        // point of carrying one: a raw handle closed here could be reused by Windows for an
+        // unrelated object while another thread still held its numeric value.
         _processHandle?.Dispose();
         _processHandle = null;
-
-        _cts?.Dispose();
-        _cts = null;
 
         RaiseDisposed();
     }
@@ -594,8 +592,6 @@ public sealed class ConPtySession : ITerminalSession
 
     private void StartReadLoop()
     {
-        _cts = new CancellationTokenSource();
-        CancellationToken token = _cts.Token;
         FileStream reader = _outputReader!;
 
         _readLoop = StartLoopThread("Heimdall ConPTY read", () =>
@@ -603,7 +599,8 @@ public sealed class ConPtySession : ITerminalSession
             byte[] buffer = new byte[PipeBufferBytes];
             try
             {
-                while (!token.IsCancellationRequested)
+                // Not stopped by disposal: see Dispose.
+                while (true)
                 {
                     // A blocking read on purpose: the pipe handle is synchronous, so the
                     // async overload would block a pool thread just the same, only less
@@ -612,13 +609,15 @@ public sealed class ConPtySession : ITerminalSession
                     if (bytesRead <= 0)
                         break;
 
+                    if (_disposed)
+                        continue;
+
                     // Deliver a copy to subscribers so the buffer can be reused.
                     byte[] copy = new byte[bytesRead];
                     Buffer.BlockCopy(buffer, 0, copy, 0, bytesRead);
                     _output.Deliver(copy);
                 }
             }
-            catch (OperationCanceledException) { /* Expected when session is disposed */ }
             catch (ObjectDisposedException) { /* Expected when disposing during read */ }
             catch (IOException) { /* Pipe broken after process exit */ }
 
@@ -680,11 +679,41 @@ public sealed class ConPtySession : ITerminalSession
         return thread;
     }
 
+    private Thread? StartConsoleClose()
+    {
+        SafePseudoConsoleHandle? console = _pseudoConsole;
+        _pseudoConsole = null;
+        if (console is null)
+        {
+            return null;
+        }
+
+        return StartLoopThread("Heimdall ConPTY close", () =>
+        {
+            try
+            {
+                console.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Heimdall.Core.Logging.FileLogger.Warn("[ConPtySession] Console close", ex);
+            }
+        });
+    }
+
+    private void CloseOutputReadEnd()
+    {
+        DisposeStream(ref _outputReader);
+        _pipeOutputRead?.Dispose();
+        _pipeOutputRead = null;
+    }
+
     /// <summary>
-    /// Waits, bounded, for a lifecycle thread to finish. The bound is a failure bound: on the
-    /// normal path the child is already terminated and both threads return at once.
+    /// Waits for a teardown thread for what is left of <see cref="TeardownTimeout"/> since
+    /// <paramref name="waited"/> started. The bound is a failure bound: on the normal path the
+    /// child is already terminated and every thread returns at once.
     /// </summary>
-    private static void JoinLoopThread(Thread? thread, string what)
+    private static void JoinLoopThread(Thread? thread, string what, System.Diagnostics.Stopwatch waited)
     {
         if (thread is null)
         {
@@ -693,10 +722,11 @@ public sealed class ConPtySession : ITerminalSession
 
         try
         {
-            if (!thread.Join(LoopJoinTimeout))
+            TimeSpan remaining = TeardownTimeout - waited.Elapsed;
+            if (!thread.Join(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero))
             {
                 Heimdall.Core.Logging.FileLogger.Warn(
-                    $"[ConPtySession] Dispose {what} did not finish within {LoopJoinTimeout.TotalMilliseconds} ms.");
+                    $"[ConPtySession] Dispose {what} did not finish within {TeardownTimeout.TotalMilliseconds} ms.");
             }
         }
         catch (Exception ex)
