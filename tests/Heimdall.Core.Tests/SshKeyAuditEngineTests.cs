@@ -207,6 +207,19 @@ public class SshKeyAuditEngineTests
         Assert.Null(result);
     }
 
+    // A damaged file must read as unparseable, not throw: one throw aborts a whole fleet scan.
+    [Theory]
+    [InlineData("-----BEGIN PRIVATE KEY-----\n!!!not base64!!!\n-----END PRIVATE KEY-----")]
+    [InlineData("-----BEGIN PRIVATE KEY-----\nAAAA")]
+    [InlineData("-----BEGIN PUBLIC KEY-----\n!!!not base64!!!\n-----END PUBLIC KEY-----")]
+    [InlineData("-----BEGIN PUBLIC KEY-----\nAAAA")]
+    public void Audit_DamagedPemBody_ReturnsNull(string input)
+    {
+        SshKeyAuditResult? result = SshKeyAuditEngine.Audit(input);
+
+        Assert.Null(result);
+    }
+
     [Fact]
     public void Audit_InputExceedingMaxKeyFileSize_ReturnsNull()
     {
@@ -256,6 +269,18 @@ public class SshKeyAuditEngineTests
         Assert.True(result.IsPrivateKey);
         Assert.True(result.IsEncrypted);
         Assert.Equal("PEM (PKCS#8, encrypted)", result.Format);
+    }
+
+    [Theory]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END RSA PRIVATE KEY-----")]
+    [InlineData("-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END EC PRIVATE KEY-----")]
+    [InlineData("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----")]
+    public void Audit_EncryptedKeyOfUnreadStrength_IsNotEvaluated(string pem)
+    {
+        SshKeyAuditResult? result = SshKeyAuditEngine.Audit(pem);
+
+        Assert.NotNull(result);
+        Assert.Equal(SecurityRating.NotEvaluated, result.Rating);
     }
 
     private static void WriteTestString(Stream stream, string value)

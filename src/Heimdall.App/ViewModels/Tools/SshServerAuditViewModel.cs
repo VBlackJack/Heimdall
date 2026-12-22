@@ -171,7 +171,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                         string missingMsg = _localizer is not null
                             ? _localizer.Format("StatusTunnelPresetGatewayMissing", gatewayId)
                             : $"Gateway '{gatewayId}' not found.";
-                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gatewayId, null, missingMsg);
+                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gatewayId, null, missingMsg, gatewayId);
                         return;
                     }
 
@@ -195,7 +195,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                             ? await ProbeThroughPooledGatewayAsync(host, port, gw, gatewayLocks, pooledGateways, retiredGateways, ct).ConfigureAwait(false)
                             : await _probeRunner(host, port, gw, ct).ConfigureAwait(false);
                         SshServerAuditReport report = SshServerAuditEngine.Evaluate(snapshot);
-                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, report);
+                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, report, GatewayId: gw?.Id);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -204,7 +204,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
                     catch (Exception ex)
                     {
                         FileLogger.Warn($"[SshServerAudit] fleet probe failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, null, DescribeProbeFailure(ex));
+                        ordered[index] = new SshFleetServerAuditEntry(displayName, host, port, gwName, null, DescribeProbeFailure(ex), gw?.Id);
                     }
                 }
                 finally

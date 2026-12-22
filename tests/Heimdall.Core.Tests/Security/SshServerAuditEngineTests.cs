@@ -324,6 +324,91 @@ public sealed class SshServerAuditEngineTests
         Assert.Contains("Improved", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Baseline_SameAddressBehindTwoGateways_KeepsOneEntryPerRoute()
+    {
+        SshFleetServerAuditEntry[] fleet = [Routed("g1"), Routed("g2", weak: true)];
+
+        IReadOnlyList<SshFleetAuditBaselineEntry> baseline = SshServerAuditEngine.BuildBaseline(fleet);
+        SshFleetAuditDriftSummary drift = SshServerAuditEngine.CompareAgainstBaseline(fleet, baseline);
+
+        Assert.Equal(2, baseline.Count);
+        Assert.Equal(2, drift.Unchanged);
+    }
+
+    [Fact]
+    public void CompareAgainstBaseline_ASingleRouteReadsTheEntryWrittenWithoutGateway()
+    {
+        SshFleetAuditDriftSummary drift = SshServerAuditEngine.CompareAgainstBaseline(
+            [Routed("g1")], [OldEntry()]);
+
+        Assert.Equal(1, drift.Improved);
+        Assert.Equal(0, drift.NewHosts);
+    }
+
+    [Theory]
+    [InlineData("g2", false)]
+    [InlineData("g2", true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    public void CompareAgainstBaseline_SeveralRoutesDoNotShareTheOldEntry(string? otherGateway, bool otherFailed)
+    {
+        SshFleetServerAuditEntry other = Routed(otherGateway, failed: otherFailed);
+
+        SshFleetAuditDriftSummary drift = SshServerAuditEngine.CompareAgainstBaseline(
+            [Routed("g1"), other], [OldEntry()]);
+
+        Assert.Equal(SshFleetAuditDriftStatus.New, drift.ByEndpoint[SshServerAuditEngine.FormatEndpointKey("10.0.0.5", 22, "g1")]);
+    }
+
+    [Fact]
+    public void MergeBaseline_DropsTheOldEntryOnceAGatewayEntryReplacesIt()
+    {
+        SshFleetServerAuditEntry[] fleet = [Routed("g1")];
+
+        var merged = SshServerAuditEngine.MergeBaseline([OldEntry()], SshServerAuditEngine.BuildBaseline(fleet), fleet);
+
+        Assert.DoesNotContain(merged, e => e.Endpoint == "10.0.0.5:22");
+        Assert.Single(merged);
+    }
+
+    [Fact]
+    public void MergeBaseline_KeepsTheOldEntryWhileADirectHostUsesTheAddress()
+    {
+        SshFleetServerAuditEntry[] fleet = [Routed("g1"), Routed(null, failed: true)];
+
+        var merged = SshServerAuditEngine.MergeBaseline([OldEntry()], SshServerAuditEngine.BuildBaseline(fleet), fleet);
+
+        Assert.Contains(merged, e => e.Endpoint == "10.0.0.5:22");
+    }
+
+    [Fact]
+    public void MergeBaseline_KeepsTheOldEntryWhenNoGatewayEntryWasWritten()
+    {
+        SshFleetServerAuditEntry[] fleet = [Routed("g1", failed: true)];
+
+        var merged = SshServerAuditEngine.MergeBaseline([OldEntry()], SshServerAuditEngine.BuildBaseline(fleet), fleet);
+
+        Assert.Contains(merged, e => e.Endpoint == "10.0.0.5:22");
+    }
+
+    private static SshFleetAuditBaselineEntry OldEntry()
+        => new("10.0.0.5:22", "F", false, false, false, DateTimeOffset.UtcNow);
+
+    private static SshFleetServerAuditEntry Routed(string? gatewayId, bool weak = false, bool failed = false)
+    {
+        SshKexInitSnapshot snapshot = ModernSnapshot(
+            weak ? ["diffie-hellman-group1-sha1"] : ["curve25519-sha256", "kex-strict-s-v00@openssh.com"]);
+        return new SshFleetServerAuditEntry(
+            "srv",
+            "10.0.0.5",
+            22,
+            null,
+            failed ? null : SshServerAuditEngine.Evaluate(snapshot),
+            failed ? "Timeout" : null,
+            gatewayId);
+    }
+
     private static SshKexInitSnapshot ModernSnapshot(string[] kex, string[]? hostKeys = null) => new(
         "srv.corp.local",
         22,

@@ -29,7 +29,10 @@ public enum SecurityRating
     Strong,
     Acceptable,
     Weak,
-    Deprecated
+    Deprecated,
+
+    /// <summary>The strength could not be read, for example from an encrypted private key.</summary>
+    NotEvaluated
 }
 
 /// <summary>
@@ -73,7 +76,7 @@ public sealed class SshKeyAuditFinding
 /// </summary>
 public static class SshKeyAuditEngine
 {
-    private const int MinRsaKeySize = 2048;
+    internal const int MinRsaKeySize = 2048;
     private const int StrongRsaKeySize = 3072;
     private const int StrongEcdsaKeySize = 384;
     private const int Ed25519KeySize = 256;
@@ -569,7 +572,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (PKCS#1)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("RSA", 0, true, true, isOldFormat, localize)
             };
         }
@@ -659,7 +662,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (Legacy EC)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("ECDSA", 0, true, true, true, localize)
             };
         }
@@ -717,7 +720,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (PKCS#8, encrypted)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("Unknown", 0, true, true, false, localize)
             };
         }
@@ -743,7 +746,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("RSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not RSA.
         }
@@ -783,7 +786,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("ECDSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not ECDSA.
         }
@@ -807,7 +810,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("DSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not DSA.
         }
@@ -875,7 +878,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("RSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not RSA.
         }
@@ -915,7 +918,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("ECDSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not ECDSA.
         }
@@ -973,7 +976,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("DSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not DSA.
         }
@@ -1021,8 +1024,7 @@ public static class SshKeyAuditEngine
         "RSA" when keySize >= MinRsaKeySize => SecurityRating.Acceptable,
         "ECDSA" when keySize >= StrongEcdsaKeySize => SecurityRating.Strong,
         "ECDSA" when keySize > 0 => SecurityRating.Acceptable,
-        "Unknown" => SecurityRating.Acceptable,
-        _ => SecurityRating.Acceptable
+        _ => SecurityRating.NotEvaluated
     };
 
     internal static List<SshKeyAuditFinding> BuildFindings(

@@ -290,7 +290,9 @@ public partial class SshServerAuditView : UserControl, IToolView
             var newBaseline = SshServerAuditEngine.BuildBaseline(_vm.FleetResults);
             if (newBaseline.Count > 0)
             {
-                SaveFleetBaseline(baselinePath, SshServerAuditEngine.MergeBaseline(previousBaseline, newBaseline));
+                SaveFleetBaseline(
+                    baselinePath,
+                    SshServerAuditEngine.MergeBaseline(previousBaseline, newBaseline, _vm.FleetResults));
             }
 
             RefreshFleetGrid();
@@ -362,6 +364,22 @@ public partial class SshServerAuditView : UserControl, IToolView
     }
 
     private void OnGatewaySelected(SshGatewayDto? gateway) => _vm.SetGateway(gateway);
+
+    /// <summary>The three verdict cells of a fleet row, or dashes for a server not audited.</summary>
+    internal static (string Anssi, string PostQuantum, string StrictKex) DescribeComplianceCells(
+        LocalizationManager? localizer, SshServerAuditReport? report)
+    {
+        if (report is null)
+        {
+            return ("-", "-", "-");
+        }
+
+        string Text(string key) => localizer?[key] ?? key;
+        return (
+            Text(report.IsAnssiCompliant ? "AuditStatusPass" : "AuditStatusFail"),
+            Text(report.HasPostQuantumKex ? "ToolSshAuditYes" : "ToolSshAuditNo"),
+            Text(report.HasStrictKex ? "ToolSshAuditYes" : "ToolSshAuditNo"));
+    }
 
     /// <summary>The status line when the fleet audit fails as a whole.</summary>
     internal static string DescribeFleetFailure(Exception ex, LocalizationManager loc)
@@ -440,11 +458,12 @@ public partial class SshServerAuditView : UserControl, IToolView
     {
         TxtFleetSummary.Text = FormatFleetSummaryWithDrift();
         var driftByEndpoint = _vm.LastFleetDrift?.ByEndpoint;
+        LocalizationManager? localizer = _localizer;
         FleetResultsGrid.ItemsSource = _vm.FleetResults.Select(entry =>
         {
-            string endpointKey = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port);
+            string routeKey = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port, entry.GatewayId);
             string driftLabel = "-";
-            if (driftByEndpoint is not null && driftByEndpoint.TryGetValue(endpointKey, out var status))
+            if (driftByEndpoint is not null && driftByEndpoint.TryGetValue(routeKey, out var status))
             {
                 driftLabel = status switch
                 {
@@ -456,17 +475,18 @@ public partial class SshServerAuditView : UserControl, IToolView
                 };
             }
 
+            (string anssi, string postQuantum, string strictKex) = DescribeComplianceCells(localizer, entry.Report);
             return new FleetRowDisplayItem
             {
                 Entry = entry,
                 DisplayName = entry.DisplayName,
-                Endpoint = endpointKey,
+                Endpoint = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port),
                 Gateway = entry.GatewayName ?? "-",
                 Grade = entry.Report is { } r ? SshServerAuditEngine.GradeToString(r.Grade) : "-",
                 Drift = driftLabel,
-                Anssi = entry.Report is { } r1 ? (r1.IsAnssiCompliant ? "PASS" : "FAIL") : "-",
-                PostQuantum = entry.Report is { } r2 ? (r2.HasPostQuantumKex ? "YES" : "NO") : "-",
-                StrictKex = entry.Report is { } r3 ? (r3.HasStrictKex ? "YES" : "NO") : "-",
+                Anssi = anssi,
+                PostQuantum = postQuantum,
+                StrictKex = strictKex,
                 Status = entry.Report is { } r4 ? r4.Snapshot.ServerBanner : (entry.ErrorMessage ?? L("SshSessionStatusError"))
             };
         }).ToList();

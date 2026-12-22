@@ -244,6 +244,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
         AlgorithmBadge.Background = GetAlgorithmBrush(_vm.Algorithm);
         RatingBadge.Background = GetRatingBrush(_vm.Rating);
         RatingBadgeText.Text = GetRatingDisplayText(_vm.Rating);
+        RatingBadgeText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            _vm.Rating == SecurityRating.NotEvaluated ? "TextPrimaryBrush" : "TextOnAccentBrush");
     }
 
     private void UpdateResultDisplay()
@@ -820,15 +823,21 @@ public partial class SshKeyAuditView : UserControl, IToolView
         SecurityRating.Acceptable => (Brush)FindResource("AccentBrush"),
         SecurityRating.Weak => (Brush)FindResource("WarningTextBrush"),
         SecurityRating.Deprecated => (Brush)FindResource("ErrorTextBrush"),
+        SecurityRating.NotEvaluated => (Brush)FindResource("BorderBrush"),
         _ => (Brush)FindResource("AccentBrush")
     };
 
-    private string GetRatingDisplayText(SecurityRating rating) => rating switch
+    private string GetRatingDisplayText(SecurityRating rating) =>
+        RatingTextKey(rating) is { Length: > 0 } key ? L(key) : string.Empty;
+
+    /// <summary>The locale key of the badge text for a rating.</summary>
+    internal static string RatingTextKey(SecurityRating rating) => rating switch
     {
-        SecurityRating.Strong => L("ToolSshAuditStrong"),
-        SecurityRating.Acceptable => L("ToolSshAuditAcceptable"),
-        SecurityRating.Weak => L("ToolSshAuditWeak"),
-        SecurityRating.Deprecated => L("ToolSshAuditDeprecated"),
+        SecurityRating.Strong => "ToolSshAuditStrong",
+        SecurityRating.Acceptable => "ToolSshAuditAcceptable",
+        SecurityRating.Weak => "ToolSshAuditWeak",
+        SecurityRating.Deprecated => "ToolSshAuditDeprecated",
+        SecurityRating.NotEvaluated => "ToolSshAuditNotEvaluated",
         _ => string.Empty
     };
 
@@ -922,7 +931,8 @@ public partial class SshKeyAuditView : UserControl, IToolView
                             port,
                             item.Entry.Algorithm,
                             item.Entry.Fingerprint,
-                            hostKeyStore.IsRevoked(host, port, item.Entry.Fingerprint));
+                            hostKeyStore.IsRevoked(host, port, item.Entry.Fingerprint),
+                            SshFleetComplianceAnalyzer.ReadRsaKeySizeBits(item.Entry.Algorithm, item.Entry.PublicKeyBase64));
                     })
                     .ToList();
 
@@ -1041,7 +1051,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
                 SshFleetFindingSeverity.Warning => "\u26A0",
                 _ => "\u2139"
             },
-            Text = $"[{LocalizeFleetTargetKind(f.TargetKind)}] {f.TargetName}: {LocalizeFleetFindingSummary(f)}",
+            Text = $"[{LocalizeFleetTargetKind(f.TargetKind)}] {f.TargetName}: {DescribeFleetFindingSummary(_localizer, f)}",
             IconBrush = (Brush)FindResource(f.Severity switch
             {
                 SshFleetFindingSeverity.Critical => "ErrorTextBrush",
@@ -1059,18 +1069,38 @@ public partial class SshKeyAuditView : UserControl, IToolView
         _ => targetKind
     };
 
-    private string LocalizeFleetFindingSummary(SshFleetFinding finding) => finding.Code switch
+    /// <summary>A fleet finding worded in the interface language.</summary>
+    internal static string DescribeFleetFindingSummary(LocalizationManager? localizer, SshFleetFinding finding)
     {
-        "LEGACY_CRYPTO_POLICY" => L("ToolSshAuditFleetFindingLegacyCrypto"),
-        "PASSWORD_ONLY_AUTH" => L("ToolSshAuditFleetFindingPasswordOnly"),
-        "KEY_FILE_MISSING" => L("ToolSshAuditFleetFindingKeyMissing"),
-        "KEY_FILE_UNPARSEABLE" => L("ToolSshAuditFleetFindingKeyUnparseable"),
-        "UNENCRYPTED_PRIVATE_KEY" => L("ToolSshAuditFleetFindingUnencryptedKey"),
-        "CERT_FILE_MISSING" => L("ToolSshAuditFleetFindingCertMissing"),
-        "CERT_INVALID" => L("ToolSshAuditFleetFindingCertInvalid"),
-        "HOSTKEY_REVOKED" => L("ToolSshAuditFleetFindingHostKeyRevoked"),
-        _ => finding.Summary
-    };
+        ArgumentNullException.ThrowIfNull(finding);
+        if (localizer is null)
+        {
+            return finding.Summary;
+        }
+
+        object[] arguments = finding.Arguments?.ToArray() ?? [];
+        return finding.Code switch
+        {
+            "LEGACY_CRYPTO_POLICY" => localizer["ToolSshAuditFleetFindingLegacyCrypto"],
+            "PASSWORD_ONLY_AUTH" => localizer["ToolSshAuditFleetFindingPasswordOnly"],
+            "KEY_FILE_MISSING" => localizer["ToolSshAuditFleetFindingKeyMissing"],
+            "KEY_FILE_UNPARSEABLE" => localizer["ToolSshAuditFleetFindingKeyUnparseable"],
+            "UNENCRYPTED_PRIVATE_KEY" => localizer["ToolSshAuditFleetFindingUnencryptedKey"],
+            "CERT_FILE_MISSING" => localizer["ToolSshAuditFleetFindingCertMissing"],
+            "CERT_INVALID" => localizer["ToolSshAuditFleetFindingCertInvalid"],
+            "HOSTKEY_REVOKED" => localizer["ToolSshAuditFleetFindingHostKeyRevoked"],
+            "HOSTKEY_SHORT_RSA_KEY" => localizer.Format("ToolSshAuditFleetFindingHostKeyShortRsa", arguments),
+            "HOSTKEY_WEAK_ALGO" => localizer.Format("ToolSshAuditFleetFindingHostKeyWeakAlgorithm", arguments),
+            "WEAK_KEY_ALGORITHM" => localizer.Format("ToolSshAuditFleetFindingWeakKey", arguments),
+            "CERT_EXPIRED" => localizer.Format("ToolSshAuditFleetFindingCertExpired", arguments),
+            "CERT_EXPIRING_SOON" when arguments is [int daysLeft, ..] => localizer.FormatCount(
+                daysLeft,
+                "ToolSshAuditFleetFindingCertExpiringSoonOne",
+                "ToolSshAuditFleetFindingCertExpiringSoon",
+                arguments),
+            _ => finding.Summary
+        };
+    }
 
     private void OnLocaleChanged(string _)
     {
