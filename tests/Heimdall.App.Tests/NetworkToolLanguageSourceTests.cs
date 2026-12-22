@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Xml.Linq;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
 
 namespace Heimdall.App.Tests;
@@ -40,17 +41,17 @@ public sealed class NetworkToolLanguageSourceTests
     }
 
     [Theory]
-    [InlineData("FirewallTesterView")]
-    [InlineData("SmbEnumeratorView")]
-    [InlineData("SnmpWalkerView")]
-    [InlineData("TcpTracerouteView")]
-    public void ALanguageChange_OnlyRewritesTexts(string view)
+    [InlineData("FirewallTesterView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);")]
+    [InlineData("SmbEnumeratorView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorMessage);")]
+    [InlineData("SnmpWalkerView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);")]
+    [InlineData("TcpTracerouteView", "if (_shownError is not null)", "_viewState.RewriteError(_shownError.Value);")]
+    public void ALanguageChange_OnlyRewritesTexts(string view, params string[] errorRewrite)
     {
         string method = Method(view, "private void OnLocaleChanged(");
 
         SourceStatements.AssertStatementChain(method, "ApplyLocalization();");
         SourceStatements.AssertStatementChain(method, "_routeSelector?.Relocalize();");
-        Assert.Contains("_viewState.RewriteError(", method, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(method, errorRewrite);
         Assert.DoesNotContain("ShowError(", method, StringComparison.Ordinal);
         Assert.DoesNotContain("RefreshUiFromVm", method, StringComparison.Ordinal);
         Assert.DoesNotContain("BuildHeatmap", method, StringComparison.Ordinal);
@@ -94,9 +95,17 @@ public sealed class NetworkToolLanguageSourceTests
             "foreach (Action rewrite in _heatmapTexts)",
             "rewrite();");
 
+        const string columns = "for (var column = 0; column < ports.Count; column++)";
         string heatmap = Method("FirewallTesterView", "private void BuildHeatmap(");
-        Assert.Contains("AddHeatmapText(() => System.Windows.Automation", heatmap, StringComparison.Ordinal);
-        Assert.Contains("AddHeatmapText(() => ApplyCellTexts(", heatmap, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(
+            heatmap,
+            columns,
+            "AddHeatmapText(() => System.Windows.Automation.AutomationProperties.SetName(");
+        SourceStatements.AssertStatementChain(
+            heatmap,
+            "for (var row = 0; row < hosts.Count; row++)",
+            columns,
+            "AddHeatmapText(() => ApplyCellTexts(cell, host, port, result));");
     }
 
     [Fact]
@@ -110,15 +119,32 @@ public sealed class NetworkToolLanguageSourceTests
     [Fact]
     public void TheHopStatusTexts_AreBoundToTheLanguage()
     {
-        string markup = File.ReadAllText(Path.Combine(
+        XDocument markup = XDocument.Load(Path.Combine(
             ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "Tools", "TcpTracerouteView.xaml"));
+        XNamespace ui = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
 
-        Assert.Contains("Path=\"[ToolTraceStatusReply]\"", markup, StringComparison.Ordinal);
-        Assert.Contains("{StaticResource HopAccessibleRowNameConverter}", markup, StringComparison.Ordinal);
+        XElement status = Assert.Single(
+            markup.Descendants(ui + "MultiBinding"),
+            binding => (string?)binding.Attribute("Converter") == "{StaticResource HopStatusToTextConverter}");
+        Assert.Equal(ui + "TextBlock.Text", status.Parent!.Name);
+        Assert.Equal(
+            ["Status", "[ToolTraceStatusReply]"],
+            status.Elements(ui + "Binding").Select(binding => (string?)binding.Attribute("Path")));
+        Assert.Equal(
+            "{x:Static loc:LocalizationSource.Instance}",
+            (string?)status.Elements(ui + "Binding").Last().Attribute("Source"));
+
+        XElement rowName = Assert.Single(
+            markup.Descendants(ui + "Setter"),
+            setter => (string?)setter.Attribute("Property") == "AutomationProperties.Name"
+                && setter.Descendants(ui + "MultiBinding").Any());
+        Assert.Equal(
+            "{StaticResource HopAccessibleRowNameConverter}",
+            (string?)rowName.Descendants(ui + "MultiBinding").Single().Attribute("Converter"));
+
         Assert.DoesNotContain(
-            "{Binding Status, Converter={StaticResource HopStatusToTextConverter}}",
-            markup,
-            StringComparison.Ordinal);
+            markup.Descendants().Attributes(),
+            attribute => attribute.Value == "{Binding Status, Converter={StaticResource HopStatusToTextConverter}}");
     }
 
     private static string Method(string view, string signature) => SourceStatements.Method(
