@@ -36,6 +36,8 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _cts;
     private LocalizationManager? _localizer;
     private bool _hasGateway;
+    private LocalizedText? _statusRecipe;
+    private LocalizedText? _errorRecipe;
 
     [ObservableProperty] private bool _isWalking;
     [ObservableProperty] private string _statusText = string.Empty;
@@ -68,7 +70,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.Clear();
             }
 
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
@@ -98,7 +100,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.Clear();
             }
 
-            SetError(Lk(invalidKey));
+            SetError(() => Lk(invalidKey));
             return;
         }
 
@@ -119,10 +121,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 
         try
         {
-            var progress = new Progress<SnmpWalkProgress>(update =>
-            {
-                StatusText = DescribeProgress(_localizer, update.EntryCount);
-            });
+            var progress = new Progress<SnmpWalkProgress>(update => SetProgressStatus(update.EntryCount));
             Action<SnmpWalkProgress> report = ((IProgress<SnmpWalkProgress>)progress).Report;
 
             var results = _hasGateway
@@ -135,7 +134,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.AddRange(results);
             }
 
-            StatusText = DescribeProgress(_localizer, _entries.Count);
+            SetProgressStatus(_entries.Count);
         }
         catch (SnmpWalkTimeoutException timeout)
         {
@@ -146,31 +145,33 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _entries.AddRange(timeout.Entries);
             }
 
-            var timeoutText = DescribeTimeout(_localizer, timeout.Entries.Count);
-            if (timeout.Entries.Count == 0)
+            int received = timeout.Entries.Count;
+            if (received == 0)
             {
-                SetError(timeoutText);
+                SetError(() => DescribeTimeout(_localizer, received));
             }
             else
             {
+                var timeoutText = new LocalizedText(() => DescribeTimeout(_localizer, received));
                 ShowError = true;
-                ErrorText = timeoutText;
-                StatusText = timeoutText;
+                SetErrorText(timeoutText);
+                SetStatus(timeoutText);
             }
         }
         catch (OperationCanceledException)
         {
-            StatusText = DescribeProgress(_localizer, GetEntries().Count);
+            SetProgressStatus(GetEntries().Count);
         }
         catch (Exception ex)
         {
             if (GetEntries().Count == 0)
             {
-                SetError(string.Format(Lk("ToolSnmpErrorConnection"), ex.Message));
+                string reason = ex.Message;
+                SetError(() => string.Format(Lk("ToolSnmpErrorConnection"), reason));
             }
             else
             {
-                StatusText = DescribeProgress(_localizer, GetEntries().Count);
+                SetProgressStatus(GetEntries().Count);
             }
         }
         finally
@@ -188,7 +189,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _communityResults.Clear();
             }
 
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
@@ -211,7 +212,10 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
             lock (_lock)
             {
                 _communityResults.Clear();
-                _communityResults.AddRange(results);
+                // Only accepted communities are returned, and the run may have seen a language
+                // change since the service worded the first of them.
+                _communityResults.AddRange(results.Select(
+                    result => result with { Status = Lk("ToolSnmpCommunityAccepted") }));
             }
         }
         catch (OperationCanceledException)
@@ -220,7 +224,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         }
         catch (HostResolutionException)
         {
-            SetError(Lk("ErrorInvalidHost"));
+            SetError(() => Lk("ErrorInvalidHost"));
         }
         finally
         {
@@ -280,12 +284,51 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         _cts = null;
     }
 
-    private void SetError(string message)
+    /// <summary>
+    /// Writes the status and the error again in the current language. The entries, the community
+    /// results and the run itself are left as they are.
+    /// </summary>
+    public void RefreshLocalizedTexts()
     {
+        if (_statusRecipe is { } status)
+        {
+            SetStatus(status);
+        }
+
+        if (_errorRecipe is { } error)
+        {
+            SetErrorText(error);
+        }
+    }
+
+    // A text written from outside, a route notice for one, has no recipe: it must not be replaced
+    // by an older one at the next language change.
+    partial void OnStatusTextChanged(string value) => _statusRecipe = null;
+
+    partial void OnErrorTextChanged(string value) => _errorRecipe = null;
+
+    private void SetStatus(LocalizedText status)
+    {
+        StatusText = status.Value;
+        _statusRecipe = status;
+    }
+
+    private void SetErrorText(LocalizedText error)
+    {
+        ErrorText = error.Value;
+        _errorRecipe = error;
+    }
+
+    private void SetProgressStatus(int count)
+        => SetStatus(new LocalizedText(() => DescribeProgress(_localizer, count)));
+
+    private void SetError(Func<string> render)
+    {
+        var message = new LocalizedText(render);
         ShowResults = false;
         ShowError = true;
-        ErrorText = message;
-        StatusText = message;
+        SetErrorText(message);
+        SetStatus(message);
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;
