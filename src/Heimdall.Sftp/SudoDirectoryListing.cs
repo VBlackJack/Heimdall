@@ -89,7 +89,7 @@ public static class SudoDirectoryListing
             int mode = Convert.ToInt32(fields[index + 1], 8);
             long size = long.Parse(fields[index + 4], CultureInfo.InvariantCulture);
             double seconds = double.Parse(fields[index + 5], CultureInfo.InvariantCulture);
-            DateTime modified = DateTime.UnixEpoch.AddSeconds(seconds).ToLocalTime();
+            DateTime modified = ToLocalModifiedTime(seconds);
             string fullPath = parentPath.TrimEnd('/') + "/" + name;
             entries.Add(new SftpFileInfo(name, fullPath, kind, size, modified,
                 FormatPermissions(fields[index][0], mode), fields[index + 2], fields[index + 3]));
@@ -101,6 +101,26 @@ public static class SudoDirectoryListing
         }
 
         return new RemoteListing(entries, refused);
+    }
+
+    /// <summary>
+    /// The local time of a modification date given in seconds since 1970. A date outside what
+    /// <see cref="DateTime"/> holds is shown as its first or last value: one absurd date on the
+    /// server must not fail the listing of the whole folder.
+    /// </summary>
+    private static DateTime ToLocalModifiedTime(double seconds)
+    {
+        if (seconds >= (DateTime.MaxValue - DateTime.UnixEpoch).TotalSeconds)
+        {
+            return DateTime.MaxValue;
+        }
+
+        if (seconds <= (DateTime.MinValue - DateTime.UnixEpoch).TotalSeconds)
+        {
+            return DateTime.MinValue;
+        }
+
+        return DateTime.UnixEpoch.AddSeconds(seconds).ToLocalTime();
     }
 
     private static string FormatPermissions(char kind, int mode)
