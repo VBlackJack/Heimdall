@@ -179,6 +179,41 @@ public class TracerouteViewModelTests
     }
 
     [Fact]
+    public async Task TraceAsync_ServiceReturnsFalse_ErrorTextIsReadyWhenTheErrorIsShown()
+    {
+        var service = new FakeTracerouteService
+        {
+            TraceHandler = (inputs, onHop, onProgress, onHostname, ct) => Task.FromResult(false),
+        };
+
+        var vm = new TracerouteViewModel(service);
+
+        string? shown = await TraceAndCaptureShownErrorAsync(vm);
+
+        Assert.False(string.IsNullOrEmpty(shown), "The error was shown before its text was set.");
+        Assert.Equal(vm.ErrorText, shown);
+        Assert.Contains("Unknown error", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TraceAsync_ServiceThrows_ErrorTextIsReadyWhenTheErrorIsShown()
+    {
+        var service = new FakeTracerouteService
+        {
+            TraceHandler = (inputs, onHop, onProgress, onHostname, ct) =>
+                throw new InvalidOperationException("boom"),
+        };
+
+        var vm = new TracerouteViewModel(service);
+
+        string? shown = await TraceAndCaptureShownErrorAsync(vm);
+
+        Assert.False(string.IsNullOrEmpty(shown), "The error was shown before its text was set.");
+        Assert.Equal(vm.ErrorText, shown);
+        Assert.Contains("boom", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Stop_CancelsInFlight()
     {
         var blocker = new TaskCompletionSource();
@@ -279,6 +314,26 @@ public class TracerouteViewModelTests
         await first;
 
         Assert.Equal(1, service.CallCount);
+    }
+
+    /// <summary>
+    /// The error text as a view sees it when it reacts to the error being shown. Read only then,
+    /// because progress callbacks may raise changes from other threads.
+    /// </summary>
+    private static async Task<string?> TraceAndCaptureShownErrorAsync(TracerouteViewModel viewModel)
+    {
+        string? shown = null;
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TracerouteViewModel.ShowError) && viewModel.ShowError)
+            {
+                shown = viewModel.ErrorText;
+            }
+        };
+
+        await viewModel.TraceAsync(new TraceInputs("1.1.1.1", 5));
+
+        return shown;
     }
 
     private static async Task TraceAndDrainProgressAsync(

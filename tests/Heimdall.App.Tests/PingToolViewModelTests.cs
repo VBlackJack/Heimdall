@@ -104,6 +104,30 @@ public class PingToolViewModelTests
     }
 
     [Fact]
+    public async Task StartAsync_GatewayConnectThrows_ErrorTextIsReadyWhenTheErrorIsShown()
+    {
+        var service = new FakePingService
+        {
+            ThrowOnStart = new Exception("down"),
+        };
+        var vm = new PingToolViewModel(service);
+        string? shown = null;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PingToolViewModel.ShowError) && vm.ShowError)
+            {
+                shown = vm.ErrorText;
+            }
+        };
+
+        await vm.StartAsync(new PingInputs("example.com", 1000, 1), 10);
+
+        Assert.False(string.IsNullOrEmpty(shown), "The error was shown before its text was set.");
+        Assert.Equal(vm.ErrorText, shown);
+        Assert.Contains("down", shown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task StartAsync_PingThrows_RecordsAsError()
     {
         var service = new FakePingService

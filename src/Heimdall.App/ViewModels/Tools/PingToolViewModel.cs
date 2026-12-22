@@ -113,8 +113,9 @@ public sealed partial class PingToolViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                ShowError = true;
+                // Text first: the view copies it when ShowError changes and ignores later changes.
                 ErrorText = FormatMessage("ToolPingGatewayError", ex.Message);
+                ShowError = true;
                 return;
             }
 
