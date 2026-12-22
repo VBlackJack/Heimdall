@@ -78,7 +78,22 @@ internal sealed class SharedSshClientExecCommandRunner : ISftpExecCommandRunner
                 catch (InvalidOperationException) { }
             }, sshCommand);
 
-            await sshCommand.ExecuteAsync(ct).ConfigureAwait(false);
+            // SSH.NET opens the channel inside this call, before it hands back the task. A plain
+            // SshException here, on a client that stayed connected, is a refused channel
+            // (a server with "MaxSessions 1"): nothing ran. The same type out of the await is
+            // left alone, because a command that may have started must not run twice.
+            Task execution;
+            try
+            {
+                execution = sshCommand.ExecuteAsync(ct);
+            }
+            catch (SshException ex) when (ex.GetType() == typeof(SshException) && IsClientConnected(sharedClient))
+            {
+                ct.ThrowIfCancellationRequested();
+                return await _fallback.ExecuteAsync(command, ct).ConfigureAwait(false);
+            }
+
+            await execution.ConfigureAwait(false);
             return new SftpExecResult(
                 sshCommand.ExitStatus ?? -1,
                 sshCommand.Error ?? string.Empty);
