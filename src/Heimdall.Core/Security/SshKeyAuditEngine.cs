@@ -29,7 +29,10 @@ public enum SecurityRating
     Strong,
     Acceptable,
     Weak,
-    Deprecated
+    Deprecated,
+
+    /// <summary>The strength could not be read, for example from an encrypted private key.</summary>
+    NotEvaluated
 }
 
 /// <summary>
@@ -569,7 +572,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (PKCS#1)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("RSA", 0, true, true, isOldFormat, localize)
             };
         }
@@ -659,7 +662,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (Legacy EC)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("ECDSA", 0, true, true, true, localize)
             };
         }
@@ -717,7 +720,7 @@ public static class SshKeyAuditEngine
                 Format = "PEM (PKCS#8, encrypted)",
                 IsPrivateKey = true,
                 IsEncrypted = true,
-                Rating = SecurityRating.Acceptable,
+                Rating = SecurityRating.NotEvaluated,
                 Findings = BuildFindings("Unknown", 0, true, true, false, localize)
             };
         }
@@ -1021,8 +1024,7 @@ public static class SshKeyAuditEngine
         "RSA" when keySize >= MinRsaKeySize => SecurityRating.Acceptable,
         "ECDSA" when keySize >= StrongEcdsaKeySize => SecurityRating.Strong,
         "ECDSA" when keySize > 0 => SecurityRating.Acceptable,
-        "Unknown" => SecurityRating.Acceptable,
-        _ => SecurityRating.Acceptable
+        _ => SecurityRating.NotEvaluated
     };
 
     internal static List<SshKeyAuditFinding> BuildFindings(

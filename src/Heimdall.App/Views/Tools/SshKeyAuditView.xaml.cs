@@ -244,6 +244,9 @@ public partial class SshKeyAuditView : UserControl, IToolView
         AlgorithmBadge.Background = GetAlgorithmBrush(_vm.Algorithm);
         RatingBadge.Background = GetRatingBrush(_vm.Rating);
         RatingBadgeText.Text = GetRatingDisplayText(_vm.Rating);
+        RatingBadgeText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            _vm.Rating == SecurityRating.NotEvaluated ? "TextPrimaryBrush" : "TextOnAccentBrush");
     }
 
     private void UpdateResultDisplay()
@@ -820,15 +823,21 @@ public partial class SshKeyAuditView : UserControl, IToolView
         SecurityRating.Acceptable => (Brush)FindResource("AccentBrush"),
         SecurityRating.Weak => (Brush)FindResource("WarningTextBrush"),
         SecurityRating.Deprecated => (Brush)FindResource("ErrorTextBrush"),
+        SecurityRating.NotEvaluated => (Brush)FindResource("BorderBrush"),
         _ => (Brush)FindResource("AccentBrush")
     };
 
-    private string GetRatingDisplayText(SecurityRating rating) => rating switch
+    private string GetRatingDisplayText(SecurityRating rating) =>
+        RatingTextKey(rating) is { Length: > 0 } key ? L(key) : string.Empty;
+
+    /// <summary>The locale key of the badge text for a rating.</summary>
+    internal static string RatingTextKey(SecurityRating rating) => rating switch
     {
-        SecurityRating.Strong => L("ToolSshAuditStrong"),
-        SecurityRating.Acceptable => L("ToolSshAuditAcceptable"),
-        SecurityRating.Weak => L("ToolSshAuditWeak"),
-        SecurityRating.Deprecated => L("ToolSshAuditDeprecated"),
+        SecurityRating.Strong => "ToolSshAuditStrong",
+        SecurityRating.Acceptable => "ToolSshAuditAcceptable",
+        SecurityRating.Weak => "ToolSshAuditWeak",
+        SecurityRating.Deprecated => "ToolSshAuditDeprecated",
+        SecurityRating.NotEvaluated => "ToolSshAuditNotEvaluated",
         _ => string.Empty
     };
 

@@ -4418,6 +4418,7 @@
   "ToolSshAuditAcceptable": "Acceptable",
   "ToolSshAuditWeak": "Faible",
   "ToolSshAuditDeprecated": "Obsol\u00e8te",
+  "ToolSshAuditNotEvaluated": "Non \u00e9valu\u00e9e",
   "ToolSshAuditFindingEd25519": "Ed25519 est l'algorithme recommand\u00e9 - rapide, s\u00e9curis\u00e9, compact",
   "ToolSshAuditFindingRsaStrong": "La taille de la cl\u00e9 RSA est forte ({0} bits)",
   "ToolSshAuditFindingRsaOk": "RSA 2048 bits satisfait le minimum requis mais 4096 est recommand\u00e9",

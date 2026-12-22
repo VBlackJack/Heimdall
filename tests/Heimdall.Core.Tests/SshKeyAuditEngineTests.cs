@@ -271,6 +271,18 @@ public class SshKeyAuditEngineTests
         Assert.Equal("PEM (PKCS#8, encrypted)", result.Format);
     }
 
+    [Theory]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END RSA PRIVATE KEY-----")]
+    [InlineData("-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END EC PRIVATE KEY-----")]
+    [InlineData("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----")]
+    public void Audit_EncryptedKeyOfUnreadStrength_IsNotEvaluated(string pem)
+    {
+        SshKeyAuditResult? result = SshKeyAuditEngine.Audit(pem);
+
+        Assert.NotNull(result);
+        Assert.Equal(SecurityRating.NotEvaluated, result.Rating);
+    }
+
     private static void WriteTestString(Stream stream, string value)
     {
         var bytes = System.Text.Encoding.ASCII.GetBytes(value);
