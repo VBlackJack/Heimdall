@@ -395,10 +395,17 @@ public partial class NetworkCartographyView : UserControl, IToolView
     /// </summary>
     private void RewriteRowTexts()
     {
-        for (var index = 0; index < _results.Count && index < _vm.HostResults.Count; index++)
+        // Each row is projected again from its own host. The rows are not in the order of the
+        // view model's list: they are appended as hosts answer, and the finished list is sorted.
+        for (var index = 0; index < _results.Count; index++)
         {
             var row = _results[index];
-            var fresh = ToRow(_vm.HostResults[index], row.ProjectedAtUtc);
+            if (row.Host is null)
+            {
+                continue;
+            }
+
+            var fresh = ToRow(row.Host, row.ProjectedAtUtc);
             row.TakeTranslatedTexts(fresh);
             if (ResultsGrid.ItemContainerGenerator.ContainerFromItem(row) is DataGridRow container
                 && !string.IsNullOrEmpty(row.DetailTooltip))
@@ -549,6 +556,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
 
         return new CartographyRowViewModel
         {
+            Host = host,
             ProjectedAtUtc = projectedAtUtc,
             IpAddress = host.IpAddress,
             Hostname = host.Hostname ?? "-",
@@ -936,6 +944,9 @@ public partial class NetworkCartographyView : UserControl, IToolView
     {
         /// <inheritdoc />
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        /// <summary>The host the row shows.</summary>
+        public HostScanResult? Host { get; init; }
 
         /// <summary>When the row was projected from its host.</summary>
         public DateTime ProjectedAtUtc { get; init; }
