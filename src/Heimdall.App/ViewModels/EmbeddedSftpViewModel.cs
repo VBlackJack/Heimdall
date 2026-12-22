@@ -125,6 +125,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     private readonly object _loadCtsGate = new();
     private CancellationTokenSource? _loadCts;
     private string? _pendingSelectPath;
+
+    // Set when the filter or the hidden-files switch changed while a listing was running.
+    private bool _viewChangedWhileLoading;
     private readonly object _lifecycleCtsGate = new();
     private readonly object _transferCtsGate = new();
     private CancellationTokenSource? _lifecycleCts = new();
@@ -4066,7 +4069,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         LoadDirectoryOutcome outcome = LoadDirectoryOutcome.Failed;
-        await RunOnUiAsync(() => IsLoading = true);
+        await RunOnUiAsync(() =>
+        {
+            _viewChangedWhileLoading = false;
+            IsLoading = true;
+        });
 
         using CancellationTokenSource loadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_loadCtsGate)
@@ -4209,7 +4216,17 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
 
             Interlocked.Exchange(ref _loadGate, 0);
-            await RunOnUiAsync(() => IsLoading = false);
+            await RunOnUiAsync(() =>
+            {
+                IsLoading = false;
+
+                // A listing applies the filter itself. One that did not leaves the previous list
+                // on screen, which still has to follow what was typed meanwhile.
+                if (_viewChangedWhileLoading && outcome != LoadDirectoryOutcome.Listed)
+                {
+                    ApplyFilterAndSort();
+                }
+            });
         }
 
         return outcome;
@@ -4259,20 +4276,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
     }
 
-    partial void OnFilterTextChanged(string value)
-    {
-        if (!IsLoading)
-        {
-            ApplyFilterAndSort();
-        }
-    }
+    partial void OnFilterTextChanged(string value) => ApplyViewChange();
 
-    partial void OnShowHiddenChanged(bool value)
+    partial void OnShowHiddenChanged(bool value) => ApplyViewChange();
+
+    private void ApplyViewChange()
     {
-        if (!IsLoading)
+        if (IsLoading)
         {
-            ApplyFilterAndSort();
+            _viewChangedWhileLoading = true;
+            return;
         }
+
+        ApplyFilterAndSort();
     }
 
     private Task RunOnUiAsync(Action action)
