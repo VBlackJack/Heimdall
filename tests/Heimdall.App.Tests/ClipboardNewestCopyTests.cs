@@ -45,9 +45,13 @@ public sealed class ClipboardNewestCopyTests
         SftpFileInfo file = SftpTestKit.File("/srv/a.txt");
         viewModel.SetSelection([file], file);
 
+        // The number is the machine's, and 0 where the process has no clipboard: only its place
+        // between two readings can be asserted.
+        uint before = WindowsClipboardSequence.Current();
         viewModel.CopySelectedCommand.Execute(null);
+        uint after = WindowsClipboardSequence.Current();
 
         Assert.NotNull(viewModel.Clipboard);
-        Assert.NotEqual(0u, viewModel.Clipboard!.WindowsClipboardSequence);
+        Assert.InRange(viewModel.Clipboard!.WindowsClipboardSequence, before, after);
     }
 }
