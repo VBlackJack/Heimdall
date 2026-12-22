@@ -12,6 +12,15 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: SSH audits say what they know, and a settings import shows what protects you first
+
+- SSH fleet compliance: one damaged key file no longer makes the whole scan fail. The file is reported as unreadable.
+- SSH key audit: an encrypted key whose strength cannot be read is now "Not evaluated" instead of "Acceptable".
+- SSH fleet compliance: a pinned RSA host key is judged on its size when it is known. From 2048 bits it is no longer flagged as a legacy algorithm, and a shorter one is reported as too short.
+- SSH server fleet audit: two machines with the same address behind different gateways no longer share one baseline.
+- Settings import: the settings that change how connections and secrets are protected are now listed first and in full (RDP authentication and redirections, locks, Windows Hello, host key checks, session logging, the update check and others).
+- SSH audit findings and fleet verdicts are shown in the interface language. CSV exports stay in English.
+
 ## 2026-12-22: Tunnels to IPv6 targets, health panel and local terminal closing
 
 - Tunnels: the Plink fallback now works towards an IPv6 address. A destination with a port written inside the address field is refused instead of losing that port.
