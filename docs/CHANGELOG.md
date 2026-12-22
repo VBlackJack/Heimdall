@@ -12,6 +12,17 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: SFTP and FTP panes keep transfers, text and bookmarks
+
+- Editor: saving a file opened as Latin-1 no longer loses the characters Latin-1 cannot hold. The editor asks whether to save it as UTF-8.
+- SFTP and FTP: a transfer that waited behind a delete, a move or a paste no longer fails when a name already exists. Cancelling it closes its question.
+- SFTP and FTP: a waiting batch can no longer stay stuck after another operation ends, and several failed transfers can be retried without waiting for each other.
+- SFTP and FTP: Ctrl+V pastes the files copied in Explorer when they were copied after the remote copy or cut.
+- SFTP and FTP: two panes on the same server no longer erase each other's bookmarks. A bookmark is announced only once it is stored, and a bookmarks file that cannot be read is not overwritten.
+- SFTP and FTP: the folder is refreshed after a paste or a duplicate on the same server fails or is cancelled. Success messages stay visible after the refresh, and do not hide a refresh that failed.
+- SFTP and FTP: a filter typed while a listing fails or is cancelled now applies to the list kept on screen.
+- File panes: "Copy path" says in the status line that the clipboard is busy, instead of opening the error window.
+
 ## 2026-12-22: SFTP says what really happened, and saves only once
 
 - SFTP: a folder delete that runs over the time limit says so, and warns that it may still be running and that the folder may be partly deleted, instead of reporting a cancellation. After a cut between two servers, such a source folder is reported as one to check.
