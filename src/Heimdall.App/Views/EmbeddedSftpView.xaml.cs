@@ -1456,18 +1456,24 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     }
 
     /// <summary>
-    /// Pastes what the user last cut or copied: the remote clipboard when it holds entries, otherwise
-    /// the files Explorer put on the Windows clipboard.
+    /// Pastes what the user last cut or copied: the remote clipboard when it holds entries, unless
+    /// Explorer put files on the Windows clipboard since, in which case those files.
     /// </summary>
     private void PasteFromAnyClipboard()
     {
-        if (_viewModel.HasClipboard && _viewModel.IsConnected)
+        bool hasFiles = ClipboardHasFileDrop();
+        if (_viewModel.HasClipboard
+            && _viewModel.IsConnected
+            && !EmbeddedSftpViewModel.ExplorerCopyIsNewer(
+                _viewModel.Clipboard!.WindowsClipboardSequence,
+                WindowsClipboardSequence.Current(),
+                hasFiles))
         {
             _viewModel.PasteCommand.Execute(null);
             return;
         }
 
-        if (ClipboardHasFileDrop())
+        if (hasFiles)
         {
             OnCtxPasteFromExplorerClick(this, new RoutedEventArgs());
         }

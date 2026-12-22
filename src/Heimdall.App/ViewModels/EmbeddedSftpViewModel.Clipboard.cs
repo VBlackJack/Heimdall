@@ -46,6 +46,16 @@ public sealed partial class EmbeddedSftpViewModel
     public static bool CanPasteFromExternalClipboard(bool clipboardHasFileDrop, bool isConnected)
         => clipboardHasFileDrop && isConnected;
 
+    /// <summary>
+    /// Whether the files on the Windows clipboard were copied after the remote entries were: the
+    /// last copy made is the one a paste means. An unknown number (0) never says so.
+    /// </summary>
+    internal static bool ExplorerCopyIsNewer(uint sequenceAtCopy, uint sequenceNow, bool clipboardHoldsFiles)
+        => clipboardHoldsFiles
+            && sequenceAtCopy != 0
+            && sequenceNow != 0
+            && sequenceNow != sequenceAtCopy;
+
     [RelayCommand]
     private void CutSelected() => SetClipboard(SftpClipboardMode.Cut);
 
@@ -76,7 +86,10 @@ public sealed partial class EmbeddedSftpViewModel
             CurrentPath,
             mode,
             EndpointKey,
-            _browser));
+            _browser)
+        {
+            WindowsClipboardSequence = Services.WindowsClipboardSequence.Current(),
+        });
 
         (string oneKey, string otherKey) = mode == SftpClipboardMode.Cut
             ? ("SftpStatusCutOne", "SftpStatusCut")
