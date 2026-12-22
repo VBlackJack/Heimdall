@@ -127,9 +127,7 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
             {
                 // Text first, here and below: the view copies it when ShowError changes and
                 // ignores later changes.
-                ErrorText = FormatMessage(
-                    _gatewayConfigured ? "ToolTunnelFailed" : "ToolTraceErrorResolve",
-                    "Unknown error");
+                ErrorText = Lk("ToolTraceGatewayNoRoute");
                 ShowError = true;
             }
         }

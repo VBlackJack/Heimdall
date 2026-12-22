@@ -6053,6 +6053,7 @@
   "ToolTraceComplete": "Trace termin\u00e9e - {0} sauts",
   "ToolTraceCompleteOne": "Trace termin\u00e9e - {0} saut",
   "ToolTraceErrorResolve": "Impossible de r\u00e9soudre le nom d'h\u00f4te : {0}",
+  "ToolTraceGatewayNoRoute": "La passerelle a r\u00e9pondu, mais n'a renvoy\u00e9 aucun chemin. V\u00e9rifiez que traceroute y est install\u00e9 et qu'elle sait r\u00e9soudre cet h\u00f4te.",
   "ToolHelpTCPTRACE": "TCP Traceroute\n\nTrace le chemin r\u00e9seau vers un h\u00f4te de destination en envoyant des paquets ICMP avec des valeurs TTL croissantes.\n\nUtilisation :\n1. Saisissez un nom d'h\u00f4te ou une adresse IP\n2. Ajustez optionnellement le nombre maximum de sauts (par d\u00e9faut : 30)\n3. Cliquez sur Tracer\n\nChaque saut est sond\u00e9 3 fois. L'adresse IP de r\u00e9ponse, le nom d'h\u00f4te (DNS inverse) et la latence moyenne sont affich\u00e9s. Les d\u00e9lais d\u00e9pass\u00e9s sont indiqu\u00e9s par *.\n\nVia tunnel :\nS\u00e9lectionnez une passerelle SSH pour tracer les routes depuis la perspective de la passerelle via la commande traceroute.",
   "PaletteToolDnsSec": "V\u00e9rificateur de s\u00e9curit\u00e9 DNS",
   "PaletteToolDnsSecWith": "V\u00e9rificateur de s\u00e9curit\u00e9 DNS : {0}",

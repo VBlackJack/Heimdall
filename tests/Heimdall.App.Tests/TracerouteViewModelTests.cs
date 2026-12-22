@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
+using Heimdall.Core.Localization;
 using Heimdall.Core.Network;
 
 namespace Heimdall.App.Tests;
@@ -186,13 +188,16 @@ public class TracerouteViewModelTests
             TraceHandler = (inputs, onHop, onProgress, onHostname, ct) => Task.FromResult(false),
         };
 
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
         var vm = new TracerouteViewModel(service);
+        vm.Initialize(localizer);
 
         string? shown = await TraceAndCaptureShownErrorAsync(vm);
 
-        Assert.False(string.IsNullOrEmpty(shown), "The error was shown before its text was set.");
-        Assert.Equal(vm.ErrorText, shown);
-        Assert.Contains("Unknown error", shown, StringComparison.Ordinal);
+        Assert.Equal(
+            "The gateway answered but returned no route. Check that traceroute is installed on it and that it can resolve this host.",
+            shown);
     }
 
     [Fact]
