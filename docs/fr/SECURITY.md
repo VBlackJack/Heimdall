@@ -1599,8 +1599,9 @@ par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
 essai après un échec du client intégré), la clé est remise à Plink sous la forme
 d'un fichier de clé publique d'une ligne, seulement si la clé est dans Pageant,
 d'un type que Plink sait lire, si aucun fichier de clé n'est configuré et si
-Plink est la version fournie ; sinon la session est refusée. Le mode PuTTY
-externe avec une clé choisie est refusé.
+Plink est la version fournie ; sinon la session est refusée. Une passerelle qui
+désigne une clé n'est pas réessayée par Plink après un refus du client intégré.
+Le mode PuTTY externe avec une clé choisie est refusé.
 
 `OpenSshPipeAgent.SendRequest` repose sur des entrées/sorties de tube
 asynchrones (`NamedPipeClientStream` ouvert avec `PipeOptions.Asynchronous`) et
@@ -1625,7 +1626,7 @@ SFTP, chaînes de tunnels multi-sauts, outils via passerelle, tunnels manuels,
 déploiement de clé publique et rotation de clé. Les connexions qui passent par plink
 (toutes les sessions avec transfert d'agent activé, et le nouvel essai par plink
 après un refus du client intégré, pour une session ou pour une passerelle SSH
-unique), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
+unique qui ne désigne aucune clé d'agent), par PuTTY externe ou par OpenSSH de Windows (`ssh.exe`) sont signées par
 l'agent sans cette confirmation ; utilisez la confirmation propre à
 l'agent s'il en a une. Heimdall essaie le fichier de clé et
 le mot de passe avant les clés de l'agent. Refuser une clé passe à la clé d'agent

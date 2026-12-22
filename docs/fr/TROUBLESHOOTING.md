@@ -1297,7 +1297,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 - Le Plink utilisé n'est pas la version fournie avec Heimdall (un autre chemin de `plink.exe` dans `Settings > SSH & SFTP`).
 - La session est réglée sur PuTTY externe, à qui l'on ne peut pas dire quelle clé d'agent utiliser.
 
-Après un échec du client intégré, le nouvel essai par Plink est simplement ignoré quand Plink ne peut pas être limité à la clé choisie, et l'erreur propre du client intégré est affichée.
+Après un échec du client intégré, le nouvel essai par Plink est simplement ignoré quand Plink ne peut pas être limité à la clé choisie, et l'erreur propre du client intégré est affichée. Une passerelle qui désigne une clé d'agent n'est jamais réessayée par Plink : une passerelle qui désigne une clé et la refuse n'est donc plus jointe par une connexion Kerberos de Plink ; remettez la passerelle sur "N'importe quelle clé (par défaut)" pour cela.
 
 **Solution** :
 

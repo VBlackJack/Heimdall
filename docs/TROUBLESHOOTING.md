@@ -1297,7 +1297,7 @@ Do **not** use `IServiceProvider.QueryService` for this case. On `MsTscAx.MsTscA
 - The Plink in use is not the build shipped with Heimdall (a different `plink.exe` path in `Settings > SSH & SFTP`).
 - The session is set to external PuTTY, which cannot be told which agent key to use.
 
-After a failure of the embedded client, the retry through Plink is simply skipped when Plink cannot be limited to the chosen key, and the embedded client's own error is shown.
+After a failure of the embedded client, the retry through Plink is simply skipped when Plink cannot be limited to the chosen key, and the embedded client's own error is shown. A gateway that names an agent key is never retried through Plink, so a gateway that names a key and refuses it is no longer reached by a Kerberos sign-in of Plink; set the gateway back to "Any key (default)" for that.
 
 **Solution**:
 

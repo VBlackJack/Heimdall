@@ -1422,8 +1422,9 @@ remote host can still use every key of the agent, whatever key the session
 names. On the Plink path (agent forwarding with Pageant, retry after an embedded
 client failure) the key is handed to Plink as a one-line public key file, only
 when the key is in Pageant, of a type Plink can parse, no key file is configured
-and Plink is the bundled build; otherwise the session is refused. External PuTTY
-mode with a chosen key is refused.
+and Plink is the bundled build; otherwise the session is refused. A gateway that
+names a key is not tried again through Plink after the embedded client is refused.
+External PuTTY mode with a chosen key is refused.
 
 `OpenSshPipeAgent.SendRequest` is built on async pipe I/O
 (`NamedPipeClientStream` opened with `PipeOptions.Asynchronous`) and a
@@ -1445,7 +1446,8 @@ comment before an SSH agent signs a sign-in made by Heimdall's built-in SSH
 client, across SSH sessions, SFTP, multi-hop tunnel chains, tool gateways, manual
 tunnels, public-key deployment, and key rotation. Connections that run through plink
 (every session with agent forwarding on, and the retry through plink after the
-built-in client is refused, for a session or for a single SSH gateway), external
+built-in client is refused, for a session or for a single SSH gateway that names
+no agent key), external
 PuTTY or Windows OpenSSH (`ssh.exe`) are signed by the agent without this prompt;
 use the agent's own confirmation if it has one. Heimdall tries the key file and
 the password before the agent keys. Declining a key moves on to the next agent
