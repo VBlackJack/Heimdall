@@ -386,7 +386,19 @@ public sealed class HostsFileDocument
 
     private void Track(HostEntry entry) => entry.PropertyChanged += OnEntryPropertyChanged;
 
-    private void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e) => RefreshDirty();
+    /// <summary>
+    /// Compares the file again when a value written to it changes. The other notifications of
+    /// a row are only about its texts, and every row raises some on a language change: each
+    /// comparison renders the whole file.
+    /// </summary>
+    private void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(HostEntry.Enabled) or nameof(HostEntry.IpAddress)
+            or nameof(HostEntry.Hostname) or nameof(HostEntry.Comment))
+        {
+            RefreshDirty();
+        }
+    }
 
     private void RefreshDirty() => IsDirty = !string.Equals(ToText(), _savedText, StringComparison.Ordinal);
 
