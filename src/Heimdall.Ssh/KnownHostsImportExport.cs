@@ -65,7 +65,8 @@ public sealed record KnownHostsImportReport(
 public sealed record KnownHostsExportReport(
     int Written,
     int Preserved,
-    int SkippedWithoutPublicKey);
+    int SkippedWithoutPublicKey,
+    int SkippedConflicting = 0);
 
 public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
 {
@@ -361,7 +362,9 @@ public sealed class KnownHostsExporter(
             ? File.ReadAllLines(path, Encoding.UTF8).ToList()
             : [];
 
-        Dictionary<string, List<string>> writableEntries = CollectExportLines(out int skipped);
+        Dictionary<string, List<string>> writableEntries = CollectExportLines(
+            out int skipped,
+            out int conflicting);
 
         var written = new HashSet<string>(StringComparer.Ordinal);
         int writtenCount = 0;
@@ -393,7 +396,7 @@ public sealed class KnownHostsExporter(
         }
 
         WriteAtomic(path, string.Join(Environment.NewLine, output) + Environment.NewLine);
-        return new KnownHostsExportReport(writtenCount, preserved, skipped);
+        return new KnownHostsExportReport(writtenCount, preserved, skipped, conflicting);
 
         void WriteHost(string key)
         {
@@ -411,10 +414,12 @@ public sealed class KnownHostsExporter(
     /// under the bare address share it. One line per key type, the primary pin first in line for
     /// it, ordered by type so that two exports of the same store give the same file.
     /// </summary>
-    private Dictionary<string, List<string>> CollectExportLines(out int skipped)
+    private Dictionary<string, List<string>> CollectExportLines(out int skipped, out int conflicting)
     {
         skipped = 0;
-        Dictionary<string, SortedDictionary<string, string>> hosts = new(StringComparer.Ordinal);
+        conflicting = 0;
+        Dictionary<string, SortedDictionary<string, (string Line, string Fingerprint)>> hosts =
+            new(StringComparer.Ordinal);
         foreach ((string hostPort, HostKeyEntry entry, bool _) in _trustService.GetAllAlgorithmEntries()
             .OrderBy(static pin => pin.IsAdditional)
             .ThenBy(static pin => pin.HostPort, StringComparer.Ordinal))
@@ -426,7 +431,7 @@ public sealed class KnownHostsExporter(
             }
 
             // The host is managed even when nothing is written for it, so that its old lines go.
-            if (!hosts.TryGetValue(key, out SortedDictionary<string, string>? byType))
+            if (!hosts.TryGetValue(key, out SortedDictionary<string, (string Line, string Fingerprint)>? byType))
             {
                 hosts[key] = byType = new(StringComparer.Ordinal);
             }
@@ -438,12 +443,19 @@ public sealed class KnownHostsExporter(
                 continue;
             }
 
-            byType.TryAdd(KnownHostsParser.CanonicalizeKeyType(entry.Algorithm), line);
+            if (!byType.TryAdd(KnownHostsParser.CanonicalizeKeyType(entry.Algorithm), (line, entry.Fingerprint))
+                && !string.Equals(
+                    byType[KnownHostsParser.CanonicalizeKeyType(entry.Algorithm)].Fingerprint,
+                    entry.Fingerprint,
+                    StringComparison.Ordinal))
+            {
+                conflicting++;
+            }
         }
 
         return hosts.ToDictionary(
             static pair => pair.Key,
-            static pair => pair.Value.Values.ToList(),
+            static pair => pair.Value.Values.Select(static written => written.Line).ToList(),
             StringComparer.Ordinal);
     }
 

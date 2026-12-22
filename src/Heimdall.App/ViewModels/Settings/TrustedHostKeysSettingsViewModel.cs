@@ -387,6 +387,15 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (report.SkippedWithoutPublicKey > 0)
         {
             StatusMessage += " " + _localizer.Format("ToastExportSkipped", report.SkippedWithoutPublicKey);
+        }
+
+        if (report.SkippedConflicting > 0)
+        {
+            StatusMessage += " " + _localizer.Format("ToastExportSkippedConflicting", report.SkippedConflicting);
+        }
+
+        if (report.SkippedWithoutPublicKey > 0 || report.SkippedConflicting > 0)
+        {
             _dialogService.ShowWarning(_localizer["SettingsSshTrustedHostKeysSectionTitle"], StatusMessage);
         }
     }

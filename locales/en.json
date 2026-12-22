@@ -6844,6 +6844,7 @@
   "ToastImportConflictSummary": "{0} kept, {1} replaced, {2} newly added.",
   "ToastExportSummary": "Exported {0} keys to {1}.",
   "ToastExportSkipped": "{0} entries skipped (no public key captured - reconnect to enable export).",
+  "ToastExportSkippedConflicting": "{0} keys skipped (another key of the same type is already written for that host).",
   "ToastRemoveConfirmed": "Removed trusted host key for {0}.",
   "ToastCopyFingerprint": "Copied full fingerprint for {0}.",
   "ToastImportFailed": "known_hosts import failed: {0}",

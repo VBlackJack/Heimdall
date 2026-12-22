@@ -125,6 +125,36 @@ public sealed class KnownHostsExportAllKeysTests : IDisposable
     }
 
     [Fact]
+    public void ExportFile_CountsAKeyDroppedForAnotherOfTheSameTypeUnderTheOtherSpelling()
+    {
+        const string Address = "2001:db8::1";
+        byte[] other = TestHostAuthority.NewEd25519HostKey();
+        HostKeyStore store = new();
+        store.LoadEntriesFromConfig(
+        [
+            (Address, Port, Pinned(_ed25519)),
+            ($"[{Address}]", Port, Pinned(other)),
+        ]);
+
+        KnownHostsExportReport report = new KnownHostsExporter(new HostKeyTrustService(store)).ExportFile(FilePath);
+
+        Assert.Equal(1, report.Written);
+        Assert.Equal(1, report.SkippedConflicting);
+        Assert.Equal(0, report.SkippedWithoutPublicKey);
+    }
+
+    private static HostKeyEntry Pinned(byte[] key)
+        => new(
+            HostKeyFormats.ComputeSha256Fingerprint(key),
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            Ed25519,
+            HostKeySource.UserConfirmed)
+        {
+            PublicKeyBase64 = Convert.ToBase64String(key),
+        };
+
+    [Fact]
     public void ExportFile_LeavesARevokedKeyOut()
     {
         HostKeyTrustService trust = TwoApprovedKeys();

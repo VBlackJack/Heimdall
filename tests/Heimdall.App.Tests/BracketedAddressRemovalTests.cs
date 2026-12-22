@@ -96,6 +96,26 @@ public sealed class BracketedAddressRemovalTests
             "hostKeyPersistence.ClearGatewayFingerprints(key);");
     }
 
+    [Fact]
+    public async Task AnExportThatDropsAConflictingKey_SaysSo()
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        TrustedHostKeysSettingsViewModel viewModel = new(
+            new HostKeyTrustService(new HostKeyStore()),
+            _ => new KnownHostsImportReport(0, 0, []),
+            () => new KnownHostsExportReport(1, 0, 0, SkippedConflicting: 1),
+            localizer,
+            new PlainConfirmDialogs(),
+            new NoClipboard(),
+            new ImmediateDispatcher(),
+            new DefaultPathImportFileDialogs());
+
+        await viewModel.ExportKnownHostsCommand.ExecuteAsync(null);
+
+        Assert.Contains("another key of the same type", viewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
     private sealed class NoClipboard : IClipboardService
     {
         public void SetText(string text)
