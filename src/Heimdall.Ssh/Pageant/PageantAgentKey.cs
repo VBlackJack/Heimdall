@@ -70,7 +70,15 @@ internal sealed class PageantAgentKey : ICancellableSshAgentKey
 
         // The window message cannot be interrupted: it runs on a worker that is no longer waited for after a
         // cancel, and ends on its own timeout.
-        return Task.Run(() => Sign(data, flags, timeoutMilliseconds), CancellationToken.None)
+        Task<byte[]> signing = Task.Run(() => Sign(data, flags, timeoutMilliseconds), CancellationToken.None);
+
+        // Its failure after a cancel concerns nobody: observed, so it is not logged as an unobserved one.
+        _ = signing.ContinueWith(
+            static abandoned => _ = abandoned.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return signing
             .WaitAsync(cancellationToken)
             .GetAwaiter()
             .GetResult();

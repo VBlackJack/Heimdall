@@ -15,6 +15,7 @@
  */
 
 using System.IO.Pipes;
+using System.Runtime.CompilerServices;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh.Agents;
 using Heimdall.Ssh.OpenSsh;
@@ -31,6 +32,7 @@ public sealed class SshAgentSignWaitTests
     // Longer than the five seconds the signature used to be given.
     private static readonly TimeSpan ConfirmationDelay = TimeSpan.FromSeconds(6);
     private const int ShortWaitMilliseconds = 200;
+    private const int CollectionRounds = 5;
     private const int OrdinarySignWaitMilliseconds = 30_000;
     private const string NoAnswerKey = "ErrorSshAgentSignTimeout";
     private static readonly TimeSpan CancelledWait = TimeSpan.FromSeconds(15);
@@ -72,7 +74,7 @@ public sealed class SshAgentSignWaitTests
 
         Exception? failure = Record.Exception(
             () => key.Sign([1, 2, 3], SshAgentSignFlags.None, ShortWaitMilliseconds));
-        await accepted;
+        await accepted.WaitAsync(CancelledWait);
 
         AssertNotAnswering(failure);
     }
@@ -105,19 +107,20 @@ public sealed class SshAgentSignWaitTests
         Task accepted = server.WaitForConnectionAsync();
         var key = new OpenSshAgentKey(new OpenSshPipeAgent(pipeName), KeyBlob, "test", "ssh-ed25519");
 
-        Exception? failure = SignDuringACancelledConnect(key);
-        await accepted;
+        Exception? failure = await SignDuringACancelledConnectAsync(key, accepted);
 
         Assert.IsAssignableFrom<OperationCanceledException>(failure);
     }
 
     [Fact]
-    public void CancellingTheConnect_StopsWaitingForPageant()
+    public async Task CancellingTheConnect_StopsWaitingForPageant()
     {
         using var release = new ManualResetEventSlim();
-        PageantAgentKey key = PageantKeyOver(new RecordingPageant { Block = release });
+        using var entered = new ManualResetEventSlim();
+        PageantAgentKey key = PageantKeyOver(new RecordingPageant { Block = release, Entered = entered });
 
-        Exception? failure = SignDuringACancelledConnect(key);
+        Exception? failure = await SignDuringACancelledConnectAsync(
+            key, Task.Run(() => entered.Wait(CancelledWait)));
 
         // Still blocked: the signature was abandoned, not answered.
         Assert.False(release.IsSet);
@@ -125,18 +128,70 @@ public sealed class SshAgentSignWaitTests
         Assert.IsAssignableFrom<OperationCanceledException>(failure);
     }
 
-    private static Exception? SignDuringACancelledConnect(ISshAgentKey key)
+    [Fact]
+    public async Task ACancelledPageantWait_LeavesNoUnobservedFailure()
+    {
+        string marker = Guid.NewGuid().ToString("N");
+        bool unobserved = false;
+        EventHandler<UnobservedTaskExceptionEventArgs> watch = (_, args) =>
+        {
+            if (args.Exception.ToString().Contains(marker, StringComparison.Ordinal))
+            {
+                unobserved = true;
+            }
+        };
+        TaskScheduler.UnobservedTaskException += watch;
+        try
+        {
+            await AbandonAFailingSignatureAsync(marker);
+            for (int i = 0; i < CollectionRounds; i++)
+            {
+                await Task.Delay(ShortWaitMilliseconds);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            Assert.False(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= watch;
+        }
+    }
+
+    // Kept out of line so nothing of the abandoned worker stays reachable from the test's frame.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task AbandonAFailingSignatureAsync(string marker)
+    {
+        var release = new ManualResetEventSlim();
+        var entered = new ManualResetEventSlim();
+        PageantAgentKey key = PageantKeyOver(new RecordingPageant
+        {
+            Block = release,
+            Entered = entered,
+            Failure = new InvalidOperationException(marker)
+        });
+
+        _ = await SignDuringACancelledConnectAsync(key, Task.Run(() => entered.Wait(CancelledWait)));
+        release.Set();
+    }
+
+    // Cancels once the agent has been reached, so the cancel cannot come before the request.
+    private static async Task<Exception?> SignDuringACancelledConnectAsync(ISshAgentKey key, Task reached)
     {
         var algorithm = new SshAgentHostAlgorithm("ssh-ed25519", key);
-        using var cancellation = new CancellationTokenSource(ShortWaitMilliseconds);
+        using var cancellation = new CancellationTokenSource();
         SshAgentSignCancellation.Current = cancellation.Token;
         try
         {
             Task<Exception?> signing = Task.Run<Exception?>(() => Record.Exception(() => algorithm.Sign([1, 2, 3])));
+            await reached.WaitAsync(CancelledWait);
+            cancellation.Cancel();
 
             // Well under the signing wait: only the cancellation can end it in time.
-            Assert.True(signing.Wait(CancelledWait), "The signature was still waited for after the cancel.");
-            return signing.Result;
+            Task first = await Task.WhenAny(signing, Task.Delay(CancelledWait));
+            Assert.True(ReferenceEquals(first, signing), "The signature was still waited for after the cancel.");
+            return await signing;
         }
         finally
         {
@@ -178,6 +233,8 @@ public sealed class SshAgentSignWaitTests
 
         public ManualResetEventSlim? Block { get; init; }
 
+        public ManualResetEventSlim? Entered { get; init; }
+
         public byte[] SignData(byte[] keyBlob, byte[] data, uint flags = 0) =>
             Failure is null ? [1] : throw Failure;
 
@@ -185,6 +242,7 @@ public sealed class SshAgentSignWaitTests
         {
             TimeoutMilliseconds = timeoutMilliseconds;
             AllowInteractiveWait = allowInteractiveWait;
+            Entered?.Set();
             Block?.Wait(TimeSpan.FromSeconds(60));
             return SignData(keyBlob, data, flags);
         }
