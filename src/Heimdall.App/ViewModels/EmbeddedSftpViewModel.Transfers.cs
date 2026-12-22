@@ -469,7 +469,8 @@ public sealed partial class EmbeddedSftpViewModel
     }
 
     /// <summary>Runs a failed or cancelled batch again from its original request.</summary>
-    [RelayCommand]
+    // Concurrent: the command awaits the whole batch, and was disabled for every other one until then.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RetryJob(SftpTransferJob? job)
     {
         if (job is null || !job.CanRetry || _disposed || _browser is null)

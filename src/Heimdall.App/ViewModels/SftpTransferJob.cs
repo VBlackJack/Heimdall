@@ -143,6 +143,8 @@ public sealed partial class SftpTransferJob : ObservableObject
     /// <summary>Prepares the job for another run.</summary>
     internal void ResetForRetry()
     {
+        // Whoever still waits on the run before would otherwise wait for ever.
+        SignalCompleted();
         _completion = NewCompletion();
         Cancellation = null;
         Detail = string.Empty;
