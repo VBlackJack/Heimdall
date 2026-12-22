@@ -7373,6 +7373,7 @@
   "SshKeyRotateOutputPathLabel": "Nouveau fichier de cl\u00e9 priv\u00e9e",
   "SshKeyRotatePassphraseLabel": "Nouvelle phrase secr\u00e8te (optionnel)",
   "SshKeyRotateRemoveOldLabel": "Retirer l'ancienne cl\u00e9 publique de authorized_keys apr\u00e8s v\u00e9rification",
+  "SshKeyRotateFolderKeyNotice": "Le dossier de cette session utilise toujours cette cl\u00e9. Si vous la retirez du serveur, d'autres sessions peuvent perdre l'acc\u00e8s.",
   "SshKeyRotateBtnStart": "Lancer la rotation",
   "SshKeyRotateNoCurrentKey": "(mot de passe ou agent SSH)",
   "SshKeyRotateSharedRefused": "Les profils partag\u00e9s en lecture seule ne peuvent pas subir de rotation.",

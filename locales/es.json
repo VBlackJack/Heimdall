@@ -7373,6 +7373,7 @@
   "SshKeyRotateOutputPathLabel": "Nuevo archivo de clave privada",
   "SshKeyRotatePassphraseLabel": "Nueva frase de contrase\u00f1a (opcional)",
   "SshKeyRotateRemoveOldLabel": "Eliminar la clave p\u00fablica anterior de authorized_keys tras verificar",
+  "SshKeyRotateFolderKeyNotice": "La carpeta de esta sesi\u00f3n sigue usando esta clave. Si la elimina del servidor, otras sesiones pueden perder el acceso.",
   "SshKeyRotateBtnStart": "Rotar clave",
   "SshKeyRotateNoCurrentKey": "(contrase\u00f1a o agente SSH)",
   "SshKeyRotateSharedRefused": "Los perfiles compartidos de solo lectura no se pueden rotar.",

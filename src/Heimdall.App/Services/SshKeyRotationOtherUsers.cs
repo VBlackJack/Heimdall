@@ -274,7 +274,11 @@ internal static class SshKeyRotationOtherUsersMatcher
         gateway.SshAgentKeyFingerprint = null;
     }
 
-    private static ServerProfileDto Effective(
+    /// <summary>
+    /// The profile as a connection would see it, with what it inherits from its folder. The copy is for reading
+    /// only: saving it would turn inherited values into the profile's own.
+    /// </summary>
+    internal static ServerProfileDto Effective(
         ServerProfileDto profile,
         IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults)
     {

@@ -2885,6 +2885,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
 
             settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+            targetDto = SshKeyRotationOtherUsersMatcher.Effective(targetDto, settings.GroupDefaults);
 
             var loadedKeys = await Task.Run(() =>
                 SshAgentInspector.ListLoadedKeys(SshAgentRegistry.CreateDefault(settings.SshAgentPreference)))
@@ -2976,6 +2977,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
 
             settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+            targetDto = SshKeyRotationOtherUsersMatcher.Effective(targetDto, settings.GroupDefaults);
 
             var vm = new ViewModels.Dialogs.SshKeyRotationDialogViewModel(services, targetDto, settings, _localizer);
             var dialog = new Views.Dialogs.SshKeyRotationDialog
@@ -3043,6 +3045,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
 
             settings = _profileLookup.EffectiveSettingsFor(targetDto, settings);
+            targetDto = SshKeyRotationOtherUsersMatcher.Effective(targetDto, settings.GroupDefaults);
 
             var vm = new ViewModels.Dialogs.SshAuthorizedKeysDialogViewModel(services, targetDto, settings, _localizer);
             var dialog = new Views.Dialogs.SshAuthorizedKeysDialog

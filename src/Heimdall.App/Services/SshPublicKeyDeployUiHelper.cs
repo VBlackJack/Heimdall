@@ -111,8 +111,9 @@ internal static class SshPublicKeyDeployUiHelper
         var tunnelService = services?.GetService<ITunnelService>();
         var sshServers = servers
             .Where(s => string.Equals(s.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(s.RemoteServer)
-                && (SshGatewayRoute.GatewayIdFor(s, settings.GroupDefaults) is null || tunnelService is not null))
+                && !string.IsNullOrWhiteSpace(s.RemoteServer))
+            .Select(s => SshKeyRotationOtherUsersMatcher.Effective(s, settings.GroupDefaults))
+            .Where(s => SshGatewayRoute.GatewayIdFor(s, settings.GroupDefaults) is null || tunnelService is not null)
             .ToList();
 
         if (sshServers.Count == 0)

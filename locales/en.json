@@ -7373,6 +7373,7 @@
   "SshKeyRotateOutputPathLabel": "New private key file",
   "SshKeyRotatePassphraseLabel": "New passphrase (optional)",
   "SshKeyRotateRemoveOldLabel": "Remove old public key from remote authorized_keys after verification",
+  "SshKeyRotateFolderKeyNotice": "The folder of this session still uses this key. If you remove it from the server, other sessions may lose access.",
   "SshKeyRotateBtnStart": "Rotate key",
   "SshKeyRotateNoCurrentKey": "(password or SSH agent)",
   "SshKeyRotateSharedRefused": "Shared read-only profiles cannot be rotated.",

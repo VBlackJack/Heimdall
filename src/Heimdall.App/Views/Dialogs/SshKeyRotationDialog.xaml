@@ -61,6 +61,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:Translate SshKeyRotateCurrentKeyLabel}"
@@ -109,6 +110,14 @@
                           IsEnabled="{Binding CanRemoveOldKey}"
                           Content="{loc:Translate SshKeyRotateRemoveOldLabel}"
                           AutomationProperties.Name="{loc:Translate SshKeyRotateRemoveOldLabel}"/>
+
+                <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2"
+                           Text="{loc:Translate SshKeyRotateFolderKeyNotice}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0"
+                           Visibility="{Binding HasFolderKeyNotice, Converter={StaticResource BoolToVisibilityConverter}}"/>
             </Grid>
         </Border>
 
