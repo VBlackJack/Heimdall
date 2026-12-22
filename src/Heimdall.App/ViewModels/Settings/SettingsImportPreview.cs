@@ -36,12 +36,13 @@ internal static class SettingsImportPreview
     private const string Ellipsis = "...";
 
     /// <summary>
-    /// Settings that decide what runs on this computer: commands, executables, where code is
-    /// fetched from, and the shared session files read at every start (a session file names hosts
-    /// and the commands typed into them, and a network path is opened with the user's Windows
-    /// sign-in), and the list of switched-off tool packs, which is how the scanning and enumeration
-    /// tools are turned on. A settings file is shared between people, and these are the lines an
-    /// author with bad intent would hide among harmless ones.
+    /// Settings that decide what runs on this computer or how connections and secrets are protected:
+    /// commands, executables, where code is fetched from, the shared session files read at every
+    /// start (a session file names hosts and the commands typed into them, and a network path is
+    /// opened with the user's Windows sign-in), the list of switched-off tool packs, which is how the
+    /// scanning and enumeration tools are turned on, and the switches that open a local device or
+    /// relax a check, a lock or a credential rule. A settings file is shared between people, and
+    /// these are the lines an author with bad intent would hide among harmless ones.
     /// </summary>
     internal static readonly IReadOnlySet<string> SensitiveKeys = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -70,6 +71,34 @@ internal static class SettingsImportPreview
         "RecipeProgramFolders",
         "SshCryptoPolicy",
         "SshConfirmAgentSigning",
+        "RdpDefaultNla",
+        "RdpDefaultStrictServerAuthentication",
+        "RdpDefaultRedirectDrives",
+        "RdpDefaultRedirectUsb",
+        "RdpDefaultRedirectComPorts",
+        "RdpDefaultRedirectSmartCards",
+        "RdpDefaultRedirectWebcam",
+        "RdpDefaultAudioCapture",
+        "RdpDefaultRedirectClipboard",
+        "RdpDefaultRedirectPrinters",
+        "RequireCredentialGuard",
+        "RequireWindowsHelloOnConnect",
+        "WindowsHelloGraceMinutes",
+        "AutoLockIdleMinutes",
+        "DisconnectOnLock",
+        "VaultHelloMaxDaysBeforeMasterPassword",
+        "SftpSudoFallback",
+        "TerminalAllowOsc52Clipboard",
+        "SshVerifyHostKeyDnsSshfp",
+        "SyncKnownHostsAtStartup",
+        "SshAgentPreference",
+        "SessionLoggingEnabled",
+        "SessionLogDirectory",
+        "FileShareEnableTftp",
+        "CmdLibGitSyncEnabled",
+        "CmdLibGitSyncOnStartup",
+        "CmdLibGitSyncAutoPush",
+        "CmdLibGitSyncBranch",
         SettingsTransfer.RecipesPackTurnedOnKey,
     };
 

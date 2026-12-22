@@ -143,6 +143,43 @@ public sealed class SettingsTransferTests
         Assert.Contains(key, SettingsImportPreview.SensitiveKeys);
     }
 
+    // These decide how connections and secrets are protected. A name that is not a transferable
+    // setting would guard nothing, so both halves are asserted.
+    [Theory]
+    [InlineData(nameof(AppSettings.RdpDefaultNla))]
+    [InlineData(nameof(AppSettings.RdpDefaultStrictServerAuthentication))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectDrives))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectUsb))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectComPorts))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectSmartCards))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectWebcam))]
+    [InlineData(nameof(AppSettings.RdpDefaultAudioCapture))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectClipboard))]
+    [InlineData(nameof(AppSettings.RdpDefaultRedirectPrinters))]
+    [InlineData(nameof(AppSettings.RequireCredentialGuard))]
+    [InlineData(nameof(AppSettings.RequireWindowsHelloOnConnect))]
+    [InlineData(nameof(AppSettings.WindowsHelloGraceMinutes))]
+    [InlineData(nameof(AppSettings.AutoLockIdleMinutes))]
+    [InlineData(nameof(AppSettings.DisconnectOnLock))]
+    [InlineData(nameof(AppSettings.VaultHelloMaxDaysBeforeMasterPassword))]
+    [InlineData(nameof(AppSettings.SftpSudoFallback))]
+    [InlineData(nameof(AppSettings.TerminalAllowOsc52Clipboard))]
+    [InlineData(nameof(AppSettings.SshVerifyHostKeyDnsSshfp))]
+    [InlineData(nameof(AppSettings.SyncKnownHostsAtStartup))]
+    [InlineData(nameof(AppSettings.SshAgentPreference))]
+    [InlineData(nameof(AppSettings.SessionLoggingEnabled))]
+    [InlineData(nameof(AppSettings.SessionLogDirectory))]
+    [InlineData(nameof(AppSettings.FileShareEnableTftp))]
+    [InlineData(nameof(AppSettings.CmdLibGitSyncEnabled))]
+    [InlineData(nameof(AppSettings.CmdLibGitSyncOnStartup))]
+    [InlineData(nameof(AppSettings.CmdLibGitSyncAutoPush))]
+    [InlineData(nameof(AppSettings.CmdLibGitSyncBranch))]
+    public void TheSensitiveKeys_CoverTheSettingsThatProtect(string key)
+    {
+        Assert.Contains(key, SettingsTransfer.TransferableKeys);
+        Assert.Contains(key, SettingsImportPreview.SensitiveKeys);
+    }
+
     [Fact]
     public async Task APreviewLine_FallsBackOnThePropertyName_OnlyForASettingWithoutAPlace()
     {

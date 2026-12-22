@@ -547,7 +547,7 @@
   "SettingsImportPreviewMoreOne": "et {0} autre",
   "SettingsImportPreviewLine": "{0} : {1} -> {2}",
   "SettingsImportPreviewPath": "{0} > {1}",
-  "SettingsImportPreviewSensitive": "V\u00e9rifiez d'abord ceux-ci : ils d\u00e9cident de ce que Heimdall ex\u00e9cute sur cet ordinateur.",
+  "SettingsImportPreviewSensitive": "V\u00e9rifiez d'abord ceux-ci : ils d\u00e9cident de ce que Heimdall ex\u00e9cute sur cet ordinateur et de la protection de vos connexions et de vos secrets.",
   "SettingsImportValueTool": "{0} ({1})",
   "SettingsImportValueToolAdmin": "{0} ({1}, en administrateur)",
   "SettingsImportValueSharedSource": "{0} ({1})",
