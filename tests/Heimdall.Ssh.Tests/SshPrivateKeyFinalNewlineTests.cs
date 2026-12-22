@@ -84,6 +84,28 @@ public sealed class SshPrivateKeyFinalNewlineTests : IDisposable
     }
 
     [Theory]
+    [InlineData(SshKeyAlgorithm.Ed25519, null)]
+    [InlineData(SshKeyAlgorithm.Ed25519, "correct horse")]
+    [InlineData(SshKeyAlgorithm.Rsa2048, null)]
+    [InlineData(SshKeyAlgorithm.EcdsaP256, null)]
+    public void Generate_WrittenPpkKey_EndsWithExactlyOneLineFeedAfterItsMac(
+        SshKeyAlgorithm algorithm,
+        string? passphrase)
+    {
+        GeneratedSshKeyPair pair = SshKeyPairGenerator.Generate(
+            algorithm, "newline@test", passphrase, SshPrivateKeyFormat.PuttyPpkV3);
+        string path = Path.Combine(_rootPath, "id_key.ppk");
+
+        SshKeyFileWriter.WritePrivateKey(path, pair.PrivateKey);
+
+        string text = Encoding.UTF8.GetString(File.ReadAllBytes(path));
+        Assert.EndsWith("\n", text, StringComparison.Ordinal);
+        Assert.False(text.EndsWith("\n\n", StringComparison.Ordinal));
+        Assert.DoesNotContain("\r", text, StringComparison.Ordinal);
+        Assert.StartsWith("Private-MAC: ", text.TrimEnd('\n').Split('\n')[^1], StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("correct horse")]
     public void Generate_OpenSshPrivateKeyText_EndsWithOneLineBreakAndStillLoads(string? passphrase)
