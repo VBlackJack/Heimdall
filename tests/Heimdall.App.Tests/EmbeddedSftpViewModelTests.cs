@@ -1393,6 +1393,24 @@ public sealed class EmbeddedSftpViewModelTests
     }
 
     [Fact]
+    public async Task DeleteEntriesAsync_DeletesTheBatchThroughOneScope()
+    {
+        EmbeddedSftpViewModel viewModel = new(new FakeUiDispatcher());
+        LoggingRemoteBrowserTests.ScopedRemoteBrowser browser = new();
+        SetBrowser(viewModel, browser);
+        SetLocalizer(viewModel, await CreateLocalizerAsync("en"));
+        viewModel.SetDialogService(new ConfirmingDialogService());
+
+        await viewModel.DeleteEntriesAsync(
+        [
+            CreateRemoteEntry("a", "/srv/a", isDirectory: false),
+            CreateRemoteEntry("b", "/srv/b", isDirectory: false),
+        ]);
+
+        Assert.Equal(["/srv/a", "/srv/b"], browser.Scoped);
+    }
+
+    [Fact]
     public async Task DeleteEntriesAsync_ProtectedRootMidSelectionContinuesSafeSiblings()
     {
         FakeUiDispatcher dispatcher = new();

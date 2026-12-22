@@ -3285,12 +3285,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         try
         {
             IsTransferIndeterminate = true;
+            IRemoteDeleteScope? scope = (browser as IRemoteDeleteScopeCapability)?.OpenDeleteScope();
             foreach (SftpFileInfo file in entries)
             {
                 deleteToken.ThrowIfCancellationRequested();
                 attemptedCount++;
                 TransferStatusText = LF("SftpStatusDeleting", ExecutionTrustDescriber.Visible(file.Name), attemptedCount, entries.Count);
-                DeleteEntryFailure? failure = await TryDeleteEntryAsync(browser, file, consent, sudoGuard, deleteToken)
+                DeleteEntryFailure? failure = await TryDeleteEntryAsync(browser, scope, file, consent, sudoGuard, deleteToken)
                     .ConfigureAwait(false);
                 if (failure is null)
                 {
@@ -3352,6 +3353,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     private async Task<DeleteEntryFailure?> TryDeleteEntryAsync(
         IRemoteBrowser browser,
+        IRemoteDeleteScope? scope,
         SftpFileInfo file,
         SftpSudoConsentScope consent,
         SudoBatchGuard sudoGuard,
@@ -3366,7 +3368,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         try
         {
-            await browser.DeleteAsync(file.FullPath, ct).ConfigureAwait(false);
+            await (scope?.DeleteAsync(file.FullPath, ct) ?? browser.DeleteAsync(file.FullPath, ct))
+                .ConfigureAwait(false);
             return null;
         }
         catch (OperationCanceledException)

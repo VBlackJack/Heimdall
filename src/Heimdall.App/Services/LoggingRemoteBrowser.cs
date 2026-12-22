@@ -47,7 +47,8 @@ namespace Heimdall.App.Services;
 /// </remarks>
 public sealed class LoggingRemoteBrowser
     : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals,
-        IRemoteCopiedTreeDeleteCapability, IRemoteCopyUpload
+        IRemoteCopiedTreeDeleteCapability, IRemoteCopyUpload,
+        IRemoteDeleteScopeCapability
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -234,8 +235,18 @@ public sealed class LoggingRemoteBrowser
 
     /// <inheritdoc />
     public Task DeleteAsync(string path, CancellationToken ct = default)
+        => RunLoggedDeleteAsync(path, () => _inner.DeleteAsync(path, ct));
+
+    /// <inheritdoc />
+    /// <remarks>Null unless the inner browser has a scope. Each scoped delete is recorded like any other.</remarks>
+    public IRemoteDeleteScope? OpenDeleteScope()
+        => (_inner as IRemoteDeleteScopeCapability)?.OpenDeleteScope() is { } scope
+            ? new LoggingDeleteScope(this, scope)
+            : null;
+
+    private Task RunLoggedDeleteAsync(string path, Func<Task> delete)
         => RunLoggedAsync(
-            () => _inner.DeleteAsync(path, ct),
+            delete,
             ms => SessionOperationRecord.Delete.Success(_protocol, _host, path, ms),
             ms => SessionOperationRecord.Delete.Cancelled(_protocol, _host, path, ms),
             (ms, category) => SessionOperationRecord.Delete.Error(_protocol, _host, path, ms, category));
@@ -335,6 +346,13 @@ public sealed class LoggingRemoteBrowser
     }
 
     private static long FileLength(string localPath) => new FileInfo(localPath).Length;
+
+    private sealed class LoggingDeleteScope(LoggingRemoteBrowser owner, IRemoteDeleteScope inner)
+        : IRemoteDeleteScope
+    {
+        public Task DeleteAsync(string path, CancellationToken ct = default)
+            => owner.RunLoggedDeleteAsync(path, () => inner.DeleteAsync(path, ct));
+    }
 
     /// <summary>
     /// Records the removal of a copied source as one Delete record naming the root that was cut.

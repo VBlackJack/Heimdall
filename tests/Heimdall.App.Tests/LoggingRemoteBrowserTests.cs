@@ -99,6 +99,83 @@ public sealed class LoggingRemoteBrowserTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenDeleteScope_RecordsEachScopedDelete()
+    {
+        CapturingOperationLog sink = new();
+        ScopedRemoteBrowser inner = new();
+        LoggingRemoteBrowser decorator = Create(inner, sink);
+
+        IRemoteDeleteScope scope = decorator.OpenDeleteScope()!;
+        await scope.DeleteAsync("/srv/data/a");
+
+        inner.Scoped.Should().Equal("/srv/data/a");
+        SessionOperationRecord record = sink.Records.Should().ContainSingle().Subject;
+        record.Op.Should().Be(SessionOperationKind.Delete);
+        record.RemotePath.Should().Be("/srv/data/a");
+    }
+
+    [Fact]
+    public void OpenDeleteScope_IsNullWhenTheInnerBrowserHasNone()
+        => Create(new FakeRemoteBrowser(), new CapturingOperationLog()).OpenDeleteScope().Should().BeNull();
+
+    internal sealed class ScopedRemoteBrowser : IRemoteBrowser, IRemoteDeleteScopeCapability, IRemoteDeleteScope
+    {
+        public List<string> Scoped { get; } = [];
+
+        public IRemoteDeleteScope OpenDeleteScope() => this;
+
+        Task IRemoteDeleteScope.DeleteAsync(string path, CancellationToken ct)
+        {
+            Scoped.Add(path);
+            return Task.CompletedTask;
+        }
+
+        public event Action<string>? DirectoryChanged { add { } remove { } }
+
+        public event Action<SftpTransferProgress>? TransferProgress { add { } remove { } }
+
+        public event Action<RemoteOperationWarning>? OperationWarningRaised { add { } remove { } }
+
+        public event Action<string?>? Disconnected { add { } remove { } }
+
+        public string CurrentDirectory => "/";
+
+        public bool IsConnected => true;
+
+        public Task<IReadOnlyList<SftpFileInfo>> ListDirectoryAsync(string? path = null, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<SftpFileInfo>>([]);
+
+        public Task<string> GetCurrentDirectoryAsync(CancellationToken ct = default) => Task.FromResult("/");
+
+        public Task ChangeDirectoryAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task UploadFileAsync(string localPath, string remotePath, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task CreateDirectoryAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task DeleteAsync(string path, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task ChmodAsync(string path, short mode, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task RenameAsync(string oldPath, string newPath, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task CopyAsync(string sourcePath, string destinationPath, bool recursive, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public void Disconnect()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [Fact]
     public async Task DownloadFileAsync_Success_LogsSuccessWithBytes()
     {
         string localPath = NewTempFileOfSize(512);
