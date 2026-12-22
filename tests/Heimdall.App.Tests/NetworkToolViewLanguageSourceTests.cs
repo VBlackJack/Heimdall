@@ -126,6 +126,14 @@ public sealed class NetworkToolViewLanguageSourceTests
         Assert.DoesNotContain("_viewError", shown[..^otherwise.Length], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheCsvFileIsNamedAfterTheScannedHost()
+    {
+        SourceStatements.AssertStatementChain(
+            Method("CertInspectorView.xaml.cs", "private void OnExportCsvClick("),
+            "string scannedHost = CertInspectorEngine.SanitizeFileName(_vm.ScannedHost);");
+    }
+
     private static string Method(string file, string signature) => SourceStatements.Method(
         SourceStatements.Logic("src", "Heimdall.App", "Views", "Tools", file), signature);
 }

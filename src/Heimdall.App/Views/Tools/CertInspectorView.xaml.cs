@@ -539,10 +539,11 @@ public partial class CertInspectorView : UserControl, IToolView
         if (_vm.ScanResults.Count == 0)
             return;
 
+        string scannedHost = CertInspectorEngine.SanitizeFileName(_vm.ScannedHost);
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Filter = L("FileDialogCsvFilter"),
-            FileName = $"certscan_{CertInspectorEngine.SanitizeFileName(_vm.Host.Trim())}_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
+            FileName = $"certscan_{scannedHost}_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
         };
 
         if (dialog.ShowDialog() != true)

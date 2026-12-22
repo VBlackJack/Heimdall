@@ -192,6 +192,33 @@ public sealed class NetworkToolLanguageChangeTests
     }
 
     [Fact]
+    public async Task Cert_TheScanReportNamesTheScannedHost()
+    {
+        const string Typed = "typed.afterwards.example";
+        LocalizationManager localizer = await LoadAsync("en");
+        using X509Certificate2 certificate = CreateCertificate();
+        using var vm = new CertInspectorViewModel();
+        vm.Initialize(localizer);
+        vm.SetProber(new FixedProber(certificate));
+        vm.Host = Host;
+        vm.Port = string.Empty;
+        vm.SelectedProfile = "custom";
+        vm.CustomPorts = "443";
+        await vm.CheckCommand.ExecuteAsync(null);
+        CertInspectionSummary result = Assert.Single(vm.ScanResults);
+        vm.Host = Typed;
+
+        string report = vm.BuildAllDetailsText();
+
+        Assert.Equal(Host, vm.ScannedHost);
+        Assert.Contains(
+            CertInspectorEngine.BuildDetailsText(result, Host, key => localizer[key], localizer),
+            report,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(Typed, report, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Cert_AShownErrorFollows_AroundTheSameDetail()
     {
         LocalizationManager localizer = await LoadAsync("en");

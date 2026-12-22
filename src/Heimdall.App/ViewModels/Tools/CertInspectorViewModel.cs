@@ -87,6 +87,9 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
     [ObservableProperty] private IReadOnlyList<CertInspectionSummary> _scanResults = [];
     [ObservableProperty] private string _scanSummaryText = string.Empty;
 
+    /// <summary>The host of the listed scan results, whatever the host box holds since.</summary>
+    public string ScannedHost { get; private set; } = string.Empty;
+
     /// <summary>
     /// True when Port is empty, triggering multi-port scan mode.
     /// </summary>
@@ -389,6 +392,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         }
         else
         {
+            ScannedHost = host;
             ScanResults = sorted;
             int certificateCount = sorted.Count;
             int portCount = ports.Count;
@@ -434,7 +438,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             var service = NetworkToolPresets.GetTlsServiceLabel(item.Port);
             builder.AppendLine($"=== {string.Format(Lk("ToolCertScanPortHeader"), item.Port, service)} ===");
-            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, Host.Trim(), localize, _localizer));
+            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, ScannedHost, localize, _localizer));
             builder.AppendLine();
         }
 
@@ -468,6 +472,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         ShowEmptyState = false;
         SingleResult = null;
         SingleDetailsText = string.Empty;
+        ScannedHost = string.Empty;
         ScanResults = [];
         ScanSummaryText = string.Empty;
         _error = null;
