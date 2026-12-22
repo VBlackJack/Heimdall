@@ -44,6 +44,14 @@ public sealed class HostCertificatePatternPrincipalTests
         BadSignature,
         PatternOfAnotherDomain,
         CertificateOfAnotherKey,
+        NotYetValid,
+    }
+
+    public enum Revocation
+    {
+        Certificate,
+        Authority,
+        SubjectKey,
     }
 
     private static byte[] Certificate(TestHostAuthority authority, byte[] key, Principals principals)
@@ -125,20 +133,64 @@ public sealed class HostCertificatePatternPrincipalTests
     [InlineData(Failure.BadSignature)]
     [InlineData(Failure.PatternOfAnotherDomain)]
     [InlineData(Failure.CertificateOfAnotherKey)]
+    [InlineData(Failure.NotYetValid)]
     public void StillRefused_WhenAnotherConditionFails(Failure failure)
+    {
+        AssertInvalid(failure, noPrincipal: false);
+    }
+
+    [Theory]
+    [InlineData(Failure.UserCertificate)]
+    [InlineData(Failure.Expired)]
+    [InlineData(Failure.CriticalOption)]
+    [InlineData(Failure.BadSignature)]
+    [InlineData(Failure.CertificateOfAnotherKey)]
+    [InlineData(Failure.NotYetValid)]
+    public void WithoutAnyPrincipal_StillRefused_WhenAnotherConditionFails(Failure failure)
+    {
+        AssertInvalid(failure, noPrincipal: true);
+    }
+
+    private static void AssertInvalid(Failure failure, bool noPrincipal)
     {
         (HostKeyStore store, TestHostAuthority authority) = TrustedAuthority();
         byte[] key = TestHostAuthority.NewEd25519HostKey();
         DateTimeOffset past = DateTimeOffset.UtcNow.AddDays(-1);
+        DateTimeOffset future = DateTimeOffset.UtcNow.AddDays(1);
         byte[] certificate = authority.Certify(
             failure == Failure.CertificateOfAnotherKey ? TestHostAuthority.NewEd25519HostKey() : key,
             failure == Failure.PatternOfAnotherDomain ? "*.other.example.com" : Pattern,
-            validAfter: failure == Failure.Expired ? past.AddDays(-1) : null,
-            validBefore: failure == Failure.Expired ? past : null,
+            validAfter: failure == Failure.Expired ? past.AddDays(-1)
+                : failure == Failure.NotYetValid ? future : null,
+            validBefore: failure == Failure.Expired ? past
+                : failure == Failure.NotYetValid ? future.AddDays(1) : null,
             certificateType: failure == Failure.UserCertificate ? 1u : 2u,
             criticalOption: failure == Failure.CriticalOption ? "force-command" : null,
-            tamperSignature: failure == Failure.BadSignature);
+            tamperSignature: failure == Failure.BadSignature,
+            noPrincipal: noPrincipal);
 
         Assert.Equal(HostCertificateDecision.Invalid, Evaluate(store, certificate, key));
+    }
+
+    [Theory]
+    [InlineData(Revocation.Certificate, Principals.Wildcard)]
+    [InlineData(Revocation.Authority, Principals.Wildcard)]
+    [InlineData(Revocation.SubjectKey, Principals.Wildcard)]
+    [InlineData(Revocation.Certificate, Principals.None)]
+    [InlineData(Revocation.Authority, Principals.None)]
+    [InlineData(Revocation.SubjectKey, Principals.None)]
+    public void ARevocationStillWins(Revocation revocation, Principals principals)
+    {
+        (HostKeyStore store, TestHostAuthority authority) = TrustedAuthority();
+        byte[] key = TestHostAuthority.NewEd25519HostKey();
+        byte[] certificate = Certificate(authority, key, principals);
+        store.AddRevokedKey("*", revocation switch
+        {
+            Revocation.Certificate => HostKeyFormats.ComputeSha256Fingerprint(certificate),
+            Revocation.Authority => authority.Fingerprint,
+            _ => HostKeyFormats.ComputeSha256Fingerprint(key),
+        });
+
+        Assert.Equal(HostCertificateDecision.Revoked, Evaluate(store, certificate, key));
     }
 }
