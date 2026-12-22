@@ -290,7 +290,9 @@ public partial class SshServerAuditView : UserControl, IToolView
             var newBaseline = SshServerAuditEngine.BuildBaseline(_vm.FleetResults);
             if (newBaseline.Count > 0)
             {
-                SaveFleetBaseline(baselinePath, SshServerAuditEngine.MergeBaseline(previousBaseline, newBaseline));
+                SaveFleetBaseline(
+                    baselinePath,
+                    SshServerAuditEngine.MergeBaseline(previousBaseline, newBaseline, _vm.FleetResults));
             }
 
             RefreshFleetGrid();
@@ -442,9 +444,9 @@ public partial class SshServerAuditView : UserControl, IToolView
         var driftByEndpoint = _vm.LastFleetDrift?.ByEndpoint;
         FleetResultsGrid.ItemsSource = _vm.FleetResults.Select(entry =>
         {
-            string endpointKey = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port);
+            string routeKey = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port, entry.GatewayId);
             string driftLabel = "-";
-            if (driftByEndpoint is not null && driftByEndpoint.TryGetValue(endpointKey, out var status))
+            if (driftByEndpoint is not null && driftByEndpoint.TryGetValue(routeKey, out var status))
             {
                 driftLabel = status switch
                 {
@@ -460,7 +462,7 @@ public partial class SshServerAuditView : UserControl, IToolView
             {
                 Entry = entry,
                 DisplayName = entry.DisplayName,
-                Endpoint = endpointKey,
+                Endpoint = SshServerAuditEngine.FormatEndpointKey(entry.Host, entry.Port),
                 Gateway = entry.GatewayName ?? "-",
                 Grade = entry.Report is { } r ? SshServerAuditEngine.GradeToString(r.Grade) : "-",
                 Drift = driftLabel,

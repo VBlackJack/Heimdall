@@ -133,7 +133,8 @@ public sealed record SshFleetServerAuditEntry(
     int Port,
     string? GatewayName,
     SshServerAuditReport? Report,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? GatewayId = null);
 
 /// <summary>
 /// Evaluates an SSH server's advertised <c>SSH_MSG_KEXINIT</c> algorithms against modern
@@ -559,7 +560,7 @@ public static class SshServerAuditEngine
         sb.AppendLine("Name,Host,Port,Gateway,Status,Grade,Drift,AnssiCompliant,PostQuantumKex,StrictKex,Banner,FindingsCount,Error");
         foreach (var e in entries)
         {
-            string driftLabel = ResolveDriftLabel(e.Host, e.Port, drift);
+            string driftLabel = ResolveDriftLabel(e, drift);
             if (e.Report is { } r)
             {
                 sb.AppendLine(string.Join(",",
@@ -623,7 +624,7 @@ public static class SshServerAuditEngine
         foreach (var e in entries)
         {
             string endpoint = $"{e.Host}:{e.Port}";
-            string driftLabel = ResolveDriftLabel(e.Host, e.Port, drift);
+            string driftLabel = ResolveDriftLabel(e, drift);
             if (e.Report is { } r)
             {
                 sb.AppendLine(
@@ -652,14 +653,14 @@ public static class SshServerAuditEngine
         return sb.ToString();
     }
 
-    private static string ResolveDriftLabel(string host, int port, SshFleetAuditDriftSummary? drift)
+    private static string ResolveDriftLabel(SshFleetServerAuditEntry entry, SshFleetAuditDriftSummary? drift)
     {
         if (drift?.ByEndpoint is not { } byEndpoint)
         {
             return "-";
         }
 
-        string endpointKey = FormatEndpointKey(host, port);
+        string endpointKey = FormatEndpointKey(entry.Host, entry.Port, entry.GatewayId);
         if (!byEndpoint.TryGetValue(endpointKey, out SshFleetAuditDriftStatus status))
         {
             return "-";
@@ -906,7 +907,7 @@ public static class SshServerAuditEngine
                 continue;
             }
 
-            string endpoint = FormatEndpointKey(e.Host, e.Port);
+            string endpoint = FormatEndpointKey(e.Host, e.Port, e.GatewayId);
             if (!seen.Add(endpoint))
             {
                 continue;
@@ -927,10 +928,13 @@ public static class SshServerAuditEngine
     /// <summary>
     /// Merges newly succeeded baseline entries into an existing baseline so hosts that were
     /// unreachable or skipped during the current run retain their previous baseline history.
+    /// With <paramref name="fleet"/>, an entry written for a gateway route also retires the entry
+    /// that named the address alone, unless a direct host still uses that address.
     /// </summary>
     public static IReadOnlyList<SshFleetAuditBaselineEntry> MergeBaseline(
         IReadOnlyList<SshFleetAuditBaselineEntry>? previous,
-        IReadOnlyList<SshFleetAuditBaselineEntry> current)
+        IReadOnlyList<SshFleetAuditBaselineEntry> current,
+        IReadOnlyList<SshFleetServerAuditEntry>? fleet = null)
     {
         ArgumentNullException.ThrowIfNull(current);
 
@@ -954,9 +958,38 @@ public static class SshServerAuditEngine
             }
         }
 
+        if (fleet is not null)
+        {
+            RetireAddressOnlyEntries(merged, fleet);
+        }
+
         return merged.Values
             .OrderBy(static e => e.Endpoint, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static void RetireAddressOnlyEntries(
+        Dictionary<string, SshFleetAuditBaselineEntry> merged,
+        IReadOnlyList<SshFleetServerAuditEntry> fleet)
+    {
+        HashSet<string> directAddresses = fleet
+            .Where(static e => string.IsNullOrWhiteSpace(e.GatewayId))
+            .Select(static e => FormatEndpointKey(e.Host, e.Port))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (SshFleetServerAuditEntry entry in fleet)
+        {
+            if (entry.Report is null || string.IsNullOrWhiteSpace(entry.GatewayId))
+            {
+                continue;
+            }
+
+            string address = FormatEndpointKey(entry.Host, entry.Port);
+            if (!directAddresses.Contains(address))
+            {
+                merged.Remove(address);
+            }
+        }
     }
 
     /// <summary>Compares the current fleet audit against a previous baseline to classify per-host drift.</summary>
@@ -977,17 +1010,21 @@ public static class SshServerAuditEngine
         int unchanged = 0;
         int newHosts = 0;
 
-        // Deduplicate endpoints before counting so summary counters match ByEndpoint 1:1.
-        // When multiple profiles share the same host:port, prefer a succeeded audit over an error.
+        // Deduplicate routes before counting so summary counters match ByEndpoint 1:1.
+        // When multiple profiles share the same route, prefer a succeeded audit over an error.
         var deduped = new Dictionary<string, SshFleetServerAuditEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in current)
         {
-            string endpoint = FormatEndpointKey(entry.Host, entry.Port);
+            string endpoint = FormatEndpointKey(entry.Host, entry.Port, entry.GatewayId);
             if (!deduped.TryGetValue(endpoint, out var existing) || (existing.Report is null && entry.Report is not null))
             {
                 deduped[endpoint] = entry;
             }
         }
+
+        Dictionary<string, int> routesPerAddress = deduped.Values
+            .GroupBy(static e => FormatEndpointKey(e.Host, e.Port), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(static g => g.Key, static g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var (endpoint, entry) in deduped)
         {
@@ -997,7 +1034,18 @@ public static class SshServerAuditEngine
                 continue;
             }
 
-            if (!prevByEndpoint.TryGetValue(endpoint, out var prev) || !TryParseGrade(prev.Grade, out var prevGrade))
+            // Baselines written before routes were told apart name the address alone. That entry
+            // can only be attributed when a single route of the fleet leads to the address.
+            if (!prevByEndpoint.TryGetValue(endpoint, out var prev))
+            {
+                string address = FormatEndpointKey(entry.Host, entry.Port);
+                if (routesPerAddress[address] == 1)
+                {
+                    prevByEndpoint.TryGetValue(address, out prev);
+                }
+            }
+
+            if (prev is null || !TryParseGrade(prev.Grade, out var prevGrade))
             {
                 byEndpoint[endpoint] = SshFleetAuditDriftStatus.New;
                 newHosts++;
@@ -1055,8 +1103,14 @@ public static class SshServerAuditEngine
         }
     }
 
-    public static string FormatEndpointKey(string host, int port)
-        => $"{host.Trim()}:{port.ToString(CultureInfo.InvariantCulture)}";
+    public static string FormatEndpointKey(string host, int port, string? gatewayId = null)
+    {
+        string address = $"{host.Trim()}:{port.ToString(CultureInfo.InvariantCulture)}";
+
+        // The gateway is named by its ID: its name can change, and its address does not belong
+        // in the baseline file.
+        return string.IsNullOrWhiteSpace(gatewayId) ? address : $"{address}|{gatewayId}";
+    }
 
     private static string SanitizeSingleLineComment(string? value)
     {
