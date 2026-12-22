@@ -36,7 +36,8 @@ public sealed record SshFleetHostKeySnapshot(
     int Port,
     string Algorithm,
     string Fingerprint,
-    bool IsRevoked);
+    bool IsRevoked,
+    int? KeySizeBits = null);
 
 /// <summary>Single compliance finding discovered in the local SSH fleet inventory.</summary>
 public sealed record SshFleetFinding(
@@ -44,7 +45,8 @@ public sealed record SshFleetFinding(
     string TargetName,
     string TargetKind,
     string Code,
-    string Summary);
+    string Summary,
+    IReadOnlyList<object>? Arguments = null);
 
 /// <summary>Offline SSH fleet compliance summary and findings.</summary>
 public sealed record SshFleetComplianceReport(
@@ -171,6 +173,23 @@ public static class SshFleetComplianceAnalyzer
                     "HOSTKEY_REVOKED",
                     $"Pinned host key ({hk.Algorithm}) matches a local @revoked rule."));
             }
+            else if (IsRsaHostKeyAlgorithm(hk.Algorithm) && hk.KeySizeBits is int bits)
+            {
+                if (bits < SshKeyAuditEngine.MinRsaKeySize)
+                {
+                    findings.Add(new SshFleetFinding(
+                        SshFleetFindingSeverity.Warning,
+                        endpoint,
+                        "HostKey",
+                        "HOSTKEY_SHORT_RSA_KEY",
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Pinned RSA host key is too short ({0} bits, minimum {1}).",
+                            bits,
+                            SshKeyAuditEngine.MinRsaKeySize),
+                        [bits, SshKeyAuditEngine.MinRsaKeySize]));
+                }
+            }
             else if (IsWeakHostKeyAlgorithm(hk.Algorithm))
             {
                 findings.Add(new SshFleetFinding(
@@ -197,6 +216,23 @@ public static class SshFleetComplianceAnalyzer
             hostKeys.Count,
             score,
             findings);
+    }
+
+    /// <summary>
+    /// The size of a pinned RSA host key, read from its stored public key; null when the key is
+    /// not RSA or the stored data does not give its size.
+    /// </summary>
+    public static int? ReadRsaKeySizeBits(string? algorithm, string? publicKeyBase64)
+    {
+        if (!IsRsaHostKeyAlgorithm(algorithm) || string.IsNullOrWhiteSpace(publicKeyBase64))
+        {
+            return null;
+        }
+
+        // rsa-sha2-* names a signature scheme; the key it signs with is stored as ssh-rsa.
+        string keyType = algorithm!.Contains("-cert-", StringComparison.OrdinalIgnoreCase) ? algorithm : "ssh-rsa";
+        SshKeyAuditResult? audit = SshKeyAuditEngine.Audit($"{keyType} {publicKeyBase64}");
+        return audit is { Algorithm: "RSA", KeySize: > 0 } ? audit.KeySize : null;
     }
 
     public static string FormatCsvReport(SshFleetComplianceReport report)
@@ -350,6 +386,11 @@ public static class SshFleetComplianceAnalyzer
             }
         }
     }
+
+    private static bool IsRsaHostKeyAlgorithm(string? algorithm) =>
+        algorithm is not null
+        && (algorithm.StartsWith("ssh-rsa", StringComparison.OrdinalIgnoreCase)
+            || algorithm.StartsWith("rsa-sha2-", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsWeakHostKeyAlgorithm(string? algorithm) =>
         string.Equals(algorithm, "ssh-rsa", StringComparison.OrdinalIgnoreCase)

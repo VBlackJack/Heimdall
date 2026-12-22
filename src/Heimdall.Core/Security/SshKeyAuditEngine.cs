@@ -76,7 +76,7 @@ public sealed class SshKeyAuditFinding
 /// </summary>
 public static class SshKeyAuditEngine
 {
-    private const int MinRsaKeySize = 2048;
+    internal const int MinRsaKeySize = 2048;
     private const int StrongRsaKeySize = 3072;
     private const int StrongEcdsaKeySize = 384;
     private const int Ed25519KeySize = 256;

@@ -7455,6 +7455,7 @@
   "ToolSshAuditFleetFindingCertMissing": "Configured OpenSSH user certificate file is missing or unreadable.",
   "ToolSshAuditFleetFindingCertInvalid": "OpenSSH user certificate file could not be parsed.",
   "ToolSshAuditFleetFindingHostKeyRevoked": "Pinned host key matches a local @revoked rule.",
+  "ToolSshAuditFleetFindingHostKeyShortRsa": "Pinned RSA host key is too short ({0} bits, minimum {1}).",
   "GatewayDialogSelectSshCertificate": "Select SSH User Certificate",
   "ToolSshServerAuditBtnAuditFleet": "Audit SSH Fleet",
   "ToolSshServerAuditFleetTitle": "SSH Fleet Cryptographic Audit",

@@ -7455,6 +7455,7 @@
   "ToolSshAuditFleetFindingCertMissing": "El certificado de usuario OpenSSH configurado no existe o no se puede leer.",
   "ToolSshAuditFleetFindingCertInvalid": "No se pudo analizar el certificado de usuario OpenSSH.",
   "ToolSshAuditFleetFindingHostKeyRevoked": "La clave de host fijada coincide con una regla local @revoked.",
+  "ToolSshAuditFleetFindingHostKeyShortRsa": "La clave de host RSA fijada es demasiado corta ({0} bits, m\u00ednimo {1}).",
   "GatewayDialogSelectSshCertificate": "Seleccionar certificado de usuario SSH",
   "ToolSshServerAuditBtnAuditFleet": "Auditar flota SSH",
   "ToolSshServerAuditFleetTitle": "Auditor\u00eda criptogr\u00e1fica de flota SSH",

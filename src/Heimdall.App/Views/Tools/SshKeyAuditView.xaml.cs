@@ -931,7 +931,8 @@ public partial class SshKeyAuditView : UserControl, IToolView
                             port,
                             item.Entry.Algorithm,
                             item.Entry.Fingerprint,
-                            hostKeyStore.IsRevoked(host, port, item.Entry.Fingerprint));
+                            hostKeyStore.IsRevoked(host, port, item.Entry.Fingerprint),
+                            SshFleetComplianceAnalyzer.ReadRsaKeySizeBits(item.Entry.Algorithm, item.Entry.PublicKeyBase64));
                     })
                     .ToList();
 
@@ -1050,7 +1051,7 @@ public partial class SshKeyAuditView : UserControl, IToolView
                 SshFleetFindingSeverity.Warning => "\u26A0",
                 _ => "\u2139"
             },
-            Text = $"[{LocalizeFleetTargetKind(f.TargetKind)}] {f.TargetName}: {LocalizeFleetFindingSummary(f)}",
+            Text = $"[{LocalizeFleetTargetKind(f.TargetKind)}] {f.TargetName}: {DescribeFleetFindingSummary(_localizer, f)}",
             IconBrush = (Brush)FindResource(f.Severity switch
             {
                 SshFleetFindingSeverity.Critical => "ErrorTextBrush",
@@ -1068,18 +1069,30 @@ public partial class SshKeyAuditView : UserControl, IToolView
         _ => targetKind
     };
 
-    private string LocalizeFleetFindingSummary(SshFleetFinding finding) => finding.Code switch
+    /// <summary>A fleet finding worded in the interface language.</summary>
+    internal static string DescribeFleetFindingSummary(LocalizationManager? localizer, SshFleetFinding finding)
     {
-        "LEGACY_CRYPTO_POLICY" => L("ToolSshAuditFleetFindingLegacyCrypto"),
-        "PASSWORD_ONLY_AUTH" => L("ToolSshAuditFleetFindingPasswordOnly"),
-        "KEY_FILE_MISSING" => L("ToolSshAuditFleetFindingKeyMissing"),
-        "KEY_FILE_UNPARSEABLE" => L("ToolSshAuditFleetFindingKeyUnparseable"),
-        "UNENCRYPTED_PRIVATE_KEY" => L("ToolSshAuditFleetFindingUnencryptedKey"),
-        "CERT_FILE_MISSING" => L("ToolSshAuditFleetFindingCertMissing"),
-        "CERT_INVALID" => L("ToolSshAuditFleetFindingCertInvalid"),
-        "HOSTKEY_REVOKED" => L("ToolSshAuditFleetFindingHostKeyRevoked"),
-        _ => finding.Summary
-    };
+        ArgumentNullException.ThrowIfNull(finding);
+        if (localizer is null)
+        {
+            return finding.Summary;
+        }
+
+        object[] arguments = finding.Arguments?.ToArray() ?? [];
+        return finding.Code switch
+        {
+            "LEGACY_CRYPTO_POLICY" => localizer["ToolSshAuditFleetFindingLegacyCrypto"],
+            "PASSWORD_ONLY_AUTH" => localizer["ToolSshAuditFleetFindingPasswordOnly"],
+            "KEY_FILE_MISSING" => localizer["ToolSshAuditFleetFindingKeyMissing"],
+            "KEY_FILE_UNPARSEABLE" => localizer["ToolSshAuditFleetFindingKeyUnparseable"],
+            "UNENCRYPTED_PRIVATE_KEY" => localizer["ToolSshAuditFleetFindingUnencryptedKey"],
+            "CERT_FILE_MISSING" => localizer["ToolSshAuditFleetFindingCertMissing"],
+            "CERT_INVALID" => localizer["ToolSshAuditFleetFindingCertInvalid"],
+            "HOSTKEY_REVOKED" => localizer["ToolSshAuditFleetFindingHostKeyRevoked"],
+            "HOSTKEY_SHORT_RSA_KEY" => localizer.Format("ToolSshAuditFleetFindingHostKeyShortRsa", arguments),
+            _ => finding.Summary
+        };
+    }
 
     private void OnLocaleChanged(string _)
     {

@@ -7455,6 +7455,7 @@
   "ToolSshAuditFleetFindingCertMissing": "Le certificat utilisateur OpenSSH configur\u00e9 est introuvable ou illisible.",
   "ToolSshAuditFleetFindingCertInvalid": "Le certificat utilisateur OpenSSH n'a pas pu \u00eatre analys\u00e9.",
   "ToolSshAuditFleetFindingHostKeyRevoked": "La cl\u00e9 d'h\u00f4te \u00e9pingl\u00e9e correspond \u00e0 une r\u00e8gle locale @revoked.",
+  "ToolSshAuditFleetFindingHostKeyShortRsa": "La cl\u00e9 d'h\u00f4te RSA \u00e9pingl\u00e9e est trop courte ({0} bits, minimum {1}).",
   "GatewayDialogSelectSshCertificate": "S\u00e9lectionner un certificat utilisateur SSH",
   "ToolSshServerAuditBtnAuditFleet": "Auditer le parc SSH",
   "ToolSshServerAuditFleetTitle": "Audit cryptographique du parc SSH",
