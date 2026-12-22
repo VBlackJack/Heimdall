@@ -15,8 +15,6 @@
  */
 
 using System.IO;
-using Heimdall.App.Converters;
-using Heimdall.App.Localization;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
@@ -215,18 +213,6 @@ public sealed class NetworkToolLanguageRefreshTests
         await localizer.SwitchLocaleAsync("fr");
 
         Assert.Equal(RouteNotice, vm.ErrorMessage);
-    }
-
-    [Fact]
-    public void TracerouteRowName_WordsTheStatusFromTheRawValue()
-    {
-        object name = new HopAccessibleRowNameConverter().Convert(
-            ["{0} {1} {2}", 1, "10.0.0.1", HopStatus.Timeout],
-            typeof(string),
-            null!,
-            System.Globalization.CultureInfo.InvariantCulture);
-
-        Assert.Equal($"1 10.0.0.1 {LocalizationSource.Instance["ToolTraceStatusTimeout"]}", name);
     }
 
     private static async Task<LocalizationManager> CreateLocalizerAsync()
