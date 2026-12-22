@@ -32,6 +32,7 @@ public partial class SubnetCalculatorView : UserControl, IToolView
 {
     private LocalizationManager? _localizer;
     private bool _initialized;
+    private bool _totalHostsIsTooMany;
 
     public SubnetCalculatorView()
     {
@@ -45,7 +46,9 @@ public partial class SubnetCalculatorView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
 
         TxtCidrInput.Clear();
@@ -127,7 +130,23 @@ public partial class SubnetCalculatorView : UserControl, IToolView
         BtnHelp.ToolTip = L("ToolHelpTooltip");
         System.Windows.Automation.AutomationProperties.SetName(BtnHelp, L("ToolHelpTooltip"));
         TxtEmptyState.Text = L("ToolSubnetEmptyState");
+        TxtError.Text = L("ToolSubnetErrorInvalidCidr");
         System.Windows.Automation.AutomationProperties.SetName(BtnCloseHelp, L("BtnClose"));
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        // Not through Calculate, which reads the box and shows or hides the results.
+        ApplyLocalization();
+        if (_totalHostsIsTooMany)
+        {
+            TxtTotalHosts.Text = L("ToolSubnetIpv6TooManyHosts");
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpSUBNET").Replace("\\n", "\n");
+        }
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -247,6 +266,7 @@ public partial class SubnetCalculatorView : UserControl, IToolView
         TxtSubnetMask.Text = new IPAddress(maskBytes).ToString();
         TxtFirstHost.Text = new IPAddress(firstHostBytes).ToString();
         TxtLastHost.Text = new IPAddress(lastHostBytes).ToString();
+        _totalHostsIsTooMany = false;
         TxtTotalHosts.Text = totalHosts.ToString("N0");
         TxtCidr.Text = $"{new IPAddress(networkBytes)}/{prefixLength}";
         TxtWildcard.Text = new IPAddress(wildcardBytes).ToString();
@@ -323,6 +343,7 @@ public partial class SubnetCalculatorView : UserControl, IToolView
         TxtNetwork.Text = new IPAddress(networkBytes).ToString();
         TxtFirstHost.Text = new IPAddress(firstHostBytes).ToString();
         TxtLastHost.Text = new IPAddress(lastHostBytes).ToString();
+        _totalHostsIsTooMany = hostBits > 64;
         TxtTotalHosts.Text = totalHostsDisplay;
         TxtCidr.Text = $"{new IPAddress(networkBytes)}/{prefixLength}";
 
@@ -467,6 +488,7 @@ public partial class SubnetCalculatorView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         TxtCidrInput.KeyDown -= OnInputKeyDown;
         TxtCidrInput.TextChanged -= OnInputChanged;
         GC.SuppressFinalize(this);
