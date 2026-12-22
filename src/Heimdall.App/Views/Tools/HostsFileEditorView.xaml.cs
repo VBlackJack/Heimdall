@@ -47,6 +47,12 @@ public partial class HostsFileEditorView : UserControl, IToolView
     private Func<string, bool>? _isToolAvailable;
     private HostsFileDocument? _document;
 
+    // What the view wrote by code, kept so that a language change can write it again without
+    // reading the disk.
+    private LocalizedText? _error;
+    private DateTime? _lastModified;
+    private bool _fileMissing;
+
     public HostsFileEditorView()
     {
         InitializeComponent();
@@ -56,7 +62,9 @@ public partial class HostsFileEditorView : UserControl, IToolView
 
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _openToolAction = ToolContextMenuHelper.GetOpenToolAction(context);
         _isToolAvailable = context?.IsToolAvailable;
         ApplyLocalization();
@@ -104,13 +112,16 @@ public partial class HostsFileEditorView : UserControl, IToolView
     {
         ClearErrorState();
         TxtFilePath.Text = _store.FilePath;
+        _fileMissing = false;
 
         HostsFileDocument? document = null;
         if (!_store.Exists)
         {
             // Saving creates the file; there is nothing on disk to lose.
             document = HostsFileDocument.CreateEmpty();
+            _fileMissing = true;
             TxtFilePath.Text = L("ToolHostsEditorFileNotFound");
+            _lastModified = null;
             TxtLastModified.Text = string.Empty;
         }
         else
@@ -123,14 +134,17 @@ public partial class HostsFileEditorView : UserControl, IToolView
             catch (UnauthorizedAccessException)
             {
                 ShowErrorState(L("ToolHostsEditorReadDenied"));
+                _error = new LocalizedText(() => L("ToolHostsEditorReadDenied"));
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 ShowErrorState(L("ToolHostsEditorFileNotFound"));
+                _error = new LocalizedText(() => L("ToolHostsEditorFileNotFound"));
             }
             catch (IOException)
             {
                 ShowErrorState(L("ToolHostsEditorReadFailed"));
+                _error = new LocalizedText(() => L("ToolHostsEditorReadFailed"));
             }
         }
 
@@ -162,10 +176,18 @@ public partial class HostsFileEditorView : UserControl, IToolView
 
     private void ShowLastModified()
     {
-        var lastWrite = File.GetLastWriteTime(_store.FilePath);
-        TxtLastModified.Text = string.Format(
-            L("ToolHostsEditorLastModified"),
-            lastWrite.ToString("g"));
+        _lastModified = File.GetLastWriteTime(_store.FilePath);
+        WriteLastModified();
+    }
+
+    private void WriteLastModified()
+    {
+        if (_lastModified is { } lastWrite)
+        {
+            TxtLastModified.Text = string.Format(
+                L("ToolHostsEditorLastModified"),
+                lastWrite.ToString("g"));
+        }
     }
 
     private void OnDocumentDirtyChanged(object? sender, EventArgs e) => UpdateDirtyIndicator();
@@ -231,6 +253,7 @@ public partial class HostsFileEditorView : UserControl, IToolView
         switch (result.Status)
         {
             case HostsFileSaveStatus.Saved:
+                _fileMissing = false;
                 TxtFilePath.Text = _store.FilePath;
                 ShowLastModified();
                 return null;
@@ -238,17 +261,19 @@ public partial class HostsFileEditorView : UserControl, IToolView
                 ShowProblems(result.Problems);
                 break;
             case HostsFileSaveStatus.BackupFailed:
-                ShowErrorState(string.Format(L("ToolHostsEditorBackupFailed"), _store.BackupDirectory, result.ErrorMessage));
+                string? backupError = result.ErrorMessage;
+                ShowErrorState(() => string.Format(L("ToolHostsEditorBackupFailed"), _store.BackupDirectory, backupError));
                 break;
             case HostsFileSaveStatus.ExternallyModified:
-                ShowErrorState(L("ToolHostsEditorExternallyModified"));
+                ShowErrorState(() => L("ToolHostsEditorExternallyModified"));
                 OfferReloadAfterExternalChange();
                 break;
             case HostsFileSaveStatus.AccessDenied:
-                ShowErrorState(L("ToolHostsEditorSaveAdminRequired"));
+                ShowErrorState(() => L("ToolHostsEditorSaveAdminRequired"));
                 break;
             default:
-                ShowErrorState(string.Format(L("ToolHostsEditorSaveFailed"), result.ErrorMessage));
+                string? saveError = result.ErrorMessage;
+                ShowErrorState(() => string.Format(L("ToolHostsEditorSaveFailed"), saveError));
                 break;
         }
 
@@ -276,15 +301,21 @@ public partial class HostsFileEditorView : UserControl, IToolView
 
     private void ShowProblems(IReadOnlyList<HostsFileRowProblem> problems)
     {
-        var text = new StringBuilder(L("ToolHostsEditorInvalidRows"));
-        foreach (var problem in problems)
+        // Line numbers and faults as they were found: a later edit must not change the list.
+        var found = problems
+            .Select(p => (p.LineNumber, Key: HostEntry.ProblemLocaleKey(p.Problem) ?? string.Empty))
+            .ToArray();
+        ShowErrorState(() =>
         {
-            var key = HostEntry.ProblemLocaleKey(problem.Problem) ?? string.Empty;
-            text.AppendLine();
-            text.Append(string.Format(L("ToolHostsEditorInvalidRowItem"), problem.LineNumber, L(key)));
-        }
+            var text = new StringBuilder(L("ToolHostsEditorInvalidRows"));
+            foreach (var (lineNumber, key) in found)
+            {
+                text.AppendLine();
+                text.Append(string.Format(L("ToolHostsEditorInvalidRowItem"), lineNumber, L(key)));
+            }
 
-        ShowErrorState(text.ToString());
+            return text.ToString();
+        });
 
         var first = problems[0].Entry;
         HostsGrid.SelectedItem = first;
@@ -334,12 +365,24 @@ public partial class HostsFileEditorView : UserControl, IToolView
 
     private void ClearErrorState()
     {
+        _error = null;
         ErrorText.Text = string.Empty;
         ErrorText.Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>
+    /// Shows an error and keeps the way it was built, for the next language change.
+    /// </summary>
+    private void ShowErrorState(Func<string> render)
+    {
+        var text = new LocalizedText(render);
+        ShowErrorState(text.Value);
+        _error = text;
+    }
+
     private void ShowErrorState(string message)
     {
+        _error = null;
         ErrorText.Text = message;
         ErrorText.Visibility = string.IsNullOrWhiteSpace(message)
             ? Visibility.Collapsed
@@ -460,6 +503,35 @@ public partial class HostsFileEditorView : UserControl, IToolView
         HostsGrid.ContextMenu = menu;
     }
 
+    /// <summary>
+    /// Writes every text again. The file is not read, checked or saved, so the edits not yet
+    /// saved stay as they are.
+    /// </summary>
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+        if (_fileMissing)
+        {
+            TxtFilePath.Text = L("ToolHostsEditorFileNotFound");
+        }
+
+        WriteLastModified();
+        if (_error is not null)
+        {
+            ErrorText.Text = _error.Value;
+        }
+
+        foreach (HostEntry entry in _document?.Entries ?? Enumerable.Empty<HostEntry>())
+        {
+            entry.RefreshLocalizedTexts();
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpHOSTS").Replace("\\n", "\n");
+        }
+    }
+
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         if (HelpPanel.Visibility == Visibility.Visible)
@@ -480,6 +552,7 @@ public partial class HostsFileEditorView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         if (_document is not null)
         {
             _document.IsDirtyChanged -= OnDocumentDirtyChanged;
