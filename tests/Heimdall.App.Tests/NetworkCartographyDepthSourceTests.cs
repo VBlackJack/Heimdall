@@ -20,7 +20,7 @@ using Heimdall.App.Tests.Views.EmbeddedRdp;
 namespace Heimdall.App.Tests;
 
 /// <summary>
-/// The view is read as source: building it opens the user's scan history and knowledge base.
+/// The view is read as source: initializing it opens the user's scan history and knowledge base.
 /// </summary>
 public sealed class NetworkCartographyDepthSourceTests
 {
@@ -31,6 +31,10 @@ public sealed class NetworkCartographyDepthSourceTests
 
     private const string ClearDepthStatement = "CmbDepth.Items.Clear();";
     private const string RestoreDepthStatement = "CmbDepth.SelectedIndex = selectedDepth;";
+    private const string AddDepthCall = "CmbDepth.Items.Add(";
+
+    // The comparison in the read statement is written with ">=", so it does not match.
+    private const string DepthAssignment = "CmbDepth.SelectedIndex =";
 
     [Fact]
     public void ApplyLocalizationKeepsTheChosenDepth()
@@ -49,5 +53,10 @@ public sealed class NetworkCartographyDepthSourceTests
         int restore = logic.IndexOf(RestoreDepthStatement, StringComparison.Ordinal);
         Assert.True(read < clear, "the depth is read after the list was cleared");
         Assert.True(clear < restore, "the depth is restored before the list is cleared");
+
+        int lastAdd = logic.LastIndexOf(AddDepthCall, StringComparison.Ordinal);
+        Assert.True(lastAdd < restore, "the depth is restored before the list is filled");
+        Assert.DoesNotContain(
+            DepthAssignment, logic.Remove(restore, RestoreDepthStatement.Length), StringComparison.Ordinal);
     }
 }
