@@ -56,7 +56,11 @@ public sealed class ToolViewLanguageSubscriptionGuardTests
                 failures.Add($"{file}: does not listen for a language change");
             }
 
-            if (!logic.Contains("LocaleChanged -= OnLocaleChanged;", StringComparison.Ordinal))
+            // Looked for in Dispose: Initialize also unsubscribes, before it subscribes again.
+            const string dispose = "public void Dispose()";
+            if (!logic.Contains(dispose, StringComparison.Ordinal)
+                || !ViewSource.HandlerBody(logic, dispose)
+                    .Contains("LocaleChanged -= OnLocaleChanged;", StringComparison.Ordinal))
             {
                 failures.Add($"{file}: never stops listening for a language change");
             }
