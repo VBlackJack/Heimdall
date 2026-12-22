@@ -12,6 +12,15 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: RDP import, cancel, full screen and refused passwords
+
+- Importing an .rdp file with "Replace" now clears the saved passwords when the host, port, RD gateway or account changes, and says how many were cleared. Before, the password of the old destination was sent to the new one.
+- Launching the external Remote Desktop client now stores the Windows credential with the domain when the profile keeps it in a separate field.
+- Cancelling an RDP connection during the certificate check now ends on a disconnected session with a visible Reconnect button.
+- Toggling full screen keeps the resolution chosen for the RDP session, including in background tabs, and no longer resends an unchanged size.
+- RDP automatic reconnect works again after a cancel that arrived too late to stop a reconnection.
+- After a server refuses a saved RDP password, the next connection to the same host, account and gateway does not send it, and leaves time to type it.
+
 ## 2026-12-22: Terminal paste, copy and link safety
 
 - Security: a pasted clipboard can no longer break out of bracketed paste and run a command. Paste-boundary sequences are removed, and any other control character is shown in the preview and must be confirmed.
