@@ -1874,6 +1874,7 @@
   "LogSessionLogWriteError": "Session log write failed for {0}: {1}",
   "ErrorSshAuthFailed": "SSH authentication failed. Check your credentials and that the correct key is loaded in Pageant.",
   "ErrorSshAuthTimeout": "SSH authentication timed out. Check that Pageant is running and the correct key is loaded.",
+  "ErrorSshAgentSignTimeout": "The SSH agent did not answer the signing request in time. Check for a confirmation window of the agent, then try again.",
   "ErrorFtpConnectionFailed": "FTP connection failed.",
   "ErrorFtpAuthenticationFailed": "FTP authentication failed. Check the user name and password.",
   "ErrorFtpHostUnreachable": "The FTP server could not be reached. Check the host name, the port and the network.",

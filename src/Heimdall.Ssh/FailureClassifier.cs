@@ -97,6 +97,9 @@ public static class FailureClassifier
             OperationCanceledException =>
                 new SshFailureInfo(SshFailureCode.AuthTimeout, "Connection cancelled.", false, ex),
 
+            _ when ex is Agents.SshAgentTimeoutException || FindNested<Agents.SshAgentTimeoutException>(ex) is not null =>
+                new SshFailureInfo(SshFailureCode.AuthTimeout, AgentNotAnsweringMessage, false, ex),
+
             // The session named an agent key that is not loaded: retrying cannot help, and the
             // message must name the key. Ahead of the generic arm below, which is its base type.
             SshAgentKeyNotLoadedException notLoaded =>
@@ -130,6 +133,8 @@ public static class FailureClassifier
 
         return classified;
     }
+
+    private const string AgentNotAnsweringMessage = "The SSH agent did not answer the signing request in time.";
 
     /// <summary>The message of a refusal that follows a declined agent signature.</summary>
     private const string AgentSigningDeclinedMessage = "SSH agent signing was declined by the user.";
@@ -208,6 +213,8 @@ public static class FailureClassifier
         var prefix = gatewayName is not null ? $"{gatewayName}: " : "";
         var key = info.Code switch
         {
+            SshFailureCode.AuthTimeout when string.Equals(info.Message, AgentNotAnsweringMessage, StringComparison.Ordinal)
+                => "ErrorSshAgentSignTimeout",
             SshFailureCode.PageantKeyUnavailable => "ErrorNoSshAgentRunning",
             SshFailureCode.PageantNoIdentities => "ErrorSshAgentHasNoIdentities",
             SshFailureCode.TunnelPortOwnedByDifferentProcess

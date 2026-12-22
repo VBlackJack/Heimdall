@@ -600,6 +600,8 @@ public static class SshConnectionFactory
         ArgumentNullException.ThrowIfNull(client);
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Restored when this method returns: an asynchronous method keeps its ambient values to itself.
+        Agents.SshAgentSignCancellation.Current = cancellationToken;
         try
         {
             await client.ConnectAsync(cancellationToken).ConfigureAwait(false);

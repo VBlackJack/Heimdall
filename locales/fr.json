@@ -1874,6 +1874,7 @@
   "LogSessionLogWriteError": "\u00c9chec d'\u00e9criture du journal de session pour {0} : {1}",
   "ErrorSshAuthFailed": "L'authentification SSH a \u00e9chou\u00e9. V\u00e9rifiez vos identifiants et que la bonne cl\u00e9 est charg\u00e9e dans Pageant.",
   "ErrorSshAuthTimeout": "L'authentification SSH a expir\u00e9. V\u00e9rifiez que Pageant est lanc\u00e9 et que la bonne cl\u00e9 est charg\u00e9e.",
+  "ErrorSshAgentSignTimeout": "L'agent SSH n'a pas r\u00e9pondu \u00e0 temps \u00e0 la demande de signature. Cherchez une fen\u00eatre de confirmation de l'agent, puis r\u00e9essayez.",
   "ErrorFtpConnectionFailed": "La connexion FTP a \u00e9chou\u00e9.",
   "ErrorFtpAuthenticationFailed": "L'authentification FTP a \u00e9chou\u00e9. V\u00e9rifiez le nom d'utilisateur et le mot de passe.",
   "ErrorFtpHostUnreachable": "Le serveur FTP est injoignable. V\u00e9rifiez le nom d'h\u00f4te, le port et le r\u00e9seau.",

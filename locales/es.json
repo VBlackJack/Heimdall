@@ -1874,6 +1874,7 @@
   "LogSessionLogWriteError": "Fall\u00f3 la escritura del registro de sesi\u00f3n para {0}: {1}",
   "ErrorSshAuthFailed": "Fall\u00f3 la autenticaci\u00f3n SSH. Comprueba tus credenciales y que la clave correcta est\u00e9 cargada en Pageant.",
   "ErrorSshAuthTimeout": "Se agot\u00f3 el tiempo de espera de la autenticaci\u00f3n SSH. Comprueba que Pageant est\u00e9 en ejecuci\u00f3n y la clave correcta est\u00e9 cargada.",
+  "ErrorSshAgentSignTimeout": "El agente SSH no respondi\u00f3 a tiempo a la solicitud de firma. Busque una ventana de confirmaci\u00f3n del agente y vuelva a intentarlo.",
   "ErrorFtpConnectionFailed": "Fall\u00f3 la conexi\u00f3n FTP.",
   "ErrorFtpAuthenticationFailed": "Fall\u00f3 la autenticaci\u00f3n FTP. Comprueba el nombre de usuario y la contrase\u00f1a.",
   "ErrorFtpHostUnreachable": "No se pudo alcanzar el servidor FTP. Comprueba el nombre del host, el puerto y la red.",

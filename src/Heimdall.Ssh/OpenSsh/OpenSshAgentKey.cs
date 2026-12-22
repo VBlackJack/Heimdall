@@ -15,10 +15,11 @@
  */
 
 using Heimdall.Core.Ssh;
+using Heimdall.Ssh.Agents;
 
 namespace Heimdall.Ssh.OpenSsh;
 
-internal sealed class OpenSshAgentKey : ISshAgentKey
+internal sealed class OpenSshAgentKey : ICancellableSshAgentKey
 {
     private readonly OpenSshPipeAgent _agent;
 
@@ -40,14 +41,29 @@ internal sealed class OpenSshAgentKey : ISshAgentKey
 
     public byte[] Sign(byte[] data, SshAgentSignFlags flags)
     {
-        int? timeoutMs = ISshAgentKey.IsSecurityKeyType(KeyType)
+        int timeoutMs = ISshAgentKey.IsSecurityKeyType(KeyType)
             ? ISshAgentKey.SecurityKeySignTimeoutMilliseconds
-            : null;
-        return _agent.Sign(PublicKeyBlob, data, flags, timeoutMs);
+            : ISshAgentKey.SignTimeoutMilliseconds;
+        return Sign(data, flags, timeoutMs);
     }
 
-    public byte[] Sign(byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds)
+    public byte[] Sign(byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds) =>
+        Sign(data, flags, timeoutMilliseconds, CancellationToken.None);
+
+    public byte[] Sign(byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds, CancellationToken cancellationToken)
     {
-        return _agent.Sign(PublicKeyBlob, data, flags, timeoutMilliseconds > 0 ? timeoutMilliseconds : null);
+        try
+        {
+            return _agent.Sign(
+                PublicKeyBlob,
+                data,
+                flags,
+                timeoutMilliseconds > 0 ? timeoutMilliseconds : null,
+                cancellationToken);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new SshAgentTimeoutException(ex);
+        }
     }
 }
