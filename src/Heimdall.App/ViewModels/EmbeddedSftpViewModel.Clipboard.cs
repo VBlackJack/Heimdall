@@ -305,6 +305,8 @@ public sealed partial class EmbeddedSftpViewModel
                 });
             }
 
+            // Part of the paste may have landed. Listing first, so the outcome is what stays.
+            await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ReportOperationOutcome(ex));
         }
     }
@@ -595,7 +597,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP could not refresh the destination after a cross-endpoint paste: {ex.GetType().Name}");
+                $"EmbeddedSFTP could not refresh the destination after a paste or a duplication: {ex.GetType().Name}");
         }
     }
 
@@ -949,6 +951,8 @@ public sealed partial class EmbeddedSftpViewModel
         }
         catch (Exception ex)
         {
+            // Part of the duplication may have landed. Listing first, so the outcome is what stays.
+            await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ReportOperationOutcome(ex));
         }
         finally
