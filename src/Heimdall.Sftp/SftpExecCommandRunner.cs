@@ -82,21 +82,25 @@ internal sealed class SharedSshClientExecCommandRunner : ISftpExecCommandRunner
             // SshException here, on a client that stayed connected, is a refused channel
             // (a server with "MaxSessions 1"): nothing ran. The same type out of the await is
             // left alone, because a command that may have started must not run twice.
-            Task execution;
+            // The refusal is only recorded here. The dedicated connection is used after this try, so
+            // that its own failure cannot reach the handler below and send the command again.
+            Task? execution = null;
             try
             {
                 execution = sshCommand.ExecuteAsync(ct);
             }
             catch (SshException ex) when (ex.GetType() == typeof(SshException) && IsClientConnected(sharedClient))
             {
-                ct.ThrowIfCancellationRequested();
-                return await _fallback.ExecuteAsync(command, ct).ConfigureAwait(false);
+                // Nothing started: execution stays null.
             }
 
-            await execution.ConfigureAwait(false);
-            return new SftpExecResult(
-                sshCommand.ExitStatus ?? -1,
-                sshCommand.Error ?? string.Empty);
+            if (execution is not null)
+            {
+                await execution.ConfigureAwait(false);
+                return new SftpExecResult(
+                    sshCommand.ExitStatus ?? -1,
+                    sshCommand.Error ?? string.Empty);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -107,6 +111,10 @@ internal sealed class SharedSshClientExecCommandRunner : ISftpExecCommandRunner
             ct.ThrowIfCancellationRequested();
             return await _fallback.ExecuteAsync(command, ct).ConfigureAwait(false);
         }
+
+        // Only a refused channel reaches this point.
+        ct.ThrowIfCancellationRequested();
+        return await _fallback.ExecuteAsync(command, ct).ConfigureAwait(false);
     }
 
     private static bool IsClientConnected(SshClient client)

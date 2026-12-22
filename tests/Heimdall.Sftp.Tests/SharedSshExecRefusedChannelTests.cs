@@ -42,6 +42,21 @@ public sealed class SharedSshExecRefusedChannelTests
     }
 
     [Fact]
+    public async Task AFallbackThatLosesItsConnection_DoesNotRunTheCommandAgain()
+    {
+        using var server = new ScriptedSession(new SshException("Failed to open a channel after 1 attempts."));
+        var lost = new SshConnectionException("lost");
+        var fallback = new RecordingRunner { Failure = lost };
+        var runner = new SharedSshClientExecCommandRunner(() => server.Client, fallback);
+
+        SshConnectionException thrown = await Assert.ThrowsAsync<SshConnectionException>(
+            () => runner.ExecuteAsync(Command, CancellationToken.None));
+
+        Assert.Same(lost, thrown);
+        Assert.Equal([Command], fallback.Commands);
+    }
+
+    [Fact]
     public async Task AFailureOfAMoreSpecificKind_IsNotRunAgain()
     {
         using var server = new ScriptedSession(new SshAuthenticationException("refused"));
@@ -70,9 +85,16 @@ public sealed class SharedSshExecRefusedChannelTests
     {
         public List<string> Commands { get; } = [];
 
+        public Exception? Failure { get; init; }
+
         public Task<SftpExecResult> ExecuteAsync(string command, CancellationToken ct)
         {
             Commands.Add(command);
+            if (Failure is not null)
+            {
+                return Task.FromException<SftpExecResult>(Failure);
+            }
+
             return Task.FromResult(new SftpExecResult(0, string.Empty));
         }
     }
