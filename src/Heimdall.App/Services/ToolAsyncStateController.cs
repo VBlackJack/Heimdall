@@ -143,6 +143,26 @@ internal sealed class ToolAsyncStateController
         }
     }
 
+    /// <summary>
+    /// Writes a shown error again, typically in the language the user just switched to.
+    /// Does nothing when no error is shown, and changes nothing but the text.
+    /// </summary>
+    /// <remarks>
+    /// It does not announce. The error is not a new event: the screen reader user heard it when it
+    /// happened, and the error region is assertive, so raising it here would interrupt what they
+    /// are doing, the language choice included, once per open tool.
+    /// </remarks>
+    /// <param name="message">The new wording of the error that is shown.</param>
+    public void RewriteError(string message)
+    {
+        if (_errorText is null || _errorText.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        _errorText.Text = message;
+    }
+
     public void ShowResults(string? status = null)
     {
         if (_emptyState is not null)
