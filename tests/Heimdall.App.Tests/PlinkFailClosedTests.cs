@@ -383,6 +383,77 @@ public sealed class PlinkFailClosedTests
         Assert.Empty(tunnelManager.GetActiveTunnels());
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Permission denied (publickey).")]
+    public async Task TunnelService_PlinkFallback_FailsClosed_WhenGatewayNamesAnAgentKey(
+        string? precedingRefusal)
+    {
+        var probe = new ThrowingProbe();
+        using var tunnelManager = new TunnelManager();
+        var connectionStates = new ConnectionStateMachine();
+        var localizer = await CreateLocalizerAsync();
+        var service = new TunnelService(
+            tunnelManager,
+            new HostKeyStore(),
+            new FakeHostKeyTrustService(),
+            connectionStates,
+            localizer,
+            RejectingHostKeyVerifier.Instance,
+            probe);
+        var plinkPath = Path.GetTempFileName();
+
+        try
+        {
+            var result = await service.EstablishPlinkTunnelAsync(
+                "server-1",
+                new SshConnectionParams
+                {
+                    Host = "gateway.local",
+                    Port = 22,
+                    Username = "user",
+                    AgentKeyFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                },
+                "10.0.0.5",
+                3389,
+                50123,
+                new AppSettings { PlinkPath = plinkPath },
+                "gw-key",
+                CancellationToken.None,
+                gatewayRoute: "Paris datacentre",
+                precedingRefusal: precedingRefusal);
+
+            Assert.False(result.Success);
+            Assert.Equal(SshFailureCode.AuthRejected, result.FailureCode);
+            Assert.Equal(
+                precedingRefusal ?? localizer[SshLocalizationKeys.ErrorTunnelFailed],
+                result.ErrorMessage);
+            Assert.Equal(0, probe.CallCount);
+            Assert.Empty(tunnelManager.GetActiveTunnels());
+        }
+        finally
+        {
+            File.Delete(plinkPath);
+        }
+    }
+
+    private sealed class ThrowingProbe : IPlinkHostKeyProbe
+    {
+        public int CallCount { get; private set; }
+
+        public Task<PlinkHostKeyPresentation?> ProbeAsync(
+            string plinkPath,
+            string host,
+            int port,
+            string? username,
+            int timeoutMs,
+            CancellationToken ct)
+        {
+            CallCount++;
+            throw new InvalidOperationException("The host key probe must not be reached.");
+        }
+    }
+
     private static Task<PlinkHostKeyDecision> DecideAsync(
         string? storedFingerprint,
         IPlinkHostKeyProbe probe,

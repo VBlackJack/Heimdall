@@ -475,8 +475,11 @@ public sealed class TunnelService : ITunnelService
         // it. Every route also reads the same agent observation, taken before
         // the dial, so one agent state decides the whole message - the count it
         // quotes, and whether a Plink retry was attempted at all.
+        // A gateway limited to one agent key stays out: plink would offer every
+        // key of Pageant.
         if (!result.Success
             && chain.Count == 1
+            && chain[0].AgentKeyFingerprint is null
             && !chain[0].AgentSigning.AnyDeclined
             && result.FailureCode is SshFailureCode.AuthRejected
                 or SshFailureCode.KeyRejected
@@ -812,6 +815,19 @@ public sealed class TunnelService : ITunnelService
                 ?? string.Empty;
             _connectionSm.SetError(serverId, composed);
             return new TunnelResult(false, null, composed, code);
+        }
+
+        // Plink is not limited to the chosen key here, so it would offer every key of
+        // Pageant. Refused by the launcher itself, whatever the caller checked.
+        if (gatewayParams.AgentKeyFingerprint is not null)
+        {
+            Core.Logging.FileLogger.Warn(
+                "Plink fallback refused: the gateway is limited to one SSH agent key.");
+            return Refuse(
+                precedingRefusal is null
+                    ? _localizer[SshLocalizationKeys.ErrorTunnelFailed]
+                    : string.Empty,
+                SshFailureCode.AuthRejected);
         }
 
         // Before anything is looked up or launched: the fallback builds a

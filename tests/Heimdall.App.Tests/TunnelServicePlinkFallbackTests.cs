@@ -50,6 +50,7 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
     private const string ForwardingModeSentence = "FIXTURE the Plink fallback cannot open this forward.";
     private const int SocksProxyPort = 1080;
     private const int RemoteBindPort = 2222;
+    private const string ChosenKeyFingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     private readonly string _keyFilePath;
     private readonly string _localesPath;
@@ -137,6 +138,28 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
         Assert.False(outcome.Success);
         Assert.NotEqual(SshFailureCode.ForwardingFailed, outcome.FailureCode);
         Assert.DoesNotContain(ForwardingModeSentence, outcome.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    // Plink offers every key of Pageant, so a gateway limited to one key is never handed to
+    // it. The SOCKS port makes the fallback refuse before plink is looked up, which tells
+    // "never reached" apart from "reached and refused" on any machine.
+    [Fact]
+    public async Task AGatewayThatNamesAKey_IsNotHandedToTheFallback()
+    {
+        Harness harness = await CreateHarnessAsync();
+        SshGatewayDto gateway = Gateway();
+        gateway.SshAgentKeyFingerprint = ChosenKeyFingerprint;
+
+        TunnelSetupOutcome outcome = await harness.ConnectAsync(
+            gateway,
+            "server-rdp-1",
+            socksProxyPort: SocksProxyPort,
+            remoteBindPort: 0);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(SshFailureCode.AuthRejected, outcome.FailureCode);
+        Assert.DoesNotContain(ForwardingModeSentence, outcome.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Empty(harness.TunnelManager.GetActiveTunnels());
     }
 
     private async Task<Harness> CreateHarnessAsync()
