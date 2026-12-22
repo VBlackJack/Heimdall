@@ -130,6 +130,58 @@ public class AuthPreflightCheckerTests
     }
 
     [Fact]
+    public void Check_NamedAgentKey_TunnelMode_NoAgent_NamesTheKey()
+    {
+        var registry = new SshAgentRegistry(
+            [new FakeAgent("Windows OpenSSH Agent", available: false, [])]);
+
+        var result = AuthPreflightChecker.Check(NamedKeyParams(), isTunnelMode: true, agentRegistry: registry);
+
+        AssertNamedKeyRefusal(result);
+    }
+
+    [Fact]
+    public void Check_NamedAgentKey_TunnelMode_EmptyAgent_NamesTheKey()
+    {
+        var registry = new SshAgentRegistry(
+            [new FakeAgent("Windows OpenSSH Agent", available: true, [])]);
+
+        var result = AuthPreflightChecker.Check(NamedKeyParams(), isTunnelMode: true, agentRegistry: registry);
+
+        AssertNamedKeyRefusal(result);
+    }
+
+    [Fact]
+    public void Check_NamedAgentKey_WithKeyFile_TunnelMode_ReturnsOk()
+    {
+        var registry = new SshAgentRegistry([]);
+
+        var result = AuthPreflightChecker.Check(
+            NamedKeyParams(keyPath: @"C:\Windows\System32\drivers\etc\hosts"),
+            isTunnelMode: true,
+            agentRegistry: registry);
+
+        Assert.True(result.Success);
+    }
+
+    private static SshConnectionParams NamedKeyParams(string? keyPath = null) =>
+        new()
+        {
+            Host = "server.example.com",
+            Username = "testuser",
+            KeyPath = keyPath,
+            AgentKeyFingerprint = "SHA256:first\r\nsecond"
+        };
+
+    private static void AssertNamedKeyRefusal(PreflightResult result)
+    {
+        Assert.False(result.Success);
+        Assert.Equal(SshFailureCode.AgentKeyNotLoaded, result.FailureCode);
+        Assert.Equal("ErrorSshGatewayAgentKeyNotLoaded", result.Message);
+        Assert.Equal("SHA256:first second", Assert.Single(result.MessageArguments));
+    }
+
+    [Fact]
     public void Check_NoKeyNoPassword_TunnelMode_AgentWithIdentity_ReturnsOk()
     {
         var connParams = MakeParams();

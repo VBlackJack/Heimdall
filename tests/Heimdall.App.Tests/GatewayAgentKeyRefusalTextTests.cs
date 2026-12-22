@@ -144,6 +144,47 @@ public sealed class GatewayAgentKeyRefusalTextTests : IDisposable
     }
 
     [Fact]
+    public async Task AProfileThroughAGatewayWithNoKeyFile_ReportsTheSameSentenceAndCode_BeforeAnyDial()
+    {
+        LocalizationManager localizer = await ShippedAsync("en");
+        ConnectionStateMachine stateMachine = new();
+        using TunnelManager manager = NewManager();
+        TunnelService service = new(
+            manager,
+            new HostKeyStore(),
+            new HostKeyTrustService(new HostKeyStore()),
+            stateMachine,
+            localizer,
+            RejectingHostKeyVerifier.Instance,
+            new NeverProbedPlinkHostKeyProbe(),
+            agentRegistryFactory: static _ => new SshAgentRegistry([]),
+            puttySessionRegistry: new InMemoryPuttySessionRegistry());
+        SshGatewayDto gateway = Gateway();
+        gateway.KeyPath = null;
+        ServerProfileDto server = new()
+        {
+            Id = "server",
+            RemoteServer = "target.example.test",
+            RemotePort = 4455,
+            ConnectionType = "RDP",
+            SshGatewayId = gateway.Id,
+            UseDirectConnection = false
+        };
+
+        TunnelSetupOutcome outcome = await service.SetupTunnelIfNeededAsync(
+            server, 4455, new AppSettings { SshGateways = [gateway] }, CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Equal(SshFailureCode.AgentKeyNotLoaded, outcome.FailureCode);
+        AssertGatewaySentence(localizer, Fingerprint, outcome.ErrorMessage);
+        Assert.Equal(ConnectionState.Error, stateMachine.GetState(server.Id));
+        Assert.Equal(outcome.ErrorMessage, stateMachine.GetStateData(server.Id)?.ErrorMessage);
+        string log = ReadLog();
+        Assert.Contains("Tunnel preflight refused", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("not-a-key", log, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AFreeTunnelThroughTheGateway_SaysTheSameSentence_AndLogsNoFingerprint()
     {
         LocalizationManager localizer = await ShippedAsync("en");
@@ -231,15 +272,20 @@ public sealed class GatewayAgentKeyRefusalTextTests : IDisposable
 
     private void AssertLogNamesNoFingerprint()
     {
-        FileLogger.Flush();
-        string path = Assert.Single(Directory.GetFiles(_logDirectory, "heimdall_*.log"));
-        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using StreamReader reader = new(stream);
-        string log = reader.ReadToEnd();
+        string log = ReadLog();
 
         // The refusal itself is logged, so an empty capture cannot pass for a clean one.
         Assert.Contains("The chosen SSH agent key is not loaded", log, StringComparison.Ordinal);
         Assert.DoesNotContain("not-a-key", log, StringComparison.Ordinal);
+    }
+
+    private string ReadLog()
+    {
+        FileLogger.Flush();
+        string path = Assert.Single(Directory.GetFiles(_logDirectory, "heimdall_*.log"));
+        using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using StreamReader reader = new(stream);
+        return reader.ReadToEnd();
     }
 
     private static async Task<LocalizationManager> ShippedAsync(string language)
