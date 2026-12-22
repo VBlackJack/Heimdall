@@ -230,8 +230,11 @@ public static class SshFleetComplianceAnalyzer
             return null;
         }
 
-        // rsa-sha2-* names a signature scheme; the key it signs with is stored as ssh-rsa.
-        string keyType = algorithm!.Contains("-cert-", StringComparison.OrdinalIgnoreCase) ? algorithm : "ssh-rsa";
+        // rsa-sha2-* names a signature scheme; the key or certificate it signs with is stored
+        // under its ssh-rsa name.
+        string keyType = algorithm!.Contains("-cert-", StringComparison.OrdinalIgnoreCase)
+            ? OpenSshCertificateParser.CertRsa
+            : "ssh-rsa";
         SshKeyAuditResult? audit = SshKeyAuditEngine.Audit($"{keyType} {publicKeyBase64}");
         return audit is { Algorithm: "RSA", KeySize: > 0 } ? audit.KeySize : null;
     }

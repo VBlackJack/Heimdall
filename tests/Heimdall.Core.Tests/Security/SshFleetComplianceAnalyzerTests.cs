@@ -175,6 +175,45 @@ public sealed class SshFleetComplianceAnalyzerTests
     }
 
     [Theory]
+    [InlineData("ssh-rsa-cert-v01@openssh.com")]
+    [InlineData("rsa-sha2-256-cert-v01@openssh.com")]
+    [InlineData("rsa-sha2-512-cert-v01@openssh.com")]
+    public void ReadRsaKeySizeBits_ReadsAnRsaCertificateUnderAnyRsaName(string algorithm)
+    {
+        Assert.Equal(1024, SshFleetComplianceAnalyzer.ReadRsaKeySizeBits(algorithm, RsaCertificateBase64(1024)));
+    }
+
+    [Fact]
+    public void ReadRsaKeySizeBits_CertificateThatIsNotRsa_IsNull()
+    {
+        Assert.Null(SshFleetComplianceAnalyzer.ReadRsaKeySizeBits(
+            "ssh-ed25519-cert-v01@openssh.com", RsaCertificateBase64(1024)));
+    }
+
+    private static string RsaCertificateBase64(int bits)
+    {
+        using RSA rsa = RSA.Create(bits);
+        RSAParameters parameters = rsa.ExportParameters(includePrivateParameters: false);
+        using MemoryStream blob = new();
+        WriteField(blob, System.Text.Encoding.ASCII.GetBytes("ssh-rsa-cert-v01@openssh.com"));
+        WriteField(blob, new byte[32]); // nonce
+        WriteField(blob, parameters.Exponent!);
+        WriteField(blob, [0, .. parameters.Modulus!]);
+        WriteUInt64(blob, 1); // serial
+        blob.Write([0, 0, 0, 2]); // host certificate
+        WriteField(blob, []); // key id
+        WriteField(blob, []); // principals
+        WriteUInt64(blob, 0);
+        WriteUInt64(blob, ulong.MaxValue);
+        WriteField(blob, []); // critical options
+        WriteField(blob, []); // extensions
+        WriteField(blob, []); // reserved
+        WriteField(blob, new byte[51]); // signing key
+        WriteField(blob, new byte[83]); // signature
+        return Convert.ToBase64String(blob.ToArray());
+    }
+
+    [Theory]
     [InlineData("ssh-rsa", null)]
     [InlineData("ssh-rsa", "not base64")]
     [InlineData("ssh-rsa", "AAAA")]
