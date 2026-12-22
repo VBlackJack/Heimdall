@@ -277,6 +277,7 @@ public partial class HttpHeaderAnalyzerView : UserControl, IToolView
     private void OnLocaleChanged(string _)
     {
         ApplyLocalization();
+        _routeSelector?.Relocalize();
     }
 
     private string L(string key) => _localizer?[key] ?? key;

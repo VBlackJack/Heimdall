@@ -718,7 +718,11 @@ public partial class SshServerAuditView : UserControl, IToolView
         }
     }
 
-    private void OnLocaleChanged(string locale) => Dispatcher.BeginInvoke(ApplyLocalization);
+    private void OnLocaleChanged(string locale) => Dispatcher.BeginInvoke(() =>
+    {
+        ApplyLocalization();
+        _routeSelector?.Relocalize();
+    });
 
     private void OnThemeChanged(string _) => Dispatcher.BeginInvoke(RefreshUiFromVm);
 
