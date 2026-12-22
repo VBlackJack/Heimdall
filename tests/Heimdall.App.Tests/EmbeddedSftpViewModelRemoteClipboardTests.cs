@@ -846,6 +846,39 @@ public sealed class EmbeddedSftpViewModelRemoteClipboardTests
     }
 
     [Fact]
+    public async Task PasteClipboardAsync_CutSourceDeleteOverTheTimeLimit_AsksToCheckTheFolder()
+    {
+        RemoteClipboardService clipboard = new();
+        EmbeddedSftpViewModel targetPane = new(new FakeUiDispatcher(), clipboard)
+        {
+            CurrentPath = "/dst",
+            IsConnected = true,
+            UnfilteredEntries = []
+        };
+        FakeRemoteBrowser sourceBrowser = new()
+        {
+            DeleteException = new RemoteRecursiveDeleteException(
+                RemoteRecursiveDeleteFailureReason.TimedOut),
+        };
+        sourceBrowser.Listings["/src/proj"] = [];
+        FakeRemoteBrowser targetBrowser = new();
+        targetBrowser.Listings["/dst"] = [];
+        SetBrowser(targetPane, targetBrowser);
+        SetEndpointKey(targetPane, "host=b;port=22;user=bob");
+        clipboard.Set(new SftpClipboardContent(
+            [CreateEntry("proj", "/src/proj", isDirectory: true)],
+            "/src",
+            SftpClipboardMode.Cut,
+            "host=a;port=22;user=alice",
+            sourceBrowser));
+
+        await targetPane.PasteClipboardAsync();
+
+        Assert.Equal(["/src/proj"], sourceBrowser.DeleteCalls);
+        Assert.Equal("SftpCutSourceFolderNotRemoved", targetPane.StatusText);
+    }
+
+    [Fact]
     public async Task PasteClipboardAsync_CutDifferentEndpointFailureKeepsUntransferredSources()
     {
         RemoteClipboardService clipboard = new();
