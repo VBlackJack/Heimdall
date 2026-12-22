@@ -696,7 +696,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
 
     private void OnHistoryCopyClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string password)
+        if (sender is Button btn && btn.DataContext is string password)
         {
             if (!CopySecret(password)) { return; }
             CopyFeedbackHelper.ShowCopyFeedback(btn);
@@ -1340,16 +1340,27 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     private void OnBatchCopyRow(object sender, RoutedEventArgs e)
     {
         // The row shows dots while the batch is masked, so what is copied is read from the batch
-        // itself, by the place the row sits in.
-        if (sender is Button { Tag: string row } button)
+        // itself, by the place the row sits in. Never by the text of the row: masked rows of one
+        // length read the same.
+        if (sender is not Button button)
         {
-            int index = _vm.BatchRows.IndexOf(row);
-            if (index >= 0 && index < _vm.GeneratedBatch.Count)
-            {
-                CopyBatchText(_vm.GeneratedBatch[index], button);
-            }
+            return;
+        }
+
+        // A row whose place is unknown copies nothing and, like any copy that did not happen,
+        // shows no check mark.
+        int index = RowPosition(BatchList, button);
+        if (index >= 0 && index < _vm.GeneratedBatch.Count)
+        {
+            CopyBatchText(_vm.GeneratedBatch[index], button);
         }
     }
+
+    /// <summary>The place of the row an element belongs to, or -1 when it is in none.</summary>
+    private static int RowPosition(ItemsControl list, DependencyObject element)
+        => ItemsControl.ContainerFromElement(list, element) is { } row
+            ? list.ItemContainerGenerator.IndexFromContainer(row)
+            : -1;
 
     private void CopyBatchText(string text, Button? source)
     {
