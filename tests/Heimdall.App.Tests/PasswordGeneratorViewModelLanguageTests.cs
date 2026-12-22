@@ -127,14 +127,35 @@ public sealed class PasswordGeneratorViewModelLanguageTests : IDisposable
     {
         var (sut, localizer) = await CreateAsync();
         sut.SelectedModeIndex = 1;
+        // The minimum is chosen first, so that the settings moved by hand after it are under it:
+        // the length is then raised for the generation, and the counts still do not fit in it.
+        sut.EntropyFloorIndex = 1;
         sut.SyllableDigits = 8;
         sut.SyllableSpecials = 8;
-        sut.BatchCount = 2;
         sut.SyllableLength = 8;
-        Assert.NotEmpty(sut.FloorNoticeText);
+        Assert.True(sut.EffectiveSyllableLength > sut.SyllableLength, "the length was not raised");
+        Assert.True(sut.EffectiveSyllableDigits < sut.SyllableDigits, "the counts were not cut");
+        AssertBothSentences(sut, localizer);
 
-        await AssertFollowsAsync(sut, localizer, () => sut.FloorNoticeText);
+        await localizer.SwitchLocaleAsync("fr");
+        sut.RefreshLocalizedTexts();
+        AssertBothSentences(sut, localizer);
+
+        await localizer.SwitchLocaleAsync("en");
+        sut.RefreshLocalizedTexts();
+        AssertBothSentences(sut, localizer);
     }
+
+    private static void AssertBothSentences(PasswordGeneratorViewModel sut, LocalizationManager localizer)
+        => Assert.Equal(
+            string.Format(
+                localizer["ToolPwdGenFloorRaised"],
+                sut.SyllableLength.ToString(),
+                sut.EffectiveSyllableLength.ToString())
+                + " "
+                + PasswordGeneratorViewModel.DescribeCountsCut(
+                    localizer, sut.EffectiveSyllableDigits, sut.EffectiveSyllableSpecials),
+            sut.FloorNoticeText);
 
     /// <summary>
     /// English, French, English: every text differs in French from the English one and comes
