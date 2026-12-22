@@ -498,6 +498,112 @@ public sealed class ConPtySessionTests
         Assert.True(stopped, message);
     }
 
+    /// <summary>
+    /// Owners delete password files from a Disposed handler: it has to run on the caller's
+    /// thread, before Dispose returns, once the child can no longer read them.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_RaisesDisposedOnTheCallerThread_AfterTheChildEnded()
+    {
+        if (!ConPtySession.IsAvailable)
+        {
+            return;
+        }
+
+        ConPtySession session = new();
+        await session.StartAsync(
+            TerminalTestHelpers.ResolvePowerShellExecutable(),
+            BuildEncodedPowerShellArguments("Start-Sleep -Seconds 60"));
+        int processId = Assert.IsType<int>(session.ProcessId);
+
+        // Opened while the child lives. The handler only records: a failed assertion in it
+        // would be swallowed with the other subscriber exceptions.
+        using System.Diagnostics.Process child = System.Diagnostics.Process.GetProcessById(processId);
+        Assert.False(child.HasExited);
+        bool exitedWhenRaised = false;
+        int raised = 0;
+        int raisedThreadId = 0;
+        session.Disposed += () =>
+        {
+            Interlocked.Increment(ref raised);
+            raisedThreadId = Environment.CurrentManagedThreadId;
+            exitedWhenRaised = child.HasExited;
+        };
+
+        int callerThreadId = Environment.CurrentManagedThreadId;
+        session.Dispose();
+
+        Assert.Equal(1, raised);
+        Assert.Equal(callerThreadId, raisedThreadId);
+        Assert.True(exitedWhenRaised, "Disposed was raised while the child was still running.");
+    }
+
+    [Fact]
+    public async Task Dispose_CalledConcurrently_ReleasesOnce()
+    {
+        if (!ConPtySession.IsAvailable)
+        {
+            return;
+        }
+
+        ConPtySession session = new();
+        await session.StartAsync(
+            TerminalTestHelpers.ResolvePowerShellExecutable(),
+            BuildEncodedPowerShellArguments("Start-Sleep -Seconds 60"));
+        int processId = Assert.IsType<int>(session.ProcessId);
+        int raised = 0;
+        session.Disposed += () => Interlocked.Increment(ref raised);
+
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(session.Dispose)));
+        session.Dispose();
+
+        Assert.Equal(1, raised);
+        TerminalTestHelpers.AssertProcessHasExited(processId);
+    }
+
+    /// <summary>
+    /// A child that never stops writing, with a subscriber that never returns: nothing drains
+    /// the output pipe, and Dispose still has to end the child and come back.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_NoisyChildAndStuckSubscriber_ReturnsAndEndsTheChild()
+    {
+        if (!ConPtySession.IsAvailable)
+        {
+            return;
+        }
+
+        ConPtySession session = new();
+        using ManualResetEventSlim release = new();
+        TaskCompletionSource<bool> stuck = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int disposedCount = 0;
+        session.Disposed += () => Interlocked.Increment(ref disposedCount);
+        session.DataReceived += _ =>
+        {
+            stuck.TrySetResult(true);
+            release.Wait(ReplaySignalBackstop);
+        };
+
+        try
+        {
+            await session.StartAsync(
+                Environment.GetEnvironmentVariable("ComSpec")!,
+                "/d /c for /l %i in (0,0,1) do @echo noisy-output-line");
+            int processId = Assert.IsType<int>(session.ProcessId);
+            await TerminalTestHelpers.AwaitProcessEventAsync(stuck.Task, "DataReceived");
+
+            await Task.Run(session.Dispose).WaitAsync(ReplaySignalBackstop);
+
+            Assert.Equal(1, disposedCount);
+            TerminalTestHelpers.AssertProcessHasExited(processId);
+        }
+        finally
+        {
+            release.Set();
+            session.Dispose();
+        }
+    }
+
     [Fact]
     public void Dispose_RaisesDisposedExactlyOnce_EvenWhenDisposedTwice()
     {

@@ -2315,7 +2315,7 @@
   "ServerDialogAutoTunnelPort": "Choose the tunnel port automatically",
   "ServerDialogManualLocalPort": "Manual local port",
   "TunnelingSocksSectionTitle": "SOCKS5 Proxy",
-  "TunnelingSocksDesc": "Opens a local SOCKS5 proxy port through the gateway. Set to 0 to disable.",
+  "TunnelingSocksDesc": "Opens a local SOCKS5 proxy port through the SSH connection. Set to 0 to disable.",
   "TunnelingSocksPortLabel": "Local port",
   "TunnelingNoSocks": "Disabled",
   "TunnelingRemoteSectionTitle": "Remote Port Forwarding",

@@ -952,7 +952,11 @@ public sealed class PlinkTunnelRunner : IDisposable
     {
         // Always explicit: without a bind host, plink binds according to the saved settings
         // (LocalPortAcceptAll), which can mean every interface.
-        return $"{localBindHost}:{localPort}:{remoteHost}:{remotePort}";
+        // An IPv6 target needs brackets, or its colons are read as field separators.
+        string target = remoteHost.Contains(':') && !remoteHost.StartsWith('[')
+            ? $"[{remoteHost}]"
+            : remoteHost;
+        return $"{localBindHost}:{localPort}:{target}:{remotePort}";
     }
 
     private static string ClassifyValidationFailure(Exception ex)
@@ -998,7 +1002,9 @@ public sealed class PlinkTunnelRunner : IDisposable
             throw new ArgumentException("Invalid SSH username.", nameof(username));
         }
 
-        if (!IsValidHost(remoteHost))
+        // IPAddress.TryParse accepts "[::1]:22" and drops the port, so a target that carries
+        // one is refused here.
+        if (!IsValidHost(remoteHost) || remoteHost.Contains("]:", StringComparison.Ordinal))
         {
             throw new ArgumentException("Invalid remote host.", nameof(remoteHost));
         }

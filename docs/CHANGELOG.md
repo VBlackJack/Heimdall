@@ -12,6 +12,14 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: Tunnels to IPv6 targets, health panel and local terminal closing
+
+- Tunnels: the Plink fallback now works towards an IPv6 address. A destination with a port written inside the address field is refused instead of losing that port.
+- Server health: opening the panel no longer freezes the window while the first reading is taken.
+- Session dialog: an SSH session without a gateway now shows the SOCKS proxy and remote forward saved on it, so they can be changed or removed. Emptying a port box saves no port.
+- Local terminal: closing a tab that prints a lot should no longer hang the window on Windows builds older than 26100 (not reproduced here).
+- User guide: a gateway with its own agent key offers only that key. The key chosen on the session does not apply to gateways.
+
 ## 2026-12-22: FTP deletes, moves and cuts touch only what was selected
 
 - FTP: deleting a link to a folder, or a folder that holds a link, no longer empties the folder the link points to.
