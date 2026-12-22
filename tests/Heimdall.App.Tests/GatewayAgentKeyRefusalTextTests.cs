@@ -205,6 +205,22 @@ public sealed class GatewayAgentKeyRefusalTextTests : IDisposable
         Assert.Same(failure, error);
     }
 
+    [Fact]
+    public async Task TheGatewayTest_SaysTheSignInFailed_AndCopiesNoFingerprint()
+    {
+        LocalizationManager localizer = await ShippedAsync("en");
+        SshGatewayDto gateway = Gateway();
+        GatewayDialogViewModel viewModel = GatewayDialogViewModel.FromDto(gateway);
+        viewModel.Localizer = localizer;
+        viewModel.ConfigureDiagnostics([], (_, _, _, _, _) => Task.FromResult<IReadOnlyList<GatewayDiagnosticStep>>(
+            [new(1, false, false, SshFailureCode.AgentKeyNotLoaded, 3)]));
+
+        await viewModel.TestGatewayRouteCommand.ExecuteAsync(null);
+
+        Assert.Contains(localizer["GatewayDiagnosticAuth"], viewModel.DiagnosticReport, StringComparison.Ordinal);
+        Assert.DoesNotContain(Fingerprint, viewModel.DiagnosticReport, StringComparison.Ordinal);
+    }
+
     private static void AssertGatewaySentence(LocalizationManager localizer, string shown, string? message)
     {
         Assert.Equal(localizer.Format(GatewaySentenceKey, shown), message);
