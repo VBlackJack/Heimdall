@@ -162,3 +162,27 @@ public interface IRemoteBrowser : IDisposable
         return Task.Run(Disconnect, ct);
     }
 }
+
+/// <summary>
+/// A browser that records its uploads and can be told which file a sent copy stands for, so the
+/// record names the file the user edits and not the temporary copy that is read.
+/// </summary>
+public interface IRemoteCopyUpload
+{
+    /// <summary>Uploads <paramref name="copyPath"/>, a copy of <paramref name="originalPath"/>.</summary>
+    Task UploadCopyAsync(string copyPath, string originalPath, string remotePath, CancellationToken ct = default);
+}
+
+/// <summary>The deletions of one batch.</summary>
+public interface IRemoteDeleteScope
+{
+    /// <summary>Deletes one entry, as <see cref="IRemoteBrowser.DeleteAsync"/> does.</summary>
+    Task DeleteAsync(string path, CancellationToken ct = default);
+}
+
+/// <summary>A browser that can delete several entries without reading their folder once per entry.</summary>
+public interface IRemoteDeleteScopeCapability
+{
+    /// <summary>A scope for one batch, or null when the browser underneath has none.</summary>
+    IRemoteDeleteScope? OpenDeleteScope();
+}

@@ -3285,12 +3285,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         try
         {
             IsTransferIndeterminate = true;
+            IRemoteDeleteScope? scope = (browser as IRemoteDeleteScopeCapability)?.OpenDeleteScope();
             foreach (SftpFileInfo file in entries)
             {
                 deleteToken.ThrowIfCancellationRequested();
                 attemptedCount++;
                 TransferStatusText = LF("SftpStatusDeleting", ExecutionTrustDescriber.Visible(file.Name), attemptedCount, entries.Count);
-                DeleteEntryFailure? failure = await TryDeleteEntryAsync(browser, file, consent, sudoGuard, deleteToken)
+                DeleteEntryFailure? failure = await TryDeleteEntryAsync(browser, scope, file, consent, sudoGuard, deleteToken)
                     .ConfigureAwait(false);
                 if (failure is null)
                 {
@@ -3352,6 +3353,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     private async Task<DeleteEntryFailure?> TryDeleteEntryAsync(
         IRemoteBrowser browser,
+        IRemoteDeleteScope? scope,
         SftpFileInfo file,
         SftpSudoConsentScope consent,
         SudoBatchGuard sudoGuard,
@@ -3366,7 +3368,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
         try
         {
-            await browser.DeleteAsync(file.FullPath, ct).ConfigureAwait(false);
+            await (scope?.DeleteAsync(file.FullPath, ct) ?? browser.DeleteAsync(file.FullPath, ct))
+                .ConfigureAwait(false);
             return null;
         }
         catch (OperationCanceledException)
@@ -3439,7 +3442,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP recursive deletion refused for '{file.FullPath}' ({ex.Reason}).");
-            return new DeleteEntryFailure(file.Name, ex.Reason);
+            // A delete stopped by the time limit may have removed part of the folder.
+            return new DeleteEntryFailure(
+                file.Name,
+                ex.Reason,
+                MayBePartial: ex.Reason == RemoteRecursiveDeleteFailureReason.TimedOut);
         }
         catch (RemoteNameRefusedException ex)
         {
@@ -3525,6 +3532,29 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         int totalCount,
         SudoBatchGuard sudoGuard)
     {
+        // Said whatever else failed: the server may still be deleting.
+        DeleteEntryFailure? timedOut = failures.FirstOrDefault(
+            failure => failure.Reason == RemoteRecursiveDeleteFailureReason.TimedOut);
+        if (timedOut is not null)
+        {
+            string stillRunning = LF("SftpDeleteTimedOut", ExecutionTrustDescriber.Visible(timedOut.Name));
+            if (failures.Count == 1)
+            {
+                return stillRunning;
+            }
+
+            int notTried = failures.Count(failure => failure.SudoNotAttempted);
+            string others = sudoGuard.IsStopped && notTried > 0
+                ? DescribeSudoBatchStopped(sudoGuard, notTried)
+                : LFC(
+                    failures.Count,
+                    "SftpDeletePartialSummaryOne",
+                    "SftpDeletePartialSummary",
+                    failures.Count,
+                    totalCount);
+            return others + " " + stillRunning;
+        }
+
         if (sudoGuard.IsStopped)
         {
             int notAttemptedCount = failures.Count(failure => failure.SudoNotAttempted);

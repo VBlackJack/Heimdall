@@ -12,6 +12,15 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: SFTP says what really happened, and saves only once
+
+- SFTP: a folder delete that runs over the time limit says so, and warns that it may still be running and that the folder may be partly deleted, instead of reporting a cancellation. After a cut between two servers, such a source folder is reported as one to check.
+- SFTP external editor: the same save is no longer sent twice, and you can save again while the previous save is still being sent.
+- SFTP as root: saving a file works on servers with a `sync` command older than coreutils 8.24, such as RHEL 7. A file with an out-of-range date no longer stops a folder from being listed.
+- SFTP as root: a wrong sudo password when opening a file counts as one failed attempt instead of two.
+- SFTP: on servers that allow one session per connection, commands run on a separate connection instead of failing.
+- SFTP: deleting several items of a folder reads that folder once.
+
 ## 2026-12-22: Key rotation keeps the limits of the old key, and SSH agents get time to answer
 
 - SSH key rotation: the restrictions of the old key on the server (`from=`, `restrict`, `no-pty`, expiry date and others) are copied to the new key. When that cannot be done safely, the rotation stops before changing anything on the server and says why.

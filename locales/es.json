@@ -967,6 +967,7 @@
   "SftpErrorProtectedRoot": "No se puede eliminar el directorio ra\u00edz protegido.",
   "SftpDeleteRefusedExecUnavailable": "Se rechaz\u00f3 la eliminaci\u00f3n recursiva porque este servidor no tiene ning\u00fan canal de ejecuci\u00f3n disponible; el confinamiento no puede garantizarse sin \u00e9l.",
   "SftpDeleteRefusedShellUnavailable": "Se rechaz\u00f3 la eliminaci\u00f3n recursiva porque este servidor no tiene ning\u00fan shell o comando rm utilizable.",
+  "SftpDeleteTimedOut": "La eliminaci\u00f3n de \"{0}\" ha superado el tiempo m\u00e1ximo. Puede que siga en curso en el servidor y que la carpeta se haya eliminado en parte.",
   "SftpDeleteFailedEntry": "No se pudo eliminar \"{0}\".",
   "SftpErrorNameNotSendable": "Rechazado: el nombre \"{0}\" no se puede enviar tal cual al servidor FTP. Volver a intentarlo no servir\u00e1: cambie el nombre, en el servidor si el elemento ya est\u00e1 all\u00ed.",
   "SftpErrorNameRepeated": "Rechazado: el servidor muestra el nombre \"{0}\" m\u00e1s de una vez (los nombres que solo difieren en espacios se parecen). Volver a intentarlo no servir\u00e1: cambie el nombre de uno de ellos en el servidor.",

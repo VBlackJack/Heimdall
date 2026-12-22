@@ -162,6 +162,39 @@ public sealed class SftpRecursiveDeleteConfinementTests
     }
 
     [Fact]
+    public async Task DeleteDirectoryViaExecAsync_AnInternalTimeoutIsNotACancellation()
+    {
+        // A command that outruns its own cap surfaces as a cancellation the caller never asked for.
+        FakeExecCommandRunner runner = new(
+            static (_, _) => Task.FromException<SftpExecResult>(
+                new OperationCanceledException(new CancellationToken(canceled: true))));
+        using SftpBrowser browser = new(runner);
+
+        RemoteRecursiveDeleteException exception =
+            await Assert.ThrowsAsync<RemoteRecursiveDeleteException>(
+                () => browser.DeleteDirectoryViaExecAsync("/srv/tree", CancellationToken.None));
+
+        Assert.Equal(RemoteRecursiveDeleteFailureReason.TimedOut, exception.Reason);
+    }
+
+    [Fact]
+    public async Task DeleteDirectoryViaExecAsync_ACallerCancellationStaysACancellation()
+    {
+        using CancellationTokenSource cts = new();
+        FakeExecCommandRunner runner = new(
+            async (_, token) =>
+            {
+                await cts.CancelAsync();
+                token.ThrowIfCancellationRequested();
+                return new SftpExecResult(0, string.Empty);
+            });
+        using SftpBrowser browser = new(runner);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => browser.DeleteDirectoryViaExecAsync("/srv/tree", cts.Token));
+    }
+
+    [Fact]
     public async Task DeleteDirectoryViaExecAsync_DoesNotExposeStandardErrorInExceptionMessage()
     {
         const string DetailedStandardError = "private remote diagnostic: /secret/tree";

@@ -775,6 +775,13 @@ public sealed partial class EmbeddedSftpViewModel
 
             return CutSourceRemoval.Removed;
         }
+        catch (RemoteRecursiveDeleteException ex) when (ex.Reason == RemoteRecursiveDeleteFailureReason.TimedOut)
+        {
+            // The removal may still be running: part of the folder can already be gone.
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP cross-endpoint cut did not finish removing the source ({ex.Reason}).");
+            return CutSourceRemoval.FolderNotRemoved;
+        }
         catch (RemoteRecursiveDeleteException ex)
         {
             Core.Logging.FileLogger.Warn(

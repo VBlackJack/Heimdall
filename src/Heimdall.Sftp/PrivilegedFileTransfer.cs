@@ -133,6 +133,15 @@ public static class PrivilegedFileCommands
         + "case \"$(stat --version 2>/dev/null)\" in *GNU*) ;; *) "
         + "printf '%s\\n' 'Refusing: GNU coreutils are required for a privileged transfer.' >&2; exit 77;; esac; ";
 
+    // coreutils older than 8.24 (RHEL 7, CentOS 7, Amazon Linux 2) has no "sync -f". There the
+    // payload alone is flushed through dd; the parent folder is not flushed, because the only other
+    // choice, a global sync, flushes every disk, network mounts included, and can hang. "command"
+    // asks the installed tool and not a function of the caller.
+    private const string SyncFileSystemFallback =
+        "case \"$(command sync --help 2>/dev/null)\" in *--file-system*) ;; *) "
+        + "sync() { case \"$2\" in payload) flush=$(dd if=/dev/null of=payload conv=notrunc,fsync 2>&1) "
+        + "|| { printf '%s\\n' \"$flush\" >&2; return 1; } ;; esac; };; esac; ";
+
     // The refusal helper of the two scripts below. It writes the reason on standard error and ends
     // the script, and the shell's exit trap then runs the cleanup. The reason token (its first
     // argument) is only read by the permission change script, so it is ignored here. A write
@@ -262,8 +271,8 @@ public static class PrivilegedFileCommands
     private const string HardLinkCheckStart = "links=$(stat -c %h:%u -- ";
 
     private const string HardLinkCheckEnd =
-        " 2>/dev/null) || refuse " + RefusalReasonUnverifiable + " 'the file could not be checked.'; "
-        + "pinfo=$(stat -c %u:%a .. 2>/dev/null) || refuse " + RefusalReasonUnverifiable + " 'the file could not be checked.'; "
+        " 2>/dev/null) || refuse " + RefusalReasonUnverifiable + " 'file not checked.'; "
+        + "pinfo=$(stat -c %u:%a .. 2>/dev/null) || refuse " + RefusalReasonUnverifiable + " 'file not checked.'; "
         + "if [ \"${links%%:*}\" -gt 2 ] && open_folder \"${pinfo%%:*}\" \"${pinfo#*:}\" \"${links#*:}\"; then "
         + "deny " + RefusalReasonHardLink + " 'the file has other hard links in a folder that others can write to.'; fi; ";
 
@@ -275,10 +284,10 @@ public static class PrivilegedFileCommands
     /// </summary>
     internal const string VerifiedEntryOpening =
         "name=${target##*/}; case \"$name\" in ''|.|..) refuse " + RefusalReasonInvalid + " 'no entry name.';; esac; "
-        + "me=$(id -u) || refuse " + RefusalReasonUnverifiable + " 'the account could not be identified.'; "
+        + "me=$(id -u) || refuse " + RefusalReasonUnverifiable + " 'the account is unknown.'; "
         + HeldParentWalk
-        + "parent=$(stat -c %d:%i .) || refuse " + RefusalReasonChanged + " 'the parent directory changed during the check.'; "
-        + "pdev=$(stat -c %d .) || refuse " + RefusalReasonChanged + " 'the parent directory changed during the check.'; "
+        + "parent=$(stat -c %d:%i .) || refuse " + RefusalReasonChanged + " 'the parent changed.'; "
+        + "pdev=$(stat -c %d .) || refuse " + RefusalReasonChanged + " 'the parent changed.'; "
         + "trap cleanup EXIT; trap 'exit 129' HUP INT TERM; ";
 
     /// <summary>
@@ -292,22 +301,22 @@ public static class PrivilegedFileCommands
     /// </summary>
     internal const string VerifiedEntryClosing =
         "cd -P -- \"$made\" || refuse " + RefusalReasonUnverifiable + " 'the private directory could not be entered.'; "
-        + "info=$(stat -c %u:%a .) || refuse " + RefusalReasonUnverifiable + " 'the private directory could not be verified.'; "
+        + "info=$(stat -c %u:%a .) || refuse " + RefusalReasonUnverifiable + " 'the directory could not be verified.'; "
         + "owner=${info%%:*}; perm=${info#*:}; "
         + "case \"$perm\" in [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;; "
-        + "*) refuse " + RefusalReasonUnverifiable + " 'the private directory could not be verified.';; esac; "
+        + "*) refuse " + RefusalReasonUnverifiable + " 'the directory could not be verified.';; esac; "
         + "[ \"$owner\" = \"$me\" ] && [ $((0$perm & 022)) -eq 0 ] "
-        + "|| refuse " + RefusalReasonUnverifiable + " 'the private directory is not private to the account.'; "
+        + "|| refuse " + RefusalReasonUnverifiable + " 'the directory is not private.'; "
         + "[ \"$(stat -c %d:%i ..)\" = \"$parent\" ] && [ \"$(stat -c %d .)\" = \"$pdev\" ] "
-        + "|| refuse " + RefusalReasonUnverifiable + " 'the private directory could not be verified.'; "
-        + "listing=$(ls -A) || refuse " + RefusalReasonUnverifiable + " 'the private directory could not be listed.'; "
-        + "[ -z \"$listing\" ] || refuse " + RefusalReasonUnverifiable + " 'the private directory is not empty.'; "
+        + "|| refuse " + RefusalReasonUnverifiable + " 'the directory could not be verified.'; "
+        + "listing=$(ls -A) || refuse " + RefusalReasonUnverifiable + " 'the directory could not be listed.'; "
+        + "[ -z \"$listing\" ] || refuse " + RefusalReasonUnverifiable + " 'the directory is not empty.'; "
         + "mkdir -- " + ClaimName + " || refuse " + RefusalReasonUnverifiable + " 'the private directory is in use.'; "
         + "work=${made#./}; entered=1; target=../$name; ";
 
     private const string WriteWorkDirectoryCreation =
         "made=$(mktemp -d -- \"./.heimdall-write.XXXXXXXXXX\") || refuse "
-        + RefusalReasonUnverifiable + " 'the private directory could not be created.'; ";
+        + RefusalReasonUnverifiable + " 'no private directory.'; ";
 
     private const string ReadWorkDirectoryCreation =
         "made=$(mktemp -d -- \"./.heimdall-read.XXXXXXXXXX\") || refuse "
@@ -317,12 +326,14 @@ public static class PrivilegedFileCommands
         "set -eu; umask 077; target=$1; work=; entered=0; pdev=; "
         + AbsolutePathOnly
         + ToolingProbe
+        + SyncFileSystemFallback
         + WriteRefuseFunction
         + WriteDenyFunction
         + "cleanup() { if [ \"$entered\" = 1 ]; then rm -f -- original payload || :; " + RemoveClaim + "entered=0; fi; "
         + RemoveWorkDirectory
         + "case \"$target\" in /*) ;; *) target=$PWD/$target ;; esac; "
-        + "case \"$target\" in */*) dir=${target%/*}; [ -n \"$dir\" ] || dir=/ ;; *) dir=. ;; esac; "
+        // The line above leaves a slash in every target, so there is always a parent to cut at.
+        + "dir=${target%/*}; [ -n \"$dir\" ] || dir=/; "
         + VerifiedEntryOpening
         + WriteWorkDirectoryCreation
         + VerifiedEntryClosing
@@ -359,7 +370,7 @@ public static class PrivilegedFileCommands
         // which coreutils build is on the far side, and a truncating one would publish an empty
         // file. Measured across the copy, and refused if it moved.
         + "if [ \"$(stat -c %s -- payload)\" != \"$payload_size\" ]; then "
-        + "printf '%s\\n' 'Refusing: the attribute copy altered the payload.' >&2; "
+        + "printf '%s\\n' 'Refusing: the payload size changed.' >&2; "
         + "exit 76; fi; else "
         // A new file: umask 077 kept it private while it was written in the private work directory,
         // but it is published like "sudo cp" would, readable by others. The chmod runs only when all

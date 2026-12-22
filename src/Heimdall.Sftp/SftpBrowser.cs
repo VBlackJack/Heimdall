@@ -31,7 +31,8 @@ namespace Heimdall.Sftp;
 /// cancellation-aware file streams during transfers.
 /// </remarks>
 public sealed class SftpBrowser
-    : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals
+    : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals,
+        IRemoteDeleteScopeCapability
 {
     /// <inheritdoc/>
     /// <remarks>
@@ -1274,7 +1275,13 @@ public sealed class SftpBrowser
     /// </summary>
     /// <param name="path">Full remote path to delete.</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task DeleteAsync(string path, CancellationToken ct = default)
+    public Task DeleteAsync(string path, CancellationToken ct = default)
+        => DeleteAsync(path, remembered: null, ct);
+
+    /// <inheritdoc />
+    public IRemoteDeleteScope OpenDeleteScope() => new DeleteScope(this);
+
+    private async Task DeleteAsync(string path, RememberedListings<ISftpFile>? remembered, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
@@ -1287,7 +1294,7 @@ public sealed class SftpBrowser
             {
                 ct.ThrowIfCancellationRequested();
                 (ISftpFile Entry, string DeletePath) target =
-                    GetEntryWithoutFollowingTarget(client, path);
+                    GetEntryWithoutFollowingTarget(client, path, remembered);
 
                 if (target.Entry.IsSymbolicLink)
                 {
@@ -1893,6 +1900,15 @@ public sealed class SftpBrowser
         }
     }
 
+    private sealed class DeleteScope(SftpBrowser browser) : IRemoteDeleteScope
+    {
+        // Read and written under the client lock of the browser.
+        private readonly RememberedListings<ISftpFile> _remembered = new();
+
+        public Task DeleteAsync(string path, CancellationToken ct = default)
+            => browser.DeleteAsync(path, _remembered, ct);
+    }
+
     private void OnErrorOccurred(object? sender, Renci.SshNet.Common.ExceptionEventArgs e)
     {
         SshSessionFailureDispatcher.Dispatch(
@@ -1901,7 +1917,10 @@ public sealed class SftpBrowser
             info => Disconnected?.Invoke(info.Message));
     }
 
-    private static (ISftpFile Entry, string DeletePath) GetEntryWithoutFollowingTarget(SftpClient client, string path)
+    private static (ISftpFile Entry, string DeletePath) GetEntryWithoutFollowingTarget(
+        SftpClient client,
+        string path,
+        RememberedListings<ISftpFile>? remembered = null)
     {
         var trimmedPath = path.TrimEnd('/');
         var normalizedPath = trimmedPath.Length == 0 ? "/" : trimmedPath;
@@ -1928,11 +1947,27 @@ public sealed class SftpBrowser
         // entry it is instead of following where it points. Verified against SSH.NET
         // 2026.0.0, the version this repository pins; the note used to cite 2025.1.0,
         // which the tree has not carried for some time.
-        foreach (ISftpFile entry in client.ListDirectory(parentPath))
+        if (remembered is not null)
         {
-            if (string.Equals(entry.Name, entryName, StringComparison.Ordinal))
+            ISftpFile? known = remembered.Take(
+                client,
+                parentPath,
+                entryName,
+                folder => client.ListDirectory(folder),
+                static entry => entry.Name);
+            if (known is not null)
             {
-                return (entry, normalizedPath);
+                return (known, normalizedPath);
+            }
+        }
+        else
+        {
+            foreach (ISftpFile entry in client.ListDirectory(parentPath))
+            {
+                if (string.Equals(entry.Name, entryName, StringComparison.Ordinal))
+                {
+                    return (entry, normalizedPath);
+                }
             }
         }
 
@@ -1971,6 +2006,12 @@ public sealed class SftpBrowser
         {
             result = await runner.ExecuteAsync(command, commandCts.Token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested
+            && (commandCts.IsCancellationRequested || ex.CancellationToken.IsCancellationRequested))
+        {
+            // Nobody asked to stop: the command outran its own limit.
+            throw RecursiveDeleteTimedOut(ex);
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -1991,6 +2032,13 @@ public sealed class SftpBrowser
                 or IOException
                 or TimeoutException)
         {
+            // The runner tears the client down to cancel, which surfaces here.
+            ct.ThrowIfCancellationRequested();
+            if (commandCts.IsCancellationRequested)
+            {
+                throw RecursiveDeleteTimedOut(ex);
+            }
+
             Heimdall.Core.Logging.FileLogger.Warn(
                 $"[SftpBrowser] recursive-delete exec channel unavailable ({ex.GetType().Name}); "
                 + "recursive deletion refused.");
@@ -2016,6 +2064,13 @@ public sealed class SftpBrowser
         };
 
         throw new RemoteRecursiveDeleteException(reason);
+    }
+
+    private static RemoteRecursiveDeleteException RecursiveDeleteTimedOut(Exception inner)
+    {
+        Heimdall.Core.Logging.FileLogger.Warn(
+            $"[SftpBrowser] recursive delete exceeded {ServerSideCopyCommandTimeout.TotalMinutes:0} minutes.");
+        return new RemoteRecursiveDeleteException(RemoteRecursiveDeleteFailureReason.TimedOut, inner);
     }
 
     /// <summary>

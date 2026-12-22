@@ -967,6 +967,7 @@
   "SftpErrorProtectedRoot": "Cannot delete the protected root directory.",
   "SftpDeleteRefusedExecUnavailable": "Recursive deletion was refused because this server has no available exec channel; confinement cannot be guaranteed without it.",
   "SftpDeleteRefusedShellUnavailable": "Recursive deletion was refused because this server has no usable shell or rm command.",
+  "SftpDeleteTimedOut": "Deleting \"{0}\" took longer than the time limit. It may still be running on the server, and the folder may be partly deleted.",
   "SftpDeleteFailedEntry": "Could not delete \"{0}\".",
   "SftpErrorNameNotSendable": "Refused: the name \"{0}\" cannot be sent to the FTP server unchanged. Trying again will not help: change the name, on the server if the entry is already there.",
   "SftpErrorNameRepeated": "Refused: the server lists the name \"{0}\" more than once (names that differ only by spaces look alike). Trying again will not help: rename one of them on the server.",
