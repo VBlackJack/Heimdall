@@ -550,7 +550,8 @@ public sealed class RdpImportServiceTests
     // A .rdp file cannot carry a fixed resolution, a domain, anti-idle, an aspect ratio, the
     // post-connect steps or a saved password. Replace used to rebuild the profile from the file
     // and reset all of them; the fixed size it reset is the very mapping the preview reports as
-    // skipped, and the saved password vanished while the preview only mentioned the file's blob.
+    // skipped. A saved password is kept too, unless the file moves the profile to another
+    // destination, as it does here.
     [Fact]
     public async Task ApplyAsync_ReplaceConflict_KeepsEveryFieldTheFileCannotCarry()
     {
