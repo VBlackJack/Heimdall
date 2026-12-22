@@ -12,6 +12,16 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: FTP deletes, moves and cuts touch only what was selected
+
+- FTP: deleting a link to a folder, or a folder that holds a link, no longer empties the folder the link points to.
+- FTP: a name the FTP client would change or reject (a trailing space, `%`, `;`, `|` or `..`) is now refused with an explanation, for delete, rename, move, upload, download and new folder, instead of acting on another file or stopping halfway.
+- FTP: deleting is refused when the server's listing shows the same name twice, instead of possibly emptying the wrong folder.
+- FTP: cutting to another server now deletes from the source only what was copied. Hidden or newly added files stay, with their folder, and a warning says so.
+- FTP: renaming and moving folders now works. An existing file or folder at the destination is still refused, and so is moving a folder into itself.
+- FTP: cancelling an upload at the moment of replacement can no longer leave only the `.bak` file.
+- SFTP and FTP: when a folder delete fails part way, the pane is refreshed to show what is left.
+
 ## 2026-12-22: OpenSSH config import and export say what they cannot carry
 
 - A crafted or very large SSH config file can no longer crash, stall or exhaust memory in the OpenSSH import, and limits that are reached are reported.
