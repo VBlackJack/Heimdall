@@ -48,6 +48,9 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     /// <summary>What each row of the preset list does, in the order the list shows them.</summary>
     private readonly List<PresetEntry?> _presetEntries = [];
 
+    /// <summary>The entries whose name is translated, each with the key that words it.</summary>
+    private readonly List<(ComboBoxItem Item, string LabelKey)> _translatedPresetItems = [];
+
     /// <summary>Set while the list is being filled, so filling it is not read as a choice.</summary>
     private bool _rebuildingPresets;
 
@@ -375,8 +378,9 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         BtnSavePreset.ToolTip = L("TooltipSavePreset");
         System.Windows.Automation.AutomationProperties.SetName(BtnSavePreset, L("ToolPwdGenBtnSavePreset"));
 
-        // The entries carry their own names, so a language change has to refill the list.
-        RebuildPresetList();
+        // The entries carry their own names, so a language change has to write them again.
+        // Refilling the list would take the selection back to Custom.
+        RenamePresetList();
         BtnClearHistory.ToolTip = L("TooltipClearHistory");
         System.Windows.Automation.AutomationProperties.SetName(BtnClearHistory, L("TooltipClearHistory"));
 
@@ -619,11 +623,15 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     }
 
     /// <summary>One entry of the preset list: what it is called, and what it does.</summary>
+    /// <param name="LabelKey">
+    /// The locale key of a built-in preset's name, or null for a saved one, which carries the
+    /// name its owner gave it.
+    /// </param>
     /// <param name="Saved">
     /// The saved preset this entry stands for, or null for one of the built-in ones. It is what
     /// tells Delete whether there is anything to delete.
     /// </param>
-    private sealed record PresetEntry(string Label, Action Apply, PasswordGeneratorViewModel.PasswordPreset? Saved = null);
+    private sealed record PresetEntry(string? LabelKey, Action Apply, PasswordGeneratorViewModel.PasswordPreset? Saved = null);
 
     /// <summary>
     /// The presets the tool ships with, by the mode they belong to.
@@ -638,23 +646,23 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         {
             PasswordGeneratorViewModel.GeneratorMode.Random =>
             [
-                new(L("ToolPwdGenPresetPin4"), () => _vm.ApplyRandomPreset(4, false, false, true, false)),
-                new(L("ToolPwdGenPresetPin6"), () => _vm.ApplyRandomPreset(6, false, false, true, false)),
-                new(L("ToolPwdGenPresetWifi"), () => _vm.ApplyRandomPreset(63, true, true, true, true)),
-                new(L("ToolPwdGenPresetApiKey"), () => _vm.ApplyRandomPreset(32, true, false, true, false)),
-                new(L("ToolPwdGenPresetMysql"), () => _vm.ApplyRandomPreset(16, true, true, true, false)),
-                new(L("ToolPwdGenPresetSsh"), () => _vm.ApplyRandomPreset(20, true, true, true, true)),
+                new("ToolPwdGenPresetPin4", () => _vm.ApplyRandomPreset(4, false, false, true, false)),
+                new("ToolPwdGenPresetPin6", () => _vm.ApplyRandomPreset(6, false, false, true, false)),
+                new("ToolPwdGenPresetWifi", () => _vm.ApplyRandomPreset(63, true, true, true, true)),
+                new("ToolPwdGenPresetApiKey", () => _vm.ApplyRandomPreset(32, true, false, true, false)),
+                new("ToolPwdGenPresetMysql", () => _vm.ApplyRandomPreset(16, true, true, true, false)),
+                new("ToolPwdGenPresetSsh", () => _vm.ApplyRandomPreset(20, true, true, true, true)),
             ],
             PasswordGeneratorViewModel.GeneratorMode.Syllable =>
             [
-                new(L("ToolPwdGenPresetSylEasy"), () => _vm.ApplySyllablePreset(18, 3, 1, 0, "-")),
-                new(L("ToolPwdGenPresetSylBalanced"), () => _vm.ApplySyllablePreset(24, 0, 2, 1, "-", true)),
-                new(L("ToolPwdGenPresetSylStrong"), () => _vm.ApplySyllablePreset(30, 0, 3, 2, "", true)),
+                new("ToolPwdGenPresetSylEasy", () => _vm.ApplySyllablePreset(18, 3, 1, 0, "-")),
+                new("ToolPwdGenPresetSylBalanced", () => _vm.ApplySyllablePreset(24, 0, 2, 1, "-", true)),
+                new("ToolPwdGenPresetSylStrong", () => _vm.ApplySyllablePreset(30, 0, 3, 2, "", true)),
             ],
             PasswordGeneratorViewModel.GeneratorMode.Passphrase =>
             [
-                new(L("ToolPwdGenPresetPassphrase4"), () => _vm.ApplyPassphrasePreset(4)),
-                new(L("ToolPwdGenPresetPassphrase6"), () => _vm.ApplyPassphrasePreset(6)),
+                new("ToolPwdGenPresetPassphrase4", () => _vm.ApplyPassphrasePreset(4)),
+                new("ToolPwdGenPresetPassphrase6", () => _vm.ApplyPassphrasePreset(6)),
             ],
             _ => [],
         };
@@ -1243,32 +1251,33 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         if (!_viewInitialized) return;
 
         _presetEntries.Clear();
+        _translatedPresetItems.Clear();
         _rebuildingPresets = true;
         try
         {
             CmbPreset.Items.Clear();
-            AddPresetItem(L("ToolPwdGenPresetCustom"), entry: null);
+            AddTranslatedPresetItem("ToolPwdGenPresetCustom", entry: null);
 
             var builtIn = BuiltInPresets(_vm.CurrentMode);
             if (builtIn.Count > 0)
             {
-                AddPresetHeader(L("ToolPwdGenPresetsBuiltInGroup"));
+                AddPresetHeader("ToolPwdGenPresetsBuiltInGroup");
                 foreach (var entry in builtIn)
                 {
-                    AddPresetItem(entry.Label, entry);
+                    AddTranslatedPresetItem(entry.LabelKey!, entry);
                 }
             }
 
             var saved = _vm.GetCustomPresetsForCurrentMode();
             if (saved.Count > 0)
             {
-                AddPresetHeader(L("ToolPwdGenPresetsSavedGroup"));
+                AddPresetHeader("ToolPwdGenPresetsSavedGroup");
                 foreach (var preset in saved)
                 {
                     var captured = preset;
                     AddPresetItem(
                         preset.Name,
-                        new PresetEntry(preset.Name, () => _vm.ApplyPreset(captured), captured));
+                        new PresetEntry(LabelKey: null, () => _vm.ApplyPreset(captured), captured));
                 }
             }
 
@@ -1279,6 +1288,27 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             _rebuildingPresets = false;
         }
 
+        ShowPresetsSavedElsewhere();
+        UpdateDeletePresetState();
+    }
+
+    /// <summary>Words the translated entries again, leaving the list and its selection alone.</summary>
+    private void RenamePresetList()
+    {
+        if (!_viewInitialized) return;
+
+        foreach ((ComboBoxItem item, string labelKey) in _translatedPresetItems)
+        {
+            string label = L(labelKey);
+            item.Content = label;
+            System.Windows.Automation.AutomationProperties.SetName(item, label);
+        }
+
+        ShowPresetsSavedElsewhere();
+    }
+
+    private void ShowPresetsSavedElsewhere()
+    {
         // A preset saved in another mode is not in this list, and used to be shown nowhere at
         // all: the operator saved one, came back in a different mode, and found an empty row.
         int elsewhere = _vm.CustomPresetCount - _vm.GetCustomPresetsForCurrentMode().Count;
@@ -1286,27 +1316,33 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             ? DescribeSavedElsewhere(_localizer, elsewhere)
             : string.Empty;
         SavedPresetsElsewhereText.Visibility = elsewhere > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        UpdateDeletePresetState();
     }
 
-    private void AddPresetHeader(string text)
+    private void AddPresetHeader(string labelKey)
     {
-        CmbPreset.Items.Add(new ComboBoxItem
+        ComboBoxItem header = new()
         {
-            Content = text,
+            Content = L(labelKey),
             IsEnabled = false,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
-        });
+        };
+        CmbPreset.Items.Add(header);
+        _translatedPresetItems.Add((header, labelKey));
     }
 
-    private void AddPresetItem(string label, PresetEntry? entry)
+    private void AddTranslatedPresetItem(string labelKey, PresetEntry? entry)
+    {
+        _translatedPresetItems.Add((AddPresetItem(L(labelKey), entry), labelKey));
+    }
+
+    private ComboBoxItem AddPresetItem(string label, PresetEntry? entry)
     {
         var item = new ComboBoxItem { Content = label, Tag = entry };
         System.Windows.Automation.AutomationProperties.SetName(item, label);
         CmbPreset.Items.Add(item);
         _presetEntries.Add(entry);
+        return item;
     }
 
     /// <summary>Delete only means something when a saved preset is the one selected.</summary>
@@ -1477,7 +1513,6 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     {
         if (!_viewInitialized) return;
         ApplyLocalization();
-        RebuildPresetList();
         UpdateModeDescription();
         UpdateSyllableUiHints();
         SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);
