@@ -356,16 +356,15 @@ public sealed partial class DnsLookupViewModel : ObservableObject, IDisposable
 
     private void RebuildDnsServerLabels()
     {
+        // Clearing the list makes the bound control write -1 back as the selection.
+        int selectedIndex = SelectedDnsServerIndex;
         DnsServers.Clear();
         foreach (var preset in NetworkToolPresets.DnsServers)
         {
             DnsServers.Add(L(preset.LabelKey));
         }
 
-        if (SelectedDnsServerIndex < 0 || SelectedDnsServerIndex >= DnsServers.Count)
-        {
-            SelectedDnsServerIndex = 0;
-        }
+        SelectedDnsServerIndex = ClampIndex(selectedIndex, DnsServers.Count);
     }
 
     private void RefreshLocalizedMessages()

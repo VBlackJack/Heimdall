@@ -15,6 +15,9 @@
  */
 
 using System.IO;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
@@ -404,6 +407,42 @@ public sealed class DnsLookupViewModelTests
 
         Assert.NotEqual(englishLabel, vm.DnsServers[0]);
         Assert.Equal(NetworkToolPresets.DnsServers.Length, vm.DnsServers.Count);
+    }
+
+    [Fact]
+    public void LocaleChanged_Event_KeepsTheDnsServerChosenInTheList()
+    {
+        // Only a real control writes -1 back when its list is cleared, and it needs a dispatcher.
+        StaDispatcherRunner.Run(async () =>
+        {
+            const int chosenIndex = 2;
+            LocalizationManager localizer = await CreateLocalizerAsync("en");
+            FakeDnsLookupService service = new() { Result = DnsLookupResult.Ok("ok", 1) };
+            using DnsLookupViewModel vm = new(service);
+            vm.Initialize(localizer);
+            ComboBox combo = new() { DataContext = vm };
+            combo.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(vm.DnsServers)));
+            combo.SetBinding(
+                Selector.SelectedIndexProperty,
+                new Binding(nameof(vm.SelectedDnsServerIndex)) { Mode = BindingMode.TwoWay });
+            combo.SelectedIndex = chosenIndex;
+            Assert.Equal(chosenIndex, vm.SelectedDnsServerIndex);
+            string englishSystemLabel = vm.DnsServers[0];
+
+            await localizer.SwitchLocaleAsync("fr");
+
+            // A failing subscriber is only logged, and the chosen label reads the same in both
+            // languages: without this the test could pass on a list that was never rebuilt.
+            Assert.NotEqual(englishSystemLabel, vm.DnsServers[0]);
+            Assert.Equal(chosenIndex, vm.SelectedDnsServerIndex);
+            Assert.Equal(chosenIndex, combo.SelectedIndex);
+
+            vm.Hostname = "example.com";
+            vm.LookupCommand.Execute(null);
+            await WaitUntilAsync(() => !vm.IsBusy && vm.HasResults);
+
+            Assert.Equal(NetworkToolPresets.DnsServers[chosenIndex].Address, service.LastRequest?.DnsServer);
+        });
     }
 
     [Fact]
