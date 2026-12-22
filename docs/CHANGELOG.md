@@ -12,7 +12,7 @@
 
 All notable changes to Heimdall are documented in this file.
 
-## 2026-12-22: Four tools follow a language change while they are open
+## 2026-12-22: Texts, presets and stop buttons after a language change
 
 - Network Cartography: changing the interface language translates the knowledge base, statistics and comparison lines and the "No comparison" entry. A comparison you closed no longer comes back.
 - SecNumCloud Audit: the "Detected" line and the gateway note are translated, and the button still reads "Stop" during an audit.
