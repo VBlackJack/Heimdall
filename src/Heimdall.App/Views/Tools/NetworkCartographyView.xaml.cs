@@ -43,6 +43,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
     private const int DefaultDepthIndex = 0;
 
     private const string KbClearFailedKey = "ToolNetMapErrorKbClearFailed";
+    private const string NoComparisonKey = "ToolNetMapNoComparison";
 
     private LocalizationManager? _localizer;
     private bool _disposed;
@@ -185,6 +186,13 @@ public partial class NetworkCartographyView : UserControl, IToolView
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolNetMapDepthStandard"), Tag = ScanDepth.Standard });
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolNetMapDepthDeep"), Tag = ScanDepth.Deep });
         CmbDepth.SelectedIndex = selectedDepth;
+
+        // Renamed in place: refilling the history list would drop the chosen comparison. The
+        // list is still empty on the first call.
+        if (CmbHistory.Items.Count > 0 && CmbHistory.Items[0] is ComboBoxItem noComparison)
+        {
+            noComparison.Content = L(NoComparisonKey);
+        }
 
         System.Windows.Automation.AutomationProperties.SetName(TxtSubnet, L("ToolNetMapSubnet"));
         System.Windows.Automation.AutomationProperties.SetName(CmbDepth, L("ToolNetMapDepth"));
@@ -663,7 +671,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
     {
         _historyList = _vm.GetHistoryList();
         CmbHistory.Items.Clear();
-        CmbHistory.Items.Add(new ComboBoxItem { Content = L("ToolNetMapNoComparison") });
+        CmbHistory.Items.Add(new ComboBoxItem { Content = L(NoComparisonKey) });
         foreach (var (_, timestamp, subnet) in _historyList)
         {
             CmbHistory.Items.Add(new ComboBoxItem
@@ -679,6 +687,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
     {
         if (CmbHistory.SelectedIndex <= 0 || _vm.LastSnapshot is null)
         {
+            _vm.ClearComparison();
             DiffPanel.Visibility = Visibility.Collapsed;
             return;
         }
@@ -862,6 +871,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         {
             TxtHelpContent.Text = L("ToolHelpNETMAP").Replace("\\n", "\n");
         }
+        _vm.RefreshLocalizedTexts();
         RefreshUiFromVm();
     }
 
