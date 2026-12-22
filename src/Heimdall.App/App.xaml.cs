@@ -452,6 +452,12 @@ public partial class App : System.Windows.Application
                 {
                     hostKeyPersistence.ClearGatewayFingerprints(key);
                 }
+                else if (HostKeyFormats.TryParseStoredKey(key, out string storedHost, out int storedPort)
+                    && hostKeyStore.GetEntry(storedHost, storedPort) is null)
+                {
+                    // A bracketed host name gives a key the strict parser refuses.
+                    hostKeyPersistence.ClearGatewayFingerprints(key);
+                }
             }
 
             hostKeyTrustService.EntryRemoved += ForgetGatewayFingerprintWhenUntrusted;

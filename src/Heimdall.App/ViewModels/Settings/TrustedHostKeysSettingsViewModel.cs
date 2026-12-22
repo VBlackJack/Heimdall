@@ -216,7 +216,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     [RelayCommand]
     private async Task RemoveAsync(TrustedHostKeyRowViewModel? row)
     {
-        if (row is null || !HostKeyFormats.TryParseKey(row.HostPort, out var host, out var port))
+        if (row is null || !HostKeyFormats.TryParseStoredKey(row.HostPort, out string host, out int port))
         {
             return;
         }
@@ -434,7 +434,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
     private TrustedHostKeyRowViewModel CreateRow(string hostPort, HostKeyEntry entry)
     {
-        HostKeyFormats.TryParseKey(hostPort, out var host, out var port);
+        HostKeyFormats.TryParseStoredKey(hostPort, out string host, out int port);
 
         // A hashed token carries no port of its own: the 22 in its key is a placeholder, not the port.
         var portDisplay = KnownHostsHash.IsHashedToken(host)

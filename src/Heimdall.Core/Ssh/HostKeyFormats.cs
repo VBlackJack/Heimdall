@@ -92,6 +92,23 @@ public static class HostKeyFormats
         }
     }
 
+    /// <summary>
+    /// <see cref="ParseStoredKey"/> for a caller acting on a stored key: false when it names no
+    /// host or no port a connection could use.
+    /// </summary>
+    public static bool TryParseStoredKey(string key, out string host, out int port)
+    {
+        ParseStoredKey(key, out host, out port);
+        if (host.Length > 0 && port is >= 1 and <= 65535)
+        {
+            return true;
+        }
+
+        host = string.Empty;
+        port = 0;
+        return false;
+    }
+
     public static bool TryParseKey(string hostPortKey, out string host, out int port)
     {
         ArgumentNullException.ThrowIfNull(hostPortKey);
