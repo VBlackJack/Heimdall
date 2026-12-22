@@ -34,6 +34,7 @@ public partial class ArpMonitorView : UserControl, IToolView
 {
     private LocalizationManager? _localizer;
     private Action<bool>? _setBusy;
+    private LocalizedText? _viewError;
     private bool _disposed;
     private readonly ToolAsyncStateController _viewState;
     private readonly ArpMonitorViewModel _vm;
@@ -72,7 +73,9 @@ public partial class ArpMonitorView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
         ApplyLocalization();
@@ -180,8 +183,42 @@ public partial class ArpMonitorView : UserControl, IToolView
         _setBusy?.Invoke(_vm.IsRunning);
     }
 
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ApplyLocalization();
+        _vm.RefreshLocalizedTexts();
+
+        // Written over the binding's value, which keeps the binding and raises no TargetUpdated:
+        // the alert was announced when it happened and is not announced again.
+        TxtAlertMessage.SetCurrentValue(TextBlock.TextProperty, _vm.AlertMessage);
+
+        // A clipboard failure is shown by the view alone: it is rewritten from its own recipe,
+        // never replaced by the view model's text.
+        if (_viewError is not null)
+        {
+            _viewState.RewriteError(_viewError.Value);
+        }
+        else if (_vm.HasError)
+        {
+            _viewState.RewriteError(_vm.ErrorMessage);
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpARPMON").Replace("\\n", "\n");
+        }
+    }
+
     private void SyncViewShell()
     {
+        // Every path below either hides the error or writes the view model's.
+        _viewError = null;
+
         if (_vm.IsRefreshing)
         {
             _viewState.Begin();
@@ -233,8 +270,10 @@ public partial class ArpMonitorView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"ArpMonitor clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string detail = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusClipboardCopyFailed"), detail));
             _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
+                _viewError.Value,
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -252,6 +291,7 @@ public partial class ArpMonitorView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
         _vm.CopyResultsRequested -= OnCopyResultsRequested;
         _vm.Dispose();
