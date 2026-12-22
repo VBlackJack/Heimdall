@@ -455,6 +455,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         SshKeyRotationErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshKeyRotationErrorCode.InvariantFailed => _localizer["SshKeyRotateErrInvariantFailed"],
         SshKeyRotationErrorCode.KeyNotFound => _localizer["SshKeyRotateErrKeyNotFound"],
+        SshKeyRotationErrorCode.OldKeyStillInSecondFile => _localizer["SshKeyRotateErrStillInSecondFile"],
         SshKeyRotationErrorCode.NoAwk => _localizer["SshKeyRotateErrNoAwk"],
         SshKeyRotationErrorCode.NoRemoteResult => _localizer["SshKeyRotateErrNoRemoteResult"],
         SshKeyRotationErrorCode.VerificationFailed => _localizer["SshKeyRotateErrVerifyFailed"],

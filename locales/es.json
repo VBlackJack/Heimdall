@@ -7456,6 +7456,7 @@
   "SshKeyRotateErrKeyNotFound": "No se encontr\u00f3 la clave anterior en authorized_keys remoto, as\u00ed que no se elimin\u00f3 nada.",
   "SshKeyRotateErrNoAwk": "awk no est\u00e1 disponible en el host remoto; authorized_keys no se modific\u00f3.",
   "SshKeyRotateErrNoRemoteResult": "El shell remoto no devolvi\u00f3 ning\u00fan resultado, as\u00ed que la clave antigua no se elimin\u00f3. Comprueba que base64 est\u00e9 disponible en el host remoto.",
+  "SshKeyRotateErrStillInSecondFile": "La clave anterior ya no est\u00e1 en authorized_keys pero sigue en authorized_keys2, por lo que todav\u00eda PUEDE ser aceptada (muchos servidores no leen ese archivo).",
   "ToolSshAuditFindingFido2": "Clave de seguridad por hardware FIDO2 (moderna y resistente al phishing).",
   "TerminalDropUploadPlinkUnsupported": "La carga de archivos al arrastrar y soltar solo est\u00e1 disponible en sesiones SSH nativas integradas, no en Plink.",
   "ToolSshAuditFleetTargetProfile": "Perfil",

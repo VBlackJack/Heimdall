@@ -7456,6 +7456,7 @@
   "SshKeyRotateErrKeyNotFound": "L'ancienne cl\u00e9 est introuvable dans authorized_keys distant : rien n'a \u00e9t\u00e9 supprim\u00e9.",
   "SshKeyRotateErrNoAwk": "awk n'est pas disponible sur l'h\u00f4te distant ; authorized_keys n'a pas \u00e9t\u00e9 modifi\u00e9.",
   "SshKeyRotateErrNoRemoteResult": "Le shell distant n'a renvoy\u00e9 aucun r\u00e9sultat : l'ancienne cl\u00e9 n'a pas \u00e9t\u00e9 supprim\u00e9e. V\u00e9rifiez que base64 est disponible sur l'h\u00f4te distant.",
+  "SshKeyRotateErrStillInSecondFile": "L'ancienne cl\u00e9 n'est plus dans authorized_keys mais figure toujours dans authorized_keys2 : elle PEUT donc encore \u00eatre accept\u00e9e (beaucoup de serveurs ne lisent pas ce fichier).",
   "ToolSshAuditFindingFido2": "Cl\u00e9 de s\u00e9curit\u00e9 mat\u00e9rielle FIDO2 (moderne et r\u00e9sistante au phishing).",
   "TerminalDropUploadPlinkUnsupported": "Le t\u00e9l\u00e9versement par glisser-d\u00e9poser n'est disponible que sur les sessions SSH int\u00e9gr\u00e9es natives, pas via Plink.",
   "ToolSshAuditFleetTargetProfile": "Profil",

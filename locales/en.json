@@ -7456,6 +7456,7 @@
   "SshKeyRotateErrKeyNotFound": "The old key was not found in remote authorized_keys, so nothing was removed.",
   "SshKeyRotateErrNoAwk": "awk is not available on the remote host; authorized_keys was left untouched.",
   "SshKeyRotateErrNoRemoteResult": "The remote shell returned no result, so the old key was not removed. Check that base64 is available on the remote host.",
+  "SshKeyRotateErrStillInSecondFile": "The old key is no longer in authorized_keys but is still in authorized_keys2, so it MAY still be accepted (many servers do not read that file).",
   "ToolSshAuditFindingFido2": "Hardware-backed FIDO2 security key (modern, phishing-resistant).",
   "TerminalDropUploadPlinkUnsupported": "Drag-and-drop file upload is only available on native embedded SSH sessions, not Plink sessions.",
   "ToolSshAuditFleetTargetProfile": "Profile",
