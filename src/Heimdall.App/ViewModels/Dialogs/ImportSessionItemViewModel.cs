@@ -34,7 +34,8 @@ public sealed partial class ImportSessionItemViewModel : ObservableObject, IAcce
         string? identityFile,
         string? gatewayChain,
         ImportCandidateStatus status,
-        LocalizationManager localizer)
+        LocalizationManager localizer,
+        bool leaveUnticked = false)
     {
         SourceCandidate = sourceCandidate;
         Alias = alias;
@@ -54,7 +55,7 @@ public sealed partial class ImportSessionItemViewModel : ObservableObject, IAcce
         IsSelectable = status != ImportCandidateStatus.Invalid;
         AccessibleName = localizer.Format(
             "A11yImportSessionRow", Alias, HostName, StatusDisplay);
-        _isSelected = status == ImportCandidateStatus.New;
+        _isSelected = status == ImportCandidateStatus.New && !leaveUnticked;
     }
 
     [ObservableProperty]

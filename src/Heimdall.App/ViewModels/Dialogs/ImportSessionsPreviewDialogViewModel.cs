@@ -166,7 +166,8 @@ public abstract partial class ImportSessionsPreviewDialogViewModel(LocalizationM
 
     private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ImportSessionItemViewModel.IsSelected))
+        // A bulk toggle refreshes once when it is done: once per row would be quadratic.
+        if (!_syncingSelection && e.PropertyName == nameof(ImportSessionItemViewModel.IsSelected))
         {
             RefreshState();
         }

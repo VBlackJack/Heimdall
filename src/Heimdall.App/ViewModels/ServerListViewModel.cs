@@ -1059,7 +1059,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         OpenSshParseResult parseResult;
         try
         {
-            parseResult = await Task.Run(() => OpenSshConfigParser.ParseFile(filePath), cancellationToken);
+            parseResult = await Task.Run(
+                () => OpenSshConfigParser.ParseFile(filePath, cancellationToken: cancellationToken),
+                cancellationToken);
         }
         catch (UnauthorizedAccessException)
         {

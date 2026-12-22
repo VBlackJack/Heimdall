@@ -43,6 +43,17 @@ public sealed record SshConfigHostEntry(
     string? StartupCommand = null);
 
 /// <summary>
+/// The text of the warnings written above a host the file cannot describe faithfully; <c>{0}</c> is
+/// the host alias and, for a variable, <c>{1}</c> is its name. The defaults serve a caller that has
+/// no localizer.
+/// </summary>
+public sealed record SshConfigExportWarnings(
+    string MissingGateway = "{0}: the SSH gateway this host goes through no longer exists; ssh would connect without it.",
+    string OutboundProxy = "{0}: the outbound proxy of this host cannot be written here; ssh would connect without it.",
+    string SkippedVariable = "{0}: {1}",
+    string SkippedCommand = "{0}");
+
+/// <summary>
 /// Pure OpenSSH <c>~/.ssh/config</c> exporter for single hosts and full Heimdall inventories.
 /// Never exports secrets (passwords or key passphrases).
 /// </summary>
@@ -51,6 +62,14 @@ public static class SshConfigExporter
     private const string ConfigIndent = "    ";
     private const string LoopbackHost = "127.0.0.1";
     private const string SshConnectionType = "SSH";
+    private const string WarningPrefix = "# WARNING: ";
+    private const string UnnamedVariable = "?";
+
+    // They separate jump hosts, users and ports in a ProxyJump, or ssh reads them as tokens.
+    private const string AliasSeparators = "@,:/[];%";
+
+    // As an alias it would turn the ProxyJump naming it into no jump at all.
+    private const string ReservedAlias = "none";
 
     /// <summary>
     /// Exports a single OpenSSH <c>Host</c> block, omitting default values and neutralizing
@@ -69,12 +88,12 @@ public static class SshConfigExporter
 
         var sb = new StringBuilder();
         sb.Append("Host ").AppendLine(alias);
-        sb.Append(ConfigIndent).Append("HostName ").AppendLine(hostName);
+        sb.Append(ConfigIndent).Append("HostName ").AppendLine(FormatDirectiveValue(hostName));
 
         var user = SanitizeToken(entry.User);
         if (!string.IsNullOrWhiteSpace(user))
         {
-            sb.Append(ConfigIndent).Append("User ").AppendLine(user);
+            sb.Append(ConfigIndent).Append("User ").AppendLine(FormatDirectiveValue(user));
         }
 
         if (entry.Port is > 0 and <= 65535 && entry.Port != DefaultPorts.Ssh)
@@ -162,22 +181,23 @@ public static class SshConfigExporter
         {
             foreach (var rawEnv in entry.EnvironmentVariables)
             {
-                if (SshStartupCommandPolicy.TryParseEnvAssignment(rawEnv, out string envName, out string envVal)
-                    && !envVal.Contains('"', StringComparison.Ordinal))
+                if (TryFormatEnvironmentPair(rawEnv, out string pair))
                 {
-                    string pair = $"{envName}={envVal}";
-                    sb.Append(ConfigIndent)
-                        .Append("SetEnv ")
-                        .AppendLine(FormatDirectiveValue(pair));
+                    sb.Append(ConfigIndent).Append("SetEnv ").AppendLine(pair);
                 }
             }
         }
 
-        if (SshStartupCommandPolicy.TryNormalizeStartupCommand(entry.StartupCommand, out string startupCmd))
+        if (SshStartupCommandPolicy.TryNormalizeStartupCommand(entry.StartupCommand, out string startupCmd)
+            && CanSshRead(startupCmd))
         {
+            // RemoteCommand expands % tokens, and OpenSSH refuses the whole host on an unknown one.
             sb.Append(ConfigIndent)
                 .Append("RemoteCommand ")
-                .AppendLine(startupCmd);
+                .AppendLine(startupCmd.Replace("%", "%%", StringComparison.Ordinal));
+
+            // A command runs without a terminal unless one is asked for.
+            sb.Append(ConfigIndent).AppendLine("RequestTTY yes");
         }
 
         return sb.ToString().TrimEnd();
@@ -186,12 +206,15 @@ public static class SshConfigExporter
     /// <summary>
     /// Exports all SSH gateways and SSH server profiles from a Heimdall inventory as a single
     /// OpenSSH configuration document. Gateway parent chains and server gateway assignments
-    /// are resolved to <c>ProxyJump</c> references.
+    /// are resolved to <c>ProxyJump</c> references, and each server is written as it connects: with
+    /// what it inherits from <paramref name="groupDefaults"/>. The profiles are not modified.
     /// </summary>
     public static string ExportInventory(
         IEnumerable<ServerProfileDto> servers,
         IEnumerable<SshGatewayDto> gateways,
-        int defaultServerAliveInterval = 60)
+        int defaultServerAliveInterval = 60,
+        IReadOnlyDictionary<string, GroupDefaultsDto>? groupDefaults = null,
+        SshConfigExportWarnings? warnings = null)
     {
         ArgumentNullException.ThrowIfNull(servers);
         ArgumentNullException.ThrowIfNull(gateways);
@@ -199,7 +222,9 @@ public static class SshConfigExporter
         var gatewayList = gateways
             .Where(g => !string.IsNullOrWhiteSpace(g.Host))
             .ToList();
+        warnings ??= new SshConfigExportWarnings();
         var sshServers = servers
+            .Select(s => ResolveEffective(s, groupDefaults))
             .Where(s => string.Equals(s.ConnectionType, SshConnectionType, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(s.RemoteServer))
             .ToList();
@@ -209,7 +234,7 @@ public static class SshConfigExporter
             return string.Empty;
         }
 
-        var usedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReservedAlias };
         var gatewayAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var gw in gatewayList)
@@ -238,6 +263,18 @@ public static class SshConfigExporter
                 parentAlias = resolvedParent;
             }
 
+            var gatewayWarnings = new List<string>();
+            if (SshGatewayRoute.IsAssigned(gw.ParentGatewayId) && parentAlias is null)
+            {
+                gatewayWarnings.Add(FormatWarning(warnings.MissingGateway, alias));
+            }
+
+            // Only the first hop of a chain dials out: behind a parent the proxy is not used.
+            if (parentAlias is null && gw.SshProxyType != SshProxyType.None)
+            {
+                gatewayWarnings.Add(FormatWarning(warnings.OutboundProxy, alias));
+            }
+
             var block = ExportSingleHost(new SshConfigHostEntry(
                 Alias: alias,
                 HostName: gw.Host,
@@ -250,7 +287,7 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(block);
+                blocks.Add(PrependWarnings(block, gatewayWarnings));
             }
         }
 
@@ -260,11 +297,36 @@ public static class SshConfigExporter
             var alias = ReserveUniqueAlias(SanitizeAlias(rawAlias, server.RemoteServer), usedAliases);
 
             string? proxyJump = null;
-            if (!server.UseDirectConnection
-                && !string.IsNullOrWhiteSpace(server.SshGatewayId)
-                && gatewayAliases.TryGetValue(server.SshGatewayId, out var resolvedGateway))
+            var serverWarnings = new List<string>();
+            var gatewayId = SshGatewayRoute.GatewayIdFor(server, groupDefaults);
+            if (gatewayId is null)
+            {
+                if (server.SshProxyType != SshProxyType.None)
+                {
+                    serverWarnings.Add(FormatWarning(warnings.OutboundProxy, alias));
+                }
+            }
+            else if (gatewayAliases.TryGetValue(gatewayId, out var resolvedGateway))
             {
                 proxyJump = resolvedGateway;
+            }
+            else
+            {
+                serverWarnings.Add(FormatWarning(warnings.MissingGateway, alias));
+            }
+
+            foreach (var rawEnv in server.SshEnvironmentVariables ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(rawEnv) && !TryFormatEnvironmentPair(rawEnv, out _))
+                {
+                    serverWarnings.Add(FormatWarning(warnings.SkippedVariable, alias, VariableName(rawEnv)));
+                }
+            }
+
+            if (SshStartupCommandPolicy.TryNormalizeStartupCommand(server.SshStartupCommand, out string command)
+                && !CanSshRead(command))
+            {
+                serverWarnings.Add(FormatWarning(warnings.SkippedCommand, alias));
             }
 
             var block = ExportSingleHost(new SshConfigHostEntry(
@@ -288,11 +350,82 @@ public static class SshConfigExporter
 
             if (!string.IsNullOrWhiteSpace(block))
             {
-                blocks.Add(block);
+                blocks.Add(PrependWarnings(block, serverWarnings));
             }
         }
 
         return string.Join(Environment.NewLine + Environment.NewLine, blocks);
+    }
+
+    private static ServerProfileDto ResolveEffective(
+        ServerProfileDto profile,
+        IReadOnlyDictionary<string, GroupDefaultsDto>? groupDefaults)
+    {
+        if (groupDefaults is null)
+        {
+            return profile;
+        }
+
+        var copy = profile.CloneFaithfully();
+        GroupDefaultsDto.ApplyInherited(copy, groupDefaults);
+        return copy;
+    }
+
+    private static string FormatWarning(string template, params object[] values)
+        => string.Format(System.Globalization.CultureInfo.CurrentCulture, template, values);
+
+    /// <summary>The name of an assignment, never its value: a warning is no place for a secret.</summary>
+    private static string VariableName(string assignment)
+    {
+        var equals = assignment.IndexOf('=', StringComparison.Ordinal);
+        return equals > 0 && SshStartupCommandPolicy.TryParseEnvAssignment(assignment[..(equals + 1)], out string name, out _)
+            ? name
+            : UnnamedVariable;
+    }
+
+    /// <summary>
+    /// OpenSSH splits every line into words before reading its keyword, a RemoteCommand included: one
+    /// quote left open there makes it refuse the whole file.
+    /// </summary>
+    private static bool CanSshRead(string command) => OpenSshWords.TrySplit(command, out _);
+
+    /// <summary>
+    /// Writes one assignment as SetEnv takes it, or refuses it. OpenSSH reads <c>\"</c> and <c>\\</c>
+    /// inside quotes, but this export escapes neither: a value holding a double quote is left out, and
+    /// so is one whose final backslash would take the closing quote with it.
+    /// </summary>
+    private static bool TryFormatEnvironmentPair(string? assignment, out string formatted)
+    {
+        formatted = string.Empty;
+        if (!SshStartupCommandPolicy.TryParseEnvAssignment(assignment, out string name, out string value)
+            || value.Contains('"', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var pair = $"{name}={value}";
+
+        // An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.
+        var quoted = pair.Any(ch => char.IsWhiteSpace(ch) || ch == '\'');
+        if (quoted && pair.EndsWith('\\'))
+        {
+            return false;
+        }
+
+        formatted = quoted ? $"\"{pair}\"" : pair;
+        return true;
+    }
+
+    private static string PrependWarnings(string block, IReadOnlyList<string> texts)
+    {
+        var sb = new StringBuilder();
+        foreach (var text in texts)
+        {
+            // A comment ends at the line break: what follows one would be read as a directive.
+            sb.Append(WarningPrefix).AppendLine(new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()));
+        }
+
+        return sb.Append(block).ToString();
     }
 
     private static string ReserveUniqueAlias(string baseAlias, HashSet<string> usedAliases)
@@ -334,7 +467,7 @@ public static class SshConfigExporter
                 continue;
             }
 
-            if (char.IsWhiteSpace(ch))
+            if (char.IsWhiteSpace(ch) || AliasSeparators.Contains(ch))
             {
                 if (!lastWasSeparator && sb.Length > 0)
                 {
@@ -368,7 +501,7 @@ public static class SshConfigExporter
                 break;
             }
 
-            if (!char.IsControl(ch) && ch != '#' && !char.IsWhiteSpace(ch))
+            if (!char.IsControl(ch) && ch is not '#' and not '"' && !char.IsWhiteSpace(ch))
             {
                 sb.Append(ch);
             }
@@ -403,6 +536,14 @@ public static class SshConfigExporter
 
     private static string FormatDirectiveValue(string value)
     {
-        return value.Any(char.IsWhiteSpace) ? $"\"{value}\"" : value;
+        // An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.
+        if (!value.Any(ch => char.IsWhiteSpace(ch) || ch == '\''))
+        {
+            return value;
+        }
+
+        // Before the closing quote, each final backslash must be doubled or it takes the quote.
+        var trailing = value.Length - value.TrimEnd('\\').Length;
+        return $"\"{value}{new string('\\', trailing)}\"";
     }
 }

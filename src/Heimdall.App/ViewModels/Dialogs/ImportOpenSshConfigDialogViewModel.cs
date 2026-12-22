@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text;
 using Heimdall.App.Services.Import;
 using Heimdall.Core.Import;
 using Heimdall.Core.Localization;
@@ -29,6 +30,9 @@ public sealed class ImportOpenSshConfigDialogViewModel(
     LocalizationManager localizer,
     OpenSshConfigImporter importer) : ImportSessionsPreviewDialogViewModel(localizer)
 {
+    /// <summary>Characters of a gateway chain shown on one row.</summary>
+    internal const int MaxGatewayChainLength = 512;
+
     private readonly OpenSshConfigImporter _importer = importer;
 
     public override string DialogTitle => Localizer["DialogTitleImportOpenSshConfig"];
@@ -48,8 +52,15 @@ public sealed class ImportOpenSshConfigDialogViewModel(
                 assessment.Candidate.IdentityFile,
                 FormatGatewayChain(assessment.GatewayPreviewSteps),
                 assessment.Status,
-                Localizer)),
-            parseResult.Diagnostics.Select(BuildDiagnostic));
+                Localizer,
+                leaveUnticked: assessment.Candidate.RouteNotUnderstood)),
+            parseResult.Candidates
+                .Where(candidate => candidate.RouteNotUnderstood)
+                .Select(BuildRouteWarning)
+                .Concat(parseResult.Diagnostics.Select(BuildDiagnostic)));
+
+        // A warning nobody sees warns nobody.
+        IsDiagnosticsExpanded = Diagnostics.Any(diagnostic => diagnostic.IsWarning);
     }
 
     protected override Task<ImportOutcome> PerformImportAsync(IReadOnlyList<ImportSessionItemViewModel> selectedItems)
@@ -59,6 +70,15 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             .OfType<OpenSshImportCandidate>()
             .ToList();
         return _importer.ImportSelectedAsync(selected);
+    }
+
+    private ImportSessionDiagnosticViewModel BuildRouteWarning(OpenSshImportCandidate candidate)
+    {
+        // A marked host that still has a chain would not connect directly: saying so would be untrue.
+        var key = candidate.ProxyJumpChain.Count == 0
+            ? "WarnImportRouteNotUnderstood"
+            : "WarnImportRouteOverridden";
+        return new ImportSessionDiagnosticViewModel(isWarning: true, Localizer.Format(key, candidate.Alias));
     }
 
     private ImportSessionDiagnosticViewModel BuildDiagnostic(OpenSshImportDiagnostic diagnostic)
@@ -91,6 +111,14 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.IncludeNoMatch => "DiagIncludeNoMatch",
             OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened => "WarnProxyJumpNestedHopFlattened",
             OpenSshDiagnosticCode.RemoteForwardNeedsConsent => "DiagRemoteForwardNeedsConsent",
+            OpenSshDiagnosticCode.HostLimitReached => "DiagImportHostLimitReached",
+            OpenSshDiagnosticCode.ProxyJumpLimitReached => "WarnProxyJumpLimitReached",
+            OpenSshDiagnosticCode.LocalForwardLimitReached => "DiagLocalForwardLimitReached",
+            OpenSshDiagnosticCode.HostNameTooLong => "DiagHostNameTooLong",
+            OpenSshDiagnosticCode.MatchBlockRouteIgnored => "DiagMatchBlockRouteIgnored",
+            OpenSshDiagnosticCode.DirectiveValueTooLong => "DiagDirectiveValueTooLong",
+            OpenSshDiagnosticCode.DiagnosticLimitReached => "DiagImportDiagnosticsLimitReached",
+            OpenSshDiagnosticCode.PatternLimitReached => "WarnImportPatternLimitReached",
             _ => null
         };
 
@@ -118,13 +146,26 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             return string.Empty;
         }
 
-        return string.Join(" -> ", steps.Select(FormatGatewayStep));
+        // The same long user can sit on every hop of every row.
+        var chain = new StringBuilder();
+        foreach (var step in steps)
+        {
+            chain.Append(chain.Length == 0 ? string.Empty : " -> ").Append(FormatGatewayStep(step));
+            if (chain.Length > MaxGatewayChainLength)
+            {
+                return string.Concat(chain.ToString(0, MaxGatewayChainLength), "...");
+            }
+        }
+
+        return chain.ToString();
     }
 
     private string FormatGatewayStep(OpenSshGatewayPreviewStep step)
     {
         var userPrefix = string.IsNullOrWhiteSpace(step.User) ? string.Empty : $"{step.User}@";
-        var display = $"{userPrefix}{step.Host}:{step.Port}";
+        // An IPv6 address needs brackets, else its last group reads as the port.
+        var host = step.Host.Contains(':', StringComparison.Ordinal) ? $"[{step.Host}]" : step.Host;
+        var display = $"{userPrefix}{host}:{step.Port}";
         return string.IsNullOrWhiteSpace(step.ReusedGatewayName)
             ? display
             : $"{display} ({Localizer.Format("InfoProxyJumpReusingGateway", step.ReusedGatewayName)})";

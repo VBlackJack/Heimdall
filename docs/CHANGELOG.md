@@ -12,6 +12,16 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: OpenSSH config import and export say what they cannot carry
+
+- A crafted or very large SSH config file can no longer crash, stall or exhaust memory in the OpenSSH import, and limits that are reached are reported.
+- A host whose jump host could not be understood or applied, including one set by a later `Host` line or an empty `ProxyCommand`, is now listed unticked, with a warning naming it. Before, it was imported as a direct connection.
+- The OpenSSH import reads quoted `Host` names and patterns as OpenSSH does, reads `ssh://` and bracketed IPv6 jump hosts, and keeps a `#` that is part of a value, such as a key file name.
+- The OpenSSH import reports the first jump host's own `ProxyJump` or `ProxyCommand` as not imported.
+- The SSH config export now includes the gateway, user, key and port inherited from the folder, and warns about what it cannot express, including environment variables and remote commands it has to leave out.
+- The exported SSH config is no longer refused by OpenSSH because of an apostrophe or a `%`, and names containing characters such as `@` or `:` no longer change where `ProxyJump` points.
+- Exported remote commands get a terminal and import back unchanged.
+
 ## 2026-12-22: RDP import, cancel, full screen and refused passwords
 
 - Importing an .rdp file with "Replace" now clears the saved passwords when the host, port, RD gateway or account changes, and says how many were cleared. Before, the password of the old destination was sent to the new one.

@@ -126,7 +126,26 @@
                       Header="{Binding DiagnosticsHeader}"
                       IsExpanded="{Binding IsDiagnosticsExpanded, Mode=TwoWay}"
                       Visibility="{Binding HasDiagnostics, Converter={StaticResource BoolToVisibilityConverter}}">
-                <ItemsControl ItemsSource="{Binding Diagnostics}">
+                <!-- Bounded, scrolling and virtualized: a large file can raise thousands of rows. -->
+                <ItemsControl ItemsSource="{Binding Diagnostics}"
+                              MaxHeight="160"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.ScrollUnit="Pixel">
+                    <ItemsControl.Template>
+                        <ControlTemplate TargetType="{x:Type ItemsControl}">
+                            <ScrollViewer CanContentScroll="True"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          VerticalScrollBarVisibility="Auto"
+                                          AutomationProperties.Name="{loc:Translate LabelImportDiagnosticsList}">
+                                <ItemsPresenter/>
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <DockPanel Margin="0,4,0,0">

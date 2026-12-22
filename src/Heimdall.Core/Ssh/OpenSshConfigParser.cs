@@ -27,13 +27,14 @@ public static partial class OpenSshConfigParser
     /// Parses OpenSSH config content into structured import candidates.
     /// </summary>
     /// <param name="contents">Raw ssh_config text content.</param>
+    /// <param name="cancellationToken">Stops a parse that is still running.</param>
     /// <returns>The parsed candidates and non-fatal diagnostics.</returns>
-    public static OpenSshParseResult Parse(string contents)
+    public static OpenSshParseResult Parse(string contents, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(contents);
 
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var diagnostics = new List<OpenSshImportDiagnostic>();
+        var diagnostics = new DiagnosticLog();
         var blocks = new List<HostBlockState>();
         var globalSections = new List<HostBlockState>();
         var nextOrder = 0;
@@ -43,15 +44,19 @@ public static partial class OpenSshConfigParser
         HostBlockState? currentGlobal = AddGlobalSection(globalSections, nextOrder++);
         HostBlockState? currentBlock = null;
         var isInsideMatchBlock = false;
+        var patternRoutes = new PatternRoutes();
+        PatternSection? currentPattern = null;
 
         var lines = contents.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
         for (var index = 0; index < lines.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var lineNumber = index + 1;
             if (string.Equals(lines[index], IncludeScopeResetMarker, StringComparison.Ordinal))
             {
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
+                currentPattern = null;
                 isInsideMatchBlock = false;
                 currentGlobal = AddGlobalSection(globalSections, nextOrder++);
                 continue;
@@ -84,6 +89,15 @@ public static partial class OpenSshConfigParser
                 }
                 else
                 {
+                    if (IsRouteDirective(directive) && !IsNoneValue(value))
+                    {
+                        diagnostics.Add(new OpenSshImportDiagnostic(
+                            OpenSshDiagnosticLevel.Warning,
+                            lineNumber,
+                            OpenSshDiagnosticCode.MatchBlockRouteIgnored,
+                            Truncate(directive)));
+                    }
+
                     continue;
                 }
             }
@@ -91,7 +105,8 @@ public static partial class OpenSshConfigParser
             if (directive.Equals("host", StringComparison.OrdinalIgnoreCase))
             {
                 AddCurrentBlock(currentBlock, blocks);
-                var hostTokens = SplitTokens(value);
+                var hostTokens = SplitHostPatterns(value, valueWasQuoted);
+                currentPattern = null;
                 if (hostTokens.Count == 1 && hostTokens[0] == "*")
                 {
                     currentBlock = null;
@@ -100,11 +115,17 @@ public static partial class OpenSshConfigParser
                 else
                 {
                     currentGlobal = null;
-                    currentBlock = CreateHostBlock(value, lineNumber, diagnostics, seenAliases);
+                    currentBlock = CreateHostBlock(hostTokens, lineNumber, diagnostics, seenAliases);
                     if (currentBlock is not null)
                     {
                         currentBlock.Order = nextOrder++;
                     }
+
+                    currentPattern = patternRoutes.Open(
+                        hostTokens,
+                        currentBlock?.Aliases.Count ?? 0,
+                        currentBlock?.Order ?? nextOrder++,
+                        lineNumber);
                 }
                 continue;
             }
@@ -114,6 +135,7 @@ public static partial class OpenSshConfigParser
                 AddCurrentBlock(currentBlock, blocks);
                 currentBlock = null;
                 currentGlobal = null;
+                currentPattern = null;
                 diagnostics.Add(new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
@@ -128,8 +150,36 @@ public static partial class OpenSshConfigParser
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
                     OpenSshDiagnosticCode.IncludeDirectiveIgnored,
-                    value));
+                    Truncate(value)));
                 continue;
+            }
+
+            if (directive.Equals("remotecommand", StringComparison.OrdinalIgnoreCase))
+            {
+                value = ReadCommandValue(lines[index]);
+            }
+
+            if (MeasuredLength(directive, value) > MaxDirectiveValueLength && !HasOwnLengthLimit(directive))
+            {
+                diagnostics.Add(new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Warning,
+                    lineNumber,
+                    OpenSshDiagnosticCode.DirectiveValueTooLong,
+                    Truncate(directive)));
+
+                // Dropping a ProxyCommand would import the host direct and ticked: its start is kept.
+                if (!directive.Equals("proxycommand", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                value = value[..MaxDirectiveValueLength];
+            }
+
+            // A pattern block is not imported, but the jump host it gives to a listed host must not be lost.
+            if (currentPattern is not null && IsRouteDirective(directive))
+            {
+                currentPattern.Take(value);
             }
 
             var targetBlock = currentBlock ?? currentGlobal;
@@ -139,7 +189,7 @@ public static partial class OpenSshConfigParser
                     OpenSshDiagnosticLevel.Info,
                     lineNumber,
                     OpenSshDiagnosticCode.UnknownDirectiveIgnored,
-                    directive));
+                    Truncate(directive)));
                 continue;
             }
 
@@ -148,7 +198,9 @@ public static partial class OpenSshConfigParser
 
         AddCurrentBlock(currentBlock, blocks);
 
-        return new OpenSshParseResult(BuildCandidates(blocks, globalSections, diagnostics), diagnostics);
+        patternRoutes.DropSectionsWithoutJump();
+        var candidates = BuildCandidates(blocks, globalSections, patternRoutes, diagnostics, cancellationToken);
+        return new OpenSshParseResult(candidates, diagnostics.Items);
     }
 
     /// <summary>
@@ -171,16 +223,26 @@ public static partial class OpenSshConfigParser
     }
 
     private static HostBlockState? CreateHostBlock(
-        string value,
+        IReadOnlyList<string> tokens,
         int lineNumber,
         ICollection<OpenSshImportDiagnostic> diagnostics,
         ISet<string> seenAliases)
     {
         var aliases = new List<string>();
-        foreach (var alias in SplitTokens(value))
+        foreach (var alias in tokens)
         {
             if (string.IsNullOrWhiteSpace(alias))
             {
+                continue;
+            }
+
+            if (alias.Length > MaxDirectiveValueLength)
+            {
+                diagnostics.Add(new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Warning,
+                    lineNumber,
+                    OpenSshDiagnosticCode.DirectiveValueTooLong,
+                    "Host"));
                 continue;
             }
 
@@ -190,7 +252,7 @@ public static partial class OpenSshConfigParser
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
                     OpenSshDiagnosticCode.WildcardAliasIgnored,
-                    alias));
+                    Truncate(alias)));
                 continue;
             }
 
@@ -200,7 +262,7 @@ public static partial class OpenSshConfigParser
                     OpenSshDiagnosticLevel.Warning,
                     lineNumber,
                     OpenSshDiagnosticCode.DuplicateAliasInFile,
-                    alias));
+                    Truncate(alias)));
                 continue;
             }
 
@@ -253,7 +315,7 @@ public static partial class OpenSshConfigParser
                 OpenSshDiagnosticLevel.Warning,
                 lineNumber,
                 OpenSshDiagnosticCode.InvalidPort,
-                value));
+                Truncate(value)));
             block.ObtainedPort = HostBlockState.DefaultPort;
             return;
         }
@@ -429,7 +491,7 @@ public static partial class OpenSshConfigParser
         if (directive.Equals("remotecommand", StringComparison.OrdinalIgnoreCase))
         {
             if (block.RemoteCommand is null &&
-                SshStartupCommandPolicy.TryNormalizeStartupCommand(value, out string normalizedCommand))
+                SshStartupCommandPolicy.TryNormalizeStartupCommand(UnescapePercent(value), out string normalizedCommand))
             {
                 block.RemoteCommand = normalizedCommand;
             }
@@ -439,7 +501,8 @@ public static partial class OpenSshConfigParser
 
         if (directive.Equals("setenv", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (string token in SplitTokens(value))
+            // The outer quotes belong to the first and last assignment, not to the line.
+            foreach (string token in SplitTokens(valueWasQuoted ? $"\"{value}\"" : value))
             {
                 if (block.EnvironmentVariables.Count >= SshStartupCommandPolicy.MaxEnvironmentVariables)
                 {
@@ -460,11 +523,62 @@ public static partial class OpenSshConfigParser
             return;
         }
 
+        // Heimdall always allocates a terminal, so asking for one changes nothing.
+        if (directive.Equals("requesttty", StringComparison.OrdinalIgnoreCase)
+            && value.Equals("yes", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         diagnostics.Add(new OpenSshImportDiagnostic(
             OpenSshDiagnosticLevel.Info,
             lineNumber,
             OpenSshDiagnosticCode.UnknownDirectiveIgnored,
-            directive));
+            Truncate(directive)));
+    }
+
+    /// <summary>
+    /// Reads a RemoteCommand from its raw line. The value is shell text: a hash inside quotes is part
+    /// of it, and quotes are only removed when a single pair wraps the whole command.
+    /// </summary>
+    private static string ReadCommandValue(string line)
+    {
+        var end = line.Length;
+        var quote = '\0';
+        for (var index = 0; index < line.Length; index++)
+        {
+            var current = line[index];
+            if (current == '\\' && quote != '\'')
+            {
+                index++;
+            }
+            else if (quote != '\0')
+            {
+                quote = current == quote ? '\0' : quote;
+            }
+            else if (current is '"' or '\'')
+            {
+                quote = current;
+            }
+            else if (current == '#' && index > 0 && char.IsWhiteSpace(line[index - 1]))
+            {
+                end = index;
+                break;
+            }
+        }
+
+        if (!TrySplitDirective(line[..end].Trim(), out _, out var value, out var wasQuoted))
+        {
+            return string.Empty;
+        }
+
+        return wasQuoted && value.Contains('"', StringComparison.Ordinal) ? $"\"{value}\"" : value;
+    }
+
+    /// <summary>Turns <c>%%</c> into <c>%</c>; a real token is left as written.</summary>
+    private static string UnescapePercent(string value)
+    {
+        return value.Replace("%%", "%", StringComparison.Ordinal);
     }
 
     private static bool TryParseYesNo(string value, out bool result)
@@ -501,8 +615,14 @@ public static partial class OpenSshConfigParser
 
     private static string DescribeBlockValue(HostBlockState block, string value)
     {
-        var alias = block.Aliases.Count > 0 ? string.Join(", ", block.Aliases) : "*";
-        return $"{alias}: {value}";
+        var aliases = new StringBuilder();
+        for (var index = 0; index < block.Aliases.Count && aliases.Length <= MaxDiagnosticTextLength; index++)
+        {
+            aliases.Append(index == 0 ? string.Empty : ", ").Append(Truncate(block.Aliases[index]));
+        }
+
+        var alias = aliases.Length > 0 ? Truncate(aliases.ToString()) : "*";
+        return $"{alias}: {Truncate(value)}";
     }
 
     /// <summary>
@@ -666,7 +786,7 @@ public static partial class OpenSshConfigParser
             OpenSshDiagnosticLevel.Info,
             lineNumber,
             OpenSshDiagnosticCode.IdentityFileTildeExpanded,
-            value));
+            Truncate(value)));
 
         return expanded;
     }
@@ -674,14 +794,18 @@ public static partial class OpenSshConfigParser
     private static IReadOnlyList<OpenSshImportCandidate> BuildCandidates(
         IReadOnlyList<HostBlockState> blocks,
         IReadOnlyList<HostBlockState> globalSections,
-        ICollection<OpenSshImportDiagnostic> diagnostics)
+        PatternRoutes patternRoutes,
+        DiagnosticLog diagnostics,
+        CancellationToken cancellationToken)
     {
         var candidates = new List<OpenSshImportCandidate>();
         var resolvedByBlock = new Dictionary<HostBlockState, HostBlockState>();
         var resolvedByAlias = new Dictionary<string, HostBlockState>(StringComparer.OrdinalIgnoreCase);
+        var globals = new GlobalSections(globalSections);
         foreach (var block in blocks)
         {
-            var resolvedBlock = ResolveFirstMatch(block, globalSections, diagnostics);
+            cancellationToken.ThrowIfCancellationRequested();
+            var resolvedBlock = globals.Resolve(block, diagnostics);
             resolvedByBlock[block] = resolvedBlock;
             foreach (var blockAlias in block.Aliases)
             {
@@ -689,13 +813,29 @@ public static partial class OpenSshConfigParser
             }
         }
 
-        var globalOnly = ResolveFirstMatch(null, globalSections, diagnostics);
+        var globalOnly = globals.Resolve(null, diagnostics);
+        var routes = new RouteTable(resolvedByAlias, cancellationToken);
+        var hopCache = new HopCache(resolvedByAlias, globalOnly, patternRoutes);
+        var processed = 0;
 
         foreach (var sourceBlock in blocks)
         {
             var block = resolvedByBlock[sourceBlock];
             foreach (var alias in block.Aliases)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Skipped hosts count too: each one costs its route and its warnings.
+                if (processed++ >= MaxImportedHosts)
+                {
+                    diagnostics.AddAlways(new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Warning,
+                        block.SourceLineNumber,
+                        OpenSshDiagnosticCode.HostLimitReached,
+                        MaxImportedHosts.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                    ReportPatternLimit(patternRoutes, diagnostics);
+                    return candidates;
+                }
+
                 if (!TryResolveHostName(alias, block, diagnostics, out string hostName))
                 {
                     continue;
@@ -710,7 +850,7 @@ public static partial class OpenSshConfigParser
                 var effectiveDynamicForward = block.DynamicForwardPort;
                 var effectiveRemoteBind = block.RemoteForwardBindPort;
                 var effectiveRemoteLocal = block.RemoteForwardLocalPort;
-                var effectiveLocalForwards = block.LocalForwards.ToList();
+                var effectiveLocalForwards = globals.ForwardsOf(sourceBlock);
                 var effectiveForwardX11 = block.ForwardX11 ?? false;
                 var effectiveRemoteCommand = IsNoneValue(block.RemoteCommand) ? null : block.RemoteCommand;
                 var effectiveEnvironmentVariables = block.EnvironmentVariables.ToList();
@@ -719,9 +859,11 @@ public static partial class OpenSshConfigParser
                     alias,
                     hostName,
                     block,
-                    resolvedByAlias,
-                    globalOnly,
+                    routes,
+                    hopCache,
+                    patternRoutes,
                     diagnostics,
+                    out var routeNotUnderstood,
                     out var skipCandidate);
                 if (skipCandidate)
                 {
@@ -730,8 +872,17 @@ public static partial class OpenSshConfigParser
                         OpenSshDiagnosticLevel.Warning,
                         block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                         OpenSshDiagnosticCode.HostNameTokenSubstitution,
-                        alias));
+                        Truncate(alias)));
                     continue;
+                }
+
+                if (block.LocalForwardTotal > MaxLocalForwardsPerHost)
+                {
+                    diagnostics.Add(new OpenSshImportDiagnostic(
+                        OpenSshDiagnosticLevel.Warning,
+                        block.SourceLineNumber,
+                        OpenSshDiagnosticCode.LocalForwardLimitReached,
+                        Truncate(alias)));
                 }
 
                 candidates.Add(new OpenSshImportCandidate
@@ -744,6 +895,8 @@ public static partial class OpenSshConfigParser
                     CertificateFile = effectiveCertificateFile,
                     SourceLineNumber = block.SourceLineNumber,
                     ProxyJumpChain = proxyJumpChain,
+                    RouteNotUnderstood = routeNotUnderstood
+                        || PatternChangesRoute(patternRoutes, alias, block),
                     ForwardAgent = effectiveForwardAgent,
                     Compression = effectiveCompression,
                     DynamicForwardPort = effectiveDynamicForward,
@@ -763,109 +916,35 @@ public static partial class OpenSshConfigParser
                         OpenSshDiagnosticLevel.Warning,
                         block.RemoteForwardLineNumber ?? block.SourceLineNumber,
                         OpenSshDiagnosticCode.RemoteForwardNeedsConsent,
-                        $"{alias}: {effectiveRemoteBind} -> 127.0.0.1:{effectiveRemoteLocal ?? effectiveRemoteBind}"));
+                        $"{Truncate(alias)}: {effectiveRemoteBind} -> 127.0.0.1:{effectiveRemoteLocal ?? effectiveRemoteBind}"));
                 }
             }
         }
 
+        ReportPatternLimit(patternRoutes, diagnostics);
         return candidates;
     }
 
     /// <summary>
-    /// Merges the sections that apply to one host the way OpenSSH does: the host's own block plus every
-    /// global section, in file order. For a single-value keyword the first value obtained wins, so a
-    /// <c>Host *</c> block written before the specific block overrides it. <c>LocalForward</c> accumulates
-    /// across sections; <c>SetEnv</c> comes from the first section that carries any. A null block resolves
-    /// the global sections alone (a jump host with no Host block of its own).
+    /// True when a pattern block gives <paramref name="alias"/> a jump host that is not the one its
+    /// route already goes through.
     /// </summary>
-    private static HostBlockState ResolveFirstMatch(
-        HostBlockState? block,
-        IReadOnlyList<HostBlockState> globalSections,
-        ICollection<OpenSshImportDiagnostic> diagnostics)
+    private static bool PatternChangesRoute(PatternRoutes patternRoutes, string alias, HostBlockState block)
     {
-        var ordered = new List<HostBlockState>(globalSections.Count + 1);
-        if (block is not null)
+        var jump = patternRoutes.JumpFor(alias, block.ProxySlotOrder, out var certain);
+        return jump is not null
+            && !(certain && string.Equals(jump, block.ProxyJumpValue, StringComparison.Ordinal));
+    }
+
+    private static void ReportPatternLimit(PatternRoutes patternRoutes, DiagnosticLog diagnostics)
+    {
+        if (patternRoutes.LimitLineNumber is { } lineNumber)
         {
-            ordered.Add(block);
+            diagnostics.AddAlways(new OpenSshImportDiagnostic(
+                OpenSshDiagnosticLevel.Warning,
+                lineNumber,
+                OpenSshDiagnosticCode.PatternLimitReached));
         }
-
-        ordered.AddRange(globalSections);
-        ordered = ordered.OrderBy(section => section.Order).ToList();
-
-        var merged = new HostBlockState(block?.SourceLineNumber ?? 0, block?.Aliases ?? []);
-        foreach (var section in ordered)
-        {
-            if (merged.HostName is null && section.HostName is not null)
-            {
-                merged.HostName = section.HostName;
-                merged.HostNameLineNumber = section.HostNameLineNumber;
-            }
-
-            merged.ObtainedPort ??= section.ObtainedPort;
-            merged.User ??= section.User;
-            merged.IdentityFile ??= section.IdentityFile;
-            merged.CertificateFile ??= section.CertificateFile;
-            merged.ForwardAgent ??= section.ForwardAgent;
-            merged.Compression ??= section.Compression;
-            merged.ForwardX11 ??= section.ForwardX11;
-            merged.RemoteCommand ??= section.RemoteCommand;
-
-            // ProxyJump and ProxyCommand share one slot: the first section that sets either one fills both
-            // (a section that sets both keeps them, so the same-block mix is still reported).
-            if (merged.ProxyJumpValue is null
-                && merged.ProxyCommandValue is null
-                && (section.ProxyJumpValue is not null || section.ProxyCommandValue is not null))
-            {
-                merged.ProxyJumpValue = section.ProxyJumpValue;
-                merged.ProxyJumpLineNumber = section.ProxyJumpLineNumber;
-                merged.ProxyJumpWasQuoted = section.ProxyJumpWasQuoted;
-                merged.ProxyCommandValue = section.ProxyCommandValue;
-                merged.ProxyCommandLineNumber = section.ProxyCommandLineNumber;
-            }
-
-            if (section.DynamicForwardPort is not null)
-            {
-                if (merged.DynamicForwardPort is null)
-                {
-                    merged.DynamicForwardPort = section.DynamicForwardPort;
-                }
-                else
-                {
-                    AddUnique(diagnostics, new OpenSshImportDiagnostic(
-                        OpenSshDiagnosticLevel.Info,
-                        section.DynamicForwardLineNumber ?? section.SourceLineNumber,
-                        OpenSshDiagnosticCode.DynamicForwardExtraIgnored,
-                        DescribeBlockValue(section, section.DynamicForwardValue ?? string.Empty)));
-                }
-            }
-
-            if (section.RemoteForwardBindPort is not null)
-            {
-                if (merged.RemoteForwardBindPort is null)
-                {
-                    merged.RemoteForwardBindPort = section.RemoteForwardBindPort;
-                    merged.RemoteForwardLocalPort = section.RemoteForwardLocalPort;
-                    merged.RemoteForwardLineNumber = section.RemoteForwardLineNumber;
-                    merged.RemoteForwardValue = section.RemoteForwardValue;
-                }
-                else
-                {
-                    AddUnique(diagnostics, new OpenSshImportDiagnostic(
-                        OpenSshDiagnosticLevel.Info,
-                        section.RemoteForwardLineNumber ?? section.SourceLineNumber,
-                        OpenSshDiagnosticCode.RemoteForwardExtraIgnored,
-                        DescribeBlockValue(section, section.RemoteForwardValue ?? string.Empty)));
-                }
-            }
-
-            merged.LocalForwards.AddRange(section.LocalForwards);
-            if (merged.EnvironmentVariables.Count == 0)
-            {
-                merged.EnvironmentVariables.AddRange(section.EnvironmentVariables);
-            }
-        }
-
-        return merged;
     }
 
     /// <summary>
@@ -877,7 +956,7 @@ public static partial class OpenSshConfigParser
     private static bool TryResolveHostName(
         string alias,
         HostBlockState block,
-        ICollection<OpenSshImportDiagnostic> diagnostics,
+        DiagnosticLog diagnostics,
         out string hostName)
     {
         if (string.IsNullOrWhiteSpace(block.HostName))
@@ -886,38 +965,26 @@ public static partial class OpenSshConfigParser
                 OpenSshDiagnosticLevel.Info,
                 block.SourceLineNumber,
                 OpenSshDiagnosticCode.HostNameFallbackToAlias,
-                alias));
+                Truncate(alias)));
 
             hostName = alias;
             return true;
         }
 
-        if (TryExpandHostNameTokens(block.HostName, alias, out string expanded))
+        if (TryExpandHostNameTokens(block.HostName, alias, out string expanded, out bool tooLong))
         {
             hostName = expanded;
             return true;
         }
 
-        AddUnique(diagnostics, new OpenSshImportDiagnostic(
+        diagnostics.AddUnique(new OpenSshImportDiagnostic(
             OpenSshDiagnosticLevel.Warning,
             block.HostNameLineNumber ?? block.SourceLineNumber,
-            OpenSshDiagnosticCode.HostNameTokenSubstitution,
-            block.HostName));
+            tooLong ? OpenSshDiagnosticCode.HostNameTooLong : OpenSshDiagnosticCode.HostNameTokenSubstitution,
+            Truncate(block.HostName)));
 
         hostName = string.Empty;
         return false;
-    }
-
-    /// <summary>
-    /// Adds a diagnostic unless an identical one is already present. The same unusable HostName is
-    /// reached once as a candidate and once for every chain that jumps through it.
-    /// </summary>
-    private static void AddUnique(ICollection<OpenSshImportDiagnostic> diagnostics, OpenSshImportDiagnostic diagnostic)
-    {
-        if (!diagnostics.Contains(diagnostic))
-        {
-            diagnostics.Add(diagnostic);
-        }
     }
 
     private static bool IsNoneValue(string? value)
@@ -925,18 +992,51 @@ public static partial class OpenSshConfigParser
         return value is not null && value.Trim().Equals("none", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// HostName and ProxyJump are refused where they are used, so that the host is skipped or marked
+    /// instead of silently losing them.
+    /// </summary>
+    private static bool HasOwnLengthLimit(string directive)
+    {
+        return directive.Equals("hostname", StringComparison.OrdinalIgnoreCase)
+            || directive.Equals("proxyjump", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A RemoteCommand is as long as what it runs, its doubled percent signs counted once.</summary>
+    private static int MeasuredLength(string directive, string value)
+    {
+        return directive.Equals("remotecommand", StringComparison.OrdinalIgnoreCase)
+            ? UnescapePercent(value).Length
+            : value.Length;
+    }
+
+    private static bool IsRouteDirective(string directive)
+    {
+        return directive.Equals("proxyjump", StringComparison.OrdinalIgnoreCase)
+            || directive.Equals("proxycommand", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string SshUriScheme = "ssh://";
     private const char TokenIntroducer = '%';
     private const char HostAliasToken = 'h';
 
     /// <summary>
     /// Expands the OpenSSH <c>HostName</c> tokens Heimdall can honour statically.
-    /// Returns false when the value carries a token that needs runtime state.
+    /// Returns false when the value carries a token that needs runtime state, or when the result
+    /// is longer than <see cref="MaxHostNameLength"/> (<paramref name="tooLong"/>).
     /// </summary>
-    private static bool TryExpandHostNameTokens(string value, string alias, out string expanded)
+    private static bool TryExpandHostNameTokens(string value, string alias, out string expanded, out bool tooLong)
     {
-        StringBuilder builder = new StringBuilder(value.Length + alias.Length);
+        tooLong = false;
+        StringBuilder builder = new StringBuilder();
         for (int index = 0; index < value.Length; index++)
         {
+            // Checked inside the loop: every %h repeats the alias, so the result can dwarf the file.
+            if (builder.Length > MaxHostNameLength)
+            {
+                break;
+            }
+
             char current = value[index];
             if (current != TokenIntroducer)
             {
@@ -967,79 +1067,102 @@ public static partial class OpenSshConfigParser
             }
         }
 
-        expanded = builder.ToString();
-        return true;
+        tooLong = builder.Length > MaxHostNameLength;
+        expanded = tooLong ? string.Empty : builder.ToString();
+        return !tooLong;
     }
 
     private static IReadOnlyList<OpenSshProxyJumpHop> BuildProxyJumpChain(
         string alias,
         string hostName,
         HostBlockState block,
-        IReadOnlyDictionary<string, HostBlockState> blockByAlias,
-        HostBlockState globalOnly,
-        ICollection<OpenSshImportDiagnostic> diagnostics,
+        RouteTable routes,
+        HopCache hopCache,
+        PatternRoutes patternRoutes,
+        DiagnosticLog diagnostics,
+        out bool routeNotUnderstood,
         out bool skipCandidate)
     {
         skipCandidate = false;
+        routeNotUnderstood = false;
 
         // "none" takes the first-match slot but is no value: it disables the keyword.
         var hasProxyCommand = !string.IsNullOrWhiteSpace(block.ProxyCommandValue) && !IsNoneValue(block.ProxyCommandValue);
         if (string.IsNullOrWhiteSpace(block.ProxyJumpValue))
         {
+            // A directive written with no value is not "none": what was meant is unknown.
+            routeNotUnderstood = block.ProxyJumpValue is not null
+                || (block.ProxyCommandValue is not null && !IsNoneValue(block.ProxyCommandValue));
             if (hasProxyCommand)
             {
-                AddUnique(diagnostics, new OpenSshImportDiagnostic(
+                diagnostics.AddUnique(new OpenSshImportDiagnostic(
                     OpenSshDiagnosticLevel.Warning,
                     block.ProxyCommandLineNumber ?? block.SourceLineNumber,
                     OpenSshDiagnosticCode.ProxyCommandUnsupported,
-                    block.ProxyCommandValue));
+                    Truncate(block.ProxyCommandValue!)));
             }
 
             return [];
         }
 
+        // Every exit below that keeps no hop leaves this set, "none" excepted.
+        routeNotUnderstood = true;
         if (hasProxyCommand)
         {
-            AddUnique(diagnostics, new OpenSshImportDiagnostic(
+            diagnostics.AddUnique(new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpMixedWithProxyCommand,
-                block.ProxyJumpValue));
+                Truncate(block.ProxyJumpValue)));
             return [];
         }
 
         if (block.ProxyJumpValue.Equals("none", StringComparison.OrdinalIgnoreCase))
         {
+            routeNotUnderstood = false;
+            return [];
+        }
+
+        // Checked first: what follows is repeated for every alias of the block.
+        if (block.ProxyJumpValue.Length > MaxProxyJumpValueLength)
+        {
+            ReportProxyJumpLimit(alias, block, diagnostics);
             return [];
         }
 
         if (block.ProxyJumpValue.Contains('%', StringComparison.Ordinal))
         {
-            AddUnique(diagnostics, new OpenSshImportDiagnostic(
+            diagnostics.AddUnique(new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpTokenSubstitution,
-                block.ProxyJumpValue));
+                Truncate(block.ProxyJumpValue)));
             return [];
         }
 
-        if (!TryParseProxyJump(block.ProxyJumpValue, block.ProxyJumpWasQuoted, out var rawHops))
+        if (!routes.TryGetHops(block, out var rawHops))
         {
-            AddUnique(diagnostics, new OpenSshImportDiagnostic(
+            diagnostics.AddUnique(new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpUnrecognizedSyntax,
-                block.ProxyJumpValue));
+                Truncate(block.ProxyJumpValue)));
             return [];
         }
 
-        if (HasProxyJumpCycle(alias, hostName, rawHops, blockByAlias))
+        if (rawHops.Count > MaxProxyJumpHops)
+        {
+            ReportProxyJumpLimit(alias, block, diagnostics);
+            return [];
+        }
+
+        if (routes.HasCycle(alias, hostName, rawHops))
         {
             diagnostics.Add(new OpenSshImportDiagnostic(
                 OpenSshDiagnosticLevel.Warning,
                 block.ProxyJumpLineNumber ?? block.SourceLineNumber,
                 OpenSshDiagnosticCode.ProxyJumpCycle,
-                alias));
+                Truncate(alias)));
             return [];
         }
 
@@ -1047,139 +1170,71 @@ public static partial class OpenSshConfigParser
         var hopLineNumber = block.ProxyJumpLineNumber ?? block.SourceLineNumber;
         foreach (var raw in rawHops)
         {
-            if (!TryResolveHop(raw, blockByAlias, globalOnly, hopLineNumber, out var hop))
+            var settings = hopCache.Get(raw.Host);
+            if (settings.HostName is null)
             {
                 // A hop host name Heimdall cannot expand: the candidate is skipped, never imported direct.
                 skipCandidate = true;
                 return [];
             }
 
-            var hopJump = (blockByAlias.TryGetValue(raw.Host, out var hopSettings) ? hopSettings : globalOnly).ProxyJumpValue;
-            if (!string.IsNullOrWhiteSpace(hopJump) && !hopJump.Equals("none", StringComparison.OrdinalIgnoreCase))
-            {
-                // Heimdall chains only the hops written on the target's own ProxyJump: say so instead of
-                // importing a route that silently drops the jump host's own gateway.
-                diagnostics.Add(new OpenSshImportDiagnostic(
-                    OpenSshDiagnosticLevel.Warning,
-                    hopLineNumber,
-                    OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened,
-                    $"{alias} -> {raw.Host} -> {hopJump}"));
-            }
-
-            hops.Add(hop);
+            hops.Add(CreateHop(raw, settings, hopLineNumber));
         }
 
+        ReportFlattenedFirstHop(alias, rawHops[0], hopCache, hopLineNumber, diagnostics);
+
+        routeNotUnderstood = false;
         return hops;
     }
 
-    /// <summary>
-    /// Resolves one jump host. Precedence for port and user: the value written in the ProxyJump
-    /// list, then the hop's first-match settings (its own Host block and the global sections), then port 22.
-    /// </summary>
-    private static bool TryResolveHop(
-        RawProxyJumpHop raw,
-        IReadOnlyDictionary<string, HostBlockState> blockByAlias,
-        HostBlockState globalOnly,
-        int lineNumber,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out OpenSshProxyJumpHop? hop)
+    private static void ReportProxyJumpLimit(string alias, HostBlockState block, DiagnosticLog diagnostics)
     {
-        if (!blockByAlias.TryGetValue(raw.Host, out var hopBlock))
+        diagnostics.Add(new OpenSshImportDiagnostic(
+            OpenSshDiagnosticLevel.Warning,
+            block.ProxyJumpLineNumber ?? block.SourceLineNumber,
+            OpenSshDiagnosticCode.ProxyJumpLimitReached,
+            Truncate(alias)));
+    }
+
+    /// <summary>
+    /// Only the first hop is dialled by its own settings: further along a list, OpenSSH ignores a jump
+    /// host's own route, as Heimdall does.
+    /// </summary>
+    private static void ReportFlattenedFirstHop(
+        string alias,
+        RawProxyJumpHop first,
+        HopCache hopCache,
+        int lineNumber,
+        DiagnosticLog diagnostics)
+    {
+        var ownJump = hopCache.Get(first.Host).OwnJump;
+        if (!string.IsNullOrWhiteSpace(ownJump) && !IsNoneValue(ownJump))
         {
-            hopBlock = globalOnly;
+            // Heimdall chains only the hops written on the target's own ProxyJump: say so instead of
+            // importing a route that silently drops the jump host's own gateway.
+            diagnostics.Add(new OpenSshImportDiagnostic(
+                OpenSshDiagnosticLevel.Warning,
+                lineNumber,
+                OpenSshDiagnosticCode.ProxyJumpNestedHopFlattened,
+                $"{Truncate(alias)} -> {Truncate(first.Host)} -> {Truncate(ownJump)}"));
         }
+    }
 
-        string hopHostName = raw.Host;
-        if (!string.IsNullOrWhiteSpace(hopBlock.HostName))
-        {
-            if (!TryExpandHostNameTokens(hopBlock.HostName, raw.Host, out string expandedHopHostName))
-            {
-                hop = null;
-                return false;
-            }
-
-            hopHostName = expandedHopHostName;
-        }
-
-        hop = new OpenSshProxyJumpHop
+    /// <summary>
+    /// Builds one hop. Precedence for port and user: the value written in the ProxyJump list, then the
+    /// hop's first-match settings (its own Host block and the global sections), then port 22.
+    /// </summary>
+    private static OpenSshProxyJumpHop CreateHop(RawProxyJumpHop raw, HopSettings settings, int lineNumber)
+    {
+        return new OpenSshProxyJumpHop
         {
             Host = raw.Host,
-            HostName = hopHostName,
-            Port = raw.Port ?? hopBlock.ObtainedPort ?? HostBlockState.DefaultPort,
-            User = string.IsNullOrWhiteSpace(raw.User) ? hopBlock.User : raw.User,
-            IdentityFile = hopBlock.IdentityFile,
+            HostName = settings.HostName!,
+            Port = raw.Port ?? settings.Block.ObtainedPort ?? HostBlockState.DefaultPort,
+            User = string.IsNullOrWhiteSpace(raw.User) ? settings.Block.User : raw.User,
+            IdentityFile = settings.Block.IdentityFile,
             SourceLineNumber = lineNumber
         };
-        return true;
-    }
-
-    private static bool HasProxyJumpCycle(
-        string alias,
-        string hostName,
-        IReadOnlyList<RawProxyJumpHop> rawHops,
-        IReadOnlyDictionary<string, HostBlockState> blockByAlias)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            alias,
-            hostName
-        };
-
-        foreach (var hop in rawHops)
-        {
-            if (!seen.Add(hop.Host))
-            {
-                return true;
-            }
-
-            if (blockByAlias.TryGetValue(hop.Host, out var hopBlock))
-            {
-                if (!string.IsNullOrWhiteSpace(hopBlock.HostName) && !seen.Add(hopBlock.HostName))
-                {
-                    return true;
-                }
-
-                if (HasTransitiveProxyJumpCycle(alias, hopBlock, blockByAlias, []))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HasTransitiveProxyJumpCycle(
-        string rootAlias,
-        HostBlockState block,
-        IReadOnlyDictionary<string, HostBlockState> blockByAlias,
-        HashSet<HostBlockState> visited)
-    {
-        if (!visited.Add(block) || string.IsNullOrWhiteSpace(block.ProxyJumpValue))
-        {
-            return false;
-        }
-
-        if (block.ProxyJumpValue.Equals("none", StringComparison.OrdinalIgnoreCase) ||
-            !TryParseProxyJump(block.ProxyJumpValue, block.ProxyJumpWasQuoted, out var rawHops))
-        {
-            return false;
-        }
-
-        foreach (var hop in rawHops)
-        {
-            if (hop.Host.Equals(rootAlias, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (blockByAlias.TryGetValue(hop.Host, out var hopBlock) &&
-                HasTransitiveProxyJumpCycle(rootAlias, hopBlock, blockByAlias, visited))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool TryParseProxyJump(
@@ -1223,6 +1278,27 @@ public static partial class OpenSshConfigParser
             return false;
         }
 
+        if (value.StartsWith(SshUriScheme, StringComparison.Ordinal))
+        {
+            value = value[SshUriScheme.Length..];
+            if (value.EndsWith('/'))
+            {
+                value = value[..^1];
+            }
+
+            // ";name=value" parameters are part of the URI grammar, not of the user name.
+            if (value.Contains(';', StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        // No user or host name holds a slash: this is a path, or a scheme OpenSSH does not take here.
+        if (value.Contains('/', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         string? user = null;
         var hostPort = value;
         var atIndex = value.IndexOf('@', StringComparison.Ordinal);
@@ -1237,34 +1313,66 @@ public static partial class OpenSshConfigParser
             hostPort = value[(atIndex + 1)..];
         }
 
-        string host;
-        int? port = null;
-        var colonIndex = hostPort.LastIndexOf(':');
-        if (colonIndex >= 0)
-        {
-            if (colonIndex == 0 ||
-                colonIndex == hostPort.Length - 1 ||
-                hostPort.IndexOf(':') != colonIndex ||
-                !int.TryParse(hostPort[(colonIndex + 1)..], out var parsedPort) ||
-                parsedPort is < 1 or > 65535)
-            {
-                return false;
-            }
-
-            host = hostPort[..colonIndex];
-            port = parsedPort;
-        }
-        else
-        {
-            host = hostPort;
-        }
-
-        if (string.IsNullOrWhiteSpace(host))
+        if (!TrySplitHostAndPort(hostPort, out string host, out int? port))
         {
             return false;
         }
 
         hop = new RawProxyJumpHop(host, user, port);
+        return true;
+    }
+
+    /// <summary>Splits <c>host[:port]</c>; an IPv6 address must be written between brackets.</summary>
+    private static bool TrySplitHostAndPort(string value, out string host, out int? port)
+    {
+        port = null;
+        string portText;
+        if (value.StartsWith('['))
+        {
+            var closing = value.IndexOf(']', StringComparison.Ordinal);
+            host = closing > 0 ? value[1..closing] : string.Empty;
+            if (!System.Net.IPAddress.TryParse(host, out var address)
+                || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+            {
+                return false;
+            }
+
+            var rest = value[(closing + 1)..];
+            if (rest.Length == 0)
+            {
+                return true;
+            }
+
+            if (rest[0] != ':')
+            {
+                return false;
+            }
+
+            portText = rest[1..];
+        }
+        else
+        {
+            var colonIndex = value.IndexOf(':', StringComparison.Ordinal);
+            host = colonIndex < 0 ? value : value[..colonIndex];
+            if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny(['[', ']']) >= 0)
+            {
+                return false;
+            }
+
+            if (colonIndex < 0)
+            {
+                return true;
+            }
+
+            portText = value[(colonIndex + 1)..];
+        }
+
+        if (!int.TryParse(portText, out var parsedPort) || parsedPort is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        port = parsedPort;
         return true;
     }
 
@@ -1287,7 +1395,8 @@ public static partial class OpenSshConfigParser
                 continue;
             }
 
-            if (current == '#' && !inQuotes)
+            // As in OpenSSH, a hash starts a comment only where a word starts: "k#1" is a file name.
+            if (current == '#' && !inQuotes && (i == 0 || char.IsWhiteSpace(line[i - 1])))
             {
                 break;
             }
@@ -1343,6 +1452,16 @@ public static partial class OpenSshConfigParser
     private static bool IsOuterQuoted(string value)
     {
         return value.Length >= 2 && value[0] == '"' && value[^1] == '"';
+    }
+
+    /// <summary>The names and patterns of a Host line, each quoted or not on its own.</summary>
+    private static IReadOnlyList<string> SplitHostPatterns(string value, bool valueWasQuoted)
+    {
+        // The outer quotes belong to the first and last pattern, not to the line.
+        var written = valueWasQuoted ? $"\"{value}\"" : value;
+
+        // A quote left open makes ssh refuse the file; the line is then read as far as it goes.
+        return OpenSshWords.TrySplit(written, out var words) ? words : SplitTokens(written);
     }
 
     private static IReadOnlyList<string> SplitTokens(string value)
@@ -1426,6 +1545,9 @@ public static partial class OpenSshConfigParser
 
         public bool ProxyJumpWasQuoted { get; set; }
 
+        /// <summary>On a merged block, the position of the section that set ProxyJump or ProxyCommand.</summary>
+        public int? ProxySlotOrder { get; set; }
+
         public string? ProxyCommandValue { get; set; }
 
         public int? ProxyCommandLineNumber { get; set; }
@@ -1449,6 +1571,9 @@ public static partial class OpenSshConfigParser
         public string? DynamicForwardValue { get; set; }
 
         public List<string> LocalForwards { get; } = [];
+
+        /// <summary>On a merged block, the number of LocalForward lines before the limit applies.</summary>
+        public int LocalForwardTotal { get; set; }
 
         public bool? ForwardX11 { get; set; }
 

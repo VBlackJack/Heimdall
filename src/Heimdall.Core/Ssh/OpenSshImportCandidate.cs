@@ -62,6 +62,13 @@ public sealed record OpenSshImportCandidate
     public IReadOnlyList<OpenSshProxyJumpHop> ProxyJumpChain { get; init; } = [];
 
     /// <summary>
+    /// Gets whether the file gives this host a jump host that is missing from
+    /// <see cref="ProxyJumpChain"/>: importing it as is would connect without it, directly when the
+    /// chain is empty.
+    /// </summary>
+    public bool RouteNotUnderstood { get; init; }
+
+    /// <summary>
     /// Gets whether <c>ForwardAgent yes</c> was configured for this host.
     /// </summary>
     public bool ForwardAgent { get; init; }

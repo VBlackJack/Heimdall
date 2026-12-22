@@ -186,7 +186,16 @@ public partial class SshConfigGeneratorView : UserControl, IToolView
             var servers = await configManager.LoadServersAsync().ConfigureAwait(true);
             var settings = await configManager.LoadSettingsAsync().ConfigureAwait(true);
             var aliveInterval = ParseInt(TxtServerAliveInterval.Text, DefaultAliveIntervalInput);
-            var exported = SshConfigExporter.ExportInventory(servers, settings.SshGateways, aliveInterval);
+            var exported = SshConfigExporter.ExportInventory(
+                servers,
+                settings.SshGateways,
+                aliveInterval,
+                settings.GroupDefaults,
+                new SshConfigExportWarnings(
+                    L("ToolSshConfigWarnMissingGateway"),
+                    L("ToolSshConfigWarnOutboundProxy"),
+                    L("ToolSshConfigWarnSkippedVariable"),
+                    L("ToolSshConfigWarnSkippedCommand")));
 
             TxtOutput.Text = string.IsNullOrWhiteSpace(exported)
                 ? L("ToolSshConfigGenerateAllEmpty")
