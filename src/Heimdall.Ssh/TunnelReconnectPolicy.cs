@@ -62,6 +62,7 @@ public static class TunnelReconnectPolicy
                 or SshAgentKeyNotLoadedException
                 or SshAgentSigningDeclinedException
                 or SshAgentRefusedException
+                or Agents.SshAgentTimeoutException
                 or UnauthorizedAccessException
                 or ArgumentException)
             {
@@ -81,6 +82,8 @@ public static class TunnelReconnectPolicy
         SshFailureCode.Cancelled => true,
         SshFailureCode.AgentKeyNotLoaded => true,
         SshFailureCode.AgentSigningDeclined => true,
+        // Only a silent agent gives this on a tunnel: every retry would ask it to sign again.
+        SshFailureCode.AuthTimeout => true,
         SshFailureCode.CredentialUnreadable => true,
         SshFailureCode.PassphraseRequired => true,
         SshFailureCode.PassphraseRejected => true,
