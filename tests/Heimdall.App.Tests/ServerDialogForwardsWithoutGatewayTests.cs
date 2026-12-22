@@ -21,7 +21,6 @@ using System.Xml.Linq;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.Core.Configuration;
-using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
 
@@ -136,14 +135,35 @@ public sealed class ServerDialogForwardsWithoutGatewayTests
         });
     }
 
-    [Fact]
-    public void OpeningADirectProfileWithAForward_IsNotAnEdit()
+    /// <summary>
+    /// Without a gateway only an SSH session applies these ports, and the cards say what an
+    /// SSH connection opens.
+    /// </summary>
+    [Theory]
+    [InlineData("RDP")]
+    [InlineData("SFTP")]
+    [InlineData("WINRM")]
+    public void DirectProfileOfAnotherProtocol_KeepsTheCardsHidden(string protocol)
     {
-        ServerDialogViewModel vm = ServerDialogViewModel.FromDto(Seed(Port, Port));
-        vm.Localizer = new LocalizationManager();
-        vm.Settings = new AppSettings();
+        ServerProfileDto dto = Seed(Port, Port);
+        dto.ConnectionType = protocol;
 
-        Assert.False(vm.IsDirty);
+        ServerDialogViewModel vm = ServerDialogViewModel.FromDto(dto);
+
+        Assert.False(vm.ShowsForwardCards);
+    }
+
+    [Fact]
+    public void ChangingTheProtocol_RaisesTheForwardCardsAndHidesThem()
+    {
+        ServerDialogViewModel vm = ServerDialogViewModel.FromDto(Seed(Port, 0));
+        List<string?> raised = [];
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        vm.ConnectionType = "RDP";
+
+        Assert.Contains(nameof(ServerDialogViewModel.ShowsForwardCards), raised);
+        Assert.False(vm.ShowsForwardCards);
     }
 
     [Fact]

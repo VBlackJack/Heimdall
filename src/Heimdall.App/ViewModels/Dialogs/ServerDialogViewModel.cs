@@ -2397,10 +2397,11 @@ public partial class ServerDialogViewModel : ObservableValidator
         && !string.IsNullOrWhiteSpace(SelectedGatewayId);
 
     /// <summary>
-    /// A SOCKS or remote forward applies without a gateway too, so a profile saved with one keeps
-    /// its cards. Fixed at load: it does not follow typing, or emptying a box would hide it.
+    /// An SSH session applies a SOCKS or remote forward without a gateway too, so such a profile
+    /// saved with one keeps its cards; no other protocol applies them there. What was loaded is
+    /// fixed: it does not follow typing, or emptying a box would hide it.
     /// </summary>
-    public bool ShowsForwardCards => UsesGateway || _loadedWithForward;
+    public bool ShowsForwardCards => UsesGateway || (_loadedWithForward && IsSshConnection);
 
     private bool _loadedWithForward;
 
