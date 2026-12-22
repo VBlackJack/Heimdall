@@ -125,6 +125,113 @@ public sealed class KnownHostsExportAllKeysTests : IDisposable
     }
 
     [Fact]
+    public void ExportFile_KeepsAnUnknownKeyOfAHostWhoseOnlyPinIsRevoked()
+    {
+        byte[] rekeyed = TestHostAuthority.NewEd25519HostKey();
+        HostKeyTrustService trust = RevokedOnlyPin(Host);
+        File.WriteAllLines(FilePath, [Line(Ed25519, _ed25519), Line(Ed25519, rekeyed)]);
+
+        KnownHostsExportReport report = new KnownHostsExporter(trust).ExportFile(FilePath);
+
+        Assert.Equal([Line(Ed25519, rekeyed)], File.ReadAllLines(FilePath));
+        Assert.Equal(0, report.Written);
+        Assert.Equal(1, report.Preserved);
+    }
+
+    [Fact]
+    public void ExportFile_KeepsTheUnknownKeyOfOneHostOnALineSharedWithAWrittenHost()
+    {
+        const string Other = "web02.corp.example.com";
+        byte[] stale = TestHostAuthority.NewEd25519HostKey();
+        HostKeyTrustService trust = RevokedOnlyPin(Other);
+        trust.Trust(
+            Host,
+            Port,
+            HostKeyFormats.ComputeSha256Fingerprint(_ed25519),
+            Ed25519,
+            HostKeySource.UserConfirmed,
+            Convert.ToBase64String(_ed25519));
+        File.WriteAllText(FilePath, $"{Host},{Other} {Ed25519} {Convert.ToBase64String(stale)}");
+
+        new KnownHostsExporter(trust).ExportFile(FilePath);
+
+        Assert.Equal(
+            [Line(Ed25519, _ed25519), $"{Other} {Ed25519} {Convert.ToBase64String(stale)}"],
+            File.ReadAllLines(FilePath));
+    }
+
+    [Fact]
+    public void ExportFile_KeepsTheLineOfAnApprovedKeyItCannotWrite()
+    {
+        HostKeyTrustService trust = UnwritablePrimaryAndRsa(out _);
+        File.WriteAllText(FilePath, Line(Ed25519, _ed25519));
+
+        KnownHostsExportReport report = new KnownHostsExporter(trust).ExportFile(FilePath);
+
+        Assert.Equal([Line(Ed25519, _ed25519), Line(Rsa, _rsa)], File.ReadAllLines(FilePath));
+        Assert.Equal(1, report.Written);
+        Assert.Equal(1, report.Preserved);
+        Assert.Equal(0, report.SkippedWithoutPublicKey);
+    }
+
+    [Fact]
+    public void ExportFile_RemovesTheLineOfARevokedKeyItCouldNotHaveWritten()
+    {
+        HostKeyTrustService trust = UnwritablePrimaryAndRsa(out HostKeyStore store);
+        store.AddRevokedKey(Host, HostKeyFormats.ComputeSha256Fingerprint(_ed25519));
+        File.WriteAllText(FilePath, Line(Ed25519, _ed25519));
+
+        new KnownHostsExporter(trust).ExportFile(FilePath);
+
+        Assert.Equal([Line(Rsa, _rsa)], File.ReadAllLines(FilePath));
+    }
+
+    [Fact]
+    public void ExportFile_RemovesTheRevokedLineOfAHostWithNoWritableKeyAtAll()
+    {
+        HostKeyStore store = new();
+        HostKeyTrustService trust = new(store);
+        trust.Trust(Host, Port, HostKeyFormats.ComputeSha256Fingerprint(_ed25519), Ed25519, HostKeySource.UserConfirmed);
+        store.AddRevokedKey(Host, HostKeyFormats.ComputeSha256Fingerprint(_ed25519));
+        File.WriteAllText(FilePath, Line(Ed25519, _ed25519));
+
+        new KnownHostsExporter(trust).ExportFile(FilePath);
+
+        Assert.DoesNotContain(Convert.ToBase64String(_ed25519), File.ReadAllText(FilePath), StringComparison.Ordinal);
+    }
+
+    private HostKeyTrustService RevokedOnlyPin(string host)
+    {
+        HostKeyStore store = new();
+        HostKeyTrustService trust = new(store);
+        trust.Trust(
+            host,
+            Port,
+            HostKeyFormats.ComputeSha256Fingerprint(_rsa),
+            Rsa,
+            HostKeySource.UserConfirmed,
+            Convert.ToBase64String(_rsa));
+        store.AddRevokedKey(host, HostKeyFormats.ComputeSha256Fingerprint(_rsa));
+        store.AddRevokedKey(host, HostKeyFormats.ComputeSha256Fingerprint(_ed25519));
+        return trust;
+    }
+
+    private HostKeyTrustService UnwritablePrimaryAndRsa(out HostKeyStore store)
+    {
+        store = new HostKeyStore();
+        HostKeyTrustService trust = new(store);
+        trust.Trust(Host, Port, HostKeyFormats.ComputeSha256Fingerprint(_ed25519), Ed25519, HostKeySource.UserConfirmed);
+        store.TrustAdditionalAlgorithm(
+            Host,
+            Port,
+            HostKeyFormats.ComputeSha256Fingerprint(_rsa),
+            Rsa,
+            HostKeySource.UserConfirmed,
+            Convert.ToBase64String(_rsa));
+        return trust;
+    }
+
+    [Fact]
     public void ExportFile_CountsAKeyDroppedForAnotherOfTheSameTypeUnderTheOtherSpelling()
     {
         const string Address = "2001:db8::1";

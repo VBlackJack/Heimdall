@@ -363,8 +363,13 @@ public sealed class KnownHostsExporter(
             : [];
 
         Dictionary<string, List<string>> writableEntries = CollectExportLines(
+            out HashSet<(string Key, string Fingerprint)> writtenPins,
+            out List<(string Key, string Fingerprint)> unwritablePins,
             out int skipped,
             out int conflicting);
+        HashSet<(string Key, string Fingerprint)> approvedUnwritable = [.. unwritablePins];
+        approvedUnwritable.ExceptWith(writtenPins);
+        HashSet<(string Key, string Fingerprint)> keptInFile = [];
 
         var written = new HashSet<string>(StringComparer.Ordinal);
         int writtenCount = 0;
@@ -379,14 +384,29 @@ public sealed class KnownHostsExporter(
             IReadOnlyList<string> managedKeys = FindFullyManagedHostKeys(line, writableEntries);
             if (managedKeys.Count == 0)
             {
-                output.Add(line);
-                preserved++;
+                Keep(line, KnownHostsParser.Parse(line).Entries);
+                continue;
+            }
+
+            IReadOnlyList<KnownHostsRawEntry> entries = KnownHostsParser.Parse(line).Entries;
+            List<KnownHostsRawEntry> retained = entries
+                .Where((entry, index) => IsRetained(entry, managedKeys[index]))
+                .ToList();
+            if (retained.Count == entries.Count)
+            {
+                Keep(line, entries);
                 continue;
             }
 
             foreach (string matchedKey in managedKeys)
             {
                 WriteHost(matchedKey);
+            }
+
+            // A line shared with a rewritten host is split: the others keep their key.
+            foreach (KnownHostsRawEntry entry in retained)
+            {
+                Keep(ExportLine(entry.Host, entry.Port, entry.KeyType, Convert.ToBase64String(entry.Base64Key)), [entry]);
             }
         }
 
@@ -395,8 +415,33 @@ public sealed class KnownHostsExporter(
             WriteHost(key);
         }
 
+        // A key the file already holds is not missing from it.
+        skipped -= unwritablePins.Count(keptInFile.Contains);
         WriteAtomic(path, string.Join(Environment.NewLine, output) + Environment.NewLine);
         return new KnownHostsExportReport(writtenCount, preserved, skipped, conflicting);
+
+        void Keep(string line, IReadOnlyList<KnownHostsRawEntry> entries)
+        {
+            output.Add(line);
+            preserved++;
+            foreach (KnownHostsRawEntry entry in entries)
+            {
+                keptInFile.Add((HostKeyFormats.MakeKey(entry.Host, entry.Port), Fingerprint(entry)));
+            }
+        }
+
+        // An existing line of a managed host stays when the export has nothing to put in its
+        // place and the key is not revoked, or when it holds an approved key that cannot be written.
+        bool IsRetained(KnownHostsRawEntry entry, string key)
+        {
+            string fingerprint = Fingerprint(entry);
+            return writableEntries[key].Count == 0
+                ? !_trustService.IsRevoked(entry.Host, entry.Port, fingerprint)
+                : approvedUnwritable.Contains((key, fingerprint));
+        }
+
+        static string Fingerprint(KnownHostsRawEntry entry)
+            => HostKeyFormats.ComputeSha256Fingerprint(entry.Base64Key);
 
         void WriteHost(string key)
         {
@@ -414,8 +459,14 @@ public sealed class KnownHostsExporter(
     /// under the bare address share it. One line per key type, the primary pin first in line for
     /// it, ordered by type so that two exports of the same store give the same file.
     /// </summary>
-    private Dictionary<string, List<string>> CollectExportLines(out int skipped, out int conflicting)
+    private Dictionary<string, List<string>> CollectExportLines(
+        out HashSet<(string Key, string Fingerprint)> writtenPins,
+        out List<(string Key, string Fingerprint)> unwritablePins,
+        out int skipped,
+        out int conflicting)
     {
+        writtenPins = [];
+        unwritablePins = [];
         skipped = 0;
         conflicting = 0;
         Dictionary<string, SortedDictionary<string, (string Line, string Fingerprint)>> hosts =
@@ -427,6 +478,20 @@ public sealed class KnownHostsExporter(
             if (!TryExportLine(hostPort, entry, out string key, out string line))
             {
                 skipped++;
+                if (TryReadExportHost(hostPort, out string pinHost, out int pinPort))
+                {
+                    string pinKey = HostKeyFormats.MakeKey(pinHost, pinPort);
+                    if (!_trustService.IsRevoked(pinHost, pinPort, entry.Fingerprint))
+                    {
+                        unwritablePins.Add((pinKey, entry.Fingerprint));
+                    }
+                    else if (!hosts.ContainsKey(pinKey))
+                    {
+                        // Its line must go even when the host has no key to write.
+                        hosts[pinKey] = new(StringComparer.Ordinal);
+                    }
+                }
+
                 continue;
             }
 
@@ -453,6 +518,9 @@ public sealed class KnownHostsExporter(
             }
         }
 
+        writtenPins = hosts
+            .SelectMany(static pair => pair.Value.Values.Select(written => (pair.Key, written.Fingerprint)))
+            .ToHashSet();
         return hosts.ToDictionary(
             static pair => pair.Key,
             static pair => pair.Value.Values.Select(static written => written.Line).ToList(),
@@ -528,9 +596,14 @@ public sealed class KnownHostsExporter(
         }
 
         key = HostKeyFormats.MakeKey(host, port);
-        var hostField = port == 22 ? host : $"[{host}]:{port}";
-        line = $"{hostField} {entry.Algorithm} {entry.PublicKeyBase64}";
+        line = ExportLine(host, port, entry.Algorithm, entry.PublicKeyBase64);
         return true;
+    }
+
+    private static string ExportLine(string host, int port, string algorithm, string publicKeyBase64)
+    {
+        string hostField = port == 22 ? host : $"[{host}]:{port}";
+        return $"{hostField} {algorithm} {publicKeyBase64}";
     }
 
     /// <summary>
