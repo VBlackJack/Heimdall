@@ -83,13 +83,27 @@ public sealed class HostCertificateRules : IHostCertificateRules
             return HostCertificateDecision.Invalid;
         }
 
+        DateTimeOffset now = DateTimeOffset.UtcNow;
         HostCertificateVerificationStatus status = OpenSshCertificateVerifier.Verify(
             certificate,
             host,
             port,
             _isRevoked,
             _isTrustedAuthority,
-            DateTimeOffset.UtcNow);
+            now);
+
+        // A certificate that names no principal in particular, or only a pattern, is no proof of
+        // which host holds it, but refusing it would lock the user out of a host already pinned:
+        // it changes nothing, and the pin or the prompt decides.
+        if (status is HostCertificateVerificationStatus.TrustedByCertAuthority
+                or HostCertificateVerificationStatus.InvalidForTrustedCertAuthority
+            && NamesNoSingleHost(certificate, host)
+            && IsSoundHostCertificate(certificate, now)
+            && Certifies(certificate, certificateBlob, hostKey))
+        {
+            return HostCertificateDecision.PlainKeyDecides;
+        }
+
         return status switch
         {
             HostCertificateVerificationStatus.Revoked => HostCertificateDecision.Revoked,
@@ -102,6 +116,20 @@ public sealed class HostCertificateRules : IHostCertificateRules
             _ => HostCertificateDecision.PlainKeyDecides,
         };
     }
+
+    private static bool NamesNoSingleHost(OpenSshCertificateInfo certificate, string host)
+        => certificate.ValidPrincipals.Count == 0
+            || (!certificate.MatchesPrincipal(host)
+                && certificate.ValidPrincipals.Any(principal =>
+                    principal.AsSpan().IndexOfAny('*', '?') >= 0
+                    && OpenSshHostPatternMatcher.MatchesWildcard(principal, host)));
+
+    /// <summary>Everything the verifier requires of a host certificate apart from its principals.</summary>
+    private static bool IsSoundHostCertificate(OpenSshCertificateInfo certificate, DateTimeOffset now)
+        => certificate.Type == OpenSshCertificateType.Host
+            && certificate.CriticalOptions.Count == 0
+            && certificate.IsValidAt(now)
+            && OpenSshCertificateVerifier.VerifyCaSignature(certificate);
 
     private static bool Certifies(OpenSshCertificateInfo certificate, byte[] certificateBlob, byte[] hostKey)
         => hostKey.AsSpan().SequenceEqual(certificateBlob)

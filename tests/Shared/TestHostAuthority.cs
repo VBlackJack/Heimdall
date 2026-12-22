@@ -53,7 +53,11 @@ internal sealed class TestHostAuthority
         byte[] hostKey,
         string principal,
         DateTimeOffset? validAfter = null,
-        DateTimeOffset? validBefore = null)
+        DateTimeOffset? validBefore = null,
+        uint certificateType = HostCertificateType,
+        string? criticalOption = null,
+        bool tamperSignature = false,
+        bool noPrincipal = false)
     {
         int typeLength = (int)BinaryPrimitives.ReadUInt32BigEndian(hostKey);
         string keyType = Encoding.ASCII.GetString(hostKey, sizeof(uint), typeLength);
@@ -65,18 +69,32 @@ internal sealed class TestHostAuthority
         // A certificate carries the key's own fields, in the same order, after the nonce.
         body.Write(hostKey.AsSpan(sizeof(uint) + typeLength));
         WriteUInt64(body, 7);
-        WriteUInt32(body, HostCertificateType);
+        WriteUInt32(body, certificateType);
         Write(body, "test-host"u8.ToArray());
         using (MemoryStream principals = new())
         {
-            Write(principals, Encoding.UTF8.GetBytes(principal));
+            if (!noPrincipal)
+            {
+                Write(principals, Encoding.UTF8.GetBytes(principal));
+            }
+
             Write(body, principals.ToArray());
         }
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         WriteUInt64(body, (ulong)(validAfter ?? now.AddMinutes(-5)).ToUnixTimeSeconds());
         WriteUInt64(body, (ulong)(validBefore ?? now.AddHours(1)).ToUnixTimeSeconds());
-        Write(body, []);
+        using (MemoryStream options = new())
+        {
+            if (criticalOption is not null)
+            {
+                Write(options, Encoding.ASCII.GetBytes(criticalOption));
+                Write(options, []);
+            }
+
+            Write(body, options.ToArray());
+        }
+
         Write(body, []);
         Write(body, []);
         Write(body, PublicKey);
@@ -87,7 +105,13 @@ internal sealed class TestHostAuthority
         signer.BlockUpdate(signed, 0, signed.Length);
         using MemoryStream signature = new();
         Write(signature, "ssh-ed25519"u8.ToArray());
-        Write(signature, signer.GenerateSignature());
+        byte[] signatureBytes = signer.GenerateSignature();
+        if (tamperSignature)
+        {
+            signatureBytes[0] ^= 0x01;
+        }
+
+        Write(signature, signatureBytes);
         Write(body, signature.ToArray());
         return body.ToArray();
     }
