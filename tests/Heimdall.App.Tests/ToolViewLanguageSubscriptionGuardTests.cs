@@ -15,8 +15,9 @@
  */
 
 using System.IO;
-using System.Text.RegularExpressions;
+using System.Reflection;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
+using Heimdall.App.Views.Tools;
 
 namespace Heimdall.App.Tests;
 
@@ -33,12 +34,16 @@ public sealed class ToolViewLanguageSubscriptionGuardTests
     // count means the guard no longer finds what it reads.
     private const int MinimumViewsRead = 41;
 
+    // Same purpose for the views that hold a route selector.
+    private const int MinimumRouteSelectorViews = 17;
+
     [Fact]
     public void EveryViewThatWritesItsTexts_WritesThemAgainOnALanguageChange()
     {
         string directory = Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "Tools");
         List<string> failures = [];
         int read = 0;
+        int withRouteSelector = 0;
 
         foreach (string path in Directory.EnumerateFiles(directory, "*View.xaml.cs").Order(StringComparer.Ordinal))
         {
@@ -67,19 +72,39 @@ public sealed class ToolViewLanguageSubscriptionGuardTests
 
             const string handler = "private void OnLocaleChanged(";
             if (!logic.Contains(handler, StringComparison.Ordinal)
-                || !Regex.IsMatch(ViewSource.HandlerBody(logic, handler), @"\bApplyLocalization\b"))
+                || !ReachesApplyLocalization(ViewSource.HandlerBody(logic, handler)))
             {
                 failures.Add($"{file}: a language change does not reach ApplyLocalization");
             }
 
-            if (logic.Contains("new GatewayRouteSelector(", StringComparison.Ordinal)
-                && !logic.Contains("_routeSelector?.Relocalize();", StringComparison.Ordinal))
+            if (HoldsARouteSelector(file))
             {
-                failures.Add($"{file}: the route selector keeps the labels of the previous language");
+                withRouteSelector++;
+                if (!logic.Contains("_routeSelector?.Relocalize();", StringComparison.Ordinal))
+                {
+                    failures.Add($"{file}: the route selector keeps the labels of the previous language");
+                }
             }
         }
 
         Assert.True(read >= MinimumViewsRead, $"Only {read} views were read.");
+        Assert.True(
+            withRouteSelector >= MinimumRouteSelectorViews,
+            $"Only {withRouteSelector} views were found with a route selector.");
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>Called in the handler, or posted by it to the view's dispatcher.</summary>
+    private static bool ReachesApplyLocalization(string handler) =>
+        ViewSource.IsStatementOfTheMethodBody(handler, "ApplyLocalization();")
+        || ViewSource.IsStatementOfTheMethodBody(handler, "Dispatcher.BeginInvoke(ApplyLocalization);");
+
+    /// <summary>Asked of the compiled view, which declares the selector it keeps as a field.</summary>
+    private static bool HoldsARouteSelector(string file)
+    {
+        string name = "Heimdall.App.Views.Tools." + file[..^".xaml.cs".Length];
+        Type view = typeof(GatewayRouteSelector).Assembly.GetType(name, throwOnError: true)!;
+        return view.GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Any(field => field.FieldType == typeof(GatewayRouteSelector));
     }
 }
