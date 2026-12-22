@@ -299,6 +299,12 @@ public sealed partial class EmbeddedSftpViewModel
             {
                 CancelQueuedJobs();
             }
+            else if (!SampleTransferState().IsTransferInProgress)
+            {
+                // The slot was released while this pump still counted as running, so the resume
+                // that release asked for started nothing.
+                ResumeTransferQueue();
+            }
 
             return;
         }
