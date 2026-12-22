@@ -61,29 +61,37 @@ public sealed class HostCertificateToolRouteTests : IDisposable
     private void PinAnotherKey()
         => _trust.Trust(Loopback, _server.Port, "SHA256:another-key", ServerKeyType, HostKeySource.UserConfirmed);
 
-    private async Task<Exception?> ToolGatewayConnectAsync(int? port = null)
+    private SshConnectionParams Hop(string host, int port)
+        => new() { Host = host, Port = port, Username = "audit", KeyPath = _keyPath };
+
+    private async Task<Exception?> ToolGatewayConnectAsync(int? port = null, bool throughParent = false)
     {
         LocalizationManager localizer = await EnglishAsync();
-        SshConnectionParams hop = new()
-        {
-            Host = Loopback,
-            Port = port ?? _server.Port,
-            Username = "audit",
-            KeyPath = _keyPath,
-        };
+        SshConnectionParams hop = Hop(Loopback, port ?? _server.Port);
+        SshConnectionParams[] chain = throughParent ? [hop, Hop("target.invalid", 22)] : [hop];
         return await Record.ExceptionAsync(async () =>
         {
             using Renci.SshNet.SshClient client = await ToolGatewayConnector.ConnectCoreAsync(
-                [hop], _trust, localizer, keepAliveSeconds: 30, CancellationToken.None);
+                chain, _trust, localizer, keepAliveSeconds: 30, CancellationToken.None, hostKeyStore: _store);
         });
     }
 
-    private static void AssertPastTheHostKey(Exception? ended)
+    private async Task AssertPastTheHostKeyAsync(Exception? ended)
     {
         Assert.NotNull(ended);
         Assert.IsNotType<HostKeyRejectedException>(ended);
-        Assert.IsNotType<InvalidOperationException>(ended);
+        Assert.True(await _server.ReceivedNewKeysAsync());
     }
+
+    private static async Task AssertRefusedAsync(Exception? ended, string key, params object[] arguments)
+    {
+        LocalizationManager localizer = await EnglishAsync();
+        InvalidOperationException refusal = Assert.IsType<InvalidOperationException>(ended);
+        Assert.Equal(arguments.Length == 0 ? localizer[key] : localizer.Format(key, arguments), refusal.Message);
+    }
+
+    private Task AssertNotTrustedAsync(Exception? ended, int port)
+        => AssertRefusedAsync(ended, "ErrorGatewayHostKeyNotTrusted", Loopback, port);
 
     [Fact]
     public async Task ToolGateway_AppliesTheCertificateRulesToAPinnedHop()
@@ -91,7 +99,7 @@ public sealed class HostCertificateToolRouteTests : IDisposable
         TrustAuthority();
         PinAnotherKey();
 
-        AssertPastTheHostKey(await ToolGatewayConnectAsync());
+        await AssertPastTheHostKeyAsync(await ToolGatewayConnectAsync());
     }
 
     [Fact]
@@ -99,7 +107,7 @@ public sealed class HostCertificateToolRouteTests : IDisposable
     {
         TrustAuthority();
 
-        AssertPastTheHostKey(await ToolGatewayConnectAsync());
+        await AssertPastTheHostKeyAsync(await ToolGatewayConnectAsync());
         Assert.Null(_trust.GetEffectiveEntry(Loopback, _server.Port));
     }
 
@@ -108,7 +116,62 @@ public sealed class HostCertificateToolRouteTests : IDisposable
     {
         TrustAuthority(new TestHostAuthority().Fingerprint);
 
-        Assert.IsType<HostKeyRejectedException>(await ToolGatewayConnectAsync());
+        await AssertNotTrustedAsync(await ToolGatewayConnectAsync(), _server.Port);
+        Assert.False(await _server.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_WithoutAPin_SaysThatACertificateForAnotherNameIsInvalid()
+    {
+        using FakeSshCertificateServer other = new(key => _authority.Certify(key, "elsewhere.invalid"));
+        TrustAuthority();
+
+        await AssertRefusedAsync(await ToolGatewayConnectAsync(other.Port), "ErrorSshHostCertificateInvalid");
+        Assert.False(await other.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_WithoutAPin_SaysThatTheKeyIsRevoked()
+    {
+        TrustAuthority();
+        _store.AddRevokedKey("*", _server.Fingerprint);
+
+        await AssertRefusedAsync(await ToolGatewayConnectAsync(), "ErrorSshHostKeyRevoked");
+        Assert.False(await _server.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_AcceptsACertifiedParentWithoutAPin()
+    {
+        TrustAuthority();
+
+        Exception? ended = await ToolGatewayConnectAsync(throughParent: true);
+
+        Assert.True(await _server.ReceivedNewKeysAsync());
+        LocalizationManager localizer = await EnglishAsync();
+        Assert.NotEqual(
+            localizer.Format("ErrorGatewayHostKeyNotTrusted", Loopback, _server.Port),
+            Assert.IsType<InvalidOperationException>(ended).Message);
+    }
+
+    [Fact]
+    public async Task ToolGateway_NamesTheParentNoCertificateVouchesFor()
+    {
+        TrustAuthority(new TestHostAuthority().Fingerprint);
+
+        await AssertNotTrustedAsync(await ToolGatewayConnectAsync(throughParent: true), _server.Port);
+        Assert.False(await _server.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_SaysThatAParentCertificateForAnotherNameIsInvalid()
+    {
+        using FakeSshCertificateServer other = new(key => _authority.Certify(key, "elsewhere.invalid"));
+        TrustAuthority();
+
+        await AssertRefusedAsync(
+            await ToolGatewayConnectAsync(other.Port, throughParent: true), "ErrorSshHostCertificateInvalid");
+        Assert.False(await other.ReceivedNewKeysAsync());
     }
 
     [Fact]
@@ -117,7 +180,7 @@ public sealed class HostCertificateToolRouteTests : IDisposable
         using FakeSshHostKeyServer plain = new();
         TrustAuthority();
 
-        Assert.IsType<HostKeyRejectedException>(await ToolGatewayConnectAsync(plain.Port));
+        await AssertNotTrustedAsync(await ToolGatewayConnectAsync(plain.Port), plain.Port);
     }
 
     [Fact]
@@ -173,6 +236,7 @@ public sealed class HostCertificateToolRouteTests : IDisposable
         PinAnotherKey();
 
         await AssertNoHostKeyRefusalAsync(await DiagnoseAsync());
+        Assert.True(await _server.ReceivedNewKeysAsync());
     }
 
     [Fact]
@@ -181,6 +245,7 @@ public sealed class HostCertificateToolRouteTests : IDisposable
         TrustAuthority();
 
         await AssertNoHostKeyRefusalAsync(await DiagnoseAsync());
+        Assert.True(await _server.ReceivedNewKeysAsync());
     }
 
     [Fact]

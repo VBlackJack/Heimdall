@@ -25,8 +25,9 @@ using Heimdall.Core.Ssh;
 namespace Heimdall.TestSupport;
 
 /// <summary>
-/// A loopback SSH server that presents a host certificate and drops the connection after the key
-/// exchange reply: a client reaches its host key decision and never authentication.
+/// A loopback SSH server that presents a host certificate and drops the connection after the
+/// client's answer to the key exchange reply: a client reaches its host key decision and never
+/// authentication. Whether that answer was NEWKEYS says which way the decision went.
 /// </summary>
 internal sealed class FakeSshCertificateServer : IDisposable
 {
@@ -36,6 +37,7 @@ internal sealed class FakeSshCertificateServer : IDisposable
     private const string CurveName = "nistp256";
     private const string ServerBanner = "SSH-2.0-HeimdallTestServer";
     private const byte MsgKexInit = 20;
+    private const byte MsgNewKeys = 21;
     private const byte MsgKexEcdhInit = 30;
     private const byte MsgKexEcdhReply = 31;
     private const int PacketAlignment = 8;
@@ -43,9 +45,10 @@ internal sealed class FakeSshCertificateServer : IDisposable
     private const int CookieLength = 16;
     private const int CoordinateLength = 32;
     private const byte UncompressedPoint = 4;
-    private static readonly TimeSpan LingerAfterReply = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan ExchangeBudget = TimeSpan.FromSeconds(30);
 
+    private readonly List<Task> _served = [];
+    private volatile bool _newKeysReceived;
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptLoop;
@@ -68,6 +71,22 @@ internal sealed class FakeSshCertificateServer : IDisposable
 
     /// <summary>The SHA-256 fingerprint of the plain key the certificate certifies.</summary>
     public string Fingerprint => HostKeyFormats.ComputeSha256Fingerprint(HostKeyBlob(_hostKey));
+
+    /// <summary>
+    /// True when a client accepted the host key on any connection. Call once the client is done:
+    /// it waits for every connection to end.
+    /// </summary>
+    public async Task<bool> ReceivedNewKeysAsync()
+    {
+        Task[] served;
+        lock (_served)
+        {
+            served = [.. _served];
+        }
+
+        await Task.WhenAll(served).WaitAsync(ExchangeBudget).ConfigureAwait(false);
+        return _newKeysReceived;
+    }
 
     public void Dispose()
     {
@@ -100,7 +119,10 @@ internal sealed class FakeSshCertificateServer : IDisposable
                 return;
             }
 
-            _ = Task.Run(() => ServeAsync(client));
+            lock (_served)
+            {
+                _served.Add(Task.Run(() => ServeAsync(client)));
+            }
         }
     }
 
@@ -114,7 +136,11 @@ internal sealed class FakeSshCertificateServer : IDisposable
                 exchange.CancelAfter(ExchangeBudget);
                 NetworkStream stream = client.GetStream();
                 await ExchangeAsync(stream, exchange.Token).ConfigureAwait(false);
-                await Task.Delay(LingerAfterReply, _cts.Token).ConfigureAwait(false);
+                byte[] answer = await ReadPacketAsync(stream, exchange.Token).ConfigureAwait(false);
+                if (answer.Length > 0 && answer[0] == MsgNewKeys)
+                {
+                    _newKeysReceived = true;
+                }
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or InvalidDataException)
             {
