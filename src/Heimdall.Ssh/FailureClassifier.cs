@@ -97,7 +97,7 @@ public static class FailureClassifier
             OperationCanceledException =>
                 new SshFailureInfo(SshFailureCode.AuthTimeout, "Connection cancelled.", false, ex),
 
-            _ when ex is Agents.SshAgentTimeoutException || FindNested<Agents.SshAgentTimeoutException>(ex) is not null =>
+            _ when IsAgentNotAnswering(ex) =>
                 new SshFailureInfo(SshFailureCode.AuthTimeout, AgentNotAnsweringMessage, false, ex),
 
             // The session named an agent key that is not loaded: retrying cannot help, and the
@@ -188,6 +188,11 @@ public static class FailureClassifier
 
         return null;
     }
+
+    /// <summary>Whether the failure is an SSH agent that did not answer a signing request.</summary>
+    public static bool IsAgentNotAnswering(Exception exception) =>
+        exception is Agents.SshAgentTimeoutException
+        || FindNested<Agents.SshAgentTimeoutException>(exception) is not null;
 
     /// <summary>
     /// Format a failure info into a user-facing message, using a localizer function.
