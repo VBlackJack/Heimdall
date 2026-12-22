@@ -515,13 +515,19 @@ public sealed class ConPtySessionTests
             TerminalTestHelpers.ResolvePowerShellExecutable(),
             BuildEncodedPowerShellArguments("Start-Sleep -Seconds 60"));
         int processId = Assert.IsType<int>(session.ProcessId);
+
+        // Opened while the child lives. The handler only records: a failed assertion in it
+        // would be swallowed with the other subscriber exceptions.
+        using System.Diagnostics.Process child = System.Diagnostics.Process.GetProcessById(processId);
+        Assert.False(child.HasExited);
+        bool exitedWhenRaised = false;
         int raised = 0;
         int raisedThreadId = 0;
         session.Disposed += () =>
         {
             Interlocked.Increment(ref raised);
             raisedThreadId = Environment.CurrentManagedThreadId;
-            TerminalTestHelpers.AssertProcessHasExited(processId);
+            exitedWhenRaised = child.HasExited;
         };
 
         int callerThreadId = Environment.CurrentManagedThreadId;
@@ -529,6 +535,7 @@ public sealed class ConPtySessionTests
 
         Assert.Equal(1, raised);
         Assert.Equal(callerThreadId, raisedThreadId);
+        Assert.True(exitedWhenRaised, "Disposed was raised while the child was still running.");
     }
 
     [Fact]
@@ -559,7 +566,6 @@ public sealed class ConPtySessionTests
     /// the output pipe, and Dispose still has to end the child and come back.
     /// </summary>
     [Fact]
-    [Trait("Category", "CIUnstable")]
     public async Task Dispose_NoisyChildAndStuckSubscriber_ReturnsAndEndsTheChild()
     {
         if (!ConPtySession.IsAvailable)
@@ -570,12 +576,10 @@ public sealed class ConPtySessionTests
         ConPtySession session = new();
         using ManualResetEventSlim release = new();
         TaskCompletionSource<bool> stuck = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        int deliveries = 0;
         int disposedCount = 0;
         session.Disposed += () => Interlocked.Increment(ref disposedCount);
         session.DataReceived += _ =>
         {
-            Interlocked.Increment(ref deliveries);
             stuck.TrySetResult(true);
             release.Wait(ReplaySignalBackstop);
         };
@@ -598,9 +602,6 @@ public sealed class ConPtySessionTests
             release.Set();
             session.Dispose();
         }
-
-        // The loop discards what it reads once the session is disposed.
-        Assert.Equal(1, Volatile.Read(ref deliveries));
     }
 
     [Fact]

@@ -375,7 +375,8 @@ public sealed class ConPtySession : ITerminalSession
 
     /// <summary>
     /// Raised exactly once, at the end of <see cref="Dispose"/>, after the child process was
-    /// terminated and every handle released. Disposal can end a session whose exit notification
+    /// terminated. The console may still be closing in the background when the wait expired.
+    /// Disposal can end a session whose exit notification
     /// is never delivered, so an owner holding a temporary file for the process listens to this
     /// event as well as to <see cref="ProcessExited"/>.
     /// </summary>
