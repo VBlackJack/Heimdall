@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
+using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
 
@@ -132,6 +134,25 @@ public sealed class NetworkToolViewLanguageSourceTests
         SourceStatements.AssertStatementChain(
             Method("CertInspectorView.xaml.cs", "private void OnExportCsvClick("),
             "string scannedHost = CertInspectorEngine.SanitizeFileName(_vm.ScannedHost);");
+    }
+
+    [Fact]
+    public void AnEmptyScanIsWordedWithTheOtherLabels()
+    {
+        SourceStatements.AssertStatementChain(
+            Method("CertInspectorView.xaml.cs", ApplyLocalization), "TxtScanNoResults.Text = L(");
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task TheEmptyScanSentenceExistsInEveryLanguage(string locale)
+    {
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), locale);
+
+        Assert.NotEqual("ToolCertScanNoResults", localizer["ToolCertScanNoResults"]);
     }
 
     private static string Method(string file, string signature) => SourceStatements.Method(

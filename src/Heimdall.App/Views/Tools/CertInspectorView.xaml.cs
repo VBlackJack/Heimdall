@@ -175,6 +175,7 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtHost.Tag = L("ToolWatermarkHostname");
         TxtPort.Tag = L("ToolCertPortWatermark");
         TxtEmptyState.Text = L("ToolCertEmptyState");
+        TxtScanNoResults.Text = L("ToolCertScanNoResults");
 
         BtnProfileQuick.Content = L("ToolCertScanProfileQuick");
         BtnProfileExtended.Content = L("ToolCertScanProfileExtended");
