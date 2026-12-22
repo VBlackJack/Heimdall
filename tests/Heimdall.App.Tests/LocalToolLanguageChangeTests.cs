@@ -317,6 +317,20 @@ public sealed class LocalToolLanguageChangeTests
         SourceStatements.AssertStatementChain(run, "catch (Exception ex)", "ShowStatusLine(");
     }
 
+    [Theory]
+    [InlineData("catch (UnauthorizedAccessException)")]
+    [InlineData("catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)")]
+    [InlineData("catch (IOException)")]
+    public void HostsFileEditor_KeepsTheReadFailureForTheNextLanguageChange(string catchClause)
+    {
+        // A file that cannot be read cannot be set up here: the path is the system's own.
+        string load = SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "Views", "Tools", "HostsFileEditorView.xaml.cs"),
+            "private void LoadHostsFile(");
+
+        SourceStatements.AssertStatementChain(load, "else", catchClause, "_error = new LocalizedText(");
+    }
+
     private static ExternalToolInfo Tool(string arguments, bool requiresElevation) => new()
     {
         Id = "TEST",
