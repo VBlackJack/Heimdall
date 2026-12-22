@@ -42,6 +42,8 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     private NetworkKnowledgeBase? _knowledgeBase;
     private SshGatewayDto? _selectedGateway;
     private Task? _initialLoadTask;
+    /// <summary>The comparison on screen, kept so its text can be written again.</summary>
+    private ScanDiff? _shownDiff;
 
     [ObservableProperty] private string _subnet = string.Empty;
     [ObservableProperty] private bool _isScanning;
@@ -170,24 +172,68 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             : DrawIoExporter.Generate(LastSnapshot, CreateLocalize());
     }
 
+    /// <summary>
+    /// Writes again, in the current language, the texts that describe what is still on screen.
+    /// The status and progress lines report past events and are left as they were.
+    /// </summary>
+    public void RefreshLocalizedTexts()
+    {
+        // Empty means the initial load is not finished. CanClearKb is left alone on purpose:
+        // computed during a scan it is false, and nothing would set it back.
+        if (KbStatsText.Length > 0)
+        {
+            WriteKbStatsText();
+        }
+
+        if (LastSnapshot is not null)
+        {
+            WriteStatsText(LastSnapshot);
+        }
+
+        if (_shownDiff is not null)
+        {
+            DiffText = DescribeDiff(_shownDiff);
+        }
+    }
+
+    /// <summary>Forgets the comparison with an older scan.</summary>
+    public void ClearComparison()
+    {
+        _shownDiff = null;
+        ShowDiff = false;
+        DiffText = string.Empty;
+    }
+
     public void CompareWithHistory(string fileName)
     {
         if (LastSnapshot is null)
         {
-            DiffText = string.Empty;
-            ShowDiff = false;
+            ClearComparison();
             return;
         }
 
         var oldSnapshot = ScanHistoryManager.LoadSnapshot(_scanHistoryDirectory, fileName);
         if (oldSnapshot is null)
         {
-            DiffText = string.Empty;
-            ShowDiff = false;
+            ClearComparison();
             return;
         }
 
         var diff = ScanHistoryManager.ComputeDiff(oldSnapshot, LastSnapshot);
+        var text = DescribeDiff(diff);
+        if (text.Length == 0)
+        {
+            ClearComparison();
+            return;
+        }
+
+        _shownDiff = diff;
+        DiffText = text;
+        ShowDiff = true;
+    }
+
+    private string DescribeDiff(ScanDiff diff)
+    {
         var parts = new List<string>();
 
         if (diff.NewHosts.Count > 0)
@@ -205,15 +251,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             parts.Add(DescribeDiffChanged(_localizer, diff.ModifiedHosts.Count));
         }
 
-        if (parts.Count == 0)
-        {
-            DiffText = string.Empty;
-            ShowDiff = false;
-            return;
-        }
-
-        DiffText = string.Join(" | ", parts);
-        ShowDiff = true;
+        return string.Join(" | ", parts);
     }
 
     [RelayCommand]
@@ -322,13 +360,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
                 ? Lk("ToolNetMapNoHostsFound")
                 : DescribeComplete(_localizer, snapshot.Hosts.Count, totalServices, totalRoles, snapshot.Duration, CultureInfo.CurrentCulture);
 
-            var serviceNames = snapshot.Hosts
-                .SelectMany(host => host.Services)
-                .Where(service => service.ServiceName is not null)
-                .Select(service => service.ServiceName!)
-                .Distinct()
-                .Count();
-            StatsText = DescribeStats(_localizer, snapshot.Hosts.Count, totalServices, serviceNames);
+            WriteStatsText(snapshot);
 
             await LoadKbStatsAsync();
         }
@@ -432,6 +464,24 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     {
         var isEmpty = _knowledgeBase is null || KnowledgeBaseManager.HostCount(_knowledgeBase) == 0;
         CanClearKb = !IsScanning && !isEmpty;
+        WriteKbStatsText();
+    }
+
+    private void WriteStatsText(NetworkScanSnapshot snapshot)
+    {
+        var totalServices = snapshot.Hosts.Sum(host => host.Services.Count);
+        var serviceNames = snapshot.Hosts
+            .SelectMany(host => host.Services)
+            .Where(service => service.ServiceName is not null)
+            .Select(service => service.ServiceName!)
+            .Distinct()
+            .Count();
+        StatsText = DescribeStats(_localizer, snapshot.Hosts.Count, totalServices, serviceNames);
+    }
+
+    private void WriteKbStatsText()
+    {
+        var isEmpty = _knowledgeBase is null || KnowledgeBaseManager.HostCount(_knowledgeBase) == 0;
         KbStatsText = isEmpty
             ? Lk("ToolNetMapKbStatsNever")
             : DescribeKbStats(
@@ -534,8 +584,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     private void ResetResults()
     {
         ShowError = false;
-        ShowDiff = false;
-        DiffText = string.Empty;
+        ClearComparison();
         ShowResults = false;
         ShowEmptyState = false;
         HostResults = [];

@@ -51,6 +51,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     private AuditReport? _lastReport;
     private CancellationTokenSource? _cts;
     private bool _isAuditing;
+    /// <summary>Words the "Detected" line, so that a language change can word it again.</summary>
+    private Func<string>? _describeDetected;
     private bool _disposed;
     private GatewayRouteSelector? _routeSelector;
     private Heimdall.Core.Configuration.SshGatewayDto? _selectedGateway;
@@ -124,7 +126,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         ChkAccess.Content = L("ToolAuditChkAccess");
         ChkOperations.Content = L("ToolAuditChkOperations");
 
-        BtnStartStop.Content = L("ToolAuditBtnStart");
+        UpdateStartStopLabel();
         BtnExportHtml.Content = L("ToolAuditBtnExportHtml");
         BtnExportCsv.Content = L("ToolAuditBtnExportCsv");
         BtnExportDrawio.Content = L("ToolAuditBtnExportDrawio");
@@ -147,7 +149,6 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         System.Windows.Automation.AutomationProperties.SetName(ChkAccess, L("ToolAuditChkAccess"));
         System.Windows.Automation.AutomationProperties.SetName(ChkOperations, L("ToolAuditChkOperations"));
         System.Windows.Automation.AutomationProperties.SetName(CmbRouteVia, L(SubnetsFromKey));
-        System.Windows.Automation.AutomationProperties.SetName(BtnStartStop, L("ToolAuditBtnStart"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportHtml, L("ToolAuditBtnExportHtml"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportCsv, L("ToolAuditBtnExportCsv"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportDrawio, L("ToolAuditBtnExportDrawio"));
@@ -156,6 +157,29 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         BtnHelp.ToolTip = L("ToolHelpTooltip");
         System.Windows.Automation.AutomationProperties.SetName(BtnHelp, L("ToolHelpTooltip"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCloseHelp, L("BtnClose"));
+
+        if (_describeDetected is not null)
+        {
+            TxtDetected.Text = _describeDetected();
+        }
+
+        if (TxtGatewayChecksLocal.Visibility == Visibility.Visible)
+        {
+            TxtGatewayChecksLocal.Text = L(GatewayChecksLocalKey);
+        }
+    }
+
+    private void ShowDetected(Func<string> describe)
+    {
+        _describeDetected = describe;
+        TxtDetected.Text = describe();
+    }
+
+    private void UpdateStartStopLabel()
+    {
+        string label = _isAuditing ? L("ToolAuditBtnStop") : L("ToolAuditBtnStart");
+        BtnStartStop.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnStartStop, label);
     }
 
     // ── Gateway selector ─────────────────────────────────────────────
@@ -189,7 +213,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         _subnetDetectCts = new CancellationTokenSource();
         var ct = _subnetDetectCts.Token;
 
-        TxtDetected.Text = string.Format(L("ToolSubnetDetecting"), gateway.Name);
+        ShowDetected(() => string.Format(L("ToolSubnetDetecting"), gateway.Name));
 
         try
         {
@@ -200,7 +224,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 await Dispatcher.InvokeAsync(() =>
                 {
                     TxtScope.Text = subnets[0];
-                    TxtDetected.Text = DescribeDetectedSubnets(_localizer, subnets.Count, gateway.Name);
+                    ShowDetected(() => DescribeDetectedSubnets(_localizer, subnets.Count, gateway.Name));
                     if (subnets.Count > 1)
                     {
                         TxtScope.ToolTip = string.Join("\n", subnets);
@@ -210,7 +234,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             else
             {
                 await Dispatcher.InvokeAsync(() =>
-                    TxtDetected.Text = L("ToolSubnetDetectFailed"));
+                    ShowDetected(() => L("ToolSubnetDetectFailed")));
             }
         }
         catch (OperationCanceledException) { }
@@ -218,7 +242,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         {
             Core.Logging.FileLogger.Warn($"SecNumCloud subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
             await Dispatcher.InvokeAsync(() =>
-                TxtDetected.Text = L("ToolSubnetDetectFailed"));
+                ShowDetected(() => L("ToolSubnetDetectFailed")));
         }
     }
 
@@ -229,22 +253,22 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         var text = TxtScope.Text.Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
-            TxtDetected.Text = "";
+            ShowDetected(() => string.Empty);
             return;
         }
 
         var parsed = ParseScope(text);
         if (parsed.ErrorKey is not null)
         {
-            TxtDetected.Text = "";
+            ShowDetected(() => string.Empty);
         }
         else if (parsed.Subnet is { } subnet)
         {
-            TxtDetected.Text = string.Format(L("ToolAuditDetectedCidr"), subnet);
+            ShowDetected(() => string.Format(L("ToolAuditDetectedCidr"), subnet));
         }
         else
         {
-            TxtDetected.Text = DescribeDetectedHosts(_localizer, parsed.Targets.Count);
+            ShowDetected(() => DescribeDetectedHosts(_localizer, parsed.Targets.Count));
         }
     }
 
@@ -516,10 +540,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     {
         if (auditing)
         {
-            BtnStartStop.Content = L("ToolAuditBtnStop");
+            UpdateStartStopLabel();
             BtnStartStop.Style = (Style)FindResource("SecondaryButtonStyle");
             BtnStartStop.Foreground = (Brush)FindResource("ErrorTextBrush");
-            System.Windows.Automation.AutomationProperties.SetName(BtnStartStop, L("ToolAuditBtnStop"));
 
             TxtScope.IsReadOnly = true;
             CmbDepth.IsEnabled = false;
@@ -538,10 +561,9 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         }
         else
         {
-            BtnStartStop.Content = L("ToolAuditBtnStart");
+            UpdateStartStopLabel();
             BtnStartStop.Style = (Style)FindResource("PrimaryButtonStyle");
             BtnStartStop.ClearValue(ForegroundProperty);
-            System.Windows.Automation.AutomationProperties.SetName(BtnStartStop, L("ToolAuditBtnStart"));
 
             TxtScope.IsReadOnly = false;
             CmbDepth.IsEnabled = true;

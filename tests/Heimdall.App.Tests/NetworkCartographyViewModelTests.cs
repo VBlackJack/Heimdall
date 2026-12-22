@@ -19,6 +19,7 @@ using Heimdall.App.Services;
 using Heimdall.App.Tests.Fakes;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Discovery;
+using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
 
@@ -248,6 +249,123 @@ public sealed class NetworkCartographyViewModelTests : IDisposable
         var actual = await store.LoadAsync();
 
         Assert.Same(expected, actual);
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_WritesTheStandingTextsInTheNewLanguage()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var vm = await CreateComparedViewModelAsync(localizer);
+        string englishKb = vm.KbStatsText;
+        string englishStats = vm.StatsText;
+        string englishDiff = vm.DiffText;
+        Assert.NotEmpty(englishDiff);
+        // The comparison is kept in memory: a language change must not read the history again.
+        Directory.Delete(_scanHistoryDirectory, recursive: true);
+
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.NotEqual(englishKb, vm.KbStatsText);
+        Assert.Equal(
+            NetworkCartographyViewModel.DescribeKbStats(localizer, 1, localizer["ToolNetMapKbTimeAgoJustNow"]),
+            vm.KbStatsText);
+        Assert.NotEqual(englishStats, vm.StatsText);
+        Assert.Equal(NetworkCartographyViewModel.DescribeStats(localizer, 1, 1, 1), vm.StatsText);
+        Assert.NotEqual(englishDiff, vm.DiffText);
+        Assert.Equal(
+            NetworkCartographyViewModel.DescribeDiffNew(localizer, 1)
+                + " | " + NetworkCartographyViewModel.DescribeDiffRemoved(localizer, 1),
+            vm.DiffText);
+        Assert.True(vm.ShowDiff);
+    }
+
+    [Fact]
+    public async Task ClearComparison_IsNotUndoneByALanguageChange()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var vm = await CreateComparedViewModelAsync(localizer);
+
+        vm.ClearComparison();
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.False(vm.ShowDiff);
+        Assert.Empty(vm.DiffText);
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_DuringAScan_LeavesClearKbAsItWas()
+    {
+        var store = new InMemoryNetworkKnowledgeBaseStore();
+        await store.SaveAsync(CreateNonEmptyKnowledgeBase());
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanner = new FakeScanner
+        {
+            OnScan = async (_, _, _, _) =>
+            {
+                started.TrySetResult();
+                await release.Task;
+                return CreateSnapshot("10.0.0.0/30");
+            }
+        };
+        var vm = CreateViewModel(store);
+        vm.Initialize(await CreateLocalizerAsync());
+        await vm.WaitForInitialLoadAsync();
+        vm.SetScanner(scanner);
+        vm.Subnet = "10.0.0.0/30";
+        var scan = vm.ScanCommand.ExecuteAsync(null);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(vm.CanClearKb);
+
+        vm.RefreshLocalizedTexts();
+
+        Assert.True(vm.CanClearKb);
+        release.SetResult();
+        await scan;
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_BeforeTheInitialLoadEnds_WritesNothing()
+    {
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new InMemoryNetworkKnowledgeBaseStore { LoadGate = gate };
+        var vm = CreateViewModel(store);
+        vm.Initialize(await CreateLocalizerAsync());
+
+        vm.RefreshLocalizedTexts();
+
+        Assert.Empty(vm.KbStatsText);
+        Assert.Empty(vm.StatsText);
+        Assert.Empty(vm.DiffText);
+        gate.SetResult(true);
+        await vm.WaitForInitialLoadAsync();
+    }
+
+    /// <summary>
+    /// A finished scan compared with an older one that had another host: one new, one removed.
+    /// </summary>
+    private async Task<NetworkCartographyViewModel> CreateComparedViewModelAsync(LocalizationManager localizer)
+    {
+        await ScanHistoryManager.SaveSnapshotAsync(
+            _scanHistoryDirectory,
+            CreateSnapshot("10.0.1.0/30", "10.0.0.9") with { Timestamp = DateTime.UtcNow.AddDays(-1) });
+        var vm = CreateViewModel();
+        vm.Initialize(localizer);
+        await vm.WaitForInitialLoadAsync();
+        vm.SetScanner(new FakeScanner { ScanResult = CreateSnapshot("10.0.0.0/30", "10.0.0.1") });
+        vm.Subnet = "10.0.0.0/30";
+        await vm.ScanCommand.ExecuteAsync(null);
+        vm.CompareWithHistory(Assert.Single(vm.GetHistoryList(), entry => entry.Subnet == "10.0.1.0/30").FileName);
+        return vm;
+    }
+
+    private static async Task<LocalizationManager> CreateLocalizerAsync()
+    {
+        var manager = new LocalizationManager();
+        await manager.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        return manager;
     }
 
     private NetworkCartographyViewModel CreateViewModel(InMemoryNetworkKnowledgeBaseStore? store = null)

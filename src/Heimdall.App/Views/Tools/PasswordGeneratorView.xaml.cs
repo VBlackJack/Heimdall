@@ -48,6 +48,9 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     /// <summary>What each row of the preset list does, in the order the list shows them.</summary>
     private readonly List<PresetEntry?> _presetEntries = [];
 
+    /// <summary>The entries whose name is translated, each with the key that words it.</summary>
+    private readonly List<(ComboBoxItem Item, string LabelKey)> _translatedPresetItems = [];
+
     /// <summary>Set while the list is being filled, so filling it is not read as a choice.</summary>
     private bool _rebuildingPresets;
 
@@ -375,8 +378,9 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         BtnSavePreset.ToolTip = L("TooltipSavePreset");
         System.Windows.Automation.AutomationProperties.SetName(BtnSavePreset, L("ToolPwdGenBtnSavePreset"));
 
-        // The entries carry their own names, so a language change has to refill the list.
-        RebuildPresetList();
+        // The entries carry their own names, so a language change has to write them again.
+        // Refilling the list would take the selection back to Custom.
+        RenamePresetList();
         BtnClearHistory.ToolTip = L("TooltipClearHistory");
         System.Windows.Automation.AutomationProperties.SetName(BtnClearHistory, L("TooltipClearHistory"));
 
@@ -618,12 +622,17 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         UpdateSyllableUiHints();
     }
 
-    /// <summary>One entry of the preset list: what it is called, and what it does.</summary>
+    /// <summary>What one entry of the preset list does.</summary>
     /// <param name="Saved">
     /// The saved preset this entry stands for, or null for one of the built-in ones. It is what
     /// tells Delete whether there is anything to delete.
     /// </param>
-    private sealed record PresetEntry(string Label, Action Apply, PasswordGeneratorViewModel.PasswordPreset? Saved = null);
+    private sealed record PresetEntry(Action Apply, PasswordGeneratorViewModel.PasswordPreset? Saved = null);
+
+    /// <summary>A preset the tool ships with, named by the locale key that words it.</summary>
+    private sealed record BuiltInPreset(string LabelKey, PresetEntry Entry);
+
+    private static BuiltInPreset LocalizedPreset(string labelKey, Action apply) => new(labelKey, new PresetEntry(apply));
 
     /// <summary>
     /// The presets the tool ships with, by the mode they belong to.
@@ -633,28 +642,28 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     /// did not belong to the mode on screen were hidden rather than absent. A table is the same
     /// eleven decisions in the place they can be read together.
     /// </remarks>
-    private IReadOnlyList<PresetEntry> BuiltInPresets(PasswordGeneratorViewModel.GeneratorMode mode) =>
+    private IReadOnlyList<BuiltInPreset> BuiltInPresets(PasswordGeneratorViewModel.GeneratorMode mode) =>
         mode switch
         {
             PasswordGeneratorViewModel.GeneratorMode.Random =>
             [
-                new(L("ToolPwdGenPresetPin4"), () => _vm.ApplyRandomPreset(4, false, false, true, false)),
-                new(L("ToolPwdGenPresetPin6"), () => _vm.ApplyRandomPreset(6, false, false, true, false)),
-                new(L("ToolPwdGenPresetWifi"), () => _vm.ApplyRandomPreset(63, true, true, true, true)),
-                new(L("ToolPwdGenPresetApiKey"), () => _vm.ApplyRandomPreset(32, true, false, true, false)),
-                new(L("ToolPwdGenPresetMysql"), () => _vm.ApplyRandomPreset(16, true, true, true, false)),
-                new(L("ToolPwdGenPresetSsh"), () => _vm.ApplyRandomPreset(20, true, true, true, true)),
+                LocalizedPreset("ToolPwdGenPresetPin4", () => _vm.ApplyRandomPreset(4, false, false, true, false)),
+                LocalizedPreset("ToolPwdGenPresetPin6", () => _vm.ApplyRandomPreset(6, false, false, true, false)),
+                LocalizedPreset("ToolPwdGenPresetWifi", () => _vm.ApplyRandomPreset(63, true, true, true, true)),
+                LocalizedPreset("ToolPwdGenPresetApiKey", () => _vm.ApplyRandomPreset(32, true, false, true, false)),
+                LocalizedPreset("ToolPwdGenPresetMysql", () => _vm.ApplyRandomPreset(16, true, true, true, false)),
+                LocalizedPreset("ToolPwdGenPresetSsh", () => _vm.ApplyRandomPreset(20, true, true, true, true)),
             ],
             PasswordGeneratorViewModel.GeneratorMode.Syllable =>
             [
-                new(L("ToolPwdGenPresetSylEasy"), () => _vm.ApplySyllablePreset(18, 3, 1, 0, "-")),
-                new(L("ToolPwdGenPresetSylBalanced"), () => _vm.ApplySyllablePreset(24, 0, 2, 1, "-", true)),
-                new(L("ToolPwdGenPresetSylStrong"), () => _vm.ApplySyllablePreset(30, 0, 3, 2, "", true)),
+                LocalizedPreset("ToolPwdGenPresetSylEasy", () => _vm.ApplySyllablePreset(18, 3, 1, 0, "-")),
+                LocalizedPreset("ToolPwdGenPresetSylBalanced", () => _vm.ApplySyllablePreset(24, 0, 2, 1, "-", true)),
+                LocalizedPreset("ToolPwdGenPresetSylStrong", () => _vm.ApplySyllablePreset(30, 0, 3, 2, "", true)),
             ],
             PasswordGeneratorViewModel.GeneratorMode.Passphrase =>
             [
-                new(L("ToolPwdGenPresetPassphrase4"), () => _vm.ApplyPassphrasePreset(4)),
-                new(L("ToolPwdGenPresetPassphrase6"), () => _vm.ApplyPassphrasePreset(6)),
+                LocalizedPreset("ToolPwdGenPresetPassphrase4", () => _vm.ApplyPassphrasePreset(4)),
+                LocalizedPreset("ToolPwdGenPresetPassphrase6", () => _vm.ApplyPassphrasePreset(6)),
             ],
             _ => [],
         };
@@ -1243,32 +1252,33 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         if (!_viewInitialized) return;
 
         _presetEntries.Clear();
+        _translatedPresetItems.Clear();
         _rebuildingPresets = true;
         try
         {
             CmbPreset.Items.Clear();
-            AddPresetItem(L("ToolPwdGenPresetCustom"), entry: null);
+            AddLocalizedPresetItem("ToolPwdGenPresetCustom", entry: null);
 
             var builtIn = BuiltInPresets(_vm.CurrentMode);
             if (builtIn.Count > 0)
             {
-                AddPresetHeader(L("ToolPwdGenPresetsBuiltInGroup"));
-                foreach (var entry in builtIn)
+                AddLocalizedPresetHeader("ToolPwdGenPresetsBuiltInGroup");
+                foreach (BuiltInPreset preset in builtIn)
                 {
-                    AddPresetItem(entry.Label, entry);
+                    AddLocalizedPresetItem(preset.LabelKey, preset.Entry);
                 }
             }
 
             var saved = _vm.GetCustomPresetsForCurrentMode();
             if (saved.Count > 0)
             {
-                AddPresetHeader(L("ToolPwdGenPresetsSavedGroup"));
+                AddLocalizedPresetHeader("ToolPwdGenPresetsSavedGroup");
                 foreach (var preset in saved)
                 {
                     var captured = preset;
                     AddPresetItem(
                         preset.Name,
-                        new PresetEntry(preset.Name, () => _vm.ApplyPreset(captured), captured));
+                        new PresetEntry(() => _vm.ApplyPreset(captured), captured));
                 }
             }
 
@@ -1279,6 +1289,27 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             _rebuildingPresets = false;
         }
 
+        ShowPresetsSavedElsewhere();
+        UpdateDeletePresetState();
+    }
+
+    /// <summary>Words the translated entries again, leaving the list and its selection alone.</summary>
+    private void RenamePresetList()
+    {
+        if (!_viewInitialized) return;
+
+        foreach ((ComboBoxItem item, string labelKey) in _translatedPresetItems)
+        {
+            string label = L(labelKey);
+            item.Content = label;
+            System.Windows.Automation.AutomationProperties.SetName(item, label);
+        }
+
+        ShowPresetsSavedElsewhere();
+    }
+
+    private void ShowPresetsSavedElsewhere()
+    {
         // A preset saved in another mode is not in this list, and used to be shown nowhere at
         // all: the operator saved one, came back in a different mode, and found an empty row.
         int elsewhere = _vm.CustomPresetCount - _vm.GetCustomPresetsForCurrentMode().Count;
@@ -1286,27 +1317,33 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             ? DescribeSavedElsewhere(_localizer, elsewhere)
             : string.Empty;
         SavedPresetsElsewhereText.Visibility = elsewhere > 0 ? Visibility.Visible : Visibility.Collapsed;
-
-        UpdateDeletePresetState();
     }
 
-    private void AddPresetHeader(string text)
+    private void AddLocalizedPresetHeader(string labelKey)
     {
-        CmbPreset.Items.Add(new ComboBoxItem
+        ComboBoxItem header = new()
         {
-            Content = text,
+            Content = L(labelKey),
             IsEnabled = false,
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
-        });
+        };
+        CmbPreset.Items.Add(header);
+        _translatedPresetItems.Add((header, labelKey));
     }
 
-    private void AddPresetItem(string label, PresetEntry? entry)
+    private void AddLocalizedPresetItem(string labelKey, PresetEntry? entry)
+    {
+        _translatedPresetItems.Add((AddPresetItem(L(labelKey), entry), labelKey));
+    }
+
+    private ComboBoxItem AddPresetItem(string label, PresetEntry? entry)
     {
         var item = new ComboBoxItem { Content = label, Tag = entry };
         System.Windows.Automation.AutomationProperties.SetName(item, label);
         CmbPreset.Items.Add(item);
         _presetEntries.Add(entry);
+        return item;
     }
 
     /// <summary>Delete only means something when a saved preset is the one selected.</summary>
@@ -1477,7 +1514,6 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     {
         if (!_viewInitialized) return;
         ApplyLocalization();
-        RebuildPresetList();
         UpdateModeDescription();
         UpdateSyllableUiHints();
         SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);

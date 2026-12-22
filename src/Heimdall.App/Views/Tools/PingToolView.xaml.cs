@@ -93,12 +93,12 @@ public partial class PingToolView : UserControl, IToolView
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolPingTitle");
-        BtnToggle.Content = L("ToolPingBtnStart");
+        SetToggleLabel(_vm.IsRunning);
         LblMin.Text = L("ToolPingMin");
         LblAvg.Text = L("ToolPingAvg");
         LblMax.Text = L("ToolPingMax");
         LblLoss.Text = L("ToolPingLoss");
-        TxtPingCount.Text = string.Empty;
+        TxtPingCount.Text = _vm.SentCount == 0 ? string.Empty : DescribeSentCount(_localizer, _vm.SentCount);
 
         LblJitter.Text = L("ToolPingJitter");
         BtnClear.Content = L("ToolPingBtnClear");
@@ -113,7 +113,6 @@ public partial class PingToolView : UserControl, IToolView
         LblTimeout.Text = L("ToolPingTimeoutLabel");
         LblCount.Text = L("ToolPingCountLabel");
 
-        System.Windows.Automation.AutomationProperties.SetName(BtnToggle, L("ToolPingBtnStart"));
         System.Windows.Automation.AutomationProperties.SetName(BtnClear, L("ToolPingBtnClear"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopyLog, L("ToolPingBtnCopyLog"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportCsv, L("ToolPingBtnExportCsv"));
@@ -135,6 +134,13 @@ public partial class PingToolView : UserControl, IToolView
 
         TxtHost.Tag = L("ToolWatermarkHostnameOrIp");
         TxtEmptyState.Text = L("ToolPingEmptyState");
+    }
+
+    private void SetToggleLabel(bool running)
+    {
+        string label = running ? L("ToolPingBtnStop") : L("ToolPingBtnStart");
+        BtnToggle.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnToggle, label);
     }
 
     private void OnGatewaySelected(SshGatewayDto? gateway)
@@ -188,10 +194,9 @@ public partial class PingToolView : UserControl, IToolView
         MainAreaPanel.Visibility = Visibility.Visible;
 
         _setBusy?.Invoke(true);
-        BtnToggle.Content = L("ToolPingBtnStop");
+        SetToggleLabel(running: true);
         BtnToggle.Foreground = (Brush)FindResource("ErrorTextBrush");
         BtnToggle.Style = (Style)FindResource("SecondaryButtonStyle");
-        System.Windows.Automation.AutomationProperties.SetName(BtnToggle, L("ToolPingBtnStop"));
         TxtHost.IsReadOnly = true;
         CmbInterval.IsEnabled = false;
         CmbRouteVia.IsEnabled = false;
@@ -211,10 +216,9 @@ public partial class PingToolView : UserControl, IToolView
     private void ReleaseStartingUiState()
     {
         _setBusy?.Invoke(false);
-        BtnToggle.Content = L("ToolPingBtnStart");
+        SetToggleLabel(running: false);
         BtnToggle.ClearValue(Button.ForegroundProperty);
         BtnToggle.Style = (Style)FindResource("PrimaryButtonStyle");
-        System.Windows.Automation.AutomationProperties.SetName(BtnToggle, L("ToolPingBtnStart"));
         TxtHost.IsReadOnly = false;
         CmbInterval.IsEnabled = true;
         CmbRouteVia.IsEnabled = true;
