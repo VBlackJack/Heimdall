@@ -1971,6 +1971,12 @@ public sealed class SftpBrowser
         {
             result = await runner.ExecuteAsync(command, commandCts.Token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested
+            && (commandCts.IsCancellationRequested || ex.CancellationToken.IsCancellationRequested))
+        {
+            // Nobody asked to stop: the command outran its own limit.
+            throw RecursiveDeleteTimedOut(ex);
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -1991,6 +1997,13 @@ public sealed class SftpBrowser
                 or IOException
                 or TimeoutException)
         {
+            // The runner tears the client down to cancel, which surfaces here.
+            ct.ThrowIfCancellationRequested();
+            if (commandCts.IsCancellationRequested)
+            {
+                throw RecursiveDeleteTimedOut(ex);
+            }
+
             Heimdall.Core.Logging.FileLogger.Warn(
                 $"[SftpBrowser] recursive-delete exec channel unavailable ({ex.GetType().Name}); "
                 + "recursive deletion refused.");
@@ -2016,6 +2029,13 @@ public sealed class SftpBrowser
         };
 
         throw new RemoteRecursiveDeleteException(reason);
+    }
+
+    private static RemoteRecursiveDeleteException RecursiveDeleteTimedOut(Exception inner)
+    {
+        Heimdall.Core.Logging.FileLogger.Warn(
+            $"[SftpBrowser] recursive delete exceeded {ServerSideCopyCommandTimeout.TotalMinutes:0} minutes.");
+        return new RemoteRecursiveDeleteException(RemoteRecursiveDeleteFailureReason.TimedOut, inner);
     }
 
     /// <summary>

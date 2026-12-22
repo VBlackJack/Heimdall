@@ -30,6 +30,12 @@ public enum RemoteRecursiveDeleteFailureReason
 
     /// <summary>The remote command failed for another reason.</summary>
     CommandFailed,
+
+    /// <summary>
+    /// The command ran over the application's own time limit. It may still be running on the
+    /// server, and part of the directory may already be gone.
+    /// </summary>
+    TimedOut,
 }
 
 /// <summary>
@@ -67,6 +73,8 @@ public sealed class RemoteRecursiveDeleteException : Exception
                 "Permission was denied while deleting the remote directory.",
             RemoteRecursiveDeleteFailureReason.CommandFailed =>
                 "The remote recursive deletion command failed.",
+            RemoteRecursiveDeleteFailureReason.TimedOut =>
+                "The remote recursive deletion ran over the time limit and may still be running.",
             _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "Unknown failure reason."),
         };
     }

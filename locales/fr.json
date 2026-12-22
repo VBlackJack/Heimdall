@@ -967,6 +967,7 @@
   "SftpErrorProtectedRoot": "Impossible de supprimer la racine distante prot\u00e9g\u00e9e.",
   "SftpDeleteRefusedExecUnavailable": "La suppression r\u00e9cursive a \u00e9t\u00e9 refus\u00e9e car aucun canal d'ex\u00e9cution n'est disponible sur ce serveur ; le confinement ne peut pas \u00eatre garanti sans ce canal.",
   "SftpDeleteRefusedShellUnavailable": "La suppression r\u00e9cursive a \u00e9t\u00e9 refus\u00e9e car ce serveur ne dispose pas d'un shell ou d'une commande rm utilisable.",
+  "SftpDeleteTimedOut": "La suppression de \"{0}\" a d\u00e9pass\u00e9 la dur\u00e9e maximale. Elle est peut-\u00eatre toujours en cours sur le serveur, et le dossier peut \u00eatre supprim\u00e9 en partie.",
   "SftpDeleteFailedEntry": "Impossible de supprimer \"{0}\".",
   "SftpErrorNameNotSendable": "Refus\u00e9 : le nom \"{0}\" ne peut pas \u00eatre envoy\u00e9 tel quel au serveur FTP. R\u00e9essayer ne changera rien : changez le nom, sur le serveur si l'\u00e9l\u00e9ment s'y trouve d\u00e9j\u00e0.",
   "SftpErrorNameRepeated": "Refus\u00e9 : le serveur liste le nom \"{0}\" plusieurs fois (des noms qui ne diff\u00e8rent que par des espaces se ressemblent). R\u00e9essayer ne changera rien : renommez l'un d'eux sur le serveur.",

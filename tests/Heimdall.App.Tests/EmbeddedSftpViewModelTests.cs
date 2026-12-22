@@ -1341,6 +1341,58 @@ public sealed class EmbeddedSftpViewModelTests
     }
 
     [Fact]
+    public async Task DeleteEntriesAsync_ATimedOutFolderDeleteRefreshesAndSaysItMayStillRun()
+    {
+        FakeUiDispatcher dispatcher = new();
+        LocalizationManager localizer = await CreateLocalizerAsync("en");
+        EmbeddedSftpViewModel viewModel = new(dispatcher);
+        FakeRemoteBrowser browser = new()
+        {
+            DeleteHandler = (_, _) => Task.FromException(new RemoteRecursiveDeleteException(
+                RemoteRecursiveDeleteFailureReason.TimedOut)),
+        };
+        SetBrowser(viewModel, browser);
+        SetLocalizer(viewModel, localizer);
+        viewModel.SetDialogService(new ConfirmingDialogService());
+
+        await viewModel.DeleteEntriesAsync(
+            [CreateRemoteEntry("tree", "/srv/tree", isDirectory: true)]);
+
+        Assert.Equal(localizer.Format("SftpDeleteTimedOut", "tree"), viewModel.StatusText);
+        Assert.True(viewModel.IsErrorStatus);
+        Assert.Equal(1, browser.ListDirectoryCallCount);
+    }
+
+    [Fact]
+    public async Task DeleteEntriesAsync_ATimeoutAmongSeveralFailuresIsStillMentioned()
+    {
+        FakeUiDispatcher dispatcher = new();
+        LocalizationManager localizer = await CreateLocalizerAsync("en");
+        EmbeddedSftpViewModel viewModel = new(dispatcher);
+        FakeRemoteBrowser browser = new()
+        {
+            DeleteHandler = (path, _) => Task.FromException(new RemoteRecursiveDeleteException(
+                path == "/srv/slow"
+                    ? RemoteRecursiveDeleteFailureReason.TimedOut
+                    : RemoteRecursiveDeleteFailureReason.CommandFailed)),
+        };
+        SetBrowser(viewModel, browser);
+        SetLocalizer(viewModel, localizer);
+        viewModel.SetDialogService(new ConfirmingDialogService());
+
+        await viewModel.DeleteEntriesAsync(
+        [
+            CreateRemoteEntry("first", "/srv/first", isDirectory: true),
+            CreateRemoteEntry("slow", "/srv/slow", isDirectory: true),
+        ]);
+
+        Assert.Equal(["/srv/first", "/srv/slow"], browser.DeleteCalls);
+        Assert.Equal(
+            "2 items out of 2 could not be deleted. " + localizer.Format("SftpDeleteTimedOut", "slow"),
+            viewModel.StatusText);
+    }
+
+    [Fact]
     public async Task DeleteEntriesAsync_ProtectedRootMidSelectionContinuesSafeSiblings()
     {
         FakeUiDispatcher dispatcher = new();
