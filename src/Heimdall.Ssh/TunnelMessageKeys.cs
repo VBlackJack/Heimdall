@@ -35,6 +35,9 @@ public static class TunnelMessageKeys
     /// <summary>The SSH agent did not answer the signing request in time.</summary>
     public const string MessageKeyAgentNotAnswering = "ErrorSshAgentSignTimeout";
 
+    /// <summary>No agent holds the key a gateway names; {0} is the sanitised fingerprint.</summary>
+    public const string MessageKeyGatewayAgentKeyNotLoaded = "ErrorSshGatewayAgentKeyNotLoaded";
+
     /// <summary>Establishment of a single-hop tunnel was cancelled.</summary>
     public const string MessageKeyEstablishmentCancelled = "ErrorTunnelEstablishmentCancelled";
 

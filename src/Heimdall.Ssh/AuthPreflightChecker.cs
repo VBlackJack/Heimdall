@@ -71,6 +71,12 @@ public static class AuthPreflightChecker
     public const string MessageKeyAgentHasNoIdentities = "ErrorSshAgentHasNoIdentities";
 
     /// <summary>
+    /// Locale key: the agent key a gateway names cannot be offered by any agent; {0} is the
+    /// sanitised fingerprint.
+    /// </summary>
+    public const string MessageKeyGatewayAgentKeyNotLoaded = TunnelMessageKeys.MessageKeyGatewayAgentKeyNotLoaded;
+
+    /// <summary>
     /// Runs <see cref="Check"/> against every hop of a gateway chain and returns
     /// the first failure, so a doomed hop is reported at the door rather than
     /// after the chain has been dialled up to it.
@@ -104,7 +110,8 @@ public static class AuthPreflightChecker
     /// <param name="isTunnelMode">
     /// Whether the connection is a background tunnel (non-interactive).
     /// Tunnel mode requires at least one loaded SSH agent identity when no
-    /// key file or password is configured.
+    /// key file or password is configured. When the parameters also name an agent key, the
+    /// failure names that key, in the words for a gateway: every tunnel mode caller checks one.
     /// </param>
     /// <returns>A <see cref="PreflightResult"/> indicating pass or fail with details.</returns>
     public static PreflightResult Check(
@@ -132,7 +139,14 @@ public static class AuthPreflightChecker
                 agentRegistry ?? SshAgentRegistry.CreateDefault(connectionParams.SshAgentPreference));
             if (agentCheck is not null)
             {
-                return agentCheck;
+                // With a key named, neither starting an agent with other keys nor setting a
+                // password would help, so the advice of the agent check does not apply.
+                return connectionParams.AgentKeyFingerprint is { } fingerprint
+                    ? PreflightResult.Fail(
+                        SshFailureCode.AgentKeyNotLoaded,
+                        MessageKeyGatewayAgentKeyNotLoaded,
+                        ServerPromptText.Sanitize(fingerprint))
+                    : agentCheck;
             }
         }
 

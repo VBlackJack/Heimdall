@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: A gateway says which agent key is missing
+
+- SSH gateways: when the agent key chosen for a gateway is loaded in no agent, the message names the key and the gateway's settings, instead of "Connection failed." or, with no agent running, the advice to configure a password. This covers sessions, tunnels and most tools that go through a gateway, which showed an English sentence about the session.
+- Gateway test: the same case is reported as a failed sign-in, instead of an unavailable diagnostic.
+
 ## 2026-12-22: A gateway limited to one agent key is never retried through Plink
 
 - SSH gateways: when a gateway names one agent key and refuses the sign-in, the connection is no longer tried again through Plink, which offered every key held by Pageant. The refusal is shown at once. A gateway that names a key and refuses it, but would accept a Kerberos sign-in from Plink, has to be set back to "Any key".

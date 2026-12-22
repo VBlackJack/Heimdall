@@ -1259,6 +1259,8 @@ Do **not** use `IServiceProvider.QueryService` for this case. On `MsTscAx.MsTscA
 
 **Symptom**: Connecting an SSH or SFTP session fails at once, before any host key question or password prompt, with "The agent key chosen for this session (SHA256:...) is not loaded in any SSH agent Heimdall is set to use. Load it, or choose another key in the session's settings." The message names the fingerprint of the key the session asks for. The same message appears on the SFTP side panel of the session.
 
+When the key is named by a gateway, the message is "The agent key chosen for this gateway (SHA256:...) is not loaded in any SSH agent Heimdall is set to use. Load it, or choose another key in the gateway's settings." It appears for a session, a tunnel or most network tools that go through that gateway, and the key is then chosen in the gateway dialog, not in the session dialog. For a session or a tunnel, the gateway's host key can be checked before this refusal, and in a chain the earlier gateways can have signed in first. With a single gateway, a tool only looks at the stored host key; in a chain, it also connects to the earlier gateways first.
+
 **Root cause**: The session names one agent key (the "Agent key" list in the session dialog) and Heimdall found no key with that fingerprint. It does not fall back to the other keys of the agent, because the point of the choice is to offer that key only. The usual causes are:
 
 - The key is not loaded: the agent was restarted, the machine was rebooted, or the key was never added.

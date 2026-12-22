@@ -110,6 +110,8 @@ internal static class TunnelFailureMessageResolver
     /// library and the gateway-chain resolver compose English, and a message may carry a
     /// host or a path. A classified failure whose catalogue sentence is fixed (it takes
     /// no argument) is shown as such; anything else is the generic connection sentence.
+    /// The one argument shown is the fingerprint of an agent key a gateway names and no
+    /// agent holds, read from the exception's typed property.
     /// </summary>
     public static string DescribeException(Exception exception, LocalizationManager localizer)
     {
@@ -119,6 +121,13 @@ internal static class TunnelFailureMessageResolver
         if (FailureClassifier.IsAgentNotAnswering(exception))
         {
             return localizer[TunnelMessageKeys.MessageKeyAgentNotAnswering];
+        }
+
+        if (exception is SshAgentKeyNotLoadedException notLoaded)
+        {
+            return localizer.Format(
+                TunnelMessageKeys.MessageKeyGatewayAgentKeyNotLoaded,
+                ServerPromptText.Sanitize(notLoaded.Fingerprint));
         }
 
         SshFailureCode code = exception switch

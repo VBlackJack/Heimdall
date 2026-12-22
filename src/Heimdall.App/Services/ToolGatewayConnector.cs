@@ -236,6 +236,13 @@ internal static class ToolGatewayConnector
                     DescribeRejection(rejection, trust, localizer, target.Host, target.Port), ex);
             }
 
+            // The last hop is dialled here, not by the tunnel manager, and the exception's own
+            // message is English and speaks of a session.
+            if (ex is SshAgentKeyNotLoadedException)
+            {
+                throw new InvalidOperationException(TunnelFailureMessageResolver.DescribeException(ex, localizer), ex);
+            }
+
             throw;
         }
     }

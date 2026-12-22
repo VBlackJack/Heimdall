@@ -214,7 +214,8 @@ public partial class GatewayDialogViewModel
             or SshFailureCode.PassphraseRejected or SshFailureCode.PassphraseRequired
             or SshFailureCode.KeyFileInvalid or SshFailureCode.KeyFileNotFound or SshFailureCode.NoSupportedAuth
             or SshFailureCode.PageantKeyUnavailable or SshFailureCode.PageantNoIdentities
-            or SshFailureCode.TooManyAuthFailures or SshFailureCode.KeyboardInteractiveNoPassword => "GatewayDiagnosticAuth",
+            or SshFailureCode.TooManyAuthFailures or SshFailureCode.KeyboardInteractiveNoPassword
+            or SshFailureCode.AgentKeyNotLoaded => "GatewayDiagnosticAuth",
         _ => "GatewayDiagnosticUnavailable"
     };
 

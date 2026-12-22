@@ -347,7 +347,8 @@ public sealed partial class TunnelManager
         cleanup();
 
         // Type and HResult only: an exception message can hold a host, a port, a path, a user
-        // name or a fingerprint, and none of them belongs in the log or in the user's text.
+        // name or a fingerprint. None of them belongs in the log, and they reach the user's text
+        // only through a typed property, never through the message.
         string failureLog = $"Tunnel opening failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}";
         if (ex is OperationCanceledException)
         {
@@ -384,6 +385,12 @@ public sealed partial class TunnelManager
             _ when FailureClassifier.IsAgentNotAnswering(ex) => BuildDescribedByCodeResult(SshFailureCode.AuthTimeout) with
             {
                 MessageKey = TunnelMessageKeys.MessageKeyAgentNotAnswering
+            },
+            // Only gateways are dialled here, so the sentence can always say gateway.
+            SshAgentKeyNotLoadedException notLoaded => BuildDescribedByCodeResult(SshFailureCode.AgentKeyNotLoaded) with
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyGatewayAgentKeyNotLoaded,
+                MessageArguments = [ServerPromptText.Sanitize(notLoaded.Fingerprint)]
             },
             _ => BuildDescribedByCodeResult(FailureClassifier.Classify(ex, connectionParams).Code)
         };
