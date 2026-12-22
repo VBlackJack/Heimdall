@@ -53,6 +53,17 @@ public sealed class PasswordPresetListLanguageSourceTests
         Assert.DoesNotContain("SelectedIndex", rename, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void EveryTranslatedEntry_IsRecordedForTheNextLanguageChange()
+    {
+        SourceStatements.AssertStatementChain(
+            ViewMethod("private void AddLocalizedPresetHeader("),
+            "_translatedPresetItems.Add((header, labelKey));");
+        SourceStatements.AssertStatementChain(
+            ViewMethod("private void AddLocalizedPresetItem("),
+            "_translatedPresetItems.Add((AddPresetItem(L(labelKey), entry), labelKey));");
+    }
+
     private static string ViewMethod(string signature) => SourceStatements.Method(
         SourceStatements.Logic("src", "Heimdall.App", "Views", "Tools", "PasswordGeneratorView.xaml.cs"),
         signature);

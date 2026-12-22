@@ -34,6 +34,8 @@ public sealed class NetworkCartographyLanguageSourceTests
         string fromTexts = SourceStatements.AssertStatementChain(method, RefreshTextsStatement);
 
         SourceStatements.AssertStatementChain("{" + fromTexts, RefreshViewStatement);
+        // Refilling the history list would drop the chosen comparison.
+        Assert.DoesNotContain("PopulateHistory", method, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -44,7 +46,7 @@ public sealed class NetworkCartographyLanguageSourceTests
         SourceStatements.AssertStatementChain(
             method,
             "if (CmbHistory.Items.Count > 0",
-            "noComparison.Content = L(NoComparisonKey);");
+            "noComparison.Content = L(LocaleKeyNoComparison);");
 
         Assert.DoesNotContain("CmbHistory.Items.Clear", method, StringComparison.Ordinal);
         Assert.DoesNotContain("CmbHistory.SelectedIndex", method, StringComparison.Ordinal);

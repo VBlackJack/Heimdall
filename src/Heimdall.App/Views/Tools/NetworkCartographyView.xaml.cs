@@ -43,7 +43,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
     private const int DefaultDepthIndex = 0;
 
     private const string KbClearFailedKey = "ToolNetMapErrorKbClearFailed";
-    private const string NoComparisonKey = "ToolNetMapNoComparison";
+    private const string LocaleKeyNoComparison = "ToolNetMapNoComparison";
 
     private LocalizationManager? _localizer;
     private bool _disposed;
@@ -191,7 +191,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
         // list is still empty on the first call.
         if (CmbHistory.Items.Count > 0 && CmbHistory.Items[0] is ComboBoxItem noComparison)
         {
-            noComparison.Content = L(NoComparisonKey);
+            noComparison.Content = L(LocaleKeyNoComparison);
         }
 
         System.Windows.Automation.AutomationProperties.SetName(TxtSubnet, L("ToolNetMapSubnet"));
@@ -671,7 +671,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
     {
         _historyList = _vm.GetHistoryList();
         CmbHistory.Items.Clear();
-        CmbHistory.Items.Add(new ComboBoxItem { Content = L(NoComparisonKey) });
+        CmbHistory.Items.Add(new ComboBoxItem { Content = L(LocaleKeyNoComparison) });
         foreach (var (_, timestamp, subnet) in _historyList)
         {
             CmbHistory.Items.Add(new ComboBoxItem
