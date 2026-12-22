@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Reflection;
+
 namespace Heimdall.Sftp.Tests;
 
 /// <summary>
@@ -23,6 +25,10 @@ namespace Heimdall.Sftp.Tests;
 public sealed class PrivilegedOldCoreutilsWriteRunTests
 {
     private const string Target = "srv/out.txt";
+
+    // The longest argument the Windows build of the shell takes; it silently cuts the rest. The
+    // run tests of the work directory pass their preamble and the whole write script as one.
+    private const int WindowsShellArgumentLimit = 8186;
 
     // What the old sync prints: no --file-system in the help, and a refusal of -f.
     private const string OldSync =
@@ -72,6 +78,22 @@ public sealed class PrivilegedOldCoreutilsWriteRunTests
         Assert.True(run.ExitCode != 0, run.Describe());
         Assert.Contains("Input/output error", run.Describe(), StringComparison.Ordinal);
         Assert.False(tree.Exists(Target), "a payload that was not flushed was published.");
+    }
+
+    [Fact]
+    public void TheWriteScript_StillFitsTheShellTheRunTestsUse()
+    {
+        string preamble = (string)typeof(PrivilegedWorkDirectoryRunTests)
+            .GetField("Preamble", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetRawConstantValue()!;
+        string script = PrivilegedWorkDirectoryTextTests.ScriptOf(
+            PrivilegedFileCommands.BuildAtomicWriteBody(Target, overwrite: false));
+
+        int length = preamble.Length + script.Length;
+
+        Assert.True(
+            length <= WindowsShellArgumentLimit,
+            $"{length} characters; the shell cuts the argument after {WindowsShellArgumentLimit}.");
     }
 
     private static void AddScript(string directory, string name, string script)
