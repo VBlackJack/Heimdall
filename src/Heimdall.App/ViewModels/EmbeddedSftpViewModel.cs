@@ -125,6 +125,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     private readonly object _loadCtsGate = new();
     private CancellationTokenSource? _loadCts;
     private string? _pendingSelectPath;
+
+    // Set when the filter or the hidden-files switch changed while a listing was running.
+    private bool _viewChangedWhileLoading;
     private readonly object _lifecycleCtsGate = new();
     private readonly object _transferCtsGate = new();
     private CancellationTokenSource? _lifecycleCts = new();
@@ -932,9 +935,24 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// Reloads the current directory after an operation of the pane. The user did not ask for this
     /// listing, so it never raises the question of listing as root.
     /// </summary>
-    internal Task RefreshAfterOperationAsync()
+    /// <returns><see langword="false"/> when the folder was asked for and could not be listed.</returns>
+    internal async Task<bool> RefreshAfterOperationAsync()
     {
-        return LoadDirectoryCoreAsync(CurrentPath, pushToHistory: false, initiator: SftpSudoInitiator.Background);
+        LoadDirectoryOutcome outcome = await LoadDirectoryCoreAsync(
+            CurrentPath,
+            pushToHistory: false,
+            initiator: SftpSudoInitiator.Background).ConfigureAwait(false);
+        return outcome != LoadDirectoryOutcome.Failed;
+    }
+
+    // Listing first: the refresh writes its own status over whatever came before it. No success
+    // message over a listing that failed, though: its error is what says the list is out of date.
+    private async Task ReportSuccessAfterRefreshAsync(string statusKey)
+    {
+        if (await RefreshAfterOperationAsync().ConfigureAwait(false))
+        {
+            await RunOnUiAsync(() => UpdateStatus(L10n(statusKey))).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -1510,25 +1528,52 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     [RelayCommand]
     public void AddBookmark()
     {
-        if (Bookmarks.Contains(CurrentPath))
+        // The store is asked first: the pane's own list may be behind what another pane stored.
+        if (HasBookmarkStore)
+        {
+            bool alreadyStored = _stateStore!.TryLoadBookmarks(_endpointKey)?.Contains(CurrentPath) == true;
+            if (_stateStore.AddBookmark(_endpointKey, CurrentPath) is not { } stored)
+            {
+                ReportBookmarkNotSaved();
+                return;
+            }
+
+            ReplaceBookmarks(stored);
+            if (alreadyStored)
+            {
+                return;
+            }
+        }
+        else if (Bookmarks.Contains(CurrentPath))
         {
             return;
         }
+        else
+        {
+            Bookmarks.Add(CurrentPath);
+        }
 
-        Bookmarks.Add(CurrentPath);
-        PersistBookmarks();
         UpdateStatus(LF("SftpBookmarkAdded", CurrentPath));
     }
 
     /// <summary>Removes a bookmark. The menu used to promise a management it did not offer.</summary>
     public void RemoveBookmark(string path)
     {
-        if (!Bookmarks.Remove(path))
+        if (HasBookmarkStore)
+        {
+            if (_stateStore!.RemoveBookmark(_endpointKey, path) is not { } stored)
+            {
+                ReportBookmarkNotSaved();
+                return;
+            }
+
+            ReplaceBookmarks(stored);
+        }
+        else if (!Bookmarks.Remove(path))
         {
             return;
         }
 
-        PersistBookmarks();
         UpdateStatus(LF("SftpBookmarkRemoved", path));
     }
 
@@ -1551,23 +1596,31 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// <summary>Remembers where a download went, so the next folder picker opens there.</summary>
     internal void RememberDownloadFolder(string folder) => _stateStore?.SaveLastDownloadFolder(folder);
 
-    private void LoadBookmarksFromStore()
-    {
-        if (_stateStore is null || string.IsNullOrWhiteSpace(_endpointKey))
-        {
-            return;
-        }
+    private bool HasBookmarkStore => _stateStore is not null && !string.IsNullOrWhiteSpace(_endpointKey);
 
-        Bookmarks.Clear();
-        Bookmarks.AddRange(_stateStore.LoadBookmarks(_endpointKey));
+    /// <summary>
+    /// Takes the stored bookmarks, which another pane on the same server may have changed. A store
+    /// that cannot be read leaves the list of the pane as it is.
+    /// </summary>
+    internal void LoadBookmarksFromStore()
+    {
+        if (HasBookmarkStore && _stateStore!.TryLoadBookmarks(_endpointKey) is { } stored)
+        {
+            ReplaceBookmarks(stored);
+        }
     }
 
-    private void PersistBookmarks()
+    // The list goes back to what is stored, so nothing shows that a later load would take away.
+    private void ReportBookmarkNotSaved()
     {
-        if (_stateStore is not null && !string.IsNullOrWhiteSpace(_endpointKey))
-        {
-            _stateStore.SaveBookmarks(_endpointKey, Bookmarks);
-        }
+        LoadBookmarksFromStore();
+        SetErrorStatus(L10n("SftpBookmarkNotSaved"));
+    }
+
+    private void ReplaceBookmarks(IReadOnlyList<string> stored)
+    {
+        Bookmarks.Clear();
+        Bookmarks.AddRange(stored);
     }
 
     /// <summary>
@@ -1740,7 +1793,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 _localizer,
                 item => DescribeUploadCollision(item, inventory));
             FileConflictDialogResult? dialogResult = await _fileConflictDialogPresenter
-                .ShowAsync(dialogViewModel);
+                .ShowAsync(dialogViewModel, ct);
             if (dialogResult is null)
             {
                 return new UploadPlanOutcome(
@@ -2947,8 +3000,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
 
             RequestSelectAfterRefresh(remotePath);
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessMkdir")));
-            await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await ReportSuccessAfterRefreshAsync("SftpSuccessMkdir").ConfigureAwait(false);
         }
         catch (SudoDestinationExistsException)
         {
@@ -3306,8 +3358,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failures.Count == 0)
             {
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessDelete")));
-                await RefreshAfterOperationAsync().ConfigureAwait(false);
+                await ReportSuccessAfterRefreshAsync("SftpSuccessDelete").ConfigureAwait(false);
                 return;
             }
 
@@ -3701,8 +3752,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failedNames.Count == 0)
             {
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpChmodSuccess")));
-                await RefreshAfterOperationAsync().ConfigureAwait(false);
+                await ReportSuccessAfterRefreshAsync("SftpChmodSuccess").ConfigureAwait(false);
                 return;
             }
 
@@ -4055,7 +4105,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
 
         LoadDirectoryOutcome outcome = LoadDirectoryOutcome.Failed;
-        await RunOnUiAsync(() => IsLoading = true);
+        await RunOnUiAsync(() =>
+        {
+            _viewChangedWhileLoading = false;
+            IsLoading = true;
+        });
 
         using CancellationTokenSource loadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_loadCtsGate)
@@ -4198,7 +4252,17 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
 
             Interlocked.Exchange(ref _loadGate, 0);
-            await RunOnUiAsync(() => IsLoading = false);
+            await RunOnUiAsync(() =>
+            {
+                IsLoading = false;
+
+                // A listing applies the filter itself. One that did not leaves the previous list
+                // on screen, which still has to follow what was typed meanwhile.
+                if (_viewChangedWhileLoading && outcome != LoadDirectoryOutcome.Listed)
+                {
+                    ApplyFilterAndSort();
+                }
+            });
         }
 
         return outcome;
@@ -4248,20 +4312,19 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         }
     }
 
-    partial void OnFilterTextChanged(string value)
-    {
-        if (!IsLoading)
-        {
-            ApplyFilterAndSort();
-        }
-    }
+    partial void OnFilterTextChanged(string value) => ApplyViewChange();
 
-    partial void OnShowHiddenChanged(bool value)
+    partial void OnShowHiddenChanged(bool value) => ApplyViewChange();
+
+    private void ApplyViewChange()
     {
-        if (!IsLoading)
+        if (IsLoading)
         {
-            ApplyFilterAndSort();
+            _viewChangedWhileLoading = true;
+            return;
         }
+
+        ApplyFilterAndSort();
     }
 
     private Task RunOnUiAsync(Action action)

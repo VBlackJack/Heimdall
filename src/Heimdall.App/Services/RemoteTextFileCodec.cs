@@ -161,13 +161,21 @@ internal static class RemoteTextFileCodec
         decodedWithFallback = true;
     }
 
+    /// <summary>The document a Latin-1 file is written with once the user agreed to make it UTF-8.</summary>
+    internal static RemoteTextDocument Utf8Document(string text)
+        => DocumentFor(RecoveredEditEncodingKind.Utf8, ReadOnlyMemory<byte>.Empty) with { Text = text };
+
+    /// <summary>
+    /// Writes <paramref name="text"/> in the document's encoding. A character that encoding has no
+    /// place for throws <see cref="EncoderFallbackException"/> before any file is touched.
+    /// </summary>
     internal static async Task WriteAsync(
         string filePath,
         string text,
         RemoteTextDocument document,
         CancellationToken cancellationToken = default)
     {
-        byte[] content = document.Encoding.GetBytes(text);
+        byte[] content = StrictCopyOf(document.Encoding).GetBytes(text);
         byte[] bytes = GC.AllocateUninitializedArray<byte>(
             document.Preamble.Length + content.Length);
         document.Preamble.Span.CopyTo(bytes);
@@ -244,11 +252,7 @@ internal static class RemoteTextFileCodec
 
         try
         {
-            // A strict copy of the document's encoding: Latin-1 would otherwise turn every
-            // character it has no place for into a question mark and keep a different text.
-            Encoding strict = (Encoding)document.Encoding.Clone();
-            strict.EncoderFallback = EncoderFallback.ExceptionFallback;
-            return Combine(document.Preamble.Span, strict.GetBytes(text));
+            return Combine(document.Preamble.Span, StrictCopyOf(document.Encoding).GetBytes(text));
         }
         catch (EncoderFallbackException)
         {
@@ -283,9 +287,13 @@ internal static class RemoteTextFileCodec
         };
     }
 
-    private static Encoding CreateStrictLatin1()
+    private static Encoding CreateStrictLatin1() => StrictCopyOf(Encoding.Latin1);
+
+    // Latin-1 would otherwise turn every character it has no place for into a question mark and
+    // write a different text.
+    private static Encoding StrictCopyOf(Encoding encoding)
     {
-        Encoding strict = (Encoding)Encoding.Latin1.Clone();
+        Encoding strict = (Encoding)encoding.Clone();
         strict.EncoderFallback = EncoderFallback.ExceptionFallback;
         return strict;
     }

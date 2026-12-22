@@ -32,6 +32,15 @@ public sealed record FileConflictDialogResult(IReadOnlyList<FileConflictDecision
 internal interface IFileConflictDialogPresenter
 {
     Task<FileConflictDialogResult?> ShowAsync(FileConflictDialogViewModel viewModel);
+
+    /// <summary>
+    /// Asks a question that is withdrawn when <paramref name="cancellationToken"/> is cancelled. A
+    /// default implementation asks the ordinary question, so existing implementations need no change.
+    /// </summary>
+    Task<FileConflictDialogResult?> ShowAsync(
+        FileConflictDialogViewModel viewModel,
+        CancellationToken cancellationToken)
+        => ShowAsync(viewModel);
 }
 
 /// <summary>Labelled resolution option displayed by each conflict row.</summary>

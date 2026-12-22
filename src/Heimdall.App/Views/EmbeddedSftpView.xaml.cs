@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -1455,12 +1456,20 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     }
 
     /// <summary>
-    /// Pastes what the user last cut or copied: the remote clipboard when it holds entries, otherwise
-    /// the files Explorer put on the Windows clipboard.
+    /// Pastes what the user last cut or copied: the remote clipboard when it holds entries, unless
+    /// Explorer put files on the Windows clipboard since, in which case those files.
     /// </summary>
     private void PasteFromAnyClipboard()
     {
-        if (_viewModel.HasClipboard && _viewModel.IsConnected)
+        bool canPasteRemote = _viewModel.HasClipboard && _viewModel.IsConnected;
+
+        // The two numbers are compared first: reading the list of files opens the Windows clipboard,
+        // and is only needed when something may have been put there since the remote copy.
+        if (canPasteRemote
+            && !EmbeddedSftpViewModel.ExplorerCopyIsNewer(
+                _viewModel.Clipboard!.WindowsClipboardSequence,
+                WindowsClipboardSequence.Current(),
+                clipboardHoldsFiles: true))
         {
             _viewModel.PasteCommand.Execute(null);
             return;
@@ -1469,6 +1478,10 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         if (ClipboardHasFileDrop())
         {
             OnCtxPasteFromExplorerClick(this, new RoutedEventArgs());
+        }
+        else if (canPasteRemote)
+        {
+            _viewModel.PasteCommand.Execute(null);
         }
     }
 
@@ -1714,6 +1727,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     private void OnBookmarksClick(object sender, RoutedEventArgs e)
     {
+        _viewModel.LoadBookmarksFromStore();
         if (_viewModel.Bookmarks.Count == 0)
         {
             UpdateStatus(L("SftpBookmarkEmpty"));
@@ -2239,8 +2253,12 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     {
         if (FileListView.SelectedItem is SftpFileInfo file)
         {
-            Clipboard.SetText(file.FullPath);
-            UpdateStatus(LF("SftpStatusPathCopied", file.FullPath));
+            bool copied = VncClipboardAccess.TrySetText(
+                Clipboard.SetText,
+                file.FullPath,
+                ex => Core.Logging.FileLogger.Warn(
+                    $"[EmbeddedSftpView] copy path failed: {ex.GetType().Name} 0x{ex.HResult:X8}"));
+            UpdateStatus(copied ? LF("SftpStatusPathCopied", file.FullPath) : L("PropertiesCopyFailed"));
         }
     }
 
@@ -2465,6 +2483,23 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
                             when (inlineEditorCancellation.IsCancellationRequested)
                         {
                             return false;
+                        }
+                        catch (EncoderFallbackException encodingEx)
+                        {
+                            RemoteTextDocument? converted = await SaveAsUtf8OnConsentAsync(
+                                localPath,
+                                savedContent,
+                                document,
+                                encodingEx,
+                                ReportInlineSaveFailure,
+                                inlineEditorCancellation);
+                            if (converted is null)
+                            {
+                                return false;
+                            }
+
+                            document = converted;
+                            editorView.NoteConvertedToUtf8();
                         }
                         catch (Exception localWriteEx)
                         {
@@ -3538,6 +3573,55 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP could not read the remote stamp ({ex.GetType().Name}, HResult 0x{ex.HResult:X8})");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The staged copy could not hold a character of the edit. For a file read as Latin-1, asks
+    /// whether to make it UTF-8 and returns the document it was then written with; null when the
+    /// save stops here.
+    /// </summary>
+    private async Task<RemoteTextDocument?> SaveAsUtf8OnConsentAsync(
+        string localPath,
+        string text,
+        RemoteTextDocument document,
+        EncoderFallbackException refusal,
+        Action<Exception> report,
+        CancellationToken ct)
+    {
+        if (_disposed || ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        IDialogService? dialogService = _dialogService;
+        if (!document.DecodedWithFallback || dialogService is null)
+        {
+            report(refusal);
+            return null;
+        }
+
+        try
+        {
+            if (!await EmbeddedEditorViewModel.ConfirmSaveAsUtf8Async(dialogService, L, ct)
+                || _disposed
+                || ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            RemoteTextDocument converted = RemoteTextFileCodec.Utf8Document(text);
+            await RemoteTextFileCodec.WriteAsync(localPath, text, converted, ct);
+            return converted;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            report(ex);
             return null;
         }
     }

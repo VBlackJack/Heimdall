@@ -263,6 +263,10 @@ public sealed partial class EmbeddedSftpViewModel
     }
 
     /// <summary>Starts the queue again when jobs wait and nothing is running them.</summary>
+    /// <remarks>
+    /// The caller can be on a pool thread, after a paste, a move or a delete. The pump is started
+    /// through the dispatcher: it would otherwise run the whole batch, and the conflict dialog, there.
+    /// </remarks>
     internal void ResumeTransferQueue()
     {
         bool start = false;
@@ -277,7 +281,7 @@ public sealed partial class EmbeddedSftpViewModel
 
         if (start)
         {
-            _ = PumpTransferQueueAsync();
+            _ = _uiDispatcher.InvokeAsync(() => { _ = PumpTransferQueueAsync(); });
         }
     }
 
@@ -294,6 +298,12 @@ public sealed partial class EmbeddedSftpViewModel
             if (state == TransferStartState.Unavailable)
             {
                 CancelQueuedJobs();
+            }
+            else if (!SampleTransferState().IsTransferInProgress)
+            {
+                // The slot was released while this pump still counted as running, so the resume
+                // that release asked for started nothing.
+                ResumeTransferQueue();
             }
 
             return;
@@ -459,7 +469,8 @@ public sealed partial class EmbeddedSftpViewModel
     }
 
     /// <summary>Runs a failed or cancelled batch again from its original request.</summary>
-    [RelayCommand]
+    // Concurrent: the command awaits the whole batch, and was disabled for every other one until then.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RetryJob(SftpTransferJob? job)
     {
         if (job is null || !job.CanRetry || _disposed || _browser is null)
@@ -812,7 +823,7 @@ public sealed partial class EmbeddedSftpViewModel
                     _localizer,
                     item => DescribeDownloadCollision(ops[item.Index]));
                 FileConflictDialogResult? dialogResult = await _fileConflictDialogPresenter
-                    .ShowAsync(dialogViewModel);
+                    .ShowAsync(dialogViewModel, ct);
                 if (dialogResult is null)
                 {
                     UpdateStatus(L10n("SftpStatusTransferCancelled"));

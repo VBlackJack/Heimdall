@@ -625,7 +625,11 @@ public partial class LocalFileBrowserView : UserControl
     {
         if (FileListView.SelectedItem is LocalFileEntry entry)
         {
-            Clipboard.SetText(entry.FullPath);
+            _viewModel.ReportCopyPathResult(VncClipboardAccess.TrySetText(
+                Clipboard.SetText,
+                entry.FullPath,
+                ex => Heimdall.Core.Logging.FileLogger.Warn(
+                    $"[LocalFileBrowser] copy path failed: {ex.GetType().Name} 0x{ex.HResult:X8}")));
         }
     }
 

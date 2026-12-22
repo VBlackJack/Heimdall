@@ -75,6 +75,9 @@ internal sealed class ScriptedRemoteBrowser : IRemoteBrowser
     /// <summary>Hook run when a rename starts.</summary>
     public Func<string, string, CancellationToken, Task>? RenameHandler { get; set; }
 
+    /// <summary>Answers a server-side copy; throw to fail it.</summary>
+    public Func<string, string, CancellationToken, Task>? CopyHandler { get; set; }
+
     public List<(string Remote, string Local, bool Overwrite)> Downloads { get; } = [];
 
     public List<(string Local, string Remote, bool Overwrite)> Uploads { get; } = [];
@@ -206,7 +209,7 @@ internal sealed class ScriptedRemoteBrowser : IRemoteBrowser
     }
 
     public Task CopyAsync(string sourcePath, string destinationPath, bool recursive, CancellationToken ct = default)
-        => Task.CompletedTask;
+        => CopyHandler?.Invoke(sourcePath, destinationPath, ct) ?? Task.CompletedTask;
 
     public void Disconnect() => IsConnected = false;
 

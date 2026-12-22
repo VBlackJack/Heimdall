@@ -63,4 +63,11 @@ public sealed record SftpClipboardContent(
     string SourceDirectory,
     SftpClipboardMode Mode,
     string SourceEndpointKey,
-    IRemoteBrowser? SourceBrowser = null);
+    IRemoteBrowser? SourceBrowser = null)
+{
+    /// <summary>
+    /// The Windows clipboard sequence number when the entries were cut or copied, so a paste can
+    /// tell whether something was put on that clipboard since. 0 when unknown.
+    /// </summary>
+    public uint WindowsClipboardSequence { get; init; }
+}

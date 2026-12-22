@@ -34,6 +34,24 @@ public interface ISftpBrowserStateStore
     /// <summary>Replaces the bookmarked remote paths of one server.</summary>
     void SaveBookmarks(string endpointKey, IReadOnlyList<string> bookmarks);
 
+    /// <summary>
+    /// Gets the bookmarked remote paths of one server, or <see langword="null"/> when the store
+    /// cannot be read: that is not the same as a server with no bookmark.
+    /// </summary>
+    IReadOnlyList<string>? TryLoadBookmarks(string endpointKey);
+
+    /// <summary>
+    /// Adds one path to the bookmarks of a server, keeping what is already stored.
+    /// </summary>
+    /// <returns>The stored bookmarks, or <see langword="null"/> when the change could not be stored.</returns>
+    IReadOnlyList<string>? AddBookmark(string endpointKey, string path);
+
+    /// <summary>
+    /// Removes one path from the bookmarks of a server, keeping the others stored.
+    /// </summary>
+    /// <returns>The stored bookmarks, or <see langword="null"/> when the change could not be stored.</returns>
+    IReadOnlyList<string>? RemoveBookmark(string endpointKey, string path);
+
     /// <summary>Gets the folder the last download went to, or <see langword="null"/> when there is none.</summary>
     string? LoadLastDownloadFolder();
 
@@ -77,6 +95,10 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
 
     /// <inheritdoc />
     public IReadOnlyList<string> LoadBookmarks(string endpointKey)
+        => TryLoadBookmarks(endpointKey) ?? [];
+
+    /// <inheritdoc />
+    public IReadOnlyList<string>? TryLoadBookmarks(string endpointKey)
     {
         if (string.IsNullOrWhiteSpace(endpointKey))
         {
@@ -85,7 +107,11 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
 
         lock (_gate)
         {
-            State state = Read();
+            if (Read() is not { } state)
+            {
+                return null;
+            }
+
             return state.Bookmarks.TryGetValue(endpointKey, out List<string>? bookmarks)
                 ? [.. bookmarks]
                 : [];
@@ -103,17 +129,78 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
 
         lock (_gate)
         {
-            State state = Read();
-            if (bookmarks.Count == 0)
+            if (Read() is not { } state)
             {
-                state.Bookmarks.Remove(endpointKey);
-            }
-            else
-            {
-                state.Bookmarks[endpointKey] = [.. bookmarks];
+                return;
             }
 
+            Replace(state, endpointKey, bookmarks);
             Write(state);
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string>? AddBookmark(string endpointKey, string path)
+        => ChangeBookmarks(endpointKey, path, static (bookmarks, changed) =>
+        {
+            if (bookmarks.Contains(changed))
+            {
+                return false;
+            }
+
+            bookmarks.Add(changed);
+            return true;
+        });
+
+    /// <inheritdoc />
+    public IReadOnlyList<string>? RemoveBookmark(string endpointKey, string path)
+        => ChangeBookmarks(endpointKey, path, static (bookmarks, changed) => bookmarks.Remove(changed));
+
+    // Read, change and write under one lock: a pane that wrote its own whole list back erased what
+    // another pane had added since it loaded.
+    private IReadOnlyList<string>? ChangeBookmarks(
+        string endpointKey,
+        string path,
+        Func<List<string>, string, bool> change)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (string.IsNullOrWhiteSpace(endpointKey))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            if (Read() is not { } state)
+            {
+                return null;
+            }
+
+            List<string> bookmarks = state.Bookmarks.TryGetValue(endpointKey, out List<string>? stored)
+                ? [.. stored]
+                : [];
+            if (change(bookmarks, path))
+            {
+                Replace(state, endpointKey, bookmarks);
+                if (!Write(state))
+                {
+                    return null;
+                }
+            }
+
+            return bookmarks;
+        }
+    }
+
+    private static void Replace(State state, string endpointKey, IReadOnlyList<string> bookmarks)
+    {
+        if (bookmarks.Count == 0)
+        {
+            state.Bookmarks.Remove(endpointKey);
+        }
+        else
+        {
+            state.Bookmarks[endpointKey] = [.. bookmarks];
         }
     }
 
@@ -122,7 +209,7 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
     {
         lock (_gate)
         {
-            return Read().LastDownloadFolder;
+            return Read()?.LastDownloadFolder;
         }
     }
 
@@ -133,13 +220,19 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
 
         lock (_gate)
         {
-            State state = Read();
+            if (Read() is not { } state)
+            {
+                return;
+            }
+
             state.LastDownloadFolder = folder;
             Write(state);
         }
     }
 
-    private State Read()
+    // Null when the file is there but cannot be read: writing then would replace what every server
+    // had stored with what one pane knows. A corrupt file holds nothing to keep and reads as empty.
+    private State? Read()
     {
         try
         {
@@ -151,14 +244,19 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
             string json = File.ReadAllText(_filePath, Encoding.UTF8);
             return JsonSerializer.Deserialize<State>(json) ?? new State();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException ex)
+        {
+            FileLogger.Warn($"[SftpBrowserStateStore] The saved state is corrupt: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return new State();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             FileLogger.Warn($"[SftpBrowserStateStore] The saved state could not be read: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            return new State();
+            return null;
         }
     }
 
-    private void Write(State state)
+    private bool Write(State state)
     {
         try
         {
@@ -173,10 +271,12 @@ public sealed class SftpBrowserStateStore : ISftpBrowserStateStore
             string tempPath = _filePath + TempSuffix;
             File.WriteAllText(tempPath, JsonSerializer.Serialize(state, SerializerOptions), new UTF8Encoding(false));
             File.Move(tempPath, _filePath, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             FileLogger.Warn($"[SftpBrowserStateStore] The state could not be saved: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return false;
         }
     }
 

@@ -955,6 +955,24 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         EmptyFolderText = ShowEmptyFolder ? L10n("FileBrowserEmptyFolder") : string.Empty;
     }
 
+    /// <summary>
+    /// Says that the clipboard could not take a copied path, and takes that message back when a
+    /// later copy works.
+    /// </summary>
+    internal void ReportCopyPathResult(bool copied)
+    {
+        string failure = L10n("PropertiesCopyFailed");
+        if (!copied)
+        {
+            StatusText = failure;
+            IsErrorStatus = true;
+        }
+        else if (string.Equals(StatusText, failure, StringComparison.Ordinal))
+        {
+            UpdateStatusText();
+        }
+    }
+
     private void UpdateStatusText()
     {
         IsErrorStatus = false;

@@ -46,6 +46,16 @@ public sealed partial class EmbeddedSftpViewModel
     public static bool CanPasteFromExternalClipboard(bool clipboardHasFileDrop, bool isConnected)
         => clipboardHasFileDrop && isConnected;
 
+    /// <summary>
+    /// Whether the files on the Windows clipboard were copied after the remote entries were: the
+    /// last copy made is the one a paste means. An unknown number (0) never says so.
+    /// </summary>
+    internal static bool ExplorerCopyIsNewer(uint sequenceAtCopy, uint sequenceNow, bool clipboardHoldsFiles)
+        => clipboardHoldsFiles
+            && sequenceAtCopy != 0
+            && sequenceNow != 0
+            && sequenceNow != sequenceAtCopy;
+
     [RelayCommand]
     private void CutSelected() => SetClipboard(SftpClipboardMode.Cut);
 
@@ -76,7 +86,10 @@ public sealed partial class EmbeddedSftpViewModel
             CurrentPath,
             mode,
             EndpointKey,
-            _browser));
+            _browser)
+        {
+            WindowsClipboardSequence = Services.WindowsClipboardSequence.Current(),
+        });
 
         (string oneKey, string otherKey) = mode == SftpClipboardMode.Cut
             ? ("SftpStatusCutOne", "SftpStatusCut")
@@ -256,8 +269,7 @@ public sealed partial class EmbeddedSftpViewModel
                 });
             }
 
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusPasteComplete")));
-            await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await ReportSuccessAfterRefreshAsync("SftpStatusPasteComplete").ConfigureAwait(false);
 
             if (skippedUnsupportedPaths.Count > 0)
             {
@@ -292,6 +304,8 @@ public sealed partial class EmbeddedSftpViewModel
                 });
             }
 
+            // Part of the paste may have landed. Listing first, so the outcome is what stays.
+            await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ReportOperationOutcome(ex));
         }
     }
@@ -582,7 +596,7 @@ public sealed partial class EmbeddedSftpViewModel
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP could not refresh the destination after a cross-endpoint paste: {ex.GetType().Name}");
+                $"EmbeddedSFTP could not refresh the destination after a paste or a duplication: {ex.GetType().Name}");
         }
     }
 
@@ -920,8 +934,7 @@ public sealed partial class EmbeddedSftpViewModel
                 existingNames.Add(targetName);
             }
 
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusDuplicateComplete")));
-            await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await ReportSuccessAfterRefreshAsync("SftpStatusDuplicateComplete").ConfigureAwait(false);
 
             if (skippedUnsupportedPaths.Count > 0)
             {
@@ -936,6 +949,8 @@ public sealed partial class EmbeddedSftpViewModel
         }
         catch (Exception ex)
         {
+            // Part of the duplication may have landed. Listing first, so the outcome is what stays.
+            await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ReportOperationOutcome(ex));
         }
         finally
