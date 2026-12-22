@@ -2955,8 +2955,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             }
 
             RequestSelectAfterRefresh(remotePath);
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessMkdir")));
+            // Listing first: the refresh writes its own status over whatever came before it.
             await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessMkdir")));
         }
         catch (SudoDestinationExistsException)
         {
@@ -3314,8 +3315,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failures.Count == 0)
             {
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessDelete")));
+                // Listing first: the refresh writes its own status over whatever came before it.
                 await RefreshAfterOperationAsync().ConfigureAwait(false);
+                await RunOnUiAsync(() => UpdateStatus(L10n("SftpSuccessDelete")));
                 return;
             }
 
@@ -3709,8 +3711,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             if (failedNames.Count == 0)
             {
-                await RunOnUiAsync(() => UpdateStatus(L10n("SftpChmodSuccess")));
+                // Listing first: the refresh writes its own status over whatever came before it.
                 await RefreshAfterOperationAsync().ConfigureAwait(false);
+                await RunOnUiAsync(() => UpdateStatus(L10n("SftpChmodSuccess")));
                 return;
             }
 

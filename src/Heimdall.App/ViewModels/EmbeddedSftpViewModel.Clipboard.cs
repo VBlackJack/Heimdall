@@ -269,8 +269,9 @@ public sealed partial class EmbeddedSftpViewModel
                 });
             }
 
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusPasteComplete")));
+            // Listing first: the refresh writes its own status over whatever came before it.
             await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusPasteComplete")));
 
             if (skippedUnsupportedPaths.Count > 0)
             {
@@ -935,8 +936,9 @@ public sealed partial class EmbeddedSftpViewModel
                 existingNames.Add(targetName);
             }
 
-            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusDuplicateComplete")));
+            // Listing first: the refresh writes its own status over whatever came before it.
             await RefreshAfterOperationAsync().ConfigureAwait(false);
+            await RunOnUiAsync(() => UpdateStatus(L10n("SftpStatusDuplicateComplete")));
 
             if (skippedUnsupportedPaths.Count > 0)
             {
