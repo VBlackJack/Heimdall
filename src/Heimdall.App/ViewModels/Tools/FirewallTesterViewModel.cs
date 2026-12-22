@@ -114,9 +114,11 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
         _lastHosts = [.. hosts];
         _lastPorts = [.. ports];
 
-        IsTesting = true;
+        // Before IsTesting: the view answers every change by showing the error that is set, so an
+        // error of the previous run would be shown, and announced, again.
         ShowError = false;
         ErrorText = string.Empty;
+        IsTesting = true;
         Completed = 0;
         Total = hosts.Count * ports.Count;
         OpenCount = 0;

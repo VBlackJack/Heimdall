@@ -46,6 +46,10 @@ public partial class FirewallTesterView : UserControl, IToolView
     private LocalizedText? _viewError;
     private bool _relocalizing;
 
+    // The "gateway removed" sentence on screen, while it still explains the route: until a
+    // gateway is chosen again, or an error takes its place.
+    private string? _routeNotice;
+
     public FirewallTesterView()
     {
         _vm = new FirewallTesterViewModel();
@@ -98,6 +102,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         HeatmapGrid.Children.Clear();
         HeatmapGrid.RowDefinitions.Clear();
         HeatmapGrid.ColumnDefinitions.Clear();
+        _routeNotice = null;
         _viewState.Reset();
         RefreshUiFromVm();
 
@@ -177,7 +182,7 @@ public partial class FirewallTesterView : UserControl, IToolView
             rewrite();
         }
 
-        _viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);
+        _viewState.RewriteError(_viewError?.Value ?? _routeNotice ?? _vm.ErrorText);
         _routeSelector?.Relocalize();
 
         if (HelpPanel.Visibility == Visibility.Visible)
@@ -192,6 +197,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         bool keepResultsVisible = false)
     {
         _viewError = new LocalizedText(render);
+        _routeNotice = null;
         _viewState.ShowError(
             _viewError.Value,
             showEmptyState: showEmptyState,
@@ -234,6 +240,9 @@ public partial class FirewallTesterView : UserControl, IToolView
             return;
         }
 
+        // An error of an earlier attempt must not stay above the results of this one.
+        _viewError = null;
+        ResetKeepingRouteNotice(showEmptyState: false);
         LblSummary.Text = string.Empty;
         HeatmapGrid.Children.Clear();
         HeatmapGrid.RowDefinitions.Clear();
@@ -264,8 +273,19 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
         else
         {
-            _viewState.Reset();
+            ResetKeepingRouteNotice();
             LblSummary.Text = string.Empty;
+        }
+    }
+
+    // Reset hides the error line. The route notice is put back without being announced again.
+    private void ResetKeepingRouteNotice(bool showEmptyState = true)
+    {
+        _viewState.Reset(showEmptyState);
+        if (_routeNotice is not null)
+        {
+            TxtError.Text = _routeNotice;
+            TxtError.Visibility = Visibility.Visible;
         }
     }
 
@@ -444,6 +464,12 @@ public partial class FirewallTesterView : UserControl, IToolView
 
     private void OnGatewaySelected(SshGatewayDto? gateway)
     {
+        // The fallback to a direct connection that goes with the notice passes null.
+        if (gateway is not null)
+        {
+            _routeNotice = null;
+        }
+
         _vm.SetGateway(gateway);
     }
 
@@ -567,11 +593,16 @@ public partial class FirewallTesterView : UserControl, IToolView
         if (_vm.ShowError)
         {
             _viewError = null;
+            if (!string.Equals(_vm.ErrorText, _routeNotice, StringComparison.Ordinal))
+            {
+                _routeNotice = null;
+            }
+
             _viewState.ShowError(_vm.ErrorText);
         }
         else if (!_vm.IsTesting && _vm.GetAllResults().Count == 0)
         {
-            _viewState.Reset();
+            ResetKeepingRouteNotice();
         }
     }
 
@@ -584,6 +615,8 @@ public partial class FirewallTesterView : UserControl, IToolView
         // Through the ViewModel, which is what the view's own refresh reads back.
         _vm.ShowError = false;
         _vm.ErrorText = message;
+        _viewError = null;
+        _routeNotice = message;
         _vm.ShowError = true;
     }
 
