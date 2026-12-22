@@ -743,7 +743,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("RSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not RSA.
         }
@@ -783,7 +783,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("ECDSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not ECDSA.
         }
@@ -807,7 +807,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("DSA", keySize, true, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not DSA.
         }
@@ -875,7 +875,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("RSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not RSA.
         }
@@ -915,7 +915,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("ECDSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not ECDSA.
         }
@@ -973,7 +973,7 @@ public static class SshKeyAuditEngine
                 Findings = BuildFindings("DSA", keySize, false, false, false, localize)
             };
         }
-        catch (CryptographicException)
+        catch (Exception ex) when (IsExpectedParseException(ex))
         {
             // Not DSA.
         }

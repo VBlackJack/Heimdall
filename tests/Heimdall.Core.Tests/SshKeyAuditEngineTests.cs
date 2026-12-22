@@ -207,6 +207,19 @@ public class SshKeyAuditEngineTests
         Assert.Null(result);
     }
 
+    // A damaged file must read as unparseable, not throw: one throw aborts a whole fleet scan.
+    [Theory]
+    [InlineData("-----BEGIN PRIVATE KEY-----\n!!!not base64!!!\n-----END PRIVATE KEY-----")]
+    [InlineData("-----BEGIN PRIVATE KEY-----\nAAAA")]
+    [InlineData("-----BEGIN PUBLIC KEY-----\n!!!not base64!!!\n-----END PUBLIC KEY-----")]
+    [InlineData("-----BEGIN PUBLIC KEY-----\nAAAA")]
+    public void Audit_DamagedPemBody_ReturnsNull(string input)
+    {
+        SshKeyAuditResult? result = SshKeyAuditEngine.Audit(input);
+
+        Assert.Null(result);
+    }
+
     [Fact]
     public void Audit_InputExceedingMaxKeyFileSize_ReturnsNull()
     {
