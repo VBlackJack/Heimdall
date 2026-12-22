@@ -171,15 +171,24 @@ public sealed class NetworkToolLanguageChangeTests
         vm.Port = string.Empty;
         vm.SelectedProfile = "custom";
         vm.CustomPorts = "443,8443";
-        await vm.CheckCommand.ExecuteAsync(null);
+        // The progress reports are posted: they are run here, in the order the UI thread runs
+        // them, instead of on pool threads in any order and after the assertions.
+        await QueuedSynchronizationContext.RunAndDrainAsync(() => vm.CheckCommand.ExecuteAsync(null));
         IReadOnlyList<CertInspectionSummary> results = vm.ScanResults;
+        string progress = vm.ProgressCount;
 
         await SwitchAsync(localizer, "fr");
         vm.RefreshLocalizedTexts();
 
         Assert.Equal("2 certificats trouvés sur 2 ports scannés", vm.ScanSummaryText);
-        Assert.Equal(string.Format(localizer["ToolCertScanProgress"], vm.ProgressValue, vm.ProgressMax), vm.ProgressCount);
         Assert.Same(results, vm.ScanResults);
+
+        // Spanish for the progress: the French wording of this count is the English one.
+        await SwitchAsync(localizer, "es");
+        vm.RefreshLocalizedTexts();
+
+        Assert.NotEqual(progress, vm.ProgressCount);
+        Assert.Equal(string.Format(localizer["ToolCertScanProgress"], 2, 2), vm.ProgressCount);
     }
 
     [Fact]
