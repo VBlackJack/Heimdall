@@ -77,6 +77,13 @@ public sealed class FtpBrowser
     /// <summary>How long a synchronous disconnect waits for the operation lock before forcing the teardown.</summary>
     private static readonly TimeSpan DefaultDisconnectLockTimeout = TimeSpan.FromMilliseconds(250);
     private readonly TimeSpan _disconnectLockTimeout;
+
+    /// <summary>How long a parent listing read by a delete may answer for another file of that folder.</summary>
+    private static readonly TimeSpan KeptListingLifetime = TimeSpan.FromSeconds(10);
+
+    // Read and written under _opLock only.
+    private KeptListing? _keptListing;
+    private readonly TimeProvider _clock = TimeProvider.System;
     private readonly FtpsCertificateStore _certificateStore;
     private readonly IFtpsCertificateVerifier _certificateVerifier;
     private AsyncFtpClient? _client;
@@ -136,6 +143,13 @@ public sealed class FtpBrowser
     internal FtpBrowser(TimeSpan disconnectLockTimeout)
         : this(new FtpsCertificateStore(), RejectingFtpsCertificateVerifier.Instance, disconnectLockTimeout)
     {
+    }
+
+    /// <summary>Lets a test age the kept parent listing.</summary>
+    internal FtpBrowser(TimeProvider clock)
+        : this(DefaultDisconnectLockTimeout)
+    {
+        _clock = clock;
     }
 
     private FtpBrowser(
@@ -311,6 +325,7 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
+            _keptListing = null;
             string targetPath = NormalizePath(path ?? CurrentDirectory);
             FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
             (result, rawNames, refused) = MapListing(items, targetPath);
@@ -475,6 +490,7 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
+            _keptListing = null;
             try
             {
                 IProgress<FtpProgress> progress = CreateProgress(fileName, totalBytes, isUpload: true);
@@ -534,6 +550,7 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
+            _keptListing = null;
             await client.CreateDirectory(path, ct).ConfigureAwait(false);
         }
         finally
@@ -557,7 +574,16 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
-            switch (await ReadEntryKindAsync(client, normalizedPath, ct).ConfigureAwait(false))
+            int slash = normalizedPath.LastIndexOf('/');
+            string parent = slash <= 0 ? "/" : normalizedPath[..slash];
+            string name = normalizedPath[(slash + 1)..];
+
+            if (await TryDeleteKeptFileAsync(client, normalizedPath, parent, name, ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            switch (await ReadEntryKindAsync(client, normalizedPath, parent, name, ct).ConfigureAwait(false))
             {
                 case RemoteEntryKind.Directory:
                     await DeleteDirectoryWithHiddenRetryAsync(client, normalizedPath, ct).ConfigureAwait(false);
@@ -569,6 +595,8 @@ public sealed class FtpBrowser
                     await DeleteWithoutRecursionAsync(client, normalizedPath, ct).ConfigureAwait(false);
                     break;
             }
+
+            _keptListing?.Entries.Remove(name);
         }
         finally
         {
@@ -599,6 +627,7 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
+            _keptListing = null;
             int refused = 0;
 
             foreach (string file in files)
@@ -713,27 +742,72 @@ public sealed class FtpBrowser
     /// The kind of an entry as the listing of its parent reports it, matched by exact name. An entry
     /// that is not listed is unknown: FluentFTP drops some link forms from its listings.
     /// </summary>
-    private static async Task<RemoteEntryKind> ReadEntryKindAsync(
+    private async Task<RemoteEntryKind> ReadEntryKindAsync(
         AsyncFtpClient client,
         string path,
+        string parent,
+        string name,
         CancellationToken ct)
     {
-        int slash = path.LastIndexOf('/');
-        string parent = slash <= 0 ? "/" : path[..slash];
-        string name = path[(slash + 1)..];
-
+        _keptListing = null;
+        long readAt = _clock.GetTimestamp();
         FtpListItem[] items = await client.GetListing(parent, FtpListOption.Auto, ct).ConfigureAwait(false);
-        List<RemoteEntryKind> kinds = items
-            .Where(item => string.Equals(item.Name, name, StringComparison.Ordinal))
-            .Select(ClassifyForDelete)
-            .ToList();
+        Dictionary<string, List<RemoteEntryKind>> entries = items
+            .GroupBy(static item => item.Name, StringComparer.Ordinal)
+            .ToDictionary(
+                static group => group.Key,
+                static group => group.Select(ClassifyForDelete).ToList(),
+                StringComparer.Ordinal);
+        _keptListing = new KeptListing(client, parent, readAt, entries);
+
+        if (!entries.TryGetValue(name, out List<RemoteEntryKind>? kinds))
+        {
+            return RemoteEntryKind.Unknown;
+        }
 
         if (kinds.Count > 1)
         {
             throw new IOException($"Refused to delete '{path}': the listing shows that name more than once.");
         }
 
-        return kinds.Count == 1 ? kinds[0] : RemoteEntryKind.Unknown;
+        return kinds[0];
+    }
+
+    /// <summary>
+    /// Sends DELE without a new listing for a name the kept listing shows exactly once, as a file.
+    /// That is the only thing the kept listing is trusted for: DELE neither recurses nor follows a
+    /// link, so a stale answer cannot widen the delete. Returns false when a fresh listing is needed,
+    /// which includes a refused DELE.
+    /// </summary>
+    private async Task<bool> TryDeleteKeptFileAsync(
+        AsyncFtpClient client,
+        string path,
+        string parent,
+        string name,
+        CancellationToken ct)
+    {
+        // The client is compared too: a forced disconnect tears it down without the lock.
+        if (_keptListing is not { } kept
+            || !ReferenceEquals(kept.Client, client)
+            || !string.Equals(kept.Parent, parent, StringComparison.Ordinal)
+            || _clock.GetElapsedTime(kept.ReadAt) > KeptListingLifetime
+            || !kept.Entries.TryGetValue(name, out List<RemoteEntryKind>? kinds)
+            || kinds is not [RemoteEntryKind.File])
+        {
+            return false;
+        }
+
+        try
+        {
+            await client.DeleteFile(path, ct).ConfigureAwait(false);
+        }
+        catch (FtpCommandException)
+        {
+            return false;
+        }
+
+        kept.Entries.Remove(name);
+        return true;
     }
 
     /// <summary>
@@ -858,6 +932,8 @@ public sealed class FtpBrowser
         try
         {
             AsyncFtpClient client = GetConnectedClient();
+
+            _keptListing = null;
 
             // RNFR/RNTO is free to replace the destination on many servers, so an existing
             // file or folder there is refused first. The window between this check and the
@@ -999,6 +1075,7 @@ public sealed class FtpBrowser
 
         _client.Dispose();
         _client = null;
+        _keptListing = null;
         _connected = false;
         _host = null;
         _username = null;
@@ -1486,6 +1563,12 @@ public sealed class FtpBrowser
                 isUpload));
         });
     }
+
+    private sealed record KeptListing(
+        AsyncFtpClient Client,
+        string Parent,
+        long ReadAt,
+        Dictionary<string, List<RemoteEntryKind>> Entries);
 
     private sealed class SynchronousFtpProgress : IProgress<FtpProgress>
     {

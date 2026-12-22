@@ -211,6 +211,10 @@ internal sealed class ScriptedFtpServer : IDisposable
                             await RetrieveAsync(stream, Follow(Resolve(cwd, argument)), data, ct);
                             data = null;
                             break;
+                        case "STOR":
+                            await StoreAsync(stream, Resolve(cwd, argument), data, ct);
+                            data = null;
+                            break;
                         case "QUIT":
                             await WriteAsync(stream, "221 bye", ct);
                             return;
@@ -229,6 +233,25 @@ internal sealed class ScriptedFtpServer : IDisposable
         {
             data?.Stop();
         }
+    }
+
+    private async Task StoreAsync(NetworkStream control, string path, TcpListener? data, CancellationToken ct)
+    {
+        if (data is null)
+        {
+            await WriteAsync(control, "425 no data connection", ct);
+            return;
+        }
+
+        await WriteAsync(control, "150 ready", ct);
+        using (TcpClient transfer = await data.AcceptTcpClientAsync(ct))
+        {
+            await transfer.GetStream().CopyToAsync(Stream.Null, ct);
+        }
+
+        data.Stop();
+        AddFile(path);
+        await WriteAsync(control, "226 stored", ct);
     }
 
     private string Reply(string command, string argument, string cwd)
