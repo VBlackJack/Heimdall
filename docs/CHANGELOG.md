@@ -18,6 +18,7 @@ All notable changes to Heimdall are documented in this file.
 - SSH key rotation: when the old key is still present in `authorized_keys2`, the result says so.
 - SSH key tools (deploy, fleet scan, rotate, manage) use the user, key and port inherited from the folder, and ask for a password when the only key is the one of the folder. A rotation no longer preselects the removal of a key that the folder still uses.
 - SSH agents: an agent that asks for a confirmation has 30 seconds to answer. A silent agent is reported as such, for tunnels too, instead of "Connection cancelled". A tunnel does not reconnect on it, and cancelling a connection or a tool stops the wait.
+- SSH server audit: cancelling an audit no longer lets one more probe start through a shared gateway.
 
 ## 2026-12-22: Host certificates apply to every connection, and generated keys work with OpenSSH
 
