@@ -74,6 +74,15 @@ public sealed class ImportOpenSshConfigRouteWarningTests
         Assert.DoesNotContain("directly", first.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Initialize_VeryLongGatewayChain_IsCut()
+    {
+        string hops = string.Join(',', Enumerable.Range(0, 32).Select(i => $"{new string('u', 100)}@gw{i}"));
+        ImportOpenSshConfigDialogViewModel viewModel = await PreviewAsync($"Host web\n  ProxyJump {hops}\n");
+
+        Assert.InRange(Assert.Single(viewModel.Items).GatewayChain.Length, 1, 600);
+    }
+
     private static async Task<ImportOpenSshConfigDialogViewModel> PreviewAsync(string config)
     {
         var rootPath = Path.Combine(Path.GetTempPath(), "heimdall-route-warning-tests", Guid.NewGuid().ToString("N"));

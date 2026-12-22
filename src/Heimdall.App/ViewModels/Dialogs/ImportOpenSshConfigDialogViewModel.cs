@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text;
 using Heimdall.App.Services.Import;
 using Heimdall.Core.Import;
 using Heimdall.Core.Localization;
@@ -29,6 +30,9 @@ public sealed class ImportOpenSshConfigDialogViewModel(
     LocalizationManager localizer,
     OpenSshConfigImporter importer) : ImportSessionsPreviewDialogViewModel(localizer)
 {
+    /// <summary>Characters of a gateway chain shown on one row.</summary>
+    internal const int MaxGatewayChainLength = 512;
+
     private readonly OpenSshConfigImporter _importer = importer;
 
     public override string DialogTitle => Localizer["DialogTitleImportOpenSshConfig"];
@@ -112,6 +116,9 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             OpenSshDiagnosticCode.LocalForwardLimitReached => "DiagLocalForwardLimitReached",
             OpenSshDiagnosticCode.HostNameTooLong => "DiagHostNameTooLong",
             OpenSshDiagnosticCode.MatchBlockRouteIgnored => "DiagMatchBlockRouteIgnored",
+            OpenSshDiagnosticCode.DirectiveValueTooLong => "DiagDirectiveValueTooLong",
+            OpenSshDiagnosticCode.DiagnosticLimitReached => "DiagImportDiagnosticsLimitReached",
+            OpenSshDiagnosticCode.PatternLimitReached => "WarnImportPatternLimitReached",
             _ => null
         };
 
@@ -139,7 +146,18 @@ public sealed class ImportOpenSshConfigDialogViewModel(
             return string.Empty;
         }
 
-        return string.Join(" -> ", steps.Select(FormatGatewayStep));
+        // The same long user can sit on every hop of every row.
+        var chain = new StringBuilder();
+        foreach (var step in steps)
+        {
+            chain.Append(chain.Length == 0 ? string.Empty : " -> ").Append(FormatGatewayStep(step));
+            if (chain.Length > MaxGatewayChainLength)
+            {
+                return string.Concat(chain.ToString(0, MaxGatewayChainLength), "...");
+            }
+        }
+
+        return chain.ToString();
     }
 
     private string FormatGatewayStep(OpenSshGatewayPreviewStep step)
