@@ -44,6 +44,10 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     private Task? _initialLoadTask;
     /// <summary>The comparison on screen, kept so its text can be written again.</summary>
     private ScanDiff? _shownDiff;
+    /// <summary>How <see cref="StatusText"/> was worded, or null when it was written as is.</summary>
+    private LocalizedText? _status;
+    /// <summary>How <see cref="ProgressText"/> was worded, or null when it was written as is.</summary>
+    private LocalizedText? _progressLine;
 
     [ObservableProperty] private string _subnet = string.Empty;
     [ObservableProperty] private bool _isScanning;
@@ -69,6 +73,28 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     [ObservableProperty] private IReadOnlyList<HostScanResult> _hostResults = [];
     [ObservableProperty] private NetworkScanSnapshot? _lastSnapshot;
     [ObservableProperty] private int _largeSubnetHostCount;
+
+    // A line written as is carries no way to word it again, and must not be replaced by the
+    // wording of the one before it.
+    partial void OnStatusTextChanged(string value) => _status = null;
+
+    partial void OnProgressTextChanged(string value) => _progressLine = null;
+
+    /// <summary>Writes the status line so that a language change can write it again.</summary>
+    /// <param name="render">Words the line. It must capture values that do not change.</param>
+    internal void ShowStatus(Func<string> render)
+    {
+        var status = new LocalizedText(render);
+        StatusText = status.Value;
+        _status = status;
+    }
+
+    private void ShowScanProgress(int completed, int total)
+    {
+        var line = new LocalizedText(() => string.Format(Lk("ToolNetMapScanProgress"), completed, total));
+        ProgressText = line.Value;
+        _progressLine = line;
+    }
 
     partial void OnSubnetChanged(string value)
     {
@@ -173,11 +199,24 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
     }
 
     /// <summary>
-    /// Writes again, in the current language, the texts that describe what is still on screen.
-    /// The status and progress lines report past events and are left as they were.
+    /// Writes again, in the current language, the texts that are still on screen. A status line
+    /// written as is, not through <see cref="ShowStatus"/>, stays as it was.
     /// </summary>
     public void RefreshLocalizedTexts()
     {
+        // Assigning the text forgets how it was worded, so that is put back afterwards.
+        if (_status is { } status)
+        {
+            StatusText = status.Value;
+            _status = status;
+        }
+
+        if (_progressLine is { } line)
+        {
+            ProgressText = line.Value;
+            _progressLine = line;
+        }
+
         // Empty means the initial load is not finished. CanClearKb is left alone on purpose:
         // computed during a scan it is false, and nothing would set it back.
         if (KbStatsText.Length > 0)
@@ -265,7 +304,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         var normalizedSubnet = NormalizeSubnet(Subnet);
         if (string.IsNullOrWhiteSpace(normalizedSubnet))
         {
-            SetError(Lk("ToolNetMapErrorEmptySubnet"));
+            SetError(() => Lk("ToolNetMapErrorEmptySubnet"));
             return;
         }
 
@@ -278,7 +317,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         LargeSubnetHostCount = ipList.Count;
         if (ipList.Count == 0)
         {
-            SetError(Lk("ToolNetMapErrorInvalidSubnet"));
+            SetError(() => Lk("ToolNetMapErrorInvalidSubnet"));
             return;
         }
 
@@ -288,8 +327,9 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         ProgressIsIndeterminate = true;
         ProgressValue = 0;
         ProgressMaximum = Math.Max(1, ipList.Count);
-        ProgressText = string.Format(Lk("ToolNetMapScanProgress"), 0, ipList.Count);
-        StatusText = string.Format(Lk("ToolNetMapStatusDiscovery"), 0, ipList.Count);
+        var addressCount = ipList.Count;
+        ShowScanProgress(0, addressCount);
+        ShowStatus(() => string.Format(Lk("ToolNetMapStatusDiscovery"), 0, addressCount));
 
         _cts?.Cancel();
         _cts?.Dispose();
@@ -356,9 +396,11 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
 
             var totalServices = snapshot.Hosts.Sum(host => host.Services.Count);
             var totalRoles = snapshot.Hosts.Count(host => host.PrimaryRole is not null);
-            StatusText = snapshot.Hosts.Count == 0
+            var hostCount = snapshot.Hosts.Count;
+            var duration = snapshot.Duration;
+            ShowStatus(() => hostCount == 0
                 ? Lk("ToolNetMapNoHostsFound")
-                : DescribeComplete(_localizer, snapshot.Hosts.Count, totalServices, totalRoles, snapshot.Duration, CultureInfo.CurrentCulture);
+                : DescribeComplete(_localizer, hostCount, totalServices, totalRoles, duration, CultureInfo.CurrentCulture));
 
             WriteStatsText(snapshot);
 
@@ -371,7 +413,8 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"NetworkCartography scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            SetError(string.Format(Lk("ToolNetMapErrorScanFailed"), ex.Message));
+            var reason = ex.Message;
+            SetError(() => string.Format(Lk("ToolNetMapErrorScanFailed"), reason));
         }
         finally
         {
@@ -403,7 +446,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         _knowledgeBase = KnowledgeBaseManager.CreateEmpty();
         await _store.SaveAsync(_knowledgeBase);
         UpdateKbStats();
-        StatusText = Lk("ToolNetMapKbCleared");
+        ShowStatus(() => Lk("ToolNetMapKbCleared"));
     }
 
     public void Dispose()
@@ -433,15 +476,14 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
 
         if (!string.IsNullOrEmpty(update.StatusKey))
         {
-            StatusText = FormatStatus(update.StatusKey, update.StatusArgs);
+            var statusKey = update.StatusKey;
+            var statusArgs = update.StatusArgs?.ToArray();
+            ShowStatus(() => FormatStatus(statusKey, statusArgs));
         }
 
         if (update.Phase is "Discovery" or "TunnelScan")
         {
-            ProgressText = string.Format(
-                Lk("ToolNetMapScanProgress"),
-                update.Completed,
-                update.Total);
+            ShowScanProgress(update.Completed, update.Total);
         }
 
         if (update.CompletedHost is not null)
@@ -592,11 +634,11 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
         StatsText = string.Empty;
     }
 
-    private void SetError(string message)
+    private void SetError(Func<string> message)
     {
         ResetResults();
         ShowError = true;
-        StatusText = message;
+        ShowStatus(message);
         ShowEmptyState = true;
         ShowProgress = false;
         ProgressText = string.Empty;

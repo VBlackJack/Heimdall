@@ -52,6 +52,35 @@ public sealed class NetworkCartographyLanguageSourceTests
         Assert.DoesNotContain("CmbHistory.SelectedIndex", method, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("_routeSelector?.Relocalize();")]
+    [InlineData("RewriteRowTexts();")]
+    public void ALanguageChange_RewritesTheRouteListAndTheRows(string statement)
+        => SourceStatements.AssertStatementChain(ViewMethod("private void OnLocaleChanged("), statement);
+
+    [Fact]
+    public void RewritingTheRows_KeepsTheRowsThemselves()
+    {
+        string method = ViewMethod("private void RewriteRowTexts()");
+
+        SourceStatements.AssertStatementChain(method, "for (", "row.TakeTranslatedTexts(fresh);");
+        Assert.DoesNotContain("_results.Clear", method, StringComparison.Ordinal);
+        Assert.DoesNotContain("_results.Add", method, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheViewWritesTheStatusLine_OnlyInAWayThatCanFollowTheLanguage()
+    {
+        string logic = SourceStatements.Logic(
+            "src", "Heimdall.App", "Views", "Tools", "NetworkCartographyView.xaml.cs");
+
+        // The one plain write is the route selector's sentence, which arrives already worded.
+        SourceStatements.AssertStatementChain(
+            ViewMethod("private void ReportRouteStatus("), "_vm.StatusText = message;");
+        Assert.Equal(1, logic.Split("_vm.StatusText =").Length - 1);
+        Assert.Equal(8, logic.Split("_vm.ShowStatus(").Length - 1);
+    }
+
     [Fact]
     public void ChoosingNoComparison_ClearsTheComparisonInTheViewModel()
     {
