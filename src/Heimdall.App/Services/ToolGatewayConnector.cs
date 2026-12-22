@@ -130,6 +130,12 @@ internal static class ToolGatewayConnector
         Dictionary<(string Host, int Port), string> fingerprints = [];
         foreach (SshConnectionParams hop in chain)
         {
+            // No pin to require: the hop is accepted by its certificate or not at all.
+            if (HostCertificateRules.IsTrustedOnlyThroughAuthority(trust, hop.Host, hop.Port))
+            {
+                continue;
+            }
+
             // Keys stored under two spellings of the hop's name that disagree are not a pin.
             string fingerprint = (trust.FindSpellingConflict(hop.Host, hop.Port, null, null) is null
                     ? trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
@@ -198,11 +204,11 @@ internal static class ToolGatewayConnector
             // The factory transfers lifetime ownership only when it returns a client.
             parentRoute = null;
             client.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveSeconds);
+            HostCertificateRules rules = HostCertificateRules.FromTrustService(trust);
             SshConnectionFactory.AttachPinnedHostKeyVerification(client, target.Host, target.Port,
-                new PinnedFingerprintVerifier(target.Host, target.Port, fingerprints[(target.Host, target.Port)])
-                {
-                    CertificateRules = HostCertificateRules.FromTrustService(trust),
-                });
+                fingerprints.TryGetValue((target.Host, target.Port), out string? pinned)
+                    ? new PinnedFingerprintVerifier(target.Host, target.Port, pinned) { CertificateRules = rules }
+                    : PinnedFingerprintVerifier.CertificateOnly(target.Host, target.Port, rules));
             await connectClient(client, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Heimdall.Core.Logging.FileLogger.Info(

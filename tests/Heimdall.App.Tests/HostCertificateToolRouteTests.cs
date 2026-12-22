@@ -1,0 +1,198 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.IO;
+using Heimdall.App.Services;
+using Heimdall.App.ViewModels;
+using Heimdall.App.ViewModels.Dialogs;
+using Heimdall.Core.Configuration;
+using Heimdall.Core.Localization;
+using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
+using Heimdall.TestSupport;
+
+namespace Heimdall.App.Tests;
+
+/// <summary>
+/// The tool gateway and the gateway diagnostic apply the certificate rules, also for a gateway
+/// trusted through an authority alone. Driven through a real key exchange with a loopback server.
+/// </summary>
+[Collection(CredentialProtectorAppCollection.Name)]
+public sealed class HostCertificateToolRouteTests : IDisposable
+{
+    private const string Loopback = "127.0.0.1";
+    private const string ServerKeyType = "ecdsa-sha2-nistp256";
+
+    private readonly TestHostAuthority _authority = new();
+    private readonly FakeSshCertificateServer _server;
+    private readonly HostKeyStore _store = new();
+    private readonly HostKeyTrustService _trust;
+    private readonly string _keyPath = Path.Combine(Path.GetTempPath(), "heimdall-route-" + Guid.NewGuid().ToString("N"));
+
+    public HostCertificateToolRouteTests()
+    {
+        _server = new FakeSshCertificateServer(key => _authority.Certify(key, Loopback));
+        _trust = new HostKeyTrustService(_store);
+        File.WriteAllText(_keyPath, SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, "route@test").PrivateKey);
+    }
+
+    public void Dispose()
+    {
+        _server.Dispose();
+        File.Delete(_keyPath);
+    }
+
+    private void TrustAuthority(string? fingerprint = null)
+        => _store.AddCertAuthority("*", fingerprint ?? _authority.Fingerprint);
+
+    private void PinAnotherKey()
+        => _trust.Trust(Loopback, _server.Port, "SHA256:another-key", ServerKeyType, HostKeySource.UserConfirmed);
+
+    private async Task<Exception?> ToolGatewayConnectAsync(int? port = null)
+    {
+        LocalizationManager localizer = await EnglishAsync();
+        SshConnectionParams hop = new()
+        {
+            Host = Loopback,
+            Port = port ?? _server.Port,
+            Username = "audit",
+            KeyPath = _keyPath,
+        };
+        return await Record.ExceptionAsync(async () =>
+        {
+            using Renci.SshNet.SshClient client = await ToolGatewayConnector.ConnectCoreAsync(
+                [hop], _trust, localizer, keepAliveSeconds: 30, CancellationToken.None);
+        });
+    }
+
+    private static void AssertPastTheHostKey(Exception? ended)
+    {
+        Assert.NotNull(ended);
+        Assert.IsNotType<HostKeyRejectedException>(ended);
+        Assert.IsNotType<InvalidOperationException>(ended);
+    }
+
+    [Fact]
+    public async Task ToolGateway_AppliesTheCertificateRulesToAPinnedHop()
+    {
+        TrustAuthority();
+        PinAnotherKey();
+
+        AssertPastTheHostKey(await ToolGatewayConnectAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_ReachesAGatewayTrustedThroughTheAuthorityAlone()
+    {
+        TrustAuthority();
+
+        AssertPastTheHostKey(await ToolGatewayConnectAsync());
+        Assert.Null(_trust.GetEffectiveEntry(Loopback, _server.Port));
+    }
+
+    [Fact]
+    public async Task ToolGateway_WithoutAPin_RefusesACertificateOfAnotherAuthority()
+    {
+        TrustAuthority(new TestHostAuthority().Fingerprint);
+
+        Assert.IsType<HostKeyRejectedException>(await ToolGatewayConnectAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_WithoutAPin_RefusesAServerThatPresentsNoCertificate()
+    {
+        using FakeSshHostKeyServer plain = new();
+        TrustAuthority();
+
+        Assert.IsType<HostKeyRejectedException>(await ToolGatewayConnectAsync(plain.Port));
+    }
+
+    [Fact]
+    public async Task ToolGateway_WithoutAPinOrAnAuthority_StillAsksForTrust()
+        => Assert.IsType<InvalidOperationException>(await ToolGatewayConnectAsync());
+
+    private async Task<string> DiagnoseAsync(int? port = null)
+    {
+        SshGatewayDto gateway = new()
+        {
+            Id = "certified",
+            Name = "certified",
+            Host = Loopback,
+            Port = port ?? _server.Port,
+            User = "audit",
+            KeyPath = _keyPath,
+        };
+        GatewayDialogViewModel viewModel = GatewayDialogViewModel.FromDto(gateway);
+        // Without the catalogue the report holds the line template only, never the outcome.
+        viewModel.Localizer = await EnglishAsync();
+        GatewayDiagnosticService.Configure(viewModel, new AppSettings { SshGateways = [gateway] }, _trust);
+        await viewModel.TestGatewayRouteCommand.ExecuteAsync(null);
+        return viewModel.DiagnosticReport;
+    }
+
+    private static async Task<LocalizationManager> EnglishAsync()
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        return localizer;
+    }
+
+    private static async Task AssertNoHostKeyRefusalAsync(string report)
+    {
+        LocalizationManager localizer = await EnglishAsync();
+        Assert.NotEmpty(report);
+        foreach (string key in new[]
+        {
+            "ErrorSshHostCertificateInvalid",
+            "GatewayDiagnosticTrustRequired",
+            "GatewayDiagnosticTrustChanged",
+            "GatewayDiagnosticTrustRevoked",
+        })
+        {
+            Assert.DoesNotContain(localizer[key], report, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Diagnostic_AppliesTheCertificateRulesToAPinnedHop()
+    {
+        TrustAuthority();
+        PinAnotherKey();
+
+        await AssertNoHostKeyRefusalAsync(await DiagnoseAsync());
+    }
+
+    [Fact]
+    public async Task Diagnostic_ReachesAGatewayTrustedThroughTheAuthorityAlone()
+    {
+        TrustAuthority();
+
+        await AssertNoHostKeyRefusalAsync(await DiagnoseAsync());
+    }
+
+    [Fact]
+    public async Task Diagnostic_WithoutAPin_StillReportsMissingTrustForAPlainKey()
+    {
+        using FakeSshHostKeyServer plain = new();
+        TrustAuthority();
+
+        LocalizationManager localizer = await EnglishAsync();
+        Assert.Contains(
+            localizer["GatewayDiagnosticTrustRequired"],
+            await DiagnoseAsync(plain.Port),
+            StringComparison.Ordinal);
+    }
+}

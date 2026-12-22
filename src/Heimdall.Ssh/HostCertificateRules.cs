@@ -55,6 +55,22 @@ public sealed class HostCertificateRules : IHostCertificateRules
     }
 
     /// <summary>
+    /// True when nothing is stored for the host, so no key can be pinned, and a configured
+    /// certificate authority covers it: only a certificate can then make it trusted.
+    /// </summary>
+    public static bool IsTrustedOnlyThroughAuthority(IHostKeyTrustService trust, string host, int port)
+    {
+        ArgumentNullException.ThrowIfNull(trust);
+        ArgumentNullException.ThrowIfNull(host);
+
+        // Keys that disagree between two spellings are a changed key, not an absent one.
+        return trust.FindSpellingConflict(host, port, null, null) is null
+            && trust.GetEffectiveEntry(host, port) is null
+            && trust.GetCertAuthorities().Any(rule =>
+                OpenSshHostPatternMatcher.Matches(rule.HostPatterns, host, port));
+    }
+
+    /// <summary>
     /// The certificate a presentation carries: the captured one, or the host key itself when a
     /// caller hands over a certificate blob as the key. Null when there is no certificate.
     /// </summary>

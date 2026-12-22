@@ -417,7 +417,7 @@ public static class SshConnectionFactory
                     port,
                     outcome.Algorithm,
                     outcome.Fingerprint,
-                    outcome.Rejection is null ? verifier.Fingerprint : null,
+                    outcome.Rejection is null && !verifier.IsCertificateOnly ? verifier.Fingerprint : null,
                     outcome.Rejection);
             }
         };
