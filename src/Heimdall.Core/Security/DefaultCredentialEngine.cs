@@ -103,7 +103,27 @@ public sealed class CredTestResultDto
 
     public required CredTestStatus Status { get; init; }
 
-    public string? ErrorDetail { get; init; }
+    private readonly string? _errorDetail;
+    private readonly LocalizedText? _errorDetailRecipe;
+
+    /// <summary>
+    /// Why the check failed or did not run, in the current language when it was given as
+    /// <see cref="ErrorDetailRecipe"/>.
+    /// </summary>
+    public string? ErrorDetail
+    {
+        get => _errorDetailRecipe?.Value ?? _errorDetail;
+        init => _errorDetail = value;
+    }
+
+    /// <summary>
+    /// How <see cref="ErrorDetail"/> is worded, so that a row already shown, copied or exported
+    /// follows a language change. Null for a result without a detail.
+    /// </summary>
+    public Func<string>? ErrorDetailRecipe
+    {
+        init => _errorDetailRecipe = value is null ? null : new LocalizedText(value);
+    }
 
     /// <summary>
     /// The SHA-256 fingerprint of the SSH host key the scan saw (or refused), when the check ran

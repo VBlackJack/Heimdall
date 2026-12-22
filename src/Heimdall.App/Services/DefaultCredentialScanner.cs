@@ -245,8 +245,8 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = CredTestStatus.NotSupported,
-                ErrorDetail = _gateway is not null && DefaultCredentialEngine.IsGatewayHttpTls(service, port)
-                    ? string.Format(
+                ErrorDetailRecipe = _gateway is not null && DefaultCredentialEngine.IsGatewayHttpTls(service, port)
+                    ? () => string.Format(
                         System.Globalization.CultureInfo.CurrentCulture,
                         _localize(GatewayTlsUnsupportedDetailKey),
                         service,
@@ -343,7 +343,9 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = DefaultCredentialEngine.ToTestStatus(verdict),
-                ErrorDetail = verdict.Outcome == CredCheckOutcome.NotTested ? NotTestedDetail(service, verdict, port) : null,
+                ErrorDetailRecipe = verdict.Outcome == CredCheckOutcome.NotTested
+                    ? () => NotTestedDetail(service, verdict, port)
+                    : null,
                 ConnectionFailed = verdict.Outcome == CredCheckOutcome.NotTested && verdict.StopsPort,
                 HostKeyFingerprint = hostKeyFingerprint,
             };
@@ -371,7 +373,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
                 Username = user,
                 Password = pass,
                 Status = CredTestStatus.Error,
-                ErrorDetail = FailedCheckDetail(ex, service, _localize),
+                ErrorDetailRecipe = FailedCheckRecipe(ex, service, _localize),
             };
         }
     }
@@ -381,13 +383,21 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     /// chosen by the kind of exception, never its message, which can carry the command line.
     /// </summary>
     internal static string FailedCheckDetail(Exception ex, string service, Func<string, string> localize)
+        => FailedCheckRecipe(ex, service, localize)();
+
+    /// <summary>
+    /// <see cref="FailedCheckDetail"/> as a recipe. It keeps the kind of the exception and not the
+    /// exception, which the result would otherwise hold for as long as it is shown.
+    /// </summary>
+    private static Func<string> FailedCheckRecipe(Exception ex, string service, Func<string, string> localize)
     {
         ArgumentNullException.ThrowIfNull(ex);
         ArgumentNullException.ThrowIfNull(localize);
-        var culture = System.Globalization.CultureInfo.CurrentCulture;
-        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
-            ? string.Format(culture, localize(GatewayTimedOutDetailKey), service)
-            : string.Format(culture, localize(CheckFailedDetailKey), service, ex.GetType().Name);
+        bool timedOut = ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException;
+        string typeName = ex.GetType().Name;
+        return () => timedOut
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, localize(GatewayTimedOutDetailKey), service)
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, localize(CheckFailedDetailKey), service, typeName);
     }
 
     /// <summary>The localized text that says why a credential was not tested.</summary>
@@ -431,7 +441,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
             Password = pass,
             Status = CredTestStatus.Error,
             HostKeyRefused = true,
-            ErrorDetail = refusal.Reason == ScanHostKeyRefusalReason.CheckFailed
+            ErrorDetailRecipe = () => refusal.Reason == ScanHostKeyRefusalReason.CheckFailed
                 ? _localize(HostKeyCheckFailedDetailKey)
                 : string.Format(
                     System.Globalization.CultureInfo.CurrentCulture,

@@ -36,23 +36,6 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public partial class DefaultCredentialView : UserControl, IToolView
 {
-    private sealed class CredResultDisplayItem
-    {
-        public string Service { get; init; } = string.Empty;
-
-        public int Port { get; init; }
-
-        public string Username { get; init; } = string.Empty;
-
-        public string DisplayPassword { get; init; } = string.Empty;
-
-        public string StatusText { get; init; } = string.Empty;
-
-        public Brush StatusBrush { get; init; } = Brushes.Transparent;
-
-        public string Detail { get; init; } = string.Empty;
-    }
-
     private const string MaskedPassword = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
     private readonly DefaultCredentialViewModel _vm;
@@ -60,6 +43,8 @@ public partial class DefaultCredentialView : UserControl, IToolView
     private bool _disposed;
     private Action<bool>? _setBusy;
     private GatewayRouteSelector? _routeSelector;
+    private LocalizedText? _viewError;
+    private bool _relocalizing;
 
     public DefaultCredentialView()
     {
@@ -77,7 +62,9 @@ public partial class DefaultCredentialView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
         _vm.Host = context?.TargetHost ?? string.Empty;
@@ -102,7 +89,7 @@ public partial class DefaultCredentialView : UserControl, IToolView
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolDefCredTitle");
-        BtnScan.Content = L("ToolDefCredBtnScan");
+        UpdateScanButtonLabel();
         BtnCopy.Content = L("ToolDefCredBtnCopy");
         BtnExportCsv.Content = L("ToolDefCredBtnExport");
         TxtWarning.Text = L("ToolDefCredWarning");
@@ -120,7 +107,6 @@ public partial class DefaultCredentialView : UserControl, IToolView
 
         LblRouteVia.Text = L("ToolTunnelRouteVia");
 
-        AutomationProperties.SetName(BtnScan, L("ToolDefCredBtnScan"));
         AutomationProperties.SetName(BtnCopy, L("ToolDefCredBtnCopy"));
         AutomationProperties.SetName(BtnExportCsv, L("ToolDefCredBtnExport"));
         AutomationProperties.SetName(TxtHost, L("ToolDefCredHostLabel"));
@@ -136,6 +122,54 @@ public partial class DefaultCredentialView : UserControl, IToolView
         AutomationProperties.SetName(BtnCloseHelp, L("BtnClose"));
 
         TxtHost.Tag = L("ToolWatermarkHostnameOrIp");
+    }
+
+    /// <summary>Words the scan button by what a click on it does now.</summary>
+    private void UpdateScanButtonLabel()
+    {
+        string label = _vm.IsScanning ? L("ToolDefCredBtnStop") : L("ToolDefCredBtnScan");
+        BtnScan.Content = label;
+        AutomationProperties.SetName(BtnScan, label);
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // The view model's changes must not reach RefreshUiFromVm, which builds new rows and so
+        // loses the selection: only the texts are written again, below.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        ApplyLocalization();
+        TxtProgressStatus.Text = _vm.ProgressStatus;
+        TxtSummary.Text = _vm.SummaryText;
+
+        // An export or clipboard failure is shown by the view alone: it is rewritten from its
+        // own recipe, never replaced by the view model's text.
+        TxtError.Text = _viewError?.Value ?? _vm.ErrorMessage;
+
+        foreach (var row in ResultsGrid.Items.OfType<DefaultCredentialResultRow>())
+        {
+            row.Localize(L);
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpDEFAULTCREDS").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
+
+        _routeSelector?.Relocalize();
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -217,7 +251,9 @@ public partial class DefaultCredentialView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"DefaultCredential scanner clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            TxtError.Text = string.Format(L("StatusClipboardCopyFailed"), ex.Message);
+            string detail = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusClipboardCopyFailed"), detail));
+            TxtError.Text = _viewError.Value;
             TxtError.Visibility = Visibility.Visible;
         }
     }
@@ -248,14 +284,16 @@ public partial class DefaultCredentialView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"DefaultCredential scanner CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            TxtError.Text = string.Format(L("StatusExportFailed"), ex.Message);
+            string detail = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusExportFailed"), detail));
+            TxtError.Text = _viewError.Value;
             TxtError.Visibility = Visibility.Visible;
         }
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_disposed)
+        if (_disposed || _relocalizing)
         {
             return;
         }
@@ -283,6 +321,8 @@ public partial class DefaultCredentialView : UserControl, IToolView
     {
         _setBusy?.Invoke(_vm.IsScanning);
 
+        // What is written below replaces an error the view was showing by itself.
+        _viewError = null;
         TxtError.Text = _vm.ErrorMessage;
         TxtError.Visibility = _vm.ShowError ? Visibility.Visible : Visibility.Collapsed;
         EmptyStatePanel.Visibility = _vm.ShowEmptyState ? Visibility.Visible : Visibility.Collapsed;
@@ -308,19 +348,17 @@ public partial class DefaultCredentialView : UserControl, IToolView
 
     private void UpdateScanButtonState()
     {
+        UpdateScanButtonLabel();
+
         if (_vm.IsScanning)
         {
-            BtnScan.Content = L("ToolDefCredBtnStop");
             BtnScan.Foreground = (Brush)FindResource("ErrorTextBrush");
             BtnScan.Style = (Style)FindResource("SecondaryButtonStyle");
-            AutomationProperties.SetName(BtnScan, L("ToolDefCredBtnStop"));
             return;
         }
 
-        BtnScan.Content = L("ToolDefCredBtnScan");
         BtnScan.ClearValue(Button.ForegroundProperty);
         BtnScan.Style = (Style)FindResource("PrimaryButtonStyle");
-        AutomationProperties.SetName(BtnScan, L("ToolDefCredBtnScan"));
     }
 
     private void SetScanInputsEnabled(bool enabled)
@@ -341,22 +379,21 @@ public partial class DefaultCredentialView : UserControl, IToolView
             return;
         }
 
-        var projected = _vm.ScanResults.Select(dto => new CredResultDisplayItem
+        var projected = _vm.ScanResults.Select(dto =>
         {
-            Service = dto.Service,
-            Port = dto.Port,
-            Username = dto.Username,
-            DisplayPassword = _vm.ShowPasswords ? dto.Password : MaskedPassword,
-            StatusText = DefaultCredentialEngine.StatusToLabel(dto.Status, L),
-            StatusBrush = dto.Status switch
-            {
-                CredTestStatus.Default => (Brush)FindResource("ErrorTextBrush"),
-                CredTestStatus.Changed => (Brush)FindResource("SuccessTextBrush"),
-                CredTestStatus.Error => (Brush)FindResource("WarningTextBrush"),
-                CredTestStatus.NotSupported => (Brush)FindResource("WarningTextBrush"),
-                _ => Brushes.Transparent
-            },
-            Detail = DefaultCredentialEngine.ResultDetail(dto, L)
+            var row = new DefaultCredentialResultRow(
+                dto,
+                _vm.ShowPasswords ? dto.Password : MaskedPassword,
+                dto.Status switch
+                {
+                    CredTestStatus.Default => (Brush)FindResource("ErrorTextBrush"),
+                    CredTestStatus.Changed => (Brush)FindResource("SuccessTextBrush"),
+                    CredTestStatus.Error => (Brush)FindResource("WarningTextBrush"),
+                    CredTestStatus.NotSupported => (Brush)FindResource("WarningTextBrush"),
+                    _ => Brushes.Transparent
+                });
+            row.Localize(L);
+            return row;
         }).ToList();
 
         ResultsGrid.ItemsSource = projected;
@@ -369,9 +406,7 @@ public partial class DefaultCredentialView : UserControl, IToolView
     private void ReportRouteStatus(string message)
     {
         // Through the ViewModel, which is what the view's own refresh reads back.
-        _vm.ShowError = false;
-        _vm.ErrorMessage = message;
-        _vm.ShowError = true;
+        _vm.ShowRouteStatus(message);
     }
 
     public void Dispose()
@@ -382,6 +417,7 @@ public partial class DefaultCredentialView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         TxtHost.KeyDown -= OnInputKeyDown;
         _vm.PropertyChanged -= OnVmPropertyChanged;
