@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: Three tools keep a choice when the language changes
+
+- DNS Lookup: changing the interface language while the tool is open keeps the chosen DNS server. It went back to "System" without a word, so the next lookup was sent to another server.
+- SecNumCloud Audit and Network Cartography: the chosen depth is kept too. It went back to "Standard" and to "Quick".
+
 ## 2026-12-22: Two network tools show their errors, and the agent key list its choice
 
 - Ping Monitor and Traceroute: when the gateway fails, the reason is shown. Both showed an empty error.
