@@ -64,6 +64,7 @@ internal sealed class ScriptedFtpServer : IDisposable
     private readonly Dictionary<string, bool> _tree = new(StringComparer.Ordinal) { ["/"] = true };
     private readonly Dictionary<string, string> _links = new(StringComparer.Ordinal);
     private readonly List<string> _commands = [];
+    private readonly Dictionary<string, string> _contents = new(StringComparer.Ordinal);
     private string? _renameSource;
 
     public ScriptedFtpServer(ScriptedFtpOptions options)
@@ -109,6 +110,16 @@ internal sealed class ScriptedFtpServer : IDisposable
         lock (_gate)
         {
             _tree[path] = false;
+        }
+    }
+
+    /// <summary>A file RETR answers with the given text instead of the default one.</summary>
+    public void AddFile(string path, string content)
+    {
+        AddFile(path);
+        lock (_gate)
+        {
+            _contents[path] = content;
         }
     }
 
@@ -163,7 +174,7 @@ internal sealed class ScriptedFtpServer : IDisposable
             {
                 await using NetworkStream stream = client.GetStream();
                 await WriteAsync(stream, "220 scripted ftp ready", ct);
-                using StreamReader reader = new(stream, Encoding.ASCII, leaveOpen: true);
+                using StreamReader reader = new(stream, new UTF8Encoding(false), leaveOpen: true);
                 string cwd = "/";
                 while (!ct.IsCancellationRequested && await reader.ReadLineAsync(ct) is { } line)
                 {
@@ -275,7 +286,16 @@ internal sealed class ScriptedFtpServer : IDisposable
             case "NOOP":
                 return "200 ok";
             case "SIZE":
-                return IsFile(Resolve(cwd, argument)) ? "213 3" : "550 not a file";
+                string sized = Resolve(cwd, argument);
+                if (!IsFile(sized))
+                {
+                    return "550 not a file";
+                }
+
+                lock (_gate)
+                {
+                    return "213 " + (_contents.TryGetValue(sized, out string? text) ? Encoding.UTF8.GetByteCount(text) : 3);
+                }
             case "MDTM":
                 return IsFile(Resolve(cwd, argument)) ? "213 20260101000000" : "550 not a file";
             case "MKD":
@@ -376,7 +396,13 @@ internal sealed class ScriptedFtpServer : IDisposable
         using (TcpClient dataClient = await data.AcceptTcpClientAsync(ct))
         {
             await using NetworkStream dataStream = dataClient.GetStream();
-            await dataStream.WriteAsync("abc"u8.ToArray(), ct);
+            string? content;
+            lock (_gate)
+            {
+                _contents.TryGetValue(path, out content);
+            }
+
+            await dataStream.WriteAsync(Encoding.UTF8.GetBytes(content ?? "abc"), ct);
         }
 
         data.Stop();
@@ -420,19 +446,18 @@ internal sealed class ScriptedFtpServer : IDisposable
             return;
         }
 
+        // Options come first; what follows is one path, spaces included.
         bool all = false;
-        string? pathArgument = null;
-        foreach (string token in argument.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        string rest = argument;
+        while (rest.StartsWith('-'))
         {
-            if (token.StartsWith('-'))
-            {
-                all |= token.Contains('a');
-            }
-            else
-            {
-                pathArgument = token;
-            }
+            int space = rest.IndexOf(' ');
+            string option = space < 0 ? rest : rest[..space];
+            all |= option.Contains('a');
+            rest = space < 0 ? string.Empty : rest[(space + 1)..];
         }
+
+        string? pathArgument = rest.Length == 0 ? null : rest;
 
         string folder = Follow(pathArgument is null ? cwd : Resolve(cwd, pathArgument));
         if (!IsDirectory(folder))

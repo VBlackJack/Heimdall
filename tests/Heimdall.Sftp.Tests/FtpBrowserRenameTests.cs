@@ -67,7 +67,7 @@ public sealed class FtpBrowserRenameTests
         server.AddDirectory("/data/empty");
         using FtpBrowser browser = await ConnectAsync(server);
 
-        IOException refusal = await Assert.ThrowsAsync<IOException>(
+        IOException refusal = await Assert.ThrowsAnyAsync<IOException>(
             () => browser.RenameAsync(source, destination).WaitAsync(Backstop));
 
         Assert.Contains("destination already exists", refusal.Message, StringComparison.Ordinal);

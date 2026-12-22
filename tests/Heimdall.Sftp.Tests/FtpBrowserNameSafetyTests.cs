@@ -38,7 +38,7 @@ public sealed class FtpBrowserNameSafetyTests
         using FtpBrowser browser = await ConnectAsync(server);
         int before = server.Commands.Count;
 
-        await Assert.ThrowsAsync<IOException>(
+        await Assert.ThrowsAnyAsync<IOException>(
             () => browser.DeleteAsync("/parent/notes.txt" + suffix).WaitAsync(Backstop));
 
         Assert.Equal(before, server.Commands.Count);
@@ -56,7 +56,7 @@ public sealed class FtpBrowserNameSafetyTests
         server.AddFile("/parent/data /a.txt");
         using FtpBrowser browser = await ConnectAsync(server);
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync(path).WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync(path).WaitAsync(Backstop));
 
         Assert.True(server.Exists("/parent/data/a.txt"));
         Assert.True(server.Exists("/parent/data /a.txt"));
@@ -73,7 +73,7 @@ public sealed class FtpBrowserNameSafetyTests
         server.AddFile(odd);
         using FtpBrowser browser = await ConnectAsync(server);
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
 
         Assert.True(server.Exists("/parent/target/first.txt"));
         Assert.True(server.Exists("/parent/target/notes.txt"));
@@ -91,7 +91,7 @@ public sealed class FtpBrowserNameSafetyTests
         using FtpBrowser browser = await ConnectAsync(server);
         int before = server.Commands.Count;
 
-        await Assert.ThrowsAsync<IOException>(
+        await Assert.ThrowsAnyAsync<IOException>(
             () => browser.RenameAsync(source, destination).WaitAsync(Backstop));
 
         Assert.Equal(before, server.Commands.Count);
@@ -111,7 +111,7 @@ public sealed class FtpBrowserNameSafetyTests
         using FtpBrowser browser = await ConnectAsync(server);
         int before = server.Commands.Count;
 
-        await Assert.ThrowsAsync<IOException>(
+        await Assert.ThrowsAnyAsync<IOException>(
             () => browser.RenameAsync("/a/b", destination).WaitAsync(Backstop));
 
         Assert.Equal(before, server.Commands.Count);
@@ -135,7 +135,7 @@ public sealed class FtpBrowserNameSafetyTests
         server.AddFile("/parent/data /b.txt");
         using FtpBrowser browser = await ConnectAsync(server);
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/data").WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync("/parent/data").WaitAsync(Backstop));
 
         Assert.True(server.Exists(otherIsFile ? "/parent/data" : "/parent/data/a.txt"));
         Assert.True(server.Exists("/parent/data /b.txt"));
@@ -150,7 +150,7 @@ public sealed class FtpBrowserNameSafetyTests
         server.AddLink("/parent/target/x", "/elsewhere/kept");
         using FtpBrowser browser = await ConnectAsync(server);
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
 
         Assert.True(server.Exists("/elsewhere/kept/a.txt"));
         Assert.True(server.Exists("/parent/target/x"));
@@ -166,7 +166,7 @@ public sealed class FtpBrowserNameSafetyTests
         using FtpBrowser browser = await ConnectAsync(server);
         int before = server.Commands.Count;
 
-        await Assert.ThrowsAsync<IOException>(
+        await Assert.ThrowsAnyAsync<IOException>(
             () => browser.DeleteCopiedTreeAsync(["/src/a.txt", "/src/notes.txt "], ["/src"]).WaitAsync(Backstop));
 
         Assert.Equal(before, server.Commands.Count);

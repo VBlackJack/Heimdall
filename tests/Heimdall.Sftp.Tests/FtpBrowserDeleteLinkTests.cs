@@ -141,7 +141,7 @@ public sealed class FtpBrowserDeleteLinkTests
         server.AddFile("/parent/target/bad\\name");
         using FtpBrowser browser = await ConnectAsync(server);
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync("/parent/target").WaitAsync(Backstop));
 
         Assert.True(server.Exists("/parent/target/a.txt"));
         Assert.True(server.Exists("/parent/target/bad\\name"));
@@ -156,7 +156,7 @@ public sealed class FtpBrowserDeleteLinkTests
         using FtpBrowser browser = await ConnectAsync(server);
         int before = server.Commands.Count;
 
-        await Assert.ThrowsAsync<IOException>(() => browser.DeleteAsync(path).WaitAsync(Backstop));
+        await Assert.ThrowsAnyAsync<IOException>(() => browser.DeleteAsync(path).WaitAsync(Backstop));
 
         Assert.Equal(before, server.Commands.Count);
     }

@@ -75,7 +75,7 @@ public sealed class FtpBrowserKeptListingTests
         using FtpBrowser browser = await ConnectAsync(server, new ManualClock());
         await DeleteAsync(browser, "/parent/a.txt");
 
-        await Assert.ThrowsAsync<IOException>(() => DeleteAsync(browser, "/parent/data"));
+        await Assert.ThrowsAsync<RemoteNameRefusedException>(() => DeleteAsync(browser, "/parent/data"));
 
         Assert.True(server.Exists("/parent/data"));
         Assert.True(server.Exists("/parent/data /b.txt"));
@@ -165,17 +165,17 @@ public sealed class FtpBrowserKeptListingTests
     }
 
     [Fact]
-    public async Task AKeptFile_TurnedIntoAFolder_ReadsAFreshListingOnceTheDeleteIsRefused()
+    public async Task AKeptFile_TurnedIntoAFolder_IsNotEmptied()
     {
         using ScriptedFtpServer server = Server(mlsd: false, "/parent/a.txt", "/parent/b.txt");
         using FtpBrowser browser = await ConnectAsync(server, new ManualClock());
         await DeleteAsync(browser, "/parent/a.txt");
-        server.AddDirectory("/parent/b.txt");
+        server.AddFile("/parent/b.txt/inside.txt");
 
-        await DeleteAsync(browser, "/parent/b.txt");
+        await Assert.ThrowsAsync<RemoteNameRefusedException>(() => DeleteAsync(browser, "/parent/b.txt"));
 
         Assert.Equal(2, Listings(server));
-        Assert.False(server.Exists("/parent/b.txt"));
+        Assert.True(server.Exists("/parent/b.txt/inside.txt"));
     }
 
     private static ScriptedFtpServer Server(bool mlsd, params string[] files)
