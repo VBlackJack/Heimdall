@@ -47,6 +47,52 @@ public sealed partial class SshKeyRotationDialogViewModel
         string? LogicalHost,
         int? LogicalPort);
 
+    /// <summary>The sentence of a rotation refused because of the old key's restrictions.</summary>
+    internal static string RestrictionRefusalKey(SshKeyRestrictionRefusal refusal) => refusal switch
+    {
+        SshKeyRestrictionRefusal.FileNotRead => "SshKeyRotateErrFilesNotRead",
+        SshKeyRestrictionRefusal.UnreadableKeyLine => "SshKeyRotateErrKeyLineUnreadable",
+        SshKeyRestrictionRefusal.ConflictingOptions => "SshKeyRotateErrConflictingRestrictions",
+        SshKeyRestrictionRefusal.ForcedCommandOrCertificate => "SshKeyRotateErrForcedCommand",
+        SshKeyRestrictionRefusal.UnusableOptions => "SshKeyRotateErrUnusableRestrictions",
+        SshKeyRestrictionRefusal.Expired => "SshKeyRotateErrOldKeyExpired",
+        _ => "SshKeyRotateErrListingNotAnswered"
+    };
+
+    /// <summary>The progress lines that say what became of the old key's restrictions, with their argument.</summary>
+    internal static IReadOnlyList<(string Key, object? Argument)> RestrictionSteps(SshKeyRotationDeployResult result)
+    {
+        var steps = new List<(string, object?)>();
+        if (result.Deployment.AlreadyInstalled)
+        {
+            // The line that was there keeps whatever it had: nothing to claim.
+        }
+        else if (!result.OldKeyChecked)
+        {
+            steps.Add(("SshKeyRotateStepRestrictionsNotChecked", null));
+        }
+        else if (result.CopiedOptions.Length == 0)
+        {
+            steps.Add(("SshKeyRotateStepNoRestriction", null));
+        }
+        else
+        {
+            steps.Add(("SshKeyRotateStepRestrictionsCopied", result.CopiedOptions));
+        }
+
+        if (result.ExpiresOn is { } expiresOn)
+        {
+            steps.Add(("SshKeyRotateStepExpiry", expiresOn.ToString("d", CultureInfo.CurrentCulture)));
+        }
+
+        if (result.HardwareProtectionLost)
+        {
+            steps.Add(("SshKeyRotateStepHardwareLost", null));
+        }
+
+        return steps;
+    }
+
     /// <summary>The side effects of one rotation run, in the order the workflow asks for them.</summary>
     private sealed class RotationSteps(SshKeyRotationDialogViewModel owner, RotationContext context)
         : ISshKeyRotationSteps
@@ -80,7 +126,7 @@ public sealed partial class SshKeyRotationDialogViewModel
             }
 
             if (string.IsNullOrEmpty(currentPassword)
-                && string.IsNullOrWhiteSpace(Target.SshKeyPath)
+                && string.IsNullOrWhiteSpace(owner._ownKeyPath)
                 && string.IsNullOrWhiteSpace(Target.SshAgentKeyFingerprint))
             {
                 bool hasAgentKeys = false;
@@ -153,18 +199,31 @@ public sealed partial class SshKeyRotationDialogViewModel
                     cancellationToken).GetAwaiter().GetResult()
             };
 
-            var deployResult = await SshPublicKeyDeployer.DeployAsync(
+            var rotationDeploy = await SshKeyRotator.DeployNewKeyAsync(
                     _deployParams,
+                    owner._oldPublicKeyLine,
                     context.Pair.PublicKeyOpenSsh,
                     context.HostKeyStore,
                     context.HostKeyVerifier,
                     cancellationToken)
                 .ConfigureAwait(true);
 
-            if (!deployResult.Success)
+            if (rotationDeploy.Refusal != SshKeyRestrictionRefusal.None)
             {
-                owner.ReportError(SshPublicKeyDeployUiHelper.FormatDeployError(deployResult, Localizer, Target.RemoteServer));
+                owner.ReportError(Localizer[RestrictionRefusalKey(rotationDeploy.Refusal)]);
                 return false;
+            }
+
+            if (!rotationDeploy.Deployment.Success)
+            {
+                owner.ReportError(SshPublicKeyDeployUiHelper.FormatDeployError(rotationDeploy.Deployment, Localizer, Target.RemoteServer));
+                return false;
+            }
+
+            // Shown in the dialog only: the options can name hosts, ports and variables, so they are never logged.
+            foreach ((string key, object? argument) in RestrictionSteps(rotationDeploy))
+            {
+                owner.AppendStep(argument is null ? Localizer[key] : Localizer.Format(key, argument));
             }
 
             return true;

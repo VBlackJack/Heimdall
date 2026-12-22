@@ -92,10 +92,15 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         }
     }
 
-    internal byte[] Sign(byte[] publicKeyBlob, byte[] data, SshAgentSignFlags flags, int? timeoutMs = null)
+    internal byte[] Sign(
+        byte[] publicKeyBlob,
+        byte[] data,
+        SshAgentSignFlags flags,
+        int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
     {
         var request = OpenSshAgentProtocol.BuildSignRequestMessage(publicKeyBlob, data, flags);
-        var response = SendRequest(request, timeoutMs);
+        var response = SendRequestAsync(request, cancellationToken, timeoutMs).GetAwaiter().GetResult();
         return OpenSshAgentProtocol.ParseSignResponse(response);
     }
 
@@ -148,6 +153,20 @@ public sealed class OpenSshPipeAgent : IMutableSshAgent
         using var ioLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ioTimeoutCts.Token);
         var ioToken = ioLinkedCts.Token;
 
+        try
+        {
+            return await ExchangeAsync(pipe, request, ioToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+            when (ioTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // Our own timer, not the caller: an agent that stays silent is a timeout, never a cancellation.
+            throw new TimeoutException($"The OpenSSH agent did not answer within {effectiveTimeoutMs} ms.", ex);
+        }
+    }
+
+    private static async Task<byte[]> ExchangeAsync(NamedPipeClientStream pipe, byte[] request, CancellationToken ioToken)
+    {
         await pipe.WriteAsync(request.AsMemory(), ioToken).ConfigureAwait(false);
         await pipe.FlushAsync(ioToken).ConfigureAwait(false);
 

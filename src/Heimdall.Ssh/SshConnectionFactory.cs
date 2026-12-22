@@ -577,6 +577,13 @@ public static class SshConnectionFactory
     }
 
     /// <summary>
+    /// Connects a client the caller built, with the same cancellation as the sessions: a cancel also
+    /// ends the wait for an SSH agent that is being asked to sign.
+    /// </summary>
+    public static Task ConnectCancellableAsync(BaseClient client, CancellationToken cancellationToken) =>
+        ConnectWithCancellationAsync(client, cancellationToken);
+
+    /// <summary>
     /// Runs the SSH handshake on <paramref name="client"/> so that cancelling
     /// <paramref name="cancellationToken"/> interrupts it, and so that a
     /// cancelled attempt is always reported as <see cref="OperationCanceledException"/>.
@@ -600,6 +607,8 @@ public static class SshConnectionFactory
         ArgumentNullException.ThrowIfNull(client);
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Restored when this method returns: an asynchronous method keeps its ambient values to itself.
+        Agents.SshAgentSignCancellation.Current = cancellationToken;
         try
         {
             await client.ConnectAsync(cancellationToken).ConfigureAwait(false);

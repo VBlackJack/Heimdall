@@ -15,10 +15,11 @@
  */
 
 using Heimdall.Core.Ssh;
+using Heimdall.Ssh.Agents;
 
 namespace Heimdall.Ssh.Pageant;
 
-internal sealed class PageantAgentKey : ISshAgentKey
+internal sealed class PageantAgentKey : ICancellableSshAgentKey
 {
     private readonly Func<IPageantClient> _clientFactory;
 
@@ -38,29 +39,48 @@ internal sealed class PageantAgentKey : ISshAgentKey
 
     public byte[] Sign(byte[] data, SshAgentSignFlags flags)
     {
-        IPageantClient client = _clientFactory();
-        if (ISshAgentKey.IsSecurityKeyType(KeyType))
-        {
-            return client.SignData(
-                PublicKeyBlob,
-                data,
-                (uint)flags,
-                ISshAgentKey.SecurityKeySignTimeoutMilliseconds,
-                allowInteractiveWait: true);
-        }
-
-        return client.SignData(PublicKeyBlob, data, (uint)flags);
+        int timeoutMs = ISshAgentKey.IsSecurityKeyType(KeyType)
+            ? ISshAgentKey.SecurityKeySignTimeoutMilliseconds
+            : ISshAgentKey.SignTimeoutMilliseconds;
+        return Sign(data, flags, timeoutMs);
     }
 
     public byte[] Sign(byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds)
     {
         IPageantClient client = _clientFactory();
         uint effective = timeoutMilliseconds > 0 ? (uint)timeoutMilliseconds : PageantClient.PageantIpcTimeoutMilliseconds;
-        return client.SignData(
-            PublicKeyBlob,
-            data,
-            (uint)flags,
-            effective,
-            allowInteractiveWait: ISshAgentKey.IsSecurityKeyType(KeyType) || effective > PageantClient.PageantIpcTimeoutMilliseconds);
+        try
+        {
+            return client.SignData(
+                PublicKeyBlob,
+                data,
+                (uint)flags,
+                effective,
+                allowInteractiveWait: ISshAgentKey.IsSecurityKeyType(KeyType) || effective > PageantClient.PageantIpcTimeoutMilliseconds);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new SshAgentTimeoutException(ex);
+        }
+    }
+
+    public byte[] Sign(byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // The window message cannot be interrupted: it runs on a worker that is no longer waited for after a
+        // cancel, and ends on its own timeout.
+        Task<byte[]> signing = Task.Run(() => Sign(data, flags, timeoutMilliseconds), CancellationToken.None);
+
+        // Its failure after a cancel concerns nobody: observed, so it is not logged as an unobserved one.
+        _ = signing.ContinueWith(
+            static abandoned => _ = abandoned.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return signing
+            .WaitAsync(cancellationToken)
+            .GetAwaiter()
+            .GetResult();
     }
 }

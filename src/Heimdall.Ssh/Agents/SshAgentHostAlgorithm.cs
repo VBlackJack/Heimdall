@@ -80,9 +80,7 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
         byte[] signature;
         try
         {
-            signature = _key.IsSecurityKey
-                ? _key.Sign(data, _signFlags, ISshAgentKey.SecurityKeySignTimeoutMilliseconds)
-                : _key.Sign(data, _signFlags);
+            signature = SignWithAgent(data);
         }
         catch (SshAgentRefusedException refused) when (_declineLedger is not null)
         {
@@ -100,4 +98,20 @@ internal sealed class SshAgentHostAlgorithm : HostAlgorithm
     }
 
     public override bool VerifySignature(byte[] data, byte[] signature) => false;
+
+    private byte[] SignWithAgent(byte[] data)
+    {
+        CancellationToken cancellationToken = SshAgentSignCancellation.Current;
+        if (_key is ICancellableSshAgentKey cancellable && cancellationToken.CanBeCanceled)
+        {
+            int timeout = _key.IsSecurityKey
+                ? ISshAgentKey.SecurityKeySignTimeoutMilliseconds
+                : ISshAgentKey.SignTimeoutMilliseconds;
+            return cancellable.Sign(data, _signFlags, timeout, cancellationToken);
+        }
+
+        return _key.IsSecurityKey
+            ? _key.Sign(data, _signFlags, ISshAgentKey.SecurityKeySignTimeoutMilliseconds)
+            : _key.Sign(data, _signFlags);
+    }
 }

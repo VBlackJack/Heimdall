@@ -542,6 +542,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
     {
         if (gatewayLock is null)
         {
+            ct.ThrowIfCancellationRequested();
             action();
             return;
         }
@@ -549,6 +550,8 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
         await gatewayLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // A release that follows the cancel closely can still hand the lock to this wait.
+            ct.ThrowIfCancellationRequested();
             action();
         }
         finally

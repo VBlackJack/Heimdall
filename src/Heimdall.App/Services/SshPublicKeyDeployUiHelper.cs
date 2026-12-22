@@ -111,8 +111,9 @@ internal static class SshPublicKeyDeployUiHelper
         var tunnelService = services?.GetService<ITunnelService>();
         var sshServers = servers
             .Where(s => string.Equals(s.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(s.RemoteServer)
-                && (SshGatewayRoute.GatewayIdFor(s, settings.GroupDefaults) is null || tunnelService is not null))
+                && !string.IsNullOrWhiteSpace(s.RemoteServer))
+            .Select(s => (Stored: s, Effective: SshKeyRotationOtherUsersMatcher.Effective(s, settings.GroupDefaults)))
+            .Where(s => SshGatewayRoute.GatewayIdFor(s.Effective, settings.GroupDefaults) is null || tunnelService is not null)
             .ToList();
 
         if (sshServers.Count == 0)
@@ -122,8 +123,9 @@ internal static class SshPublicKeyDeployUiHelper
         }
 
         var choices = sshServers
-            .Select(s =>
+            .Select(static server =>
             {
+                ServerProfileDto s = server.Effective;
                 int port = s.SshPort > 0 ? s.SshPort : DefaultPorts.Ssh;
                 return $"{s.DisplayName} ({s.RemoteServer}:{port})";
             })
@@ -143,7 +145,7 @@ internal static class SshPublicKeyDeployUiHelper
 
         await DeployToServerAsync(
             services,
-            sshServers[index],
+            sshServers[index].Stored,
             settings,
             normalizedKey,
             localizer,
@@ -202,6 +204,10 @@ internal static class SshPublicKeyDeployUiHelper
             return;
         }
 
+        // Read before the folder's values are applied: an inherited key may not be on this server yet.
+        string? ownKeyPath = target.SshKeyPath;
+        target = SshKeyRotationOtherUsersMatcher.Effective(target, settings.GroupDefaults);
+
         int targetPort = target.SshPort > 0 ? target.SshPort : DefaultPorts.Ssh;
         var password = ConnectionHelpers.DecryptPassword(target.SshPasswordEncrypted);
         var keyPassphrase = ConnectionHelpers.DecryptPassword(target.SshKeyPassphraseEncrypted);
@@ -216,10 +222,10 @@ internal static class SshPublicKeyDeployUiHelper
                 cancellationToken).ConfigureAwait(true);
         }
 
-        // If the profile has no stored password or key file and no agent holds a key, prompt for a password
+        // If the profile has no stored password or key file of its own and no agent holds a key, prompt for a password
         // so password-only servers can accept their first public key deployment cleanly.
         if (string.IsNullOrEmpty(password)
-            && string.IsNullOrWhiteSpace(target.SshKeyPath)
+            && string.IsNullOrWhiteSpace(ownKeyPath)
             && string.IsNullOrWhiteSpace(target.SshAgentKeyFingerprint))
         {
             bool hasAgentKeys = false;

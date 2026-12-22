@@ -45,7 +45,10 @@ public enum SshKeyRotationErrorCode
     ConnectionFailed,
     KeyNotFound,
     NoAwk,
-    NoRemoteResult
+    NoRemoteResult,
+
+    /// <summary>The old key is out of <c>authorized_keys</c> but <c>authorized_keys2</c> still holds it.</summary>
+    OldKeyStillInSecondFile
 }
 
 /// <summary>Outcome of verifying a newly deployed SSH key or removing an old key.</summary>
@@ -70,6 +73,7 @@ public static class SshKeyRotator
     internal const string OldKeyRemovedMarker = "HEIMDALL_OLD_KEY_REMOVED";
     internal const string SymlinkRefusedMarker = "HEIMDALL_AK_SYMLINK";
     internal const string InvariantFailedMarker = "HEIMDALL_ROTATE_INVARIANT_FAILED";
+    internal const string StillInSecondFileMarker = "HEIMDALL_ROTATE_STILL_IN_AK2";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -107,10 +111,162 @@ public static class SshKeyRotator
             oldParts[0],
             oldParts[1],
             exactRawLine: null,
-            newKeyGuard,
+            newKeyGuard + BuildSecondFileCheck(oldParts[1]),
             SymlinkRefusedMarker,
             OldKeyRemovedMarker);
     }
+
+    /// <summary>
+    /// Installs the new public key of a rotation with the restrictions of the old one, read on the same
+    /// connection. Nothing is written when they cannot be read and carried over exactly.
+    /// </summary>
+    public static async Task<SshKeyRotationDeployResult> DeployNewKeyAsync(
+        SshConnectionParams connectionParams,
+        string? oldPublicKeyLine,
+        string newPublicKeyLine,
+        HostKeyStore hostKeyStore,
+        IHostKeyVerifier verifier,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(connectionParams);
+        ArgumentNullException.ThrowIfNull(hostKeyStore);
+        ArgumentNullException.ThrowIfNull(verifier);
+
+        if (!TryExtractKeyIdentity(oldPublicKeyLine, out string oldIdentity))
+        {
+            // Without the old public key there is no line to look for.
+            return new SshKeyRotationDeployResult(
+                await SshPublicKeyDeployer.DeployAsync(connectionParams, newPublicKeyLine, hostKeyStore, verifier, ct)
+                    .ConfigureAwait(false));
+        }
+
+        if (!SshPublicKeyDeployer.TryValidatePublicKeyLine(newPublicKeyLine, out string normalizedNewKey))
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(
+                false,
+                false,
+                "Invalid OpenSSH public key line.",
+                SshPublicKeyDeployErrorCode.InvalidPublicKey));
+        }
+
+        try
+        {
+            using var client = await SshAuthorizedKeysService
+                .OpenConnectedClientAsync(connectionParams, hostKeyStore, verifier, ct)
+                .ConfigureAwait(false);
+            return await DeployOnConnectionAsync(
+                    (command, token) => SshAuthorizedKeysService.RunCommandOnClientAsync(client, command, token),
+                    oldIdentity,
+                    normalizedNewKey,
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(
+                false,
+                false,
+                ex.Message,
+                SshPublicKeyDeployErrorCode.Exception)
+            {
+                Failure = FailureClassifier.Classify(ex, connectionParams)
+            });
+        }
+    }
+
+    // The part of the deployment that runs on the open connection.
+    internal static async Task<SshKeyRotationDeployResult> DeployOnConnectionAsync(
+        Func<string, CancellationToken, Task<(int? ExitStatus, string Output, string Error)>> run,
+        string oldIdentity,
+        string newPublicKeyLine,
+        CancellationToken ct)
+    {
+        string nonce = SshAuthorizedKeysService.NewListNonce();
+        var (listExit, listOutput, listError) = await run(
+                SshAuthorizedKeysService.BuildListCommand(AuthorizedKeysFileSet.Default, nonce), ct)
+            .ConfigureAwait(false);
+        SshKeyRestrictionScan scan = SshKeyRestrictionScan.FromListing(
+            listExit, listOutput, listError, nonce, oldIdentity, DateTimeOffset.UtcNow);
+        if (scan.Refusal != SshKeyRestrictionRefusal.None)
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(false, false), scan.Refusal);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var (exit, output, error) = await run(
+                SshAuthorizedKeysService.BuildAddKeyCommand(newPublicKeyLine, scan.Options), ct)
+            .ConfigureAwait(false);
+        SshPublicKeyDeployResult deployment = ToDeployResult(exit, output, error);
+
+        // A line that was already there is left as it is: nothing was copied onto it.
+        bool written = !deployment.AlreadyInstalled;
+        return new SshKeyRotationDeployResult(deployment)
+        {
+            CopiedOptions = written ? scan.Options : string.Empty,
+            ExpiresOn = written ? scan.ExpiresOn : null,
+            HardwareProtectionLost = scan.HardwareProtectionLost,
+            OldKeyChecked = true
+        };
+    }
+
+    private static SshPublicKeyDeployResult ToDeployResult(int? exitStatus, string output, string error)
+    {
+        SshAuthorizedKeysMutationResult added = SshAuthorizedKeysService.ParseAddResponse(exitStatus, output, error);
+        if (added.Success)
+        {
+            return new SshPublicKeyDeployResult(true, added.AlreadyPresent);
+        }
+
+        SshPublicKeyDeployErrorCode code = added.ErrorCode == SshAuthorizedKeysErrorCode.SymlinkRefused
+            ? SshPublicKeyDeployErrorCode.SymlinkRefused
+            : exitStatus == 0
+                ? SshPublicKeyDeployErrorCode.ConfirmationMissing
+                : SshPublicKeyDeployErrorCode.RemoteCommandFailed;
+        return new SshPublicKeyDeployResult(false, false, added.ErrorMessage, code, exitStatus);
+    }
+
+    // Reads only. A server that also reads authorized_keys2 would still accept the old key from there, and
+    // that file is left as it is: its lines are not this rotation's to rewrite.
+    private static string BuildSecondFileCheck(string oldKeyBlob)
+    {
+        string blob = Convert.ToBase64String(Encoding.UTF8.GetBytes(oldKeyBlob));
+        return
+            $"ak2=\"$HOME/{AuthorizedKeysFileResolver.DefaultSecondaryPath}\"; " +
+            "if [ ! -L \"$ak2\" ] && [ -f \"$ak2\" ]; then " +
+            $"old_blob=$(printf '%s' '{blob}' | base64 -d); " +
+            "if grep -Ev '^[[:space:]]*(#|$)' \"$ak2\" | grep -Fq -- \"$old_blob\"; then " +
+            $"echo {StillInSecondFileMarker}; fi; fi; ";
+    }
+
+    /// <summary>
+    /// The same check on its own, for the removal that stops at "not found" because the old key was only
+    /// ever in <c>authorized_keys2</c>.
+    /// </summary>
+    internal static string BuildSecondFileCheckCommand(string oldPublicKeyLine)
+    {
+        if (!TryExtractKeyIdentity(oldPublicKeyLine, out string identity))
+        {
+            throw new ArgumentException("The old public key must be a valid OpenSSH public key line.");
+        }
+
+        string script = BuildSecondFileCheck(identity.Split(' ')[1]);
+        return $"printf '%s' '{Convert.ToBase64String(Encoding.UTF8.GetBytes(script))}' | base64 -d | sh";
+    }
+
+    internal static SshKeyRotationStepResult ApplySecondFileCheck(SshKeyRotationStepResult removal, string output) =>
+        removal.ErrorCode == SshKeyRotationErrorCode.KeyNotFound
+        && output.Contains(StillInSecondFileMarker, StringComparison.Ordinal)
+            ? StillInSecondFile()
+            : removal;
+
+    private static SshKeyRotationStepResult StillInSecondFile() => new(
+        false,
+        "The old key is still in authorized_keys2.",
+        SshKeyRotationErrorCode.OldKeyStillInSecondFile);
 
     internal static bool TryExtractKeyIdentity(string? publicKeyLine, out string identity)
     {
@@ -300,7 +456,16 @@ public static class SshKeyRotator
             }, cmd);
             string output = await Task<string>.Factory.FromAsync(ar, cmd.EndExecute).ConfigureAwait(false);
 
-            return ParseRemoveOldKeyResponse(cmd.ExitStatus, output, cmd.Error ?? string.Empty);
+            SshKeyRotationStepResult removal = ParseRemoveOldKeyResponse(cmd.ExitStatus, output, cmd.Error ?? string.Empty);
+            if (removal.ErrorCode != SshKeyRotationErrorCode.KeyNotFound)
+            {
+                return removal;
+            }
+
+            var (_, secondFile, _) = await SshAuthorizedKeysService
+                .RunCommandOnClientAsync(client, BuildSecondFileCheckCommand(oldPublicKeyLine), ct)
+                .ConfigureAwait(false);
+            return ApplySecondFileCheck(removal, secondFile);
         }
         catch (OperationCanceledException)
         {
@@ -351,7 +516,9 @@ public static class SshKeyRotator
 
         if (exitStatus == 0 && output.Contains(OldKeyRemovedMarker, StringComparison.Ordinal))
         {
-            return new SshKeyRotationStepResult(true);
+            return output.Contains(StillInSecondFileMarker, StringComparison.Ordinal)
+                ? StillInSecondFile()
+                : new SshKeyRotationStepResult(true);
         }
 
         if (exitStatus == 0)

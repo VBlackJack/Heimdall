@@ -116,6 +116,11 @@ internal static class TunnelFailureMessageResolver
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(localizer);
 
+        if (FailureClassifier.IsAgentNotAnswering(exception))
+        {
+            return localizer[TunnelMessageKeys.MessageKeyAgentNotAnswering];
+        }
+
         SshFailureCode code = exception switch
         {
             GatewayChainException chain => chain.Code,

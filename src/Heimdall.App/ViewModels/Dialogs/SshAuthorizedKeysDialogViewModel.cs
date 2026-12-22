@@ -41,6 +41,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
 {
     private readonly IServiceProvider _services;
     private readonly ServerProfileDto _target;
+    private readonly string? _ownKeyPath;
     private readonly AppSettings _settings;
     private readonly LocalizationManager _localizer;
     private CancellationTokenSource? _cts;
@@ -54,8 +55,11 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
         LocalizationManager localizer)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
-        _target = target ?? throw new ArgumentNullException(nameof(target));
+        ArgumentNullException.ThrowIfNull(target);
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        // Read before the folder's values are applied: an inherited key may not be on this server yet.
+        _ownKeyPath = target.SshKeyPath;
+        _target = SshKeyRotationOtherUsersMatcher.Effective(target, settings.GroupDefaults);
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
 
         int port = _target.SshPort > 0 ? _target.SshPort : DefaultPorts.Ssh;
@@ -554,7 +558,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
             }
 
             if (string.IsNullOrEmpty(password)
-                && string.IsNullOrWhiteSpace(_target.SshKeyPath)
+                && string.IsNullOrWhiteSpace(_ownKeyPath)
                 && string.IsNullOrWhiteSpace(_target.SshAgentKeyFingerprint))
             {
                 bool hasAgentKeys = false;

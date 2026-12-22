@@ -97,6 +97,9 @@ public static class FailureClassifier
             OperationCanceledException =>
                 new SshFailureInfo(SshFailureCode.AuthTimeout, "Connection cancelled.", false, ex),
 
+            _ when IsAgentNotAnswering(ex) =>
+                new SshFailureInfo(SshFailureCode.AuthTimeout, AgentNotAnsweringMessage, false, ex),
+
             // The session named an agent key that is not loaded: retrying cannot help, and the
             // message must name the key. Ahead of the generic arm below, which is its base type.
             SshAgentKeyNotLoadedException notLoaded =>
@@ -130,6 +133,8 @@ public static class FailureClassifier
 
         return classified;
     }
+
+    private const string AgentNotAnsweringMessage = "The SSH agent did not answer the signing request in time.";
 
     /// <summary>The message of a refusal that follows a declined agent signature.</summary>
     private const string AgentSigningDeclinedMessage = "SSH agent signing was declined by the user.";
@@ -184,6 +189,11 @@ public static class FailureClassifier
         return null;
     }
 
+    /// <summary>Whether the failure is an SSH agent that did not answer a signing request.</summary>
+    public static bool IsAgentNotAnswering(Exception exception) =>
+        exception is Agents.SshAgentTimeoutException
+        || FindNested<Agents.SshAgentTimeoutException>(exception) is not null;
+
     /// <summary>
     /// Format a failure info into a user-facing message, using a localizer function.
     /// Falls back to the raw message if no localized string is found.
@@ -208,6 +218,8 @@ public static class FailureClassifier
         var prefix = gatewayName is not null ? $"{gatewayName}: " : "";
         var key = info.Code switch
         {
+            SshFailureCode.AuthTimeout when string.Equals(info.Message, AgentNotAnsweringMessage, StringComparison.Ordinal)
+                => "ErrorSshAgentSignTimeout",
             SshFailureCode.PageantKeyUnavailable => "ErrorNoSshAgentRunning",
             SshFailureCode.PageantNoIdentities => "ErrorSshAgentHasNoIdentities",
             SshFailureCode.TunnelPortOwnedByDifferentProcess

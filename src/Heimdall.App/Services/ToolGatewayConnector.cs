@@ -158,7 +158,7 @@ internal static class ToolGatewayConnector
         createClient ??= (parameters, route) => route is null
             ? SshConnectionFactory.CreateSshClient(parameters)
             : SshConnectionFactory.CreateSshClient(parameters, route);
-        connectClient ??= (client, token) => client.ConnectAsync(token);
+        connectClient ??= (client, token) => SshConnectionFactory.ConnectCancellableAsync(client, token);
         SshConnectionParams target = chain[^1];
         RouteVerifier routeVerifier = new(fingerprints, trust);
         ParentRoute? parentRoute = null;

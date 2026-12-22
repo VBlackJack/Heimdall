@@ -380,6 +380,11 @@ public sealed partial class TunnelManager
                 BuildRefusedSignInResult(authEx),
             SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => BuildDescribedByCodeResult(
                 SshFailureCode.PortInUse),
+            // The code's own sentence names Pageant, whichever agent was asked.
+            _ when FailureClassifier.IsAgentNotAnswering(ex) => BuildDescribedByCodeResult(SshFailureCode.AuthTimeout) with
+            {
+                MessageKey = TunnelMessageKeys.MessageKeyAgentNotAnswering
+            },
             _ => BuildDescribedByCodeResult(FailureClassifier.Classify(ex, connectionParams).Code)
         };
     }

@@ -32,6 +32,9 @@ public static class TunnelMessageKeys
     /// <summary>The tunnel manager was disposed before the tunnel could be registered.</summary>
     public const string MessageKeyManagerDisposed = "ErrorTunnelManagerDisposed";
 
+    /// <summary>The SSH agent did not answer the signing request in time.</summary>
+    public const string MessageKeyAgentNotAnswering = "ErrorSshAgentSignTimeout";
+
     /// <summary>Establishment of a single-hop tunnel was cancelled.</summary>
     public const string MessageKeyEstablishmentCancelled = "ErrorTunnelEstablishmentCancelled";
 

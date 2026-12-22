@@ -44,6 +44,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
     private readonly IServiceProvider _services;
     private readonly ServerProfileDto _target;
+    private readonly string? _ownKeyPath;
     private readonly AppSettings _settings;
     private readonly LocalizationManager _localizer;
     private readonly string? _oldPublicKeyLine;
@@ -56,8 +57,11 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         LocalizationManager localizer)
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
-        _target = target ?? throw new ArgumentNullException(nameof(target));
+        ArgumentNullException.ThrowIfNull(target);
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        // Read before the folder's values are applied: an inherited key may not be on this server yet.
+        _ownKeyPath = target.SshKeyPath;
+        _target = SshKeyRotationOtherUsersMatcher.Effective(target, settings.GroupDefaults);
         _localizer = localizer ?? throw new ArgumentNullException(nameof(localizer));
 
         Algorithms =
@@ -77,7 +81,9 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
 
         _oldPublicKeyLine = SshKeyRotationOtherUsersMatcher.TryReadPublicKeyLine(_target.SshKeyPath);
         CanRemoveOldKey = _oldPublicKeyLine is not null;
-        _removeOldKeyFromServer = CanRemoveOldKey;
+        // Other sessions of the folder log in with this key: removing it must be a deliberate choice.
+        HasFolderKeyNotice = CanRemoveOldKey && FolderUsesKey(_target, _settings.GroupDefaults);
+        _removeOldKeyFromServer = CanRemoveOldKey && !HasFolderKeyNotice;
         _newPrivateKeyPath = SuggestNewKeyPath(_target);
     }
 
@@ -88,6 +94,9 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
     public string CurrentKeyDisplay { get; }
 
     public bool CanRemoveOldKey { get; }
+
+    /// <summary>The old key is the one the profile's folder hands out, so the box starts unticked and says why.</summary>
+    public bool HasFolderKeyNotice { get; }
 
     [ObservableProperty]
     private AlgorithmOption _selectedAlgorithm;
@@ -450,6 +459,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         SshKeyRotationErrorCode.SymlinkRefused => _localizer["SshKeyRotateErrSymlinkRefused"],
         SshKeyRotationErrorCode.InvariantFailed => _localizer["SshKeyRotateErrInvariantFailed"],
         SshKeyRotationErrorCode.KeyNotFound => _localizer["SshKeyRotateErrKeyNotFound"],
+        SshKeyRotationErrorCode.OldKeyStillInSecondFile => _localizer["SshKeyRotateErrStillInSecondFile"],
         SshKeyRotationErrorCode.NoAwk => _localizer["SshKeyRotateErrNoAwk"],
         SshKeyRotationErrorCode.NoRemoteResult => _localizer["SshKeyRotateErrNoRemoteResult"],
         SshKeyRotationErrorCode.VerificationFailed => _localizer["SshKeyRotateErrVerifyFailed"],
@@ -471,6 +481,35 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
         or SshFailureCode.PassphraseRejected
         or SshFailureCode.KeyboardInteractiveNoPassword
         or SshFailureCode.KeyboardInteractiveUnsupportedPrompt;
+
+    private static bool FolderUsesKey(ServerProfileDto target, IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults)
+    {
+        if (string.IsNullOrWhiteSpace(target.Group)
+            || string.IsNullOrWhiteSpace(target.SshKeyPath)
+            || SharedSessionIds.IsSharedProfile(target))
+        {
+            return false;
+        }
+
+        string? folderKey = GroupDefaultsDto.Resolve(target.Group, groupDefaults).SshKeyPath;
+        if (string.IsNullOrWhiteSpace(folderKey))
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(folderKey.Trim()),
+                Path.GetFullPath(target.SshKeyPath.Trim()),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            // Two paths that cannot be resolved are compared as written.
+            return string.Equals(folderKey.Trim(), target.SshKeyPath.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     private static string SuggestNewKeyPath(ServerProfileDto target)
     {

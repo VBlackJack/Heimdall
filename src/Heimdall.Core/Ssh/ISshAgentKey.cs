@@ -24,6 +24,9 @@ public interface ISshAgentKey
     /// <summary>Extended IPC sign timeout for hardware security keys requiring physical touch (30 s).</summary>
     public const int SecurityKeySignTimeoutMilliseconds = 30_000;
 
+    /// <summary>IPC sign timeout of an ordinary key: the agent may be asking its user to confirm (30 s).</summary>
+    public const int SignTimeoutMilliseconds = 30_000;
+
     string Comment { get; }
     string KeyType { get; }
     byte[] PublicKeyBlob { get; }

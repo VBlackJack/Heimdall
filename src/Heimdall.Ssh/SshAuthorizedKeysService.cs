@@ -993,7 +993,7 @@ public static class SshAuthorizedKeysService
         return true;
     }
 
-    private static SshAuthorizedKeysMutationResult ParseAddResponse(int? exitStatus, string output, string error)
+    internal static SshAuthorizedKeysMutationResult ParseAddResponse(int? exitStatus, string output, string error)
     {
         if (output.Contains(SymlinkRefusedMarker, StringComparison.Ordinal))
         {

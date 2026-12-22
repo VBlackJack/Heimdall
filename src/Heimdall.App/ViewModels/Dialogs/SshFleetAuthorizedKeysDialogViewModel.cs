@@ -214,6 +214,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             List<ServerProfileDto> sshServers = allServers
                 .Where(static s => string.Equals(s.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrWhiteSpace(s.RemoteServer))
+                .Select(s => SshKeyRotationOtherUsersMatcher.Effective(s, settings.GroupDefaults))
                 .ToList();
 
             if (sshServers.Count == 0)
