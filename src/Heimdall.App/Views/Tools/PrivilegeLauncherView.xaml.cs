@@ -37,7 +37,9 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
 
     /// <summary>Privilege level items bound to the ComboBox.</summary>
     private readonly record struct PrivilegeLevelItem(PrivilegeLevel Level, string DisplayName);
-    private readonly List<PrivilegeLevelItem> _levels = [];
+
+    private Button? _taskManagerButton;
+    private LocalizedText? _status;
 
     /// <summary>Quick-launch shortcut definition.</summary>
     private readonly record struct QuickLaunchEntry(string Label, string ExePath);
@@ -49,13 +51,15 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
 
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
+        PopulateQuickLaunchButtons();
 
         // Show warning if not elevated
         if (!PrivilegeLauncher.IsCurrentProcessElevated())
         {
-            TxtWarning.Text = L("ToolPrivLaunchWarningNotElevated");
             WarningPanel.Visibility = Visibility.Visible;
         }
 
@@ -89,19 +93,43 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
 
         BtnHelp.ToolTip = L("ToolHelpTooltip");
 
-        // Populate privilege levels with localized names
-        _levels.Clear();
-        _levels.Add(new(PrivilegeLevel.CurrentUserElevated, L("ToolPrivLaunchLevelElevated")));
-        _levels.Add(new(PrivilegeLevel.System, L("ToolPrivLaunchLevelSystem")));
-        _levels.Add(new(PrivilegeLevel.TrustedInstaller, L("ToolPrivLaunchLevelTrustedInstaller")));
+        TxtWarning.Text = L("ToolPrivLaunchWarningNotElevated");
+        PopulatePrivilegeLevels();
 
-        CmbPrivilegeLevel.ItemsSource = _levels;
-        CmbPrivilegeLevel.DisplayMemberPath = "DisplayName";
-        CmbPrivilegeLevel.SelectedIndex = 0;
-
-        // Quick launch shortcuts
+        // Quick launch shortcuts: only the translated one has a text to write again.
         LblQuickLaunch.Text = L("ToolPrivLaunchLblQuickLaunch");
-        PopulateQuickLaunchButtons();
+        RenameTaskManagerButton();
+    }
+
+    /// <summary>
+    /// Fills the level list with localized names. The chosen level is kept: it is found again by
+    /// its value, never by its position, so that no other level is ever launched with.
+    /// </summary>
+    private void PopulatePrivilegeLevels()
+    {
+        PrivilegeLevel chosen = CmbPrivilegeLevel.SelectedItem is PrivilegeLevelItem current
+            ? current.Level
+            : PrivilegeLevel.CurrentUserElevated;
+
+        List<PrivilegeLevelItem> levels =
+        [
+            new(PrivilegeLevel.CurrentUserElevated, L("ToolPrivLaunchLevelElevated")),
+            new(PrivilegeLevel.System, L("ToolPrivLaunchLevelSystem")),
+            new(PrivilegeLevel.TrustedInstaller, L("ToolPrivLaunchLevelTrustedInstaller")),
+        ];
+
+        CmbPrivilegeLevel.DisplayMemberPath = "DisplayName";
+        CmbPrivilegeLevel.ItemsSource = levels;
+        CmbPrivilegeLevel.SelectedIndex = levels.FindIndex(item => item.Level == chosen);
+    }
+
+    private void RenameTaskManagerButton()
+    {
+        if (_taskManagerButton is null) return;
+
+        var label = L("ToolPrivLaunchQuickTaskManager");
+        _taskManagerButton.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(_taskManagerButton, label);
     }
 
     private void PopulateQuickLaunchButtons()
@@ -109,12 +137,13 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
         QuickLaunchPanel.Children.Clear();
 
         var sys32 = Environment.SystemDirectory; // C:\Windows\System32
+        var taskManagerPath = Path.Combine(sys32, "Taskmgr.exe");
         var shortcuts = new List<QuickLaunchEntry>
         {
             new("CMD", Path.Combine(sys32, "cmd.exe")),
             new("PowerShell", Path.Combine(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")),
             new("Regedit", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "regedit.exe")),
-            new(L("ToolPrivLaunchQuickTaskManager"), Path.Combine(sys32, "Taskmgr.exe")),
+            new(L("ToolPrivLaunchQuickTaskManager"), taskManagerPath),
             new("Explorer", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")),
         };
 
@@ -141,6 +170,10 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
             System.Windows.Automation.AutomationProperties.SetName(btn, shortcut.Label);
             btn.Click += OnQuickLaunchClick;
             QuickLaunchPanel.Children.Add(btn);
+            if (shortcut.ExePath == taskManagerPath)
+            {
+                _taskManagerButton = btn;
+            }
         }
     }
 
@@ -270,7 +303,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
         var exePath = TxtExecutablePath.Text.Trim();
         if (string.IsNullOrEmpty(exePath))
         {
-            ShowStatus(isError: true, L("ToolPrivLaunchErrorNoPath"));
+            ShowStatus(isError: true, () => L("ToolPrivLaunchErrorNoPath"));
             return;
         }
 
@@ -291,9 +324,10 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
 
             if (result.Success)
             {
+                var processId = result.ProcessId;
                 ShowStatus(
                     isError: false,
-                    string.Format(L("ToolPrivLaunchStatusSuccess"), result.ProcessId));
+                    () => string.Format(L("ToolPrivLaunchStatusSuccess"), processId));
             }
             else
             {
@@ -302,7 +336,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
                     FileLogger.Warn($"PrivilegeLauncherView: launch failed: {result.ErrorMessage}");
                 }
 
-                ShowStatus(isError: true, DescribeFailure(result, L));
+                ShowStatus(isError: true, () => DescribeFailure(result, L));
             }
         }
         catch (Exception ex)
@@ -310,7 +344,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
             FileLogger.Warn("PrivilegeLauncherView: unexpected error during privileged launch", ex);
             if (!_disposed)
             {
-                ShowStatus(isError: true, L("ToolPrivLaunchStatusFailed"));
+                ShowStatus(isError: true, () => L("ToolPrivLaunchStatusFailed"));
             }
         }
         finally
@@ -322,8 +356,9 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
         }
     }
 
-    private void ShowStatus(bool isError, string message)
+    private void ShowStatus(bool isError, Func<string> render)
     {
+        _status = new LocalizedText(render);
         StatusPanel.Visibility = Visibility.Visible;
 
         var surface = TryFindResource("SurfaceBrush") as Brush ?? Brushes.Transparent;
@@ -334,8 +369,22 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
         StatusPanel.BorderBrush = border;
         TxtStatusIcon.Text = isError ? "\uEA39" : "\uE73E"; // ErrorBadge : CheckMark
         TxtStatusIcon.Foreground = text;
-        TxtStatus.Text = message;
+        TxtStatus.Text = _status.Value;
         TxtStatus.Foreground = text;
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+        if (_status is not null)
+        {
+            TxtStatus.Text = _status.Value;
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpPRIVLAUNCH").Replace("\\n", "\n");
+        }
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -359,6 +408,7 @@ public partial class PrivilegeLauncherView : UserControl, IToolView
     public void Dispose()
     {
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         GC.SuppressFinalize(this);
     }
 }
