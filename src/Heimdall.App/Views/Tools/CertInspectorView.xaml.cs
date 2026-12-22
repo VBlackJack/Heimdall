@@ -37,44 +37,12 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public partial class CertInspectorView : UserControl, IToolView
 {
-    private sealed class ScanResultDisplayItem
-    {
-        public int Port { get; init; }
-        public string PortLabel { get; init; } = string.Empty;
-        public string Subject { get; init; } = string.Empty;
-        public string Issuer { get; init; } = string.Empty;
-        public string ValidFrom { get; init; } = string.Empty;
-        public string ValidTo { get; init; } = string.Empty;
-        public string Serial { get; init; } = string.Empty;
-        public string Thumbprint { get; init; } = string.Empty;
-        public string SigAlgorithm { get; init; } = string.Empty;
-        public string KeySizeText { get; init; } = string.Empty;
-        public IReadOnlyList<string> Sans { get; init; } = [];
-        public string TlsVersion { get; init; } = string.Empty;
-        public string HostnameMatchText { get; init; } = string.Empty;
-        public Brush HostnameMatchBrush { get; init; } = Brushes.Transparent;
-        public string ExpirationText { get; init; } = string.Empty;
-        public Brush ExpirationBrush { get; init; } = Brushes.Transparent;
-        public IReadOnlyList<CertChainElement> Chain { get; init; } = [];
-        public string ChainHeader { get; init; } = string.Empty;
-
-        public string SubjectLabel { get; init; } = string.Empty;
-        public string IssuerLabel { get; init; } = string.Empty;
-        public string ValidFromLabel { get; init; } = string.Empty;
-        public string ValidToLabel { get; init; } = string.Empty;
-        public string SerialLabel { get; init; } = string.Empty;
-        public string ThumbprintLabel { get; init; } = string.Empty;
-        public string SigAlgorithmLabel { get; init; } = string.Empty;
-        public string KeySizeLabel { get; init; } = string.Empty;
-        public string TlsVersionLabel { get; init; } = string.Empty;
-        public string SansLabel { get; init; } = string.Empty;
-    }
-
     private readonly CertInspectorViewModel _vm;
     private LocalizationManager? _localizer;
     private bool _disposed;
     private Action<bool>? _setBusy;
     private GatewayRouteSelector? _routeSelector;
+    private bool _relocalizing;
 
     public CertInspectorView()
     {
@@ -94,7 +62,9 @@ public partial class CertInspectorView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
         _vm.Host = string.Empty;
@@ -158,16 +128,25 @@ public partial class CertInspectorView : UserControl, IToolView
 
         if (!_vm.IsChecking)
         {
-            BtnCheck.Content = _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
-            AutomationProperties.SetName(BtnCheck, _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck"));
+            UpdateCheckButtonLabel();
         }
+    }
+
+    /// <summary>Words the check button by what a click on it does now.</summary>
+    private void UpdateCheckButtonLabel()
+    {
+        string label = _vm.IsChecking
+            ? L("ToolCertBtnStop")
+            : _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
+        BtnCheck.Content = label;
+        AutomationProperties.SetName(BtnCheck, label);
     }
 
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolCertTitle");
         LblHost.Text = L("ToolCertHostLabel");
-        BtnCheck.Content = _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
+        UpdateCheckButtonLabel();
         LblSubject.Text = L("ToolCertSubject");
         LblIssuer.Text = L("ToolCertIssuer");
         LblValidFrom.Text = L("ToolCertValidFrom");
@@ -181,7 +160,6 @@ public partial class CertInspectorView : UserControl, IToolView
         LblTlsVersion.Text = L("ToolCertTlsVersion");
         LblChainTitle.Text = L("ToolCertChainTitle");
 
-        AutomationProperties.SetName(BtnCheck, _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck"));
         AutomationProperties.SetName(TxtHost, L("ToolCertHostLabel"));
         AutomationProperties.SetName(TxtPort, L("ToolCertPortLabel"));
         AutomationProperties.SetName(BtnCopy, L("ToolCertBtnCopy"));
@@ -219,6 +197,44 @@ public partial class CertInspectorView : UserControl, IToolView
         BtnExportCsv.ToolTip = L("ToolCertBtnExport");
         TxtCustomPorts.Tag = L("ToolWatermarkPortList");
         AutomationProperties.SetName(BtnCloseHelp, L("BtnClose"));
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed)
+            return;
+
+        // The view model's changes must not reach RefreshUiFromVm, which builds new result cards
+        // and so closes the opened chains: only the texts are written again, below.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        ApplyLocalization();
+        TxtError.Text = _vm.ErrorMessage;
+        TxtProgressCount.Text = _vm.ProgressCount;
+        TxtScanSummary.Text = _vm.ShowScanResults ? _vm.ScanSummaryText : string.Empty;
+
+        if (_vm.ShowSingleResult && _vm.SingleResult is not null)
+        {
+            WriteSingleResultTexts(_vm.SingleResult);
+        }
+
+        foreach (var card in ScanResultsList.Items.OfType<CertScanResultItem>())
+        {
+            card.Localize(_localizer);
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+            TxtHelpContent.Text = L("ToolHelpCERT").Replace("\\n", "\n", StringComparison.Ordinal);
+
+        _routeSelector?.Relocalize();
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -308,8 +324,10 @@ public partial class CertInspectorView : UserControl, IToolView
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_disposed)
+        if (_disposed || _relocalizing)
+        {
             return;
+        }
 
         switch (e.PropertyName)
         {
@@ -376,20 +394,18 @@ public partial class CertInspectorView : UserControl, IToolView
 
     private void UpdateCheckButtonState()
     {
+        UpdateCheckButtonLabel();
+
         if (_vm.IsChecking)
         {
-            BtnCheck.Content = L("ToolCertBtnStop");
             BtnCheck.Foreground = (Brush)FindResource("ErrorTextBrush");
             BtnCheck.Style = (Style)FindResource("SecondaryButtonStyle");
-            AutomationProperties.SetName(BtnCheck, L("ToolCertBtnStop"));
             SetScanInputsEnabled(false);
             return;
         }
 
-        BtnCheck.Content = _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck");
         BtnCheck.ClearValue(Button.ForegroundProperty);
         BtnCheck.Style = (Style)FindResource("PrimaryButtonStyle");
-        AutomationProperties.SetName(BtnCheck, _vm.IsScanMode ? L("ToolCertBtnScan") : L("ToolCertBtnCheck"));
         SetScanInputsEnabled(true);
     }
 
@@ -398,26 +414,16 @@ public partial class CertInspectorView : UserControl, IToolView
         TxtSubject.Text = summary.Subject;
         TxtIssuer.Text = summary.Issuer;
         TxtValidFrom.Text = summary.NotBefore.ToString("yyyy-MM-dd HH:mm:ss UTC");
-        TxtValidTo.Text = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(_localizer, summary.DaysRemaining)})";
         TxtSerial.Text = summary.Serial;
         TxtThumbprint.Text = summary.Thumbprint;
         TxtSigAlg.Text = summary.SigAlgorithm;
-        TxtKeySize.Text = summary.KeySizeBits > 0 ? string.Format(L("ToolCertKeySizeBits"), summary.KeySizeBits) : "-";
         SansList.ItemsSource = summary.Sans;
 
         ExpirationBanner.Visibility = Visibility.Visible;
         ExpirationBanner.Background = GetExpirationBrush(summary.ExpirationStatus);
-        TxtExpiration.Text = summary.ExpirationStatus switch
-        {
-            CertExpirationStatus.Expired => L("ToolCertExpired"),
-            CertExpirationStatus.Warning => DescribeExpiringSoon(_localizer, summary.DaysRemaining),
-            _ => string.Format(L("ToolCertValid"), summary.DaysRemaining)
-        };
+        WriteSingleResultTexts(summary);
 
         TxtTlsVersion.Text = summary.TlsVersion;
-        TxtHostnameMatch.Text = summary.HostnameMatches
-            ? "\u2714 " + L("ToolCertHostnameMatch")
-            : "\u2716 " + L("ToolCertHostnameMismatch");
         TxtHostnameMatch.SetResourceReference(TextBlock.ForegroundProperty, summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush");
         TlsHostPanel.Visibility = Visibility.Visible;
 
@@ -426,6 +432,15 @@ public partial class CertInspectorView : UserControl, IToolView
 
         DetailsPanel.Visibility = Visibility.Visible;
         BtnCopy.Visibility = string.IsNullOrEmpty(_vm.SingleDetailsText) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>The translated values of the single result, written without touching its lists.</summary>
+    private void WriteSingleResultTexts(CertInspectionSummary summary)
+    {
+        TxtValidTo.Text = DescribeValidTo(_localizer, summary);
+        TxtKeySize.Text = DescribeKeySize(_localizer, summary);
+        TxtExpiration.Text = DescribeExpiration(_localizer, summary);
+        TxtHostnameMatch.Text = DescribeHostnameMatch(_localizer, summary);
     }
 
     private void ClearSingleResult()
@@ -460,47 +475,12 @@ public partial class CertInspectorView : UserControl, IToolView
 
         var projected = _vm.ScanResults.Select(summary =>
         {
-            var serviceLabel = NetworkToolPresets.GetTlsServiceLabel(summary.Port);
-            var expirationText = summary.ExpirationStatus switch
-            {
-                CertExpirationStatus.Expired => L("ToolCertExpired"),
-                CertExpirationStatus.Warning => DescribeExpiringSoon(_localizer, summary.DaysRemaining),
-                _ => string.Format(L("ToolCertValid"), summary.DaysRemaining)
-            };
-
-            return new ScanResultDisplayItem
-            {
-                Port = summary.Port,
-                PortLabel = string.Format(L("ToolCertScanPortHeader"), summary.Port, serviceLabel),
-                Subject = summary.Subject,
-                Issuer = summary.Issuer,
-                ValidFrom = summary.NotBefore.ToString("yyyy-MM-dd HH:mm:ss UTC"),
-                ValidTo = $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(_localizer, summary.DaysRemaining)})",
-                Serial = summary.Serial,
-                Thumbprint = summary.Thumbprint,
-                SigAlgorithm = summary.SigAlgorithm,
-                KeySizeText = summary.KeySizeBits > 0 ? string.Format(L("ToolCertKeySizeBits"), summary.KeySizeBits) : "-",
-                Sans = summary.Sans,
-                TlsVersion = summary.TlsVersion,
-                HostnameMatchText = summary.HostnameMatches
-                    ? "\u2714 " + L("ToolCertHostnameMatch")
-                    : "\u2716 " + L("ToolCertHostnameMismatch"),
-                HostnameMatchBrush = (Brush)FindResource(summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush"),
-                ExpirationText = expirationText,
-                ExpirationBrush = GetExpirationBrush(summary.ExpirationStatus),
-                Chain = summary.Chain,
-                ChainHeader = $"{L("ToolCertChainTitle")} ({summary.Chain.Count})",
-                SubjectLabel = L("ToolCertSubject"),
-                IssuerLabel = L("ToolCertIssuer"),
-                ValidFromLabel = L("ToolCertValidFrom"),
-                ValidToLabel = L("ToolCertValidTo"),
-                SerialLabel = L("ToolCertSerial"),
-                ThumbprintLabel = L("ToolCertThumbprint"),
-                SigAlgorithmLabel = L("ToolCertSigAlg"),
-                KeySizeLabel = L("ToolCertKeySize"),
-                TlsVersionLabel = L("ToolCertTlsVersion"),
-                SansLabel = L("ToolCertSans")
-            };
+            var card = new CertScanResultItem(
+                summary,
+                (Brush)FindResource(summary.HostnameMatches ? "SuccessTextBrush" : "ErrorTextBrush"),
+                GetExpirationBrush(summary.ExpirationStatus));
+            card.Localize(_localizer);
+            return card;
         }).ToList();
 
         ScanResultsList.ItemsSource = projected;
@@ -587,6 +567,31 @@ public partial class CertInspectorView : UserControl, IToolView
             : localizer?.FormatCount(days, "ToolCertDaysLeftOne", "ToolCertDaysLeft", days)
                 ?? "ToolCertDaysLeft";
 
+    /// <summary>The end of validity of a certificate, with the days left.</summary>
+    internal static string DescribeValidTo(LocalizationManager? localizer, CertInspectionSummary summary) =>
+        $"{summary.NotAfter:yyyy-MM-dd HH:mm:ss UTC} ({DescribeDaysRemaining(localizer, summary.DaysRemaining)})";
+
+    /// <summary>The key size of a certificate, a dash when it is unknown.</summary>
+    internal static string DescribeKeySize(LocalizationManager? localizer, CertInspectionSummary summary) =>
+        summary.KeySizeBits > 0
+            ? string.Format(localizer?["ToolCertKeySizeBits"] ?? "ToolCertKeySizeBits", summary.KeySizeBits)
+            : "-";
+
+    /// <summary>The expiration banner of a certificate.</summary>
+    internal static string DescribeExpiration(LocalizationManager? localizer, CertInspectionSummary summary) =>
+        summary.ExpirationStatus switch
+        {
+            CertExpirationStatus.Expired => localizer?["ToolCertExpired"] ?? "ToolCertExpired",
+            CertExpirationStatus.Warning => DescribeExpiringSoon(localizer, summary.DaysRemaining),
+            _ => string.Format(localizer?["ToolCertValid"] ?? "ToolCertValid", summary.DaysRemaining)
+        };
+
+    /// <summary>Whether the certificate names the host, with its mark.</summary>
+    internal static string DescribeHostnameMatch(LocalizationManager? localizer, CertInspectionSummary summary) =>
+        summary.HostnameMatches
+            ? "\u2714 " + (localizer?["ToolCertHostnameMatch"] ?? "ToolCertHostnameMatch")
+            : "\u2716 " + (localizer?["ToolCertHostnameMismatch"] ?? "ToolCertHostnameMismatch");
+
     /// <summary>The banner of a certificate that expires within the warning window.</summary>
     internal static string DescribeExpiringSoon(LocalizationManager? localizer, int days) =>
         localizer?.FormatCount(days, "ToolCertExpiringSoonOne", "ToolCertExpiringSoon", days)
@@ -607,9 +612,7 @@ public partial class CertInspectorView : UserControl, IToolView
     private void ReportRouteStatus(string message)
     {
         // Through the ViewModel, which is what the view's own refresh reads back.
-        _vm.ShowError = false;
-        _vm.ErrorMessage = message;
-        _vm.ShowError = true;
+        _vm.ShowRouteStatus(message);
     }
 
     public void Dispose()
@@ -618,6 +621,7 @@ public partial class CertInspectorView : UserControl, IToolView
             return;
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         TxtHost.KeyDown -= OnInputKeyDown;
         TxtPort.KeyDown -= OnInputKeyDown;
