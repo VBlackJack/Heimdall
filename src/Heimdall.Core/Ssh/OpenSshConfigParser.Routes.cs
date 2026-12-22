@@ -34,7 +34,16 @@ public static partial class OpenSshConfigParser
     internal const int MaxLocalForwardsPerHost = 256;
 
     /// <summary>Length of a HostName once its tokens are expanded.</summary>
-    internal const int MaxHostNameLength = 1024;
+    internal const int MaxHostNameLength = 255;
+
+    /// <summary>
+    /// Length of any other directive value, and of one host name on a Host line. A value inherited by
+    /// every host is repeated that many times in what is shown.
+    /// </summary>
+    internal const int MaxDirectiveValueLength = 1024;
+
+    /// <summary>Diagnostics listed for one file. Those of the Info level stop at half of it.</summary>
+    internal const int MaxDiagnostics = 1_000;
 
     /// <summary>Length kept of a file value quoted in a diagnostic, which can be repeated per host.</summary>
     internal const int MaxDiagnosticTextLength = 256;
@@ -44,6 +53,9 @@ public static partial class OpenSshConfigParser
 
     /// <summary>Length of a pattern, or of an alias, that is still matched against the other.</summary>
     internal const int MaxMatchedNameLength = 256;
+
+    /// <summary>Comparison steps spent matching Host patterns, over one whole parse.</summary>
+    internal const long PatternWorkBudget = 50_000_000;
 
     private const string TruncationMark = "...";
 
@@ -59,14 +71,33 @@ public static partial class OpenSshConfigParser
     {
         private readonly List<OpenSshImportDiagnostic> _items = [];
         private readonly HashSet<OpenSshImportDiagnostic> _seen = [];
+        private OpenSshImportDiagnostic? _leftOut;
 
-        public IReadOnlyList<OpenSshImportDiagnostic> Items => _items;
+        /// <summary>The diagnostics kept, and a last line when some were left out.</summary>
+        public IReadOnlyList<OpenSshImportDiagnostic> Items => _leftOut is null ? _items : [.. _items, _leftOut];
 
         public int Count => _items.Count;
 
         public bool IsReadOnly => false;
 
         public void Add(OpenSshImportDiagnostic item)
+        {
+            // Infos stop first, so that a flood of them leaves room for the warnings.
+            var room = item.Level == OpenSshDiagnosticLevel.Warning ? MaxDiagnostics : MaxDiagnostics / 2;
+            if (_items.Count >= room)
+            {
+                _leftOut ??= new OpenSshImportDiagnostic(
+                    OpenSshDiagnosticLevel.Warning,
+                    item.LineNumber,
+                    OpenSshDiagnosticCode.DiagnosticLimitReached);
+                return;
+            }
+
+            AddAlways(item);
+        }
+
+        /// <summary>For the warnings saying that a limit of the whole file was reached, one of each.</summary>
+        public void AddAlways(OpenSshImportDiagnostic item)
         {
             _items.Add(item);
             _seen.Add(item);
@@ -88,6 +119,7 @@ public static partial class OpenSshConfigParser
         {
             _items.Clear();
             _seen.Clear();
+            _leftOut = null;
         }
 
         public bool Contains(OpenSshImportDiagnostic item) => _seen.Contains(item);
@@ -164,6 +196,7 @@ public static partial class OpenSshConfigParser
         }
 
         /// <summary>A null block resolves the global sections alone (a jump host with no Host block).</summary>
+        /// <remarks>The LocalForward lines are left to <see cref="ForwardsOf"/>.</remarks>
         public HostBlockState Resolve(HostBlockState? block, DiagnosticLog diagnostics)
         {
             var position = 0;
@@ -181,19 +214,25 @@ public static partial class OpenSshConfigParser
             }
 
             Fill(merged, _after[position]);
-            FillForwards(merged, block, position);
+            merged.LocalForwardTotal = _forwards.Count + (block?.LocalForwards.Count ?? 0);
             ReportExtraForwards(block, position, diagnostics);
             return merged;
         }
 
-        private void FillForwards(HostBlockState merged, HostBlockState? block, int position)
+        /// <summary>
+        /// The LocalForward lines of one host, its own block at its place among the global sections.
+        /// Built only for a host that is listed: a file can hold far more blocks than that.
+        /// </summary>
+        public List<string> ForwardsOf(HostBlockState block)
         {
-            var split = _forwardsBefore[position];
-            var own = block?.LocalForwards ?? [];
-            merged.LocalForwardTotal = _forwards.Count + own.Count;
-            AddUpToLimit(merged.LocalForwards, _forwards, 0, split);
-            AddUpToLimit(merged.LocalForwards, own, 0, own.Count);
-            AddUpToLimit(merged.LocalForwards, _forwards, split, _forwards.Count);
+            var found = Array.BinarySearch(_orders, block.Order);
+            var split = _forwardsBefore[found >= 0 ? found : ~found];
+            var own = block.LocalForwards;
+            var forwards = new List<string>();
+            AddUpToLimit(forwards, _forwards, 0, split);
+            AddUpToLimit(forwards, own, 0, own.Count);
+            AddUpToLimit(forwards, _forwards, split, _forwards.Count);
+            return forwards;
         }
 
         private static void AddUpToLimit(List<string> target, List<string> source, int start, int end)
@@ -309,44 +348,95 @@ public static partial class OpenSshConfigParser
     /// A Host line that applies to names its block is not listed for (a pattern, or a host listed
     /// earlier), and the jump host it gives to the names it matches.
     /// </summary>
-    private sealed class PatternSection(int order, IReadOnlyList<string> patterns)
+    private sealed class PatternSection
     {
-        public int Order { get; } = order;
+        // Names written out cost one lookup each: only the patterns are matched and counted, so a
+        // line grouping hundreds of hosts is an ordinary line.
+        private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _excludedNames = new(StringComparer.Ordinal);
+        private readonly List<string> _patterns = [];
+        private readonly List<string> _excludedPatterns = [];
 
-        public IReadOnlyList<string> Patterns { get; } = patterns;
+        public PatternSection(int order, int lineNumber, IReadOnlyList<string> tokens)
+        {
+            Order = order;
+            LineNumber = lineNumber;
+            foreach (var token in tokens)
+            {
+                var excluded = token.StartsWith('!');
+                var text = excluded ? token[1..] : token;
+                if (text.Contains('*') || text.Contains('?'))
+                {
+                    (excluded ? _excludedPatterns : _patterns).Add(text);
+                    HasLongPattern |= text.Length > MaxMatchedNameLength;
+                }
+                else
+                {
+                    (excluded ? _excludedNames : _names).Add(text);
+                }
+            }
+        }
+
+        public int Order { get; }
+
+        public int LineNumber { get; }
+
+        public int PatternCount => _patterns.Count + _excludedPatterns.Count;
+
+        public bool HasLongPattern { get; }
 
         /// <summary>The first ProxyJump or ProxyCommand value of the block, "none" included.</summary>
         public string? Jump { get; private set; }
 
         public void Take(string value) => Jump ??= value;
 
-        public bool Matches(string alias)
+        /// <summary>A spent <paramref name="work"/> budget makes the answer meaningless.</summary>
+        public bool Matches(string alias, ref long work)
         {
-            var matched = false;
-            foreach (var pattern in Patterns)
+            if (_excludedNames.Contains(alias))
             {
-                if (pattern.StartsWith('!'))
+                return false;
+            }
+
+            foreach (var pattern in _excludedPatterns)
+            {
+                if (Glob(pattern, alias, ignoreCase: false, ref work))
                 {
-                    if (Glob(pattern.AsSpan(1), alias, ignoreCase: false))
-                    {
-                        return false;
-                    }
-                }
-                else
-                {
-                    matched |= Glob(pattern, alias, ignoreCase: true);
+                    return false;
                 }
             }
 
-            return matched;
+            if (_names.Contains(alias))
+            {
+                return true;
+            }
+
+            foreach (var pattern in _patterns)
+            {
+                if (Glob(pattern, alias, ignoreCase: true, ref work))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>The <c>*</c> and <c>?</c> matching of ssh_config(5), without recursion.</summary>
-        private static bool Glob(ReadOnlySpan<char> pattern, ReadOnlySpan<char> name, bool ignoreCase)
+        private static bool Glob(
+            ReadOnlySpan<char> pattern,
+            ReadOnlySpan<char> name,
+            bool ignoreCase,
+            ref long work)
         {
             int p = 0, n = 0, star = -1, resume = 0;
             while (n < name.Length)
             {
+                if (--work <= 0)
+                {
+                    return false;
+                }
+
                 if (p < pattern.Length && pattern[p] == '*')
                 {
                     star = p++;
@@ -384,19 +474,20 @@ public static partial class OpenSshConfigParser
     private sealed class PatternRoutes
     {
         private readonly List<PatternSection> _sections = [];
+        private long _work = PatternWorkBudget;
 
         /// <summary>
         /// Returns the section to fill for a Host line, or null when every name it applies to got a
         /// block of its own (<paramref name="ownAliases"/> of them).
         /// </summary>
-        public PatternSection? Open(IReadOnlyList<string> tokens, int ownAliases, int order)
+        public PatternSection? Open(IReadOnlyList<string> tokens, int ownAliases, int order, int lineNumber)
         {
             if (tokens.Count(token => !token.StartsWith('!')) <= ownAliases)
             {
                 return null;
             }
 
-            var section = new PatternSection(order, tokens);
+            var section = new PatternSection(order, lineNumber, tokens);
             _sections.Add(section);
             return section;
         }
@@ -407,13 +498,18 @@ public static partial class OpenSshConfigParser
         /// </summary>
         public void DropSectionsWithoutJump() => _sections.RemoveAll(section => section.Jump is null);
 
+        /// <summary>The line of the first section a limit kept from being matched, or null.</summary>
+        public int? LimitLineNumber { get; private set; }
+
         /// <summary>
         /// The jump host a pattern block gives to <paramref name="alias"/> before the section found at
-        /// <paramref name="slotOrder"/> sets one, or null. Past the matching limits the answer is the
-        /// jump host, so that the user is warned rather than the route lost.
+        /// <paramref name="slotOrder"/> sets one, or null. Past the matching limits the answer is a
+        /// jump host that is not <paramref name="certain"/>, so that the user is warned rather than the
+        /// route lost.
         /// </summary>
-        public string? JumpFor(string alias, int? slotOrder)
+        public string? JumpFor(string alias, int? slotOrder, out bool certain)
         {
+            certain = true;
             var patterns = 0;
             foreach (var section in _sections)
             {
@@ -422,18 +518,71 @@ public static partial class OpenSshConfigParser
                     break;
                 }
 
-                patterns += section.Patterns.Count;
-                var tooLarge = patterns > MaxRoutePatterns
+                patterns += section.PatternCount;
+                var matched = false;
+                var tooLarge = --_work <= 0
+                    || patterns > MaxRoutePatterns
                     || alias.Length > MaxMatchedNameLength
-                    || section.Patterns.Any(pattern => pattern.Length > MaxMatchedNameLength);
-                if (tooLarge || section.Matches(alias))
+                    || section.HasLongPattern;
+                if (!tooLarge)
+                {
+                    matched = section.Matches(alias, ref _work);
+                    tooLarge = _work <= 0;
+                }
+
+                if (tooLarge)
+                {
+                    certain = false;
+                    LimitLineNumber ??= section.LineNumber;
+                    return section.Jump;
+                }
+
+                if (matched)
                 {
                     // The first match wins, so "none" ends the search.
-                    return IsNoneValue(section.Jump) && !tooLarge ? null : Truncate(section.Jump!);
+                    return IsNoneValue(section.Jump) ? null : section.Jump;
                 }
             }
 
             return null;
+        }
+    }
+
+    /// <summary>What a name used as a jump host stands for, whatever host jumps through it.</summary>
+    private sealed record HopSettings(string? HostName, HostBlockState Block, string? OwnJump);
+
+    /// <summary>
+    /// Resolves each jump host once per name: thousands of hosts usually go through the same ones.
+    /// </summary>
+    private sealed class HopCache(
+        IReadOnlyDictionary<string, HostBlockState> blockByAlias,
+        HostBlockState globalOnly,
+        PatternRoutes patternRoutes)
+    {
+        // Ordinal: the written case reaches the host name, and negated patterns are case-sensitive.
+        private readonly Dictionary<string, HopSettings> _settings = new(StringComparer.Ordinal);
+
+        /// <summary>A null <see cref="HopSettings.HostName"/> means the name cannot be expanded.</summary>
+        public HopSettings Get(string name)
+        {
+            if (!_settings.TryGetValue(name, out var settings))
+            {
+                var block = blockByAlias.TryGetValue(name, out var found) ? found : globalOnly;
+                var hostName = name;
+                if (!string.IsNullOrWhiteSpace(block.HostName))
+                {
+                    hostName = TryExpandHostNameTokens(block.HostName, name, out var expanded, out _) ? expanded : null;
+                }
+
+                // A ProxyCommand is a route of the jump host's own too, and it is dropped the same way.
+                var ownJump = patternRoutes.JumpFor(name, block.ProxySlotOrder, out _)
+                    ?? block.ProxyJumpValue
+                    ?? block.ProxyCommandValue;
+                settings = new HopSettings(hostName, block, ownJump);
+                _settings[name] = settings;
+            }
+
+            return settings;
         }
     }
 

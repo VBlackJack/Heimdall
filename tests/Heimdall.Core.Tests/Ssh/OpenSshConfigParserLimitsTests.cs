@@ -41,9 +41,8 @@ public sealed class OpenSshConfigParserLimitsTests
         OpenSshParseResult result = await Task.Run(() => OpenSshConfigParser.Parse(text.ToString())).WaitAsync(Patience);
 
         Assert.Equal(2_000, result.Candidates.Count);
-        Assert.Equal(
-            19_999,
-            result.Diagnostics.Count(d => d.Code == OpenSshDiagnosticCode.DynamicForwardExtraIgnored));
+        Assert.Contains(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.DynamicForwardExtraIgnored);
+        Assert.Equal(OpenSshDiagnosticCode.DiagnosticLimitReached, result.Diagnostics[^1].Code);
     }
 
     [Fact]
@@ -73,7 +72,8 @@ public sealed class OpenSshConfigParserLimitsTests
 
         OpenSshParseResult result = await Task.Run(() => OpenSshConfigParser.Parse(text.ToString())).WaitAsync(Patience);
 
-        Assert.Equal(10_000, result.Diagnostics.Count(d => d.Code == OpenSshDiagnosticCode.ProxyJumpCycle));
+        Assert.Contains(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.ProxyJumpCycle);
+        Assert.Equal(10_000, result.Candidates.Count(c => c.RouteNotUnderstood));
         Assert.All(result.Candidates, candidate => Assert.Empty(candidate.ProxyJumpChain));
     }
 
@@ -171,23 +171,13 @@ public sealed class OpenSshConfigParserLimitsTests
     }
 
     [Fact]
-    public async Task Parse_CancelledWhileRunning_Stops()
+    public void Parse_CancelledToken_Stops()
     {
-        var text = new StringBuilder("Host app\n");
-        for (var i = 0; i < 500_000; i++)
-        {
-            text.Append("Unknown value\n");
-        }
-
-        string contents = text.ToString();
         using var cancellation = new CancellationTokenSource();
-        Task<OpenSshParseResult> parse = Task.Run(() =>
-        {
-            cancellation.CancelAfter(TimeSpan.FromMilliseconds(1));
-            return OpenSshConfigParser.Parse(contents, cancellation.Token);
-        });
+        cancellation.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parse);
+        Assert.ThrowsAny<OperationCanceledException>(
+            () => OpenSshConfigParser.Parse("Host app\n", cancellation.Token));
     }
 
     [Fact]

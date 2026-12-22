@@ -72,6 +72,8 @@ public sealed class OpenSshConfigRouteMemoryTests
         OpenSshParseResult result = await Task.Run(() => OpenSshConfigParser.Parse(contents)).WaitAsync(Patience);
 
         Assert.Equal(OpenSshConfigParser.MaxImportedHosts, result.Candidates.Count);
+        // Walking the sections would spend the whole matching budget and say so.
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == OpenSshDiagnosticCode.PatternLimitReached);
     }
 
     [Fact]

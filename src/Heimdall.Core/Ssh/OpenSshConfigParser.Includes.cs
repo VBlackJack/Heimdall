@@ -72,7 +72,15 @@ public static partial class OpenSshConfigParser
                 : diagnostic);
         }
 
-        remapped.AddRange(state.IncludeDiagnostics);
+        remapped.AddRange(state.IncludeDiagnostics.Take(MaxDiagnostics));
+        if (state.IncludeDiagnostics.Count > MaxDiagnostics)
+        {
+            remapped.Add(new OpenSshImportDiagnostic(
+                OpenSshDiagnosticLevel.Warning,
+                state.IncludeDiagnostics[MaxDiagnostics].LineNumber,
+                OpenSshDiagnosticCode.DiagnosticLimitReached,
+                SourceFile: state.IncludeDiagnostics[MaxDiagnostics].SourceFile));
+        }
         return remapped;
     }
 
@@ -172,7 +180,7 @@ public static partial class OpenSshConfigParser
                 var line = lines[lineIndex];
                 var lineOrigin = new LineOrigin(fileOrigin, lineIndex + 1);
                 var trimmed = StripComments(line).Trim();
-                if (trimmed.Length > 0 && TrySplitDirective(trimmed, out var directive, out var value, out _))
+                if (trimmed.Length > 0 && TrySplitDirective(trimmed, out var directive, out var value, out var wasQuoted))
                 {
                     if (directive.Equals("match", StringComparison.OrdinalIgnoreCase))
                     {
@@ -186,7 +194,7 @@ public static partial class OpenSshConfigParser
                     if (directive.Equals("host", StringComparison.OrdinalIgnoreCase))
                     {
                         inMatchBlock = false;
-                        var hostTokens = SplitTokens(value);
+                        var hostTokens = SplitHostPatterns(value, wasQuoted);
                         var isGlobalWildcard = hostTokens.Count == 1 && hostTokens[0] == "*";
                         inSpecificHostBlock = !isGlobalWildcard;
                         inGlobalWildcardBlock = isGlobalWildcard;
