@@ -65,7 +65,8 @@ public sealed record KnownHostsImportReport(
 public sealed record KnownHostsExportReport(
     int Written,
     int Preserved,
-    int SkippedWithoutPublicKey);
+    int SkippedWithoutPublicKey,
+    int SkippedConflicting = 0);
 
 public sealed class KnownHostsImporter(IHostKeyTrustService trustService)
 {
@@ -361,11 +362,17 @@ public sealed class KnownHostsExporter(
             ? File.ReadAllLines(path, Encoding.UTF8).ToList()
             : [];
 
-        var entries = _trustService.GetAllEntries();
-        var writableEntries = entries
-            .Where(static entry => TryExportLine(entry.HostPort, entry.Entry, out _))
-            .ToDictionary(static entry => entry.HostPort, static entry => entry.Entry, StringComparer.Ordinal);
+        Dictionary<string, List<string>> writableEntries = CollectExportLines(
+            out HashSet<(string Key, string Fingerprint)> writtenPins,
+            out List<(string Key, string Fingerprint)> unwritablePins,
+            out int skipped,
+            out int conflicting);
+        HashSet<(string Key, string Fingerprint)> approvedUnwritable = [.. unwritablePins];
+        approvedUnwritable.ExceptWith(writtenPins);
+        HashSet<(string Key, string Fingerprint)> keptInFile = [];
+
         var written = new HashSet<string>(StringComparer.Ordinal);
+        int writtenCount = 0;
         var output = new List<string>();
         var preserved = 0;
 
@@ -377,32 +384,147 @@ public sealed class KnownHostsExporter(
             IReadOnlyList<string> managedKeys = FindFullyManagedHostKeys(line, writableEntries);
             if (managedKeys.Count == 0)
             {
-                output.Add(line);
-                preserved++;
+                Keep(line, KnownHostsParser.Parse(line).Entries);
+                continue;
+            }
+
+            IReadOnlyList<KnownHostsRawEntry> entries = KnownHostsParser.Parse(line).Entries;
+            List<KnownHostsRawEntry> retained = entries
+                .Where((entry, index) => IsRetained(entry, managedKeys[index]))
+                .ToList();
+            if (retained.Count == entries.Count)
+            {
+                Keep(line, entries);
                 continue;
             }
 
             foreach (string matchedKey in managedKeys)
             {
-                if (written.Add(matchedKey)
-                    && TryExportLine(matchedKey, writableEntries[matchedKey], out var replacement))
-                {
-                    output.Add(replacement);
-                }
+                WriteHost(matchedKey);
             }
-        }
 
-        foreach (var (hostPort, entry) in writableEntries)
-        {
-            if (written.Add(hostPort) && TryExportLine(hostPort, entry, out var line))
+            // A line shared with a rewritten host is split: the others keep their key.
+            foreach (KnownHostsRawEntry entry in retained)
             {
-                output.Add(line);
+                Keep(ExportLine(entry.Host, entry.Port, entry.KeyType, Convert.ToBase64String(entry.Base64Key)), [entry]);
             }
         }
 
-        var skipped = entries.Count - writableEntries.Count;
+        foreach (string key in writableEntries.Keys.Order(StringComparer.Ordinal))
+        {
+            WriteHost(key);
+        }
+
+        // A key the file already holds is not missing from it.
+        skipped -= unwritablePins.Count(keptInFile.Contains);
         WriteAtomic(path, string.Join(Environment.NewLine, output) + Environment.NewLine);
-        return new KnownHostsExportReport(written.Count, preserved, skipped);
+        return new KnownHostsExportReport(writtenCount, preserved, skipped, conflicting);
+
+        void Keep(string line, IReadOnlyList<KnownHostsRawEntry> entries)
+        {
+            output.Add(line);
+            preserved++;
+            foreach (KnownHostsRawEntry entry in entries)
+            {
+                keptInFile.Add((HostKeyFormats.MakeKey(entry.Host, entry.Port), Fingerprint(entry)));
+            }
+        }
+
+        // An existing line of a managed host stays when the export has nothing to put in its
+        // place and the key is not revoked, or when it holds an approved key that cannot be written.
+        bool IsRetained(KnownHostsRawEntry entry, string key)
+        {
+            string fingerprint = Fingerprint(entry);
+            return writableEntries[key].Count == 0
+                ? !_trustService.IsRevoked(entry.Host, entry.Port, fingerprint)
+                : approvedUnwritable.Contains((key, fingerprint));
+        }
+
+        static string Fingerprint(KnownHostsRawEntry entry)
+            => HostKeyFormats.ComputeSha256Fingerprint(entry.Base64Key);
+
+        void WriteHost(string key)
+        {
+            if (written.Add(key))
+            {
+                output.AddRange(writableEntries[key]);
+                writtenCount += writableEntries[key].Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every approved key as known_hosts lines, grouped by the host field of the line, which is
+    /// what an existing line is matched on: a pin filed under a bracketed address and one filed
+    /// under the bare address share it. One line per key type, the primary pin first in line for
+    /// it, ordered by type so that two exports of the same store give the same file.
+    /// </summary>
+    private Dictionary<string, List<string>> CollectExportLines(
+        out HashSet<(string Key, string Fingerprint)> writtenPins,
+        out List<(string Key, string Fingerprint)> unwritablePins,
+        out int skipped,
+        out int conflicting)
+    {
+        writtenPins = [];
+        unwritablePins = [];
+        skipped = 0;
+        conflicting = 0;
+        Dictionary<string, SortedDictionary<string, (string Line, string Fingerprint)>> hosts =
+            new(StringComparer.Ordinal);
+        foreach ((string hostPort, HostKeyEntry entry, bool _) in _trustService.GetAllAlgorithmEntries()
+            .OrderBy(static pin => pin.IsAdditional)
+            .ThenBy(static pin => pin.HostPort, StringComparer.Ordinal))
+        {
+            if (!TryExportLine(hostPort, entry, out string key, out string line))
+            {
+                skipped++;
+                if (TryReadExportHost(hostPort, out string pinHost, out int pinPort))
+                {
+                    string pinKey = HostKeyFormats.MakeKey(pinHost, pinPort);
+                    if (!_trustService.IsRevoked(pinHost, pinPort, entry.Fingerprint))
+                    {
+                        unwritablePins.Add((pinKey, entry.Fingerprint));
+                    }
+                    else if (!hosts.ContainsKey(pinKey))
+                    {
+                        // Its line must go even when the host has no key to write.
+                        hosts[pinKey] = new(StringComparer.Ordinal);
+                    }
+                }
+
+                continue;
+            }
+
+            // The host is managed even when nothing is written for it, so that its old lines go.
+            if (!hosts.TryGetValue(key, out SortedDictionary<string, (string Line, string Fingerprint)>? byType))
+            {
+                hosts[key] = byType = new(StringComparer.Ordinal);
+            }
+
+            // A revoked key is no longer approved: ssh must not be told to accept it.
+            TryReadExportHost(hostPort, out string host, out int port);
+            if (_trustService.IsRevoked(host, port, entry.Fingerprint))
+            {
+                continue;
+            }
+
+            if (!byType.TryAdd(KnownHostsParser.CanonicalizeKeyType(entry.Algorithm), (line, entry.Fingerprint))
+                && !string.Equals(
+                    byType[KnownHostsParser.CanonicalizeKeyType(entry.Algorithm)].Fingerprint,
+                    entry.Fingerprint,
+                    StringComparison.Ordinal))
+            {
+                conflicting++;
+            }
+        }
+
+        writtenPins = hosts
+            .SelectMany(static pair => pair.Value.Values.Select(written => (pair.Key, written.Fingerprint)))
+            .ToHashSet();
+        return hosts.ToDictionary(
+            static pair => pair.Key,
+            static pair => pair.Value.Values.Select(static written => written.Line).ToList(),
+            StringComparer.Ordinal);
     }
 
     private void WriteAtomic(string path, string content)
@@ -434,7 +556,7 @@ public sealed class KnownHostsExporter(
     /// </summary>
     private static IReadOnlyList<string> FindFullyManagedHostKeys(
         string line,
-        IReadOnlyDictionary<string, HostKeyEntry> entries)
+        IReadOnlyDictionary<string, List<string>> entries)
     {
         KnownHostsParseResult parsed = KnownHostsParser.Parse(line);
         if (parsed.Diagnostics.Count > 0 || parsed.Entries.Count == 0)
@@ -462,18 +584,47 @@ public sealed class KnownHostsExporter(
         return keys;
     }
 
-    private static bool TryExportLine(string hostPort, HostKeyEntry entry, out string line)
+    private static bool TryExportLine(string hostPort, HostKeyEntry entry, out string key, out string line)
     {
+        key = string.Empty;
         line = string.Empty;
         if (string.IsNullOrWhiteSpace(entry.PublicKeyBase64)
-            || !HostKeyFormats.TryParseKey(hostPort, out var host, out var port)
+            || !TryReadExportHost(hostPort, out string host, out int port)
             || host.StartsWith("|1|", StringComparison.Ordinal))
         {
             return false;
         }
 
-        var hostField = port == 22 ? host : $"[{host}]:{port}";
-        line = $"{hostField} {entry.Algorithm} {entry.PublicKeyBase64}";
+        key = HostKeyFormats.MakeKey(host, port);
+        line = ExportLine(host, port, entry.Algorithm, entry.PublicKeyBase64);
         return true;
+    }
+
+    private static string ExportLine(string host, int port, string algorithm, string publicKeyBase64)
+    {
+        string hostField = port == 22 ? host : $"[{host}]:{port}";
+        return $"{hostField} {algorithm} {publicKeyBase64}";
+    }
+
+    /// <summary>
+    /// The bare host and port of a stored key. A host name that was itself bracketed gives
+    /// <c>[[address]]:port</c>, which OpenSSH would not read back with its own brackets kept.
+    /// </summary>
+    private static bool TryReadExportHost(string hostPort, out string host, out int port)
+    {
+        if (!hostPort.StartsWith("[[", StringComparison.Ordinal))
+        {
+            return HostKeyFormats.TryParseKey(hostPort, out host, out port);
+        }
+
+        HostKeyFormats.ParseStoredKey(hostPort, out host, out port);
+        if (host.Length < 2 || host[0] != '[' || host[^1] != ']')
+        {
+            // A damaged key: TryParseKey keeps reading it as it always has.
+            return HostKeyFormats.TryParseKey(hostPort, out host, out port);
+        }
+
+        host = host[1..^1];
+        return port is >= 1 and <= 65535;
     }
 }

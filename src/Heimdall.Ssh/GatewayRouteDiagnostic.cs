@@ -15,6 +15,7 @@
  */
 
 using System.Diagnostics;
+using Heimdall.Core.Ssh;
 
 namespace Heimdall.Ssh;
 
@@ -30,6 +31,9 @@ public interface IGatewayDiagnosticSession : IDisposable
 {
     /// <summary>Authenticates the next hop through the current last hop.</summary>
     Task ConnectHopAsync(SshConnectionParams hop, string fingerprint, CancellationToken ct);
+    /// <summary>Authenticates the next hop when only its host certificate can make it trusted.</summary>
+    Task ConnectCertifiedHopAsync(SshConnectionParams hop, CancellationToken ct)
+        => Task.FromException(new NotSupportedException("This session cannot verify host certificates."));
     /// <summary>Confirms a TCP channel to the destination from the last hop, without application traffic.</summary>
     Task ProbeTargetAsync(string host, int port, CancellationToken ct);
 }
@@ -43,20 +47,38 @@ public static class GatewayRouteDiagnostic
         TimeSpan stepTimeout, string? targetHost, int targetPort,
         IProgress<GatewayDiagnosticStep>? progress, CancellationToken ct,
         Func<IGatewayDiagnosticSession>? createSession = null,
-        Func<SshConnectionParams, string, bool>? isRevoked = null)
+        Func<SshConnectionParams, string, bool>? isRevoked = null,
+        IHostCertificateRules? certificateRules = null,
+        Func<SshConnectionParams, bool>? isTrustedOnlyThroughAuthority = null)
     {
         ArgumentNullException.ThrowIfNull(chain);
         if (chain.Count == 0) throw new ArgumentException("A route must contain a gateway.", nameof(chain));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(stepTimeout, TimeSpan.Zero);
         List<GatewayDiagnosticStep> results = [];
-        using IGatewayDiagnosticSession session = (createSession ?? (() => new SshGatewayDiagnosticSession()))();
+        using IGatewayDiagnosticSession session = (createSession
+            ?? (() => new SshGatewayDiagnosticSession(certificateRules)))();
         for (int index = 0; index < chain.Count; index++)
         {
             SshConnectionParams hop = chain[index];
             GatewayDiagnosticStep result = await RunStepAsync(index + 1, false, async token =>
             {
                 string? pin = fingerprint(hop);
-                if (string.IsNullOrWhiteSpace(pin)) return SshFailureCode.HostKeyUnavailable;
+                if (string.IsNullOrWhiteSpace(pin))
+                {
+                    if (isTrustedOnlyThroughAuthority?.Invoke(hop) != true) return SshFailureCode.HostKeyUnavailable;
+                    try
+                    {
+                        await session.ConnectCertifiedHopAsync(hop, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (HostKeyRejectionFinder.TryFind(ex, out HostKeyRejectedException? refused)
+                        && refused.Reason == HostKeyRejectionReason.UserRejected)
+                    {
+                        // No certificate vouched for the server, and there is no stored key either.
+                        return SshFailureCode.HostKeyUnavailable;
+                    }
+
+                    return null;
+                }
                 if (isRevoked?.Invoke(hop, pin) == true) return SshFailureCode.HostKeyRevoked;
                 await session.ConnectHopAsync(hop, pin, token).ConfigureAwait(false);
                 return null;

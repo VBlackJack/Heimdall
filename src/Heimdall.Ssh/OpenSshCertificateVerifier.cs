@@ -54,15 +54,32 @@ public static class OpenSshCertificateVerifier
             return HostCertificateVerificationStatus.NotACertificate;
         }
 
-        if (hostKeyStore.IsRevoked(host, port, cert.CertificateFingerprint)
-            || hostKeyStore.IsRevoked(host, port, cert.SignatureKeyFingerprint)
+        return Verify(
+            cert,
+            host,
+            port,
+            hostKeyStore.IsRevoked,
+            hostKeyStore.IsTrustedCertAuthority,
+            now ?? DateTimeOffset.UtcNow);
+    }
+
+    internal static HostCertificateVerificationStatus Verify(
+        OpenSshCertificateInfo cert,
+        string host,
+        int port,
+        Func<string, int, string, bool> isRevoked,
+        Func<string, int, string, bool> isTrustedAuthority,
+        DateTimeOffset checkTime)
+    {
+        if (isRevoked(host, port, cert.CertificateFingerprint)
+            || isRevoked(host, port, cert.SignatureKeyFingerprint)
             || (!string.IsNullOrEmpty(cert.SubjectPublicKeyFingerprint)
-                && hostKeyStore.IsRevoked(host, port, cert.SubjectPublicKeyFingerprint)))
+                && isRevoked(host, port, cert.SubjectPublicKeyFingerprint)))
         {
             return HostCertificateVerificationStatus.Revoked;
         }
 
-        var isKnownCa = hostKeyStore.IsTrustedCertAuthority(host, port, cert.SignatureKeyFingerprint);
+        bool isKnownCa = isTrustedAuthority(host, port, cert.SignatureKeyFingerprint);
         var invalidStatus = isKnownCa
             ? HostCertificateVerificationStatus.InvalidForTrustedCertAuthority
             : HostCertificateVerificationStatus.InvalidOrUntrusted;
@@ -79,7 +96,6 @@ public static class OpenSshCertificateVerifier
             return invalidStatus;
         }
 
-        var checkTime = now ?? DateTimeOffset.UtcNow;
         if (!cert.IsValidAt(checkTime) || !cert.MatchesPrincipal(host))
         {
             return invalidStatus;

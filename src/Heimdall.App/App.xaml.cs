@@ -395,7 +395,7 @@ public partial class App : System.Windows.Application
             {
                 var entries = settings.TrustedHostKeysV2.Select(kvp =>
                 {
-                    ParseHostKeyEntry(kvp.Key, out var host, out var port);
+                    HostKeyFormats.ParseStoredKey(kvp.Key, out string host, out int port);
                     return (host, port, (HostKeyEntry?)kvp.Value);
                 });
                 hostKeyStore.LoadEntriesFromConfig(entries);
@@ -404,7 +404,7 @@ public partial class App : System.Windows.Application
             {
                 var entries = settings.TrustedHostKeys.Select(kvp =>
                 {
-                    ParseHostKeyEntry(kvp.Key, out var host, out var port);
+                    HostKeyFormats.ParseStoredKey(kvp.Key, out string host, out int port);
                     return (host, port, (string?)kvp.Value);
                 });
                 hostKeyStore.LoadFromConfig(entries);
@@ -450,6 +450,12 @@ public partial class App : System.Windows.Application
                 if (HostKeyFormats.TryParseKey(key, out string removedHost, out int removedPort)
                     && hostKeyStore.GetEntry(removedHost, removedPort) is null)
                 {
+                    hostKeyPersistence.ClearGatewayFingerprints(key);
+                }
+                else if (HostKeyFormats.TryParseStoredKey(key, out string storedHost, out int storedPort)
+                    && hostKeyStore.GetEntry(storedHost, storedPort) is null)
+                {
+                    // A bracketed host name gives a key the strict parser refuses.
                     hostKeyPersistence.ClearGatewayFingerprints(key);
                 }
             }
@@ -1546,42 +1552,6 @@ public partial class App : System.Windows.Application
         {
             Heimdall.Core.Logging.FileLogger.Warn(
                 $"Failed to persist web certificate metadata", ex);
-        }
-    }
-
-    /// <summary>
-    /// Parses a host key entry in the form "host:port", handling IPv6 bracket
-    /// notation (e.g., "[2001:db8::1]:22") correctly.
-    /// </summary>
-    private static void ParseHostKeyEntry(string key, out string host, out int port)
-    {
-        port = 22;
-
-        if (key.StartsWith('['))
-        {
-            // IPv6 bracket notation: [host]:port
-            var closeBracket = key.IndexOf(']');
-            if (closeBracket > 0)
-            {
-                host = key[1..closeBracket];
-                if (closeBracket + 2 < key.Length && key[closeBracket + 1] == ':')
-                {
-                    int.TryParse(key[(closeBracket + 2)..], out port);
-                }
-                return;
-            }
-        }
-
-        // Standard host:port - split on the last colon only (handles bare IPv6 without brackets)
-        var lastColon = key.LastIndexOf(':');
-        if (lastColon > 0 && int.TryParse(key[(lastColon + 1)..], out var parsedPort))
-        {
-            host = key[..lastColon];
-            port = parsedPort;
-        }
-        else
-        {
-            host = key;
         }
     }
 

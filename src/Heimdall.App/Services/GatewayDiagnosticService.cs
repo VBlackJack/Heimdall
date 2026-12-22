@@ -43,7 +43,11 @@ internal static class GatewayDiagnosticService
                         : null,
                     ResolveStepTimeout(chain),
                     host, port, progress, ct,
-                    isRevoked: (hop, pin) => trust.IsRevoked(hop.Host, hop.Port, pin)).ConfigureAwait(false);
+                    isRevoked: (hop, pin) => trust.IsRevoked(hop.Host, hop.Port, pin),
+                    certificateRules: HostCertificateRules.FromTrustService(trust),
+                    isTrustedOnlyThroughAuthority: hop =>
+                        HostCertificateRules.IsTrustedOnlyThroughAuthority(trust, hop.Host, hop.Port))
+                    .ConfigureAwait(false);
             }, ct));
     }
 

@@ -25,12 +25,24 @@ using Renci.SshNet.Common;
 namespace Heimdall.Ssh;
 
 /// <summary>Uses pinned SSH.NET clients and owned loopback listeners for a diagnostic route.</summary>
-internal sealed class SshGatewayDiagnosticSession : IGatewayDiagnosticSession
+internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certificateRules = null)
+    : IGatewayDiagnosticSession
 {
     private readonly List<SshClient> _clients = [];
     private readonly List<ForwardedPort> _ports = [];
 
-    public async Task ConnectHopAsync(SshConnectionParams hop, string fingerprint, CancellationToken ct)
+    public Task ConnectHopAsync(SshConnectionParams hop, string fingerprint, CancellationToken ct)
+        => ConnectAsync(
+            hop,
+            new PinnedFingerprintVerifier(hop.Host, hop.Port, fingerprint) { CertificateRules = certificateRules },
+            ct);
+
+    public Task ConnectCertifiedHopAsync(SshConnectionParams hop, CancellationToken ct)
+        => certificateRules is null
+            ? Task.FromException(new NotSupportedException("This session cannot verify host certificates."))
+            : ConnectAsync(hop, PinnedFingerprintVerifier.CertificateOnly(hop.Host, hop.Port, certificateRules), ct);
+
+    private async Task ConnectAsync(SshConnectionParams hop, PinnedFingerprintVerifier verifier, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         SshConnectionParams dial = hop;
@@ -45,8 +57,7 @@ internal sealed class SshGatewayDiagnosticSession : IGatewayDiagnosticSession
         SshClient client = SshConnectionFactory.CreateSshClient(dial);
         _clients.Add(client);
         client.KeepAliveInterval = TimeSpan.FromSeconds(hop.KeepAliveIntervalSeconds ?? 0);
-        SshConnectionFactory.AttachPinnedHostKeyVerification(client, hop.Host, hop.Port,
-            new PinnedFingerprintVerifier(hop.Host, hop.Port, fingerprint));
+        SshConnectionFactory.AttachPinnedHostKeyVerification(client, hop.Host, hop.Port, verifier);
         await client.ConnectAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }

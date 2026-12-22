@@ -70,7 +70,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         foreach (var candidate in matches)
         {
             if (string.Equals(
-                    KnownHostsParser.CanonicalizeKeyType(candidate.Entry.Algorithm),
+                    HostKeyStore.LabelledType(candidate.Entry),
                     canonical,
                     StringComparison.Ordinal))
             {
@@ -82,7 +82,7 @@ public sealed class HostKeyTrustService(HostKeyStore store) : IHostKeyTrustServi
         primary ??= matches.Count > 0 ? matches[0].Entry : null;
         if (primary is not null)
         {
-            var primaryCanonical = KnownHostsParser.CanonicalizeKeyType(primary.Algorithm);
+            string primaryCanonical = HostKeyStore.LabelledType(primary);
             if (string.Equals(primaryCanonical, canonical, StringComparison.Ordinal)
                 || string.Equals(primaryCanonical, "unknown", StringComparison.OrdinalIgnoreCase)
                 || string.IsNullOrWhiteSpace(primaryCanonical))

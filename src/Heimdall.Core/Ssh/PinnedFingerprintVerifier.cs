@@ -41,12 +41,38 @@ public sealed class PinnedFingerprintVerifier(
     /// </summary>
     public byte[]? HostKeyBlob { get; } = hostKeyBlob is { Length: > 0 } ? hostKeyBlob.ToArray() : null;
 
+    /// <summary>
+    /// The certificate rules applied when a server answers the pinned connect with a host
+    /// certificate. Without them a certificate is refused: nothing could check its revocation.
+    /// </summary>
+    public IHostCertificateRules? CertificateRules { get; init; }
+
+    /// <summary>
+    /// True when this verifier holds no key: only the certificate rules can accept the server.
+    /// </summary>
+    public bool IsCertificateOnly { get; private init; }
+
+    /// <summary>
+    /// A verifier for a host trusted through a certificate authority alone. It matches no
+    /// fingerprint, so a server without an acceptable certificate is refused.
+    /// </summary>
+    public static PinnedFingerprintVerifier CertificateOnly(string host, int port, IHostCertificateRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        return new PinnedFingerprintVerifier(host, port, string.Empty)
+        {
+            CertificateRules = rules,
+            IsCertificateOnly = true,
+        };
+    }
+
     public bool Matches(string host, int port, string fingerprint)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(fingerprint);
 
-        return Port == port
+        return !IsCertificateOnly
+            && Port == port
             && string.Equals(Host, host, StringComparison.Ordinal)
             && FingerprintMatches(fingerprint);
     }

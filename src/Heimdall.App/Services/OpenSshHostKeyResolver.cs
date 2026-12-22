@@ -74,7 +74,8 @@ internal sealed class SshNetOpenSshHostKeyProbe : IOpenSshHostKeyProbe
             return new PlinkHostKeyPresentation(
                 presentation.Algorithm,
                 presentation.Fingerprint,
-                Convert.ToBase64String(presentation.HostKey));
+                Convert.ToBase64String(presentation.HostKey),
+                presentation.CertificateBlob is { } certificate ? Convert.ToBase64String(certificate) : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -250,27 +251,30 @@ internal sealed class OpenSshHostKeyResolver
                 presentedFingerprint: presentation.Fingerprint);
         }
 
-        HostCertificateVerificationStatus certStatus = OpenSshCertificateVerifier.VerifyHostCertificate(
-            blob,
-            host,
-            port,
-            _hostKeyStore);
-        switch (certStatus)
+        byte[]? certificate = HostCertificateRules.CertificateOf(presentation.CertificateBlob(), blob);
+        if (certificate is null)
         {
-            case HostCertificateVerificationStatus.Revoked:
-                return OpenSshHostKeyResolution.Rejected(
-                    OpenSshHostKeyFailure.Revoked,
-                    presentedFingerprint: presentation.Fingerprint);
-            case HostCertificateVerificationStatus.InvalidForTrustedCertAuthority:
-                return OpenSshHostKeyResolution.Rejected(
-                    OpenSshHostKeyFailure.CertificateInvalid,
-                    presentedFingerprint: presentation.Fingerprint);
-            case HostCertificateVerificationStatus.TrustedByCertAuthority:
-                // Trusted through a configured CA: no dialog, and the key written is the subject key.
-                return BuildFromPresentedKey(host, port, presentation, blob, presentation.Fingerprint);
-            default:
-                return null;
+            return null;
         }
+
+        return HostCertificateRules.FromStore(_hostKeyStore).Evaluate(certificate, blob, host, port) switch
+        {
+            HostCertificateDecision.Revoked => OpenSshHostKeyResolution.Rejected(
+                OpenSshHostKeyFailure.Revoked,
+                presentedFingerprint: presentation.Fingerprint),
+            HostCertificateDecision.Invalid => OpenSshHostKeyResolution.Rejected(
+                OpenSshHostKeyFailure.CertificateInvalid,
+                presentedFingerprint: presentation.Fingerprint),
+
+            // Trusted through a configured CA: no dialog, and the key written is the subject key.
+            HostCertificateDecision.Trusted => BuildFromPresentedKey(
+                host,
+                port,
+                presentation,
+                blob,
+                presentation.Fingerprint),
+            _ => null,
+        };
     }
 
     private OpenSshHostKeyResolution BuildFromPresentedKey(
@@ -497,6 +501,7 @@ internal sealed class OpenSshHostKeyResolver
         OpenSshHostKeyFailure failure = decision.FailureCode switch
         {
             SshFailureCode.HostKeyRevoked => OpenSshHostKeyFailure.Revoked,
+            SshFailureCode.HostCertificateInvalid => OpenSshHostKeyFailure.CertificateInvalid,
             SshFailureCode.HostKeyMismatch => OpenSshHostKeyFailure.Mismatch,
             SshFailureCode.Cancelled => OpenSshHostKeyFailure.Cancelled,
             _ => OpenSshHostKeyFailure.Unavailable,

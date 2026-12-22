@@ -6844,6 +6844,7 @@
   "ToastImportConflictSummary": "{0} conservadas, {1} reemplazadas, {2} a\u00f1adidas nuevas.",
   "ToastExportSummary": "Se exportaron {0} claves a {1}.",
   "ToastExportSkipped": "{0} entradas omitidas (sin clave p\u00fablica capturada; vuelve a conectar para habilitar la exportaci\u00f3n).",
+  "ToastExportSkippedConflicting": "{0} claves omitidas (ya se escribi\u00f3 otra clave del mismo tipo para ese host).",
   "ToastRemoveConfirmed": "Clave de host de confianza quitada para {0}.",
   "ToastCopyFingerprint": "Huella completa copiada para {0}.",
   "ToastImportFailed": "Fall\u00f3 la importaci\u00f3n de known_hosts: {0}",

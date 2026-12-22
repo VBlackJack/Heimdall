@@ -6844,6 +6844,7 @@
   "ToastImportConflictSummary": "{0} gard\u00e9es, {1} remplac\u00e9es, {2} nouvellement ajout\u00e9es.",
   "ToastExportSummary": "{0} cl\u00e9s export\u00e9es vers {1}.",
   "ToastExportSkipped": "{0} entr\u00e9es ignor\u00e9es (aucune cl\u00e9 publique captur\u00e9e - reconnectez-vous pour permettre l'export).",
+  "ToastExportSkippedConflicting": "{0} cl\u00e9s ignor\u00e9es (une autre cl\u00e9 du m\u00eame type est d\u00e9j\u00e0 \u00e9crite pour cet h\u00f4te).",
   "ToastRemoveConfirmed": "Cl\u00e9 d'h\u00f4te approuv\u00e9e supprim\u00e9e pour {0}.",
   "ToastCopyFingerprint": "Empreinte compl\u00e8te copi\u00e9e pour {0}.",
   "ToastImportFailed": "\u00c9chec de l'import known_hosts : {0}",

@@ -130,11 +130,17 @@ internal static class ToolGatewayConnector
         Dictionary<(string Host, int Port), string> fingerprints = [];
         foreach (SshConnectionParams hop in chain)
         {
+            // No pin to require: the hop is accepted by its certificate or not at all.
+            if (HostCertificateRules.IsTrustedOnlyThroughAuthority(trust, hop.Host, hop.Port))
+            {
+                continue;
+            }
+
             // Keys stored under two spellings of the hop's name that disagree are not a pin.
             string fingerprint = (trust.FindSpellingConflict(hop.Host, hop.Port, null, null) is null
                     ? trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
                     : null)
-                ?? throw new InvalidOperationException(localizer.Format("ErrorGatewayHostKeyNotTrusted", hop.Host, hop.Port));
+                ?? throw new InvalidOperationException(NotTrustedMessage(localizer, hop.Host, hop.Port));
             if (trust.IsRevoked(hop.Host, hop.Port, fingerprint))
             {
                 throw new InvalidOperationException(localizer[SshLocalizationKeys.ErrorSshHostKeyRevoked]);
@@ -154,6 +160,7 @@ internal static class ToolGatewayConnector
             : SshConnectionFactory.CreateSshClient(parameters, route);
         connectClient ??= (client, token) => client.ConnectAsync(token);
         SshConnectionParams target = chain[^1];
+        RouteVerifier routeVerifier = new(fingerprints, trust);
         ParentRoute? parentRoute = null;
         SshClient? client = null;
         try
@@ -162,7 +169,7 @@ internal static class ToolGatewayConnector
             if (chain.Count > 1)
             {
                 parentRoute = await openParents(chain.Take(chain.Count - 1).ToArray(), target,
-                    new RouteVerifier(fingerprints, trust), keepAliveSeconds, ct).ConfigureAwait(false);
+                    routeVerifier, keepAliveSeconds, ct).ConfigureAwait(false);
                 dial = new SshConnectionParams
                 {
                     Host = parentRoute.Host,
@@ -198,21 +205,67 @@ internal static class ToolGatewayConnector
             // The factory transfers lifetime ownership only when it returns a client.
             parentRoute = null;
             client.KeepAliveInterval = TimeSpan.FromSeconds(keepAliveSeconds);
+            HostCertificateRules rules = HostCertificateRules.FromTrustService(trust);
             SshConnectionFactory.AttachPinnedHostKeyVerification(client, target.Host, target.Port,
-                new PinnedFingerprintVerifier(target.Host, target.Port, fingerprints[(target.Host, target.Port)]));
+                fingerprints.TryGetValue((target.Host, target.Port), out string? pinned)
+                    ? new PinnedFingerprintVerifier(target.Host, target.Port, pinned) { CertificateRules = rules }
+                    : PinnedFingerprintVerifier.CertificateOnly(target.Host, target.Port, rules));
             await connectClient(client, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             Heimdall.Core.Logging.FileLogger.Info(
                 $"Tool gateway connected through {chain.Count} hop(s).");
             return client;
         }
-        catch
+        catch (Exception ex)
         {
             client?.Dispose();
             parentRoute?.Lifetime.Dispose();
             ct.ThrowIfCancellationRequested();
+
+            // A hop with no pin has no interactive session to be sent to but the one that would
+            // create it: say so, where the tunnel layer only knows that nobody accepted the key.
+            if (routeVerifier.RefusedUnpinnedHop is { } refused)
+            {
+                throw new InvalidOperationException(NotTrustedMessage(localizer, refused.Host, refused.Port), ex);
+            }
+
+            if (!fingerprints.ContainsKey((target.Host, target.Port))
+                && FindHostKeyRejection(ex) is { } rejection)
+            {
+                throw new InvalidOperationException(
+                    DescribeRejection(rejection, trust, localizer, target.Host, target.Port), ex);
+            }
+
             throw;
         }
+    }
+
+    private static string NotTrustedMessage(LocalizationManager localizer, string host, int port)
+        => localizer.Format("ErrorGatewayHostKeyNotTrusted", host, port);
+
+    private static HostKeyRejectedException? FindHostKeyRejection(Exception? exception)
+    {
+        while (exception is not null and not HostKeyRejectedException)
+        {
+            exception = exception.InnerException;
+        }
+
+        return exception as HostKeyRejectedException;
+    }
+
+    private static string DescribeRejection(
+        HostKeyRejectedException rejection, IHostKeyTrustService trust,
+        LocalizationManager localizer, string host, int port)
+    {
+        if (rejection.Reason == HostKeyRejectionReason.Revoked
+            || trust.IsRevoked(host, port, rejection.PresentedFingerprint))
+        {
+            return localizer[SshLocalizationKeys.ErrorSshHostKeyRevoked];
+        }
+
+        return rejection.Reason == HostKeyRejectionReason.CertificateInvalid
+            ? localizer[SshLocalizationKeys.ErrorSshHostCertificateInvalid]
+            : NotTrustedMessage(localizer, host, port);
     }
 
     private static async Task<ParentRoute> OpenParentsAsync(
@@ -245,6 +298,9 @@ internal static class ToolGatewayConnector
         IReadOnlyDictionary<(string Host, int Port), string> fingerprints,
         IHostKeyTrustService trust) : IHostKeyVerifier
     {
+        /// <summary>The first hop with no pin whose key was refused.</summary>
+        public (string Host, int Port)? RefusedUnpinnedHop { get; private set; }
+
         public Task<HostKeyDecision> VerifyAsync(string host, int port, string algorithm,
             string presentedFingerprint, string? storedFingerprint, CancellationToken ct = default)
         {
@@ -254,7 +310,13 @@ internal static class ToolGatewayConnector
                 return Task.FromResult(HostKeyDecision.Reject);
             }
 
-            bool trusted = fingerprints.TryGetValue((host, port), out string? fingerprint)
+            bool pinned = fingerprints.TryGetValue((host, port), out string? fingerprint);
+            if (!pinned)
+            {
+                RefusedUnpinnedHop ??= (host, port);
+            }
+
+            bool trusted = fingerprint is not null
                 && new PinnedFingerprintVerifier(host, port, fingerprint).Matches(host, port, presentedFingerprint);
             return Task.FromResult(trusted ? HostKeyDecision.TrustOnce : HostKeyDecision.Reject);
         }

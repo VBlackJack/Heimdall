@@ -28,4 +28,9 @@
     <ProjectReference Include="..\..\src\Heimdall.Core\Heimdall.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\TestHostAuthority.cs" Link="Shared\TestHostAuthority.cs" />
+    <Compile Include="..\Shared\FakeSshCertificateServer.cs" Link="Shared\FakeSshCertificateServer.cs" />
+  </ItemGroup>
+
 </Project>

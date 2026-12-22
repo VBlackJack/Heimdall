@@ -474,7 +474,12 @@ charge. Un certificat valide signé par une `@cert-authority` approuvée est
 accepté automatiquement sans invite TOFU ; à l'inverse, un certificat invalide,
 expiré ou altéré signé par une `@cert-authority` approuvée est rejeté strictement
 avec `SshFailureCode.HostCertificateInvalid`, sans repli TOFU ni reconnexion
-automatique. Les entrées `@revoked` sont appliquées en mode fail-closed sur le
+automatique. Ces règles s'appliquent à chaque connexion réelle : se connecter par
+adresse IP à un hôte dont le certificat ne porte que le nom est donc rejeté aussi.
+Un certificat par ailleurs valide mais qui ne nomme pas un hôte précis, parce
+qu'il porte un motif correspondant (`*.example.com`) ou aucun principal, n'est ni
+accepté automatiquement ni rejeté : la clé enregistrée ou l'invite TOFU décide,
+comme pour un certificat signé par une AC inconnue. Les entrées `@revoked` sont appliquées en mode fail-closed sur le
 certificat présenté, son AC signataire, l'empreinte de la clé du sujet, les jetons
 `known_hosts` hachés et les décisions Plink (`SshFailureCode.HostKeyRevoked`,
 sans invite ni reconnexion automatique). Une ligne `known_hosts` hachée cache son port :

@@ -44,6 +44,19 @@ public static class OpenSshHostKeyTypes
         Rsa,
     ];
 
+    /// <summary>
+    /// True for any certificate algorithm name, the RSA SHA-2 signature ones included.
+    /// </summary>
+    public static bool IsCertificateAlgorithm(string? algorithm)
+        => algorithm is not null && algorithm.EndsWith(CertificateSuffix, StringComparison.Ordinal);
+
+    /// <summary>The key or signature algorithm a certificate algorithm name is built on.</summary>
+    public static string WithoutCertificateSuffix(string algorithm)
+    {
+        ArgumentNullException.ThrowIfNull(algorithm);
+        return IsCertificateAlgorithm(algorithm) ? algorithm[..^CertificateSuffix.Length] : algorithm;
+    }
+
     /// <summary>True when <paramref name="keyType"/> is a plain key type Heimdall may pin.</summary>
     public static bool IsSupported(string? keyType)
         => keyType is not null && Array.IndexOf(Supported, keyType) >= 0;

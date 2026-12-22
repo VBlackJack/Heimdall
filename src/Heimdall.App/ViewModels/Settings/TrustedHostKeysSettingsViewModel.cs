@@ -216,7 +216,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
     [RelayCommand]
     private async Task RemoveAsync(TrustedHostKeyRowViewModel? row)
     {
-        if (row is null || !HostKeyFormats.TryParseKey(row.HostPort, out var host, out var port))
+        if (row is null || !HostKeyFormats.TryParseStoredKey(row.HostPort, out string host, out int port))
         {
             return;
         }
@@ -387,6 +387,15 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
         if (report.SkippedWithoutPublicKey > 0)
         {
             StatusMessage += " " + _localizer.Format("ToastExportSkipped", report.SkippedWithoutPublicKey);
+        }
+
+        if (report.SkippedConflicting > 0)
+        {
+            StatusMessage += " " + _localizer.Format("ToastExportSkippedConflicting", report.SkippedConflicting);
+        }
+
+        if (report.SkippedWithoutPublicKey > 0 || report.SkippedConflicting > 0)
+        {
             _dialogService.ShowWarning(_localizer["SettingsSshTrustedHostKeysSectionTitle"], StatusMessage);
         }
     }
@@ -434,7 +443,7 @@ public sealed partial class TrustedHostKeysSettingsViewModel : ObservableObject,
 
     private TrustedHostKeyRowViewModel CreateRow(string hostPort, HostKeyEntry entry)
     {
-        HostKeyFormats.TryParseKey(hostPort, out var host, out var port);
+        HostKeyFormats.TryParseStoredKey(hostPort, out string host, out int port);
 
         // A hashed token carries no port of its own: the 22 in its key is a placeholder, not the port.
         var portDisplay = KnownHostsHash.IsHashedToken(host)
