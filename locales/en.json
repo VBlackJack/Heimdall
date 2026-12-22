@@ -1468,6 +1468,7 @@
   "SftpSortAscending": "Sorted by {0}, ascending",
   "SftpSortDescending": "Sorted by {0}, descending",
   "SftpBookmarkRemoved": "Bookmark removed: {0}",
+  "SftpBookmarkNotSaved": "The bookmarks file could not be written, so the bookmark change was not saved.",
   "SftpBookmarkRemoveMenu": "Remove a bookmark",
   "SftpBinaryFileTitle": "Binary file",
   "SftpBinaryFileMessage": "\"{0}\" looks like a binary file (an archive, an image or a program). Opened as text it would show unreadable characters, and saving it would corrupt it. Download it instead?",

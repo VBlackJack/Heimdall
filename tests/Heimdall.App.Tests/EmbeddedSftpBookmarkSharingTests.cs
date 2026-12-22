@@ -20,6 +20,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
+using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
 
@@ -75,7 +76,8 @@ public sealed class EmbeddedSftpBookmarkSharingTests
             store.SaveLastDownloadFolder(scratch.Path);
             store.SaveBookmarks(Endpoint, ["/one"]);
 
-            Assert.Equal(["/one"], pane.Bookmarks);
+            Assert.Empty(pane.Bookmarks);
+            Assert.True(pane.IsErrorStatus);
         }
         finally
         {
@@ -88,13 +90,120 @@ public sealed class EmbeddedSftpBookmarkSharingTests
         Assert.Equal(["/kept"], new SftpBrowserStateStore(scratch.Path).LoadBookmarks("other:22:alice"));
     }
 
+    [Fact]
+    public async Task ABookmarkTheFileCannotTake_IsNotAnnouncedNorShown()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        using SftpTestKit.ScratchFolder scratch = new();
+        SftpBrowserStateStore store = new(scratch.Path);
+        EmbeddedSftpViewModel pane = Pane(store, localizer);
+        BlockWrites(scratch);
+
+        pane.CurrentPath = "/one";
+        pane.AddBookmark();
+
+        Assert.Empty(pane.Bookmarks);
+        Assert.True(pane.IsErrorStatus);
+        Assert.Equal(localizer["SftpBookmarkNotSaved"], pane.StatusText);
+    }
+
+    [Fact]
+    public async Task ARemovalTheFileCannotTake_IsNotAnnouncedAndTheBookmarkStays()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        using SftpTestKit.ScratchFolder scratch = new();
+        SftpBrowserStateStore store = new(scratch.Path);
+        EmbeddedSftpViewModel pane = Pane(store, localizer);
+        pane.CurrentPath = "/one";
+        pane.AddBookmark();
+        BlockWrites(scratch);
+
+        pane.RemoveBookmark("/one");
+
+        Assert.Equal(["/one"], pane.Bookmarks);
+        Assert.Equal(localizer["SftpBookmarkNotSaved"], pane.StatusText);
+    }
+
+    [Fact]
+    public void AReadThatFailsWhenTheMenuOpens_KeepsTheListOfThePane()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        SftpBrowserStateStore store = new(scratch.Path);
+        EmbeddedSftpViewModel pane = Pane(store);
+        pane.CurrentPath = "/one";
+        pane.AddBookmark();
+        string path = Directory.GetFiles(scratch.Path).Single();
+
+        using (DenyReading(path))
+        {
+            pane.LoadBookmarksFromStore();
+        }
+
+        Assert.Equal(["/one"], pane.Bookmarks);
+    }
+
+    [Fact]
+    public async Task AddingABookmarkThatIsAlreadyThere_SaysNothing()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        using SftpTestKit.ScratchFolder scratch = new();
+        EmbeddedSftpViewModel pane = Pane(new SftpBrowserStateStore(scratch.Path), localizer);
+        pane.CurrentPath = "/one";
+        pane.AddBookmark();
+        pane.UpdateStatus("before");
+
+        pane.AddBookmark();
+
+        Assert.Equal("before", pane.StatusText);
+        Assert.Equal(["/one"], pane.Bookmarks);
+    }
+
+    // The store writes beside the file first; a folder holding that name makes every write fail.
+    private static void BlockWrites(SftpTestKit.ScratchFolder scratch)
+        => Directory.CreateDirectory(Path.Combine(scratch.Path, "sftp-browser-state.json.tmp"));
+
+    private static IDisposable DenyReading(string path)
+    {
+        FileInfo file = new(path);
+        FileSystemAccessRule deny = new(
+            WindowsIdentity.GetCurrent().User!,
+            FileSystemRights.ReadData,
+            AccessControlType.Deny);
+        FileSecurity security = file.GetAccessControl();
+        security.AddAccessRule(deny);
+        file.SetAccessControl(security);
+        return new Restore(() =>
+        {
+            FileSecurity current = file.GetAccessControl();
+            current.RemoveAccessRule(deny);
+            file.SetAccessControl(current);
+        });
+    }
+
+    private sealed class Restore(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    private static EmbeddedSftpViewModel Pane(ISftpBrowserStateStore store, LocalizationManager localizer)
+    {
+        EmbeddedSftpViewModel pane = SftpTestKit.CreateViewModel(localizer: localizer);
+        Attach(pane, store);
+        return pane;
+    }
+
     private static EmbeddedSftpViewModel Pane(ISftpBrowserStateStore store)
     {
         EmbeddedSftpViewModel pane = SftpTestKit.CreateViewModel();
+        Attach(pane, store);
+        return pane;
+    }
+
+    private static void Attach(EmbeddedSftpViewModel pane, ISftpBrowserStateStore store)
+    {
         pane.AttachStateStore(store);
         typeof(EmbeddedSftpViewModel)
             .GetField("_endpointKey", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(pane, Endpoint);
-        return pane;
     }
 }

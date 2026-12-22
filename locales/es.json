@@ -1468,6 +1468,7 @@
   "SftpSortAscending": "Ordenado por {0}, ascendente",
   "SftpSortDescending": "Ordenado por {0}, descendente",
   "SftpBookmarkRemoved": "Marcador eliminado: {0}",
+  "SftpBookmarkNotSaved": "No se pudo escribir el archivo de marcadores, as\u00ed que el cambio del marcador no se guard\u00f3.",
   "SftpBookmarkRemoveMenu": "Eliminar un marcador",
   "SftpBinaryFileTitle": "Archivo binario",
   "SftpBinaryFileMessage": "\"{0}\" parece un archivo binario (un archivo comprimido, una imagen o un programa). Abierto como texto mostrar\u00eda caracteres ilegibles y guardarlo lo da\u00f1ar\u00eda. \u00bfDescargarlo en su lugar?",

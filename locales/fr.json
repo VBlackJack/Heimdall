@@ -1468,6 +1468,7 @@
   "SftpSortAscending": "Tri\u00e9 par {0}, croissant",
   "SftpSortDescending": "Tri\u00e9 par {0}, d\u00e9croissant",
   "SftpBookmarkRemoved": "Signet supprim\u00e9 : {0}",
+  "SftpBookmarkNotSaved": "Le fichier des favoris n'a pas pu \u00eatre \u00e9crit : la modification du favori n'a pas \u00e9t\u00e9 enregistr\u00e9e.",
   "SftpBookmarkRemoveMenu": "Supprimer un signet",
   "SftpBinaryFileTitle": "Fichier binaire",
   "SftpBinaryFileMessage": "\"{0}\" ressemble \u00e0 un fichier binaire (archive, image ou programme). Ouvert comme du texte, il afficherait des caract\u00e8res illisibles et l'enregistrer le corromprait. Le t\u00e9l\u00e9charger \u00e0 la place ?",

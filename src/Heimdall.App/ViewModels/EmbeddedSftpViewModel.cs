@@ -1514,9 +1514,20 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     public void AddBookmark()
     {
         // The store is asked first: the pane's own list may be behind what another pane stored.
-        if (HasBookmarkStore && _stateStore!.AddBookmark(_endpointKey, CurrentPath) is { } stored)
+        if (HasBookmarkStore)
         {
+            bool alreadyStored = _stateStore!.TryLoadBookmarks(_endpointKey)?.Contains(CurrentPath) == true;
+            if (_stateStore.AddBookmark(_endpointKey, CurrentPath) is not { } stored)
+            {
+                ReportBookmarkNotSaved();
+                return;
+            }
+
             ReplaceBookmarks(stored);
+            if (alreadyStored)
+            {
+                return;
+            }
         }
         else if (Bookmarks.Contains(CurrentPath))
         {
@@ -1533,8 +1544,14 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// <summary>Removes a bookmark. The menu used to promise a management it did not offer.</summary>
     public void RemoveBookmark(string path)
     {
-        if (HasBookmarkStore && _stateStore!.RemoveBookmark(_endpointKey, path) is { } stored)
+        if (HasBookmarkStore)
         {
+            if (_stateStore!.RemoveBookmark(_endpointKey, path) is not { } stored)
+            {
+                ReportBookmarkNotSaved();
+                return;
+            }
+
             ReplaceBookmarks(stored);
         }
         else if (!Bookmarks.Remove(path))
@@ -1566,13 +1583,23 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
     private bool HasBookmarkStore => _stateStore is not null && !string.IsNullOrWhiteSpace(_endpointKey);
 
-    /// <summary>Takes the stored bookmarks, which another pane on the same server may have changed.</summary>
+    /// <summary>
+    /// Takes the stored bookmarks, which another pane on the same server may have changed. A store
+    /// that cannot be read leaves the list of the pane as it is.
+    /// </summary>
     internal void LoadBookmarksFromStore()
     {
-        if (HasBookmarkStore)
+        if (HasBookmarkStore && _stateStore!.TryLoadBookmarks(_endpointKey) is { } stored)
         {
-            ReplaceBookmarks(_stateStore!.LoadBookmarks(_endpointKey));
+            ReplaceBookmarks(stored);
         }
+    }
+
+    // The list goes back to what is stored, so nothing shows that a later load would take away.
+    private void ReportBookmarkNotSaved()
+    {
+        LoadBookmarksFromStore();
+        SetErrorStatus(L10n("SftpBookmarkNotSaved"));
     }
 
     private void ReplaceBookmarks(IReadOnlyList<string> stored)
