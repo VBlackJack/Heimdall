@@ -263,6 +263,10 @@ public sealed partial class EmbeddedSftpViewModel
     }
 
     /// <summary>Starts the queue again when jobs wait and nothing is running them.</summary>
+    /// <remarks>
+    /// The caller can be on a pool thread, after a paste, a move or a delete. The pump is started
+    /// through the dispatcher: it would otherwise run the whole batch, and the conflict dialog, there.
+    /// </remarks>
     internal void ResumeTransferQueue()
     {
         bool start = false;
@@ -277,7 +281,7 @@ public sealed partial class EmbeddedSftpViewModel
 
         if (start)
         {
-            _ = PumpTransferQueueAsync();
+            _ = _uiDispatcher.InvokeAsync(() => { _ = PumpTransferQueueAsync(); });
         }
     }
 
@@ -812,7 +816,7 @@ public sealed partial class EmbeddedSftpViewModel
                     _localizer,
                     item => DescribeDownloadCollision(ops[item.Index]));
                 FileConflictDialogResult? dialogResult = await _fileConflictDialogPresenter
-                    .ShowAsync(dialogViewModel);
+                    .ShowAsync(dialogViewModel, ct);
                 if (dialogResult is null)
                 {
                     UpdateStatus(L10n("SftpStatusTransferCancelled"));

@@ -15,6 +15,7 @@
  */
 
 using System.Windows;
+using System.Windows.Threading;
 using Heimdall.App.Theming;
 using Heimdall.App.ViewModels.Dialogs;
 
@@ -68,8 +69,33 @@ public partial class FileConflictDialog : Window
 internal sealed class WpfFileConflictDialogPresenter : IFileConflictDialogPresenter
 {
     public Task<FileConflictDialogResult?> ShowAsync(FileConflictDialogViewModel viewModel)
+        => ShowAsync(viewModel, CancellationToken.None);
+
+    public async Task<FileConflictDialogResult?> ShowAsync(
+        FileConflictDialogViewModel viewModel,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        // Awaited, never Invoke: a caller on a pool thread must not hold the UI thread hostage.
+        Dispatcher? dispatcher = Application.Current?.Dispatcher;
+        return dispatcher is null || dispatcher.CheckAccess()
+            ? Show(viewModel, cancellationToken)
+            : await dispatcher.InvokeAsync(() => Show(viewModel, cancellationToken));
+    }
+
+    private static FileConflictDialogResult? Show(
+        FileConflictDialogViewModel viewModel,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
 
         var dialog = new FileConflictDialog
         {
@@ -78,7 +104,11 @@ internal sealed class WpfFileConflictDialogPresenter : IFileConflictDialogPresen
                 ?? Application.Current?.MainWindow,
         };
 
+        // A batch that was cancelled takes its question off the screen.
+        using CancellationTokenRegistration registration = cancellationToken.Register(
+            () => _ = dialog.Dispatcher.BeginInvoke(new Action(dialog.Close)));
+
         bool? accepted = dialog.ShowDialog();
-        return Task.FromResult(accepted == true ? viewModel.Result : null);
+        return accepted == true && !cancellationToken.IsCancellationRequested ? viewModel.Result : null;
     }
 }

@@ -1740,7 +1740,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 _localizer,
                 item => DescribeUploadCollision(item, inventory));
             FileConflictDialogResult? dialogResult = await _fileConflictDialogPresenter
-                .ShowAsync(dialogViewModel);
+                .ShowAsync(dialogViewModel, ct);
             if (dialogResult is null)
             {
                 return new UploadPlanOutcome(
