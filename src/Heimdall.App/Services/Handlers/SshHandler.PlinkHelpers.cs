@@ -775,6 +775,20 @@ internal sealed partial class SshHandler
                     targetPort));
         }
 
+        if (decision.FailureCode == SshFailureCode.HostCertificateInvalid)
+        {
+            string certificateMessage = SshFailureMessageBuilder.HostCertificateInvalid(_localizer);
+            _connectionSm.SetError(serverId, certificateMessage);
+            return new ConnectionResult(
+                false,
+                certificateMessage,
+                null,
+                SshSessionDiagnosticFactory.CreateHostCertificateInvalidFailure(
+                    decision.PresentedFingerprint ?? string.Empty,
+                    targetHost,
+                    targetPort));
+        }
+
         if (decision.FailureCode == SshFailureCode.HostKeyMismatch
             && decision.StoredFingerprint is not null
             && decision.PresentedFingerprint is not null)
