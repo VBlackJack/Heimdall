@@ -36,6 +36,44 @@ public sealed class SshAuditViewTextTests
         Assert.Equal(keys.Length, keys.Distinct().Count());
     }
 
+    [Theory]
+    [InlineData("WEAK_KEY_ALGORITHM", "RSA", 1024)]
+    [InlineData("HOSTKEY_WEAK_ALGO", "ssh-dss")]
+    [InlineData("HOSTKEY_SHORT_RSA_KEY", 1024, 2048)]
+    [InlineData("CERT_EXPIRED", "2026-01-02")]
+    [InlineData("CERT_EXPIRING_SOON", 1, "2026-01-02")]
+    [InlineData("CERT_EXPIRING_SOON", 5, "2026-01-02")]
+    public async Task AFleetFindingWithValues_IsWordedInTheInterfaceLanguage(string code, params object[] values)
+    {
+        foreach (string locale in new[] { "fr", "es" })
+        {
+            LocalizationManager localizer = await LoadLocalizerAsync(locale);
+            SshFleetFinding finding = new(
+                SshFleetFindingSeverity.Warning, "target", "Profile", code, "English summary", values);
+
+            string text = SshKeyAuditView.DescribeFleetFindingSummary(localizer, finding);
+
+            Assert.NotEqual(finding.Summary, text);
+            Assert.All(values, value => Assert.Contains(value.ToString()!, text, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task FleetVerdictCells_AreWordedInTheInterfaceLanguage()
+    {
+        LocalizationManager localizer = await LoadLocalizerAsync("fr");
+        SshServerAuditReport report = SshServerAuditEngine.Evaluate(new SshKexInitSnapshot(
+            "host", 22, "SSH-2.0-test", ["diffie-hellman-group1-sha1"], ["ssh-dss"],
+            ["3des-cbc"], ["3des-cbc"], ["hmac-sha1"], ["hmac-sha1"], ["none"], ["none"]));
+
+        (string anssi, string postQuantum, string strictKex) =
+            SshServerAuditView.DescribeComplianceCells(localizer, report);
+
+        Assert.Equal(localizer["AuditStatusFail"], anssi);
+        Assert.Equal("Non", postQuantum);
+        Assert.Equal("Non", strictKex);
+    }
+
     private static async Task<LocalizationManager> LoadLocalizerAsync(string locale)
     {
         LocalizationManager localizer = new();

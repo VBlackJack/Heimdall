@@ -197,7 +197,8 @@ public static class SshFleetComplianceAnalyzer
                     endpoint,
                     "HostKey",
                     "HOSTKEY_WEAK_ALGO",
-                    $"Pinned host key uses legacy algorithm {hk.Algorithm} (prefer ssh-ed25519 or rsa-sha2-*)."));
+                    $"Pinned host key uses legacy algorithm {hk.Algorithm} (prefer ssh-ed25519 or rsa-sha2-*).",
+                    [hk.Algorithm]));
             }
         }
 
@@ -292,7 +293,8 @@ public static class SshFleetComplianceAnalyzer
                 label,
                 targetKind,
                 "WEAK_KEY_ALGORITHM",
-                $"Configured SSH key uses weak algorithm or key size ({audit.Algorithm}, {audit.KeySize} bits)."));
+                $"Configured SSH key uses weak algorithm or key size ({audit.Algorithm}, {audit.KeySize} bits).",
+                [audit.Algorithm, audit.KeySize]));
         }
 
         if (audit.IsPrivateKey && !audit.IsEncrypted)
@@ -368,7 +370,8 @@ public static class SshFleetComplianceAnalyzer
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "OpenSSH user certificate expired on {0:yyyy-MM-dd}.",
-                        validBefore)));
+                        validBefore),
+                    [FormatDate(validBefore)]));
             }
             else if (validBefore <= nowUtc.AddDays(CertExpiringSoonDays))
             {
@@ -382,10 +385,14 @@ public static class SshFleetComplianceAnalyzer
                         CultureInfo.InvariantCulture,
                         "OpenSSH user certificate expires in {0} day(s) ({1:yyyy-MM-dd}).",
                         daysLeft,
-                        validBefore)));
+                        validBefore),
+                    [daysLeft, FormatDate(validBefore)]));
             }
         }
     }
+
+    private static string FormatDate(DateTimeOffset date) =>
+        date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static bool IsRsaHostKeyAlgorithm(string? algorithm) =>
         algorithm is not null

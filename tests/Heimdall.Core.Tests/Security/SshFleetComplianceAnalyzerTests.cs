@@ -101,6 +101,71 @@ public sealed class SshFleetComplianceAnalyzerTests
         Assert.Equal("HOSTKEY_WEAK_ALGO", Assert.Single(report.Findings).Code);
     }
 
+    // The view words each finding in the interface language, so the values travel beside the English.
+    [Fact]
+    public void Analyze_FindingsWithValues_CarryThemAsArguments()
+    {
+        DateTimeOffset now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        ServerProfileDto Profile(string id) => new()
+        {
+            Id = id,
+            DisplayName = id,
+            ConnectionType = "SSH",
+            RemoteServer = "10.0.0.1",
+            SshKeyPath = id,
+            SshCertificatePath = id + "-cert"
+        };
+        Dictionary<string, string> files = new()
+        {
+            ["expired"] = "ssh-rsa " + RsaPublicKeyBase64(1024),
+            ["expired-cert"] = CertificateLine(now.AddDays(-2)),
+            ["soon"] = "ssh-rsa " + RsaPublicKeyBase64(1024),
+            ["soon-cert"] = CertificateLine(now.AddDays(5))
+        };
+
+        SshFleetComplianceReport report = SshFleetComplianceAnalyzer.Analyze(
+            [Profile("expired"), Profile("soon")],
+            [],
+            [new("10.0.0.2", 22, "ssh-dss", "SHA256:a", false)],
+            SshCryptoPolicy.Standard,
+            fileTextReader: path => files.GetValueOrDefault(path),
+            nowUtc: now);
+
+        object[] Arguments(string code) => report.Findings.First(f => f.Code == code).Arguments!.ToArray();
+        Assert.Equal(["RSA", 1024], Arguments("WEAK_KEY_ALGORITHM"));
+        Assert.Equal(["2025-12-30"], Arguments("CERT_EXPIRED"));
+        Assert.Equal([5, "2026-01-06"], Arguments("CERT_EXPIRING_SOON"));
+        Assert.Equal(["ssh-dss"], Arguments("HOSTKEY_WEAK_ALGO"));
+    }
+
+    private static string CertificateLine(DateTimeOffset validBefore)
+    {
+        const string CertificateType = "ssh-ed25519-cert-v01@openssh.com";
+        using MemoryStream blob = new();
+        WriteField(blob, System.Text.Encoding.ASCII.GetBytes(CertificateType));
+        WriteField(blob, new byte[32]); // nonce
+        WriteField(blob, new byte[32]); // public key
+        WriteUInt64(blob, 1); // serial
+        blob.Write([0, 0, 0, 1]); // user certificate
+        WriteField(blob, []); // key id
+        WriteField(blob, []); // principals
+        WriteUInt64(blob, 0);
+        WriteUInt64(blob, (ulong)validBefore.ToUnixTimeSeconds());
+        WriteField(blob, []); // critical options
+        WriteField(blob, []); // extensions
+        WriteField(blob, []); // reserved
+        WriteField(blob, new byte[51]); // signing key
+        WriteField(blob, new byte[83]); // signature
+        return CertificateType + " " + Convert.ToBase64String(blob.ToArray());
+    }
+
+    private static void WriteUInt64(Stream stream, ulong value)
+    {
+        Span<byte> buffer = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt64BigEndian(buffer, value);
+        stream.Write(buffer);
+    }
+
     [Theory]
     [InlineData("ssh-rsa", 1024)]
     [InlineData("rsa-sha2-256", 2048)]

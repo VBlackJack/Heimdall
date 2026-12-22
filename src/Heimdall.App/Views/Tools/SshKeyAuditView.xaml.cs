@@ -1090,6 +1090,14 @@ public partial class SshKeyAuditView : UserControl, IToolView
             "CERT_INVALID" => localizer["ToolSshAuditFleetFindingCertInvalid"],
             "HOSTKEY_REVOKED" => localizer["ToolSshAuditFleetFindingHostKeyRevoked"],
             "HOSTKEY_SHORT_RSA_KEY" => localizer.Format("ToolSshAuditFleetFindingHostKeyShortRsa", arguments),
+            "HOSTKEY_WEAK_ALGO" => localizer.Format("ToolSshAuditFleetFindingHostKeyWeakAlgorithm", arguments),
+            "WEAK_KEY_ALGORITHM" => localizer.Format("ToolSshAuditFleetFindingWeakKey", arguments),
+            "CERT_EXPIRED" => localizer.Format("ToolSshAuditFleetFindingCertExpired", arguments),
+            "CERT_EXPIRING_SOON" when arguments is [int daysLeft, ..] => localizer.FormatCount(
+                daysLeft,
+                "ToolSshAuditFleetFindingCertExpiringSoonOne",
+                "ToolSshAuditFleetFindingCertExpiringSoon",
+                arguments),
             _ => finding.Summary
         };
     }
