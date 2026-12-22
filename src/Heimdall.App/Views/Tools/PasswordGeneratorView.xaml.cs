@@ -25,6 +25,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Heimdall.App.Behaviors;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Localization;
@@ -50,6 +51,26 @@ public partial class PasswordGeneratorView : UserControl, IToolView
 
     /// <summary>The entries whose name is translated, each with the key that words it.</summary>
     private readonly List<(ComboBoxItem Item, string LabelKey)> _translatedPresetItems = [];
+
+    /// <summary>The entries of the other lists, each with the way it is worded.</summary>
+    private readonly List<(ComboBoxItem Item, Func<string> Label)> _listEntries = [];
+
+    /// <summary>Set while the language is being rewritten, so no live region announces it.</summary>
+    private bool _rewritingLanguage;
+
+    /// <summary>What the line under the password currently says.</summary>
+    private ClipboardHint _clipboardHint;
+
+    /// <summary>Why the last batch export failed, or null when the batch line is its title.</summary>
+    private string? _batchExportFailure;
+
+    /// <summary>The states of the line under the password.</summary>
+    private enum ClipboardHint
+    {
+        Keyboard,
+        Counting,
+        Cleared,
+    }
 
     /// <summary>Set while the list is being filled, so filling it is not read as a choice.</summary>
     private bool _rebuildingPresets;
@@ -133,106 +154,121 @@ public partial class PasswordGeneratorView : UserControl, IToolView
 
     private void PopulateComboBoxes()
     {
+        _listEntries.Clear();
+
         // Mode selector
-        CmbMode.Items.Clear();
-        CmbMode.Items.Add(L("ToolPwdGenModeRandom"));
-        CmbMode.Items.Add(L("ToolPwdGenModeSyllable"));
-        CmbMode.Items.Add(L("ToolPwdGenModePassphrase"));
-        CmbMode.Items.Add(L("ToolPwdGenModeLeet"));
+        Func<string>[] modes =
+        [
+            () => L("ToolPwdGenModeRandom"),
+            () => L("ToolPwdGenModeSyllable"),
+            () => L("ToolPwdGenModePassphrase"),
+            () => L("ToolPwdGenModeLeet"),
+        ];
+        FillList(CmbMode, modes);
         CmbMode.SelectedIndex = 0;
 
-        CmbSylCase.Items.Clear();
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseMixed"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseLower"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseUpper"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseTitle"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseAlternating"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseWordCase"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseInverse"));
-        CmbSylCase.Items.Add(L("ToolPwdGenCaseBlocks"));
+        // The leet and passphrase panels read the same case, placement and language vocabulary.
+        // An entry cannot sit in two lists, so each list gets entries of its own.
+        Func<string>[] cases =
+        [
+            () => L("ToolPwdGenCaseMixed"),
+            () => L("ToolPwdGenCaseLower"),
+            () => L("ToolPwdGenCaseUpper"),
+            () => L("ToolPwdGenCaseTitle"),
+            () => L("ToolPwdGenCaseAlternating"),
+            () => L("ToolPwdGenCaseWordCase"),
+            () => L("ToolPwdGenCaseInverse"),
+            () => L("ToolPwdGenCaseBlocks"),
+        ];
+        FillList(CmbSylCase, cases);
         CmbSylCase.SelectedIndex = 0;
 
+        Func<string>[] placements =
+        [
+            () => L("ToolPwdGenPlacementRandom"),
+            () => L("ToolPwdGenPlacementStart"),
+            () => L("ToolPwdGenPlacementEnd"),
+            () => L("ToolPwdGenPlacementMiddle"),
+            () => L("ToolPwdGenPlacementPositions"),
+        ];
+
         // Syllable placement
-        CmbSylPlacement.Items.Clear();
-        CmbSylPlacement.Items.Add(L("ToolPwdGenPlacementRandom"));
-        CmbSylPlacement.Items.Add(L("ToolPwdGenPlacementStart"));
-        CmbSylPlacement.Items.Add(L("ToolPwdGenPlacementEnd"));
-        CmbSylPlacement.Items.Add(L("ToolPwdGenPlacementMiddle"));
-        CmbSylPlacement.Items.Add(L("ToolPwdGenPlacementPositions"));
+        FillList(CmbSylPlacement, placements);
         CmbSylPlacement.SelectedIndex = 0;
 
         // Passphrase placement
-        CmbPpPlacement.Items.Clear();
-        CmbPpPlacement.Items.Add(L("ToolPwdGenPlacementRandom"));
-        CmbPpPlacement.Items.Add(L("ToolPwdGenPlacementStart"));
-        CmbPpPlacement.Items.Add(L("ToolPwdGenPlacementEnd"));
-        CmbPpPlacement.Items.Add(L("ToolPwdGenPlacementMiddle"));
-        CmbPpPlacement.Items.Add(L("ToolPwdGenPlacementPositions"));
+        FillList(CmbPpPlacement, placements);
         CmbPpPlacement.SelectedIndex = 0;
 
         TxtCustomSpecials.Text = PasswordGeneratorViewModel.DefaultSymbolChars;
 
-        CmbPpLanguage.Items.Clear();
-        foreach (PasswordGeneratorViewModel.PassphraseLanguage language in PasswordGeneratorViewModel.PassphraseLanguages)
-        {
-            CmbPpLanguage.Items.Add(L(language.LabelKey));
-        }
-
+        Func<string>[] languages =
+        [
+            .. PasswordGeneratorViewModel.PassphraseLanguages.Select(
+                language => (Func<string>)(() => L(language.LabelKey)))
+        ];
+        FillList(CmbPpLanguage, languages);
         CmbPpLanguage.SelectedIndex =
             PasswordGeneratorViewModel.PassphraseLanguageIndexFor(_localizer?.CurrentLocale);
 
-        // The leet panel reads the same case, placement and language vocabulary as the two
-        // panels above it, and the language box is bound to the same index, so a language
-        // chosen for passphrases is the language a drawn base word comes from.
-        CmbLeetCase.Items.Clear();
-        foreach (object? item in CmbSylCase.Items)
-        {
-            CmbLeetCase.Items.Add(item);
-        }
-
+        // The language box of the leet panel is bound to the same index, so a language chosen
+        // for passphrases is the language a drawn base word comes from.
+        FillList(CmbLeetCase, cases);
         CmbLeetCase.SelectedIndex = 0;
 
-        CmbPpCase.Items.Clear();
-        foreach (object? item in CmbSylCase.Items)
-        {
-            CmbPpCase.Items.Add(item);
-        }
-
+        FillList(CmbPpCase, cases);
         CmbPpCase.SelectedIndex = (int)PasswordGeneratorViewModel.SyllableCase.WordCase;
 
-        CmbLeetPlacement.Items.Clear();
-        foreach (object? item in CmbSylPlacement.Items)
-        {
-            CmbLeetPlacement.Items.Add(item);
-        }
-
+        FillList(CmbLeetPlacement, placements);
         CmbLeetPlacement.SelectedIndex = 0;
 
-        CmbLeetLanguage.Items.Clear();
-        foreach (object? item in CmbPpLanguage.Items)
-        {
-            CmbLeetLanguage.Items.Add(item);
-        }
-
+        FillList(CmbLeetLanguage, languages);
         CmbLeetLanguage.SelectedIndex = CmbPpLanguage.SelectedIndex;
 
-        CmbEntropyFloor.Items.Clear();
-        foreach (int bits in PasswordGeneratorViewModel.EntropyFloorChoices)
-        {
-            CmbEntropyFloor.Items.Add(bits == 0
+        Func<string>[] floors =
+        [
+            .. PasswordGeneratorViewModel.EntropyFloorChoices.Select(bits => (Func<string>)(() => bits == 0
                 ? L("ToolPwdGenEntropyFloorOff")
-                : $"{bits} {L("ToolPwdGenBits")}");
-        }
-
+                : $"{bits} {L("ToolPwdGenBits")}"))
+        ];
+        FillList(CmbEntropyFloor, floors);
         CmbEntropyFloor.SelectedIndex = 0;
 
-        CmbClipboardDelay.Items.Clear();
-        foreach (int seconds in PasswordGeneratorViewModel.ClipboardClearChoices)
-        {
-            CmbClipboardDelay.Items.Add($"{seconds} {L("ToolPwdGenSeconds")}");
-        }
-
+        Func<string>[] delays =
+        [
+            .. PasswordGeneratorViewModel.ClipboardClearChoices.Select(
+                seconds => (Func<string>)(() => $"{seconds} {L("ToolPwdGenSeconds")}"))
+        ];
+        FillList(CmbClipboardDelay, delays);
         CmbClipboardDelay.SelectedIndex = 0;
+    }
+
+    /// <summary>Fills a list with entries that can be worded again where they sit.</summary>
+    private void FillList(System.Windows.Controls.ComboBox list, Func<string>[] labels)
+    {
+        list.Items.Clear();
+        foreach (Func<string> label in labels)
+        {
+            var item = new ComboBoxItem();
+            NameEntry(item, label());
+            list.Items.Add(item);
+            _listEntries.Add((item, label));
+        }
+    }
+
+    private static void NameEntry(ComboBoxItem item, string label)
+    {
+        item.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(item, label);
+    }
+
+    /// <summary>Words the entries of the lists again, leaving the lists and their choices alone.</summary>
+    private void RenameListEntries()
+    {
+        foreach ((ComboBoxItem item, Func<string> label) in _listEntries)
+        {
+            NameEntry(item, label());
+        }
     }
 
     private void ApplyLocalization()
@@ -280,7 +316,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         BtnCopyPhonetic.Content = L("ToolPwdGenBtnCopyPhonetic");
         BtnCopyPhonetic.ToolTip = L("TooltipCopyPhonetic");
         System.Windows.Automation.AutomationProperties.SetName(BtnCopyPhonetic, L("TooltipCopyPhonetic"));
-        KeyboardHintText.Text = L("ToolPwdGenKeyboardHint");
+        WriteKeyboardHint();
 
         // Syllable mode
         SylLengthLabel.Text = L("ToolPwdGenLength");
@@ -306,7 +342,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         EntropyFloorLabel.Text = L("ToolPwdGenEntropyFloor");
         CaseBlocksLabel.Text = L("ToolPwdGenBlocks");
         BatchCountLabel.Text = L("ToolPwdGenBatchCount");
-        BatchLabel.Text = L("ToolPwdGenBatch");
+        WriteBatchLabel();
         ChkBatchMask.Content = L("ToolPwdGenBatchMask");
         BtnBatchCopyAll.Content = L("ToolPwdGenBatchCopyAll");
         BtnBatchExport.Content = L("ToolPwdGenBatchExport");
@@ -381,6 +417,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         // The entries carry their own names, so a language change has to write them again.
         // Refilling the list would take the selection back to Custom.
         RenamePresetList();
+        RenameListEntries();
         BtnClearHistory.ToolTip = L("TooltipClearHistory");
         System.Windows.Automation.AutomationProperties.SetName(BtnClearHistory, L("TooltipClearHistory"));
 
@@ -396,13 +433,35 @@ public partial class PasswordGeneratorView : UserControl, IToolView
                 System.Windows.Automation.AutomationProperties.SetName(btn, $"{lengthLabel} {tagStr}");
         }
 
-        // The strength bar is named after the figure it shows, which UpdateStrengthBarBrush
-        // refreshes on every generation. Until the first one there is no figure to give.
-        System.Windows.Automation.AutomationProperties.SetName(StrengthBar, L("ToolPwdGenStrength"));
+        NameStrengthBar();
     }
+
+    /// <summary>
+    /// The strength bar is named after the figure it shows. Until the first password there is no
+    /// figure to give.
+    /// </summary>
+    private void NameStrengthBar()
+        => System.Windows.Automation.AutomationProperties.SetName(
+            StrengthBar,
+            string.IsNullOrEmpty(_vm.StrengthText) ? L("ToolPwdGenStrength") : _vm.StrengthText);
+
+    private void WriteKeyboardHint()
+        => KeyboardHintText.Text = _clipboardHint switch
+        {
+            ClipboardHint.Counting => string.Format(L("ToolPwdGenClipboardClearHint"), _clipboardSecondsLeft),
+            ClipboardHint.Cleared => L("ToolPwdGenClipboardCleared"),
+            _ => L("ToolPwdGenKeyboardHint"),
+        };
+
+    private void WriteBatchLabel()
+        => BatchLabel.Text = _batchExportFailure is null
+            ? L("ToolPwdGenBatch")
+            : string.Format(L("ToolPwdGenBatchExportFailed"), _batchExportFailure);
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        AnnounceChange(e.PropertyName);
+
         if (string.Equals(e.PropertyName, nameof(PasswordGeneratorViewModel.Length), StringComparison.Ordinal))
         {
             UpdateQuickLengthHighlight();
@@ -453,6 +512,31 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         }
     }
 
+    /// <summary>
+    /// Raises the live region of a line that says something new. A line that is only worded again
+    /// in another language has nothing new to say.
+    /// </summary>
+    private void AnnounceChange(string? propertyName)
+    {
+        if (_rewritingLanguage)
+        {
+            return;
+        }
+
+        FrameworkElement? region = propertyName switch
+        {
+            nameof(PasswordGeneratorViewModel.StrengthText) => StrengthLabel,
+            nameof(PasswordGeneratorViewModel.IssuesText) => StrengthIssues,
+            nameof(PasswordGeneratorViewModel.FloorNoticeText) => FloorNoticeText,
+            _ => null,
+        };
+
+        if (region is not null)
+        {
+            LiveRegionBehavior.Announce(region);
+        }
+    }
+
     private void UpdateStrengthBarBrush()
     {
         var brushKey = _vm.StrengthLevel switch
@@ -465,7 +549,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         };
 
         StrengthBar.Background = (Brush)FindResource(brushKey);
-        System.Windows.Automation.AutomationProperties.SetName(StrengthBar, _vm.StrengthText);
+        NameStrengthBar();
     }
 
     private void UpdateStrengthBarWidth()
@@ -569,8 +653,30 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     {
         if (sender is Button btn)
         {
-            btn.ToolTip = L("ToolBtnCopyToClipboard");
-            System.Windows.Automation.AutomationProperties.SetName(btn, L("ToolBtnCopyToClipboard"));
+            NameCopyButton(btn);
+        }
+    }
+
+    private void NameCopyButton(Button button)
+    {
+        button.ToolTip = L("ToolBtnCopyToClipboard");
+        System.Windows.Automation.AutomationProperties.SetName(button, L("ToolBtnCopyToClipboard"));
+    }
+
+    /// <summary>Names again the copy buttons already built for the rows of a list.</summary>
+    private void RenameCopyButtons(DependencyObject root)
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is Button button)
+            {
+                NameCopyButton(button);
+            }
+            else
+            {
+                RenameCopyButtons(child);
+            }
         }
     }
 
@@ -778,12 +884,50 @@ public partial class PasswordGeneratorView : UserControl, IToolView
                 FontSize = (double)FindResource("FontSizeBodyLarge")
             };
 
-            System.Windows.Automation.AutomationProperties.SetName(
-                button,
-                string.Format(L("ToolPwdGenBlockButtonName"), index + 1, pattern[index]));
-            button.ToolTip = L("ToolPwdGenBlocksHint");
+            NameCaseBlockButton(button, index);
             button.Click += OnCaseBlockClick;
             CaseBlocksPanel.Children.Add(button);
+        }
+    }
+
+    private void NameCaseBlockButton(Button button, int index)
+    {
+        System.Windows.Automation.AutomationProperties.SetName(
+            button,
+            string.Format(L("ToolPwdGenBlockButtonName"), index + 1, button.Content));
+        button.ToolTip = L("ToolPwdGenBlocksHint");
+    }
+
+    /// <summary>Names the block buttons again where they are, so the focused one stays.</summary>
+    private void RenameCaseBlockButtons()
+    {
+        foreach (Button button in CaseBlocksPanel.Children.OfType<Button>())
+        {
+            if (button.Tag is int index)
+            {
+                NameCaseBlockButton(button, index);
+            }
+        }
+    }
+
+    private void RenamePlacementCursors()
+    {
+        foreach (Canvas track in new[] { PlacementDigitsTrack, PlacementSpecialsTrack })
+        {
+            foreach (Thumb cursor in track.Children.OfType<Thumb>())
+            {
+                if (cursor.Tag is not PlacementCursor slot)
+                {
+                    continue;
+                }
+
+                double[] percents = PasswordGeneratorViewModel.ParsePositions(
+                    slot.Digits ? _vm.DigitPositions : _vm.SpecialPositions);
+                if (slot.Index < percents.Length)
+                {
+                    DescribeCursor(cursor, slot.Index, percents[slot.Index]);
+                }
+            }
         }
     }
 
@@ -1232,7 +1376,8 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            BatchLabel.Text = string.Format(L("ToolPwdGenBatchExportFailed"), exception.Message);
+            _batchExportFailure = exception.Message;
+            WriteBatchLabel();
         }
     }
 
@@ -1447,7 +1592,8 @@ public partial class PasswordGeneratorView : UserControl, IToolView
 
         _clipboardHintTimer?.Stop();
         _clipboardSecondsLeft = _vm.ClipboardClearSeconds;
-        KeyboardHintText.Text = string.Format(L("ToolPwdGenClipboardClearHint"), _clipboardSecondsLeft);
+        _clipboardHint = ClipboardHint.Counting;
+        WriteKeyboardHint();
 
         _clipboardHintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clipboardHintTimer.Tick += (_, _) =>
@@ -1455,20 +1601,21 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             _clipboardSecondsLeft--;
             if (_clipboardSecondsLeft > 0)
             {
-                KeyboardHintText.Text = string.Format(
-                    L("ToolPwdGenClipboardClearHint"),
-                    _clipboardSecondsLeft);
+                _clipboardHint = ClipboardHint.Counting;
+                WriteKeyboardHint();
                 return;
             }
 
             _clipboardHintTimer?.Stop();
-            KeyboardHintText.Text = L("ToolPwdGenClipboardCleared");
+            _clipboardHint = ClipboardHint.Cleared;
+            WriteKeyboardHint();
 
             var revertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             revertTimer.Tick += (_, _) =>
             {
                 revertTimer.Stop();
-                KeyboardHintText.Text = L("ToolPwdGenKeyboardHint");
+                _clipboardHint = ClipboardHint.Keyboard;
+                WriteKeyboardHint();
             };
 
             revertTimer.Start();
@@ -1513,7 +1660,23 @@ public partial class PasswordGeneratorView : UserControl, IToolView
     private void OnLocaleChanged(string _)
     {
         if (!_viewInitialized) return;
+
+        // First, because the labels below read some of these texts back.
+        _rewritingLanguage = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _rewritingLanguage = false;
+        }
+
         ApplyLocalization();
+        RenameCaseBlockButtons();
+        RenamePlacementCursors();
+        RenameCopyButtons(HistoryList);
+        RenameCopyButtons(BatchList);
         UpdateModeDescription();
         UpdateSyllableUiHints();
         SylTotalLengthText.Text = DescribeTotalLength(_localizer, _vm.SyllableTotalLength);
