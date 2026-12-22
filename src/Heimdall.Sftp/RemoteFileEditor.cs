@@ -1186,6 +1186,14 @@ public sealed class RemoteFileEditor : IDisposable
 
         if (!session.ShouldUpload)
         {
+            // The editor raises several events for one save: the ones that arrive after it was
+            // sent would arm a retry that sends the same content again. A null stamp never
+            // matches: a copy that cannot be read is still retried.
+            if (session.LastSentLocalCopy is { } sent && session.ReadLocalCopyStamp() == sent)
+            {
+                return;
+            }
+
             ArmDebounceTimer(session);
             return;
         }
