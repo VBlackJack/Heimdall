@@ -43,6 +43,9 @@ namespace Heimdall.App.Views.Tools;
 /// </summary>
 public partial class SecNumCloudAuditView : UserControl, IToolView
 {
+    /// <summary>The Standard depth, selected until the user picks another one.</summary>
+    private const int DefaultDepthIndex = 1;
+
     private LocalizationManager? _localizer;
     private SecNumCloudAuditEngine? _engine;
     private AuditReport? _lastReport;
@@ -128,11 +131,13 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
         TxtEmptyState.Text = L("ToolAuditEmptyState");
 
+        // This also runs on a language change, which must not undo the chosen depth.
+        int selectedDepth = CmbDepth.SelectedIndex >= 0 ? CmbDepth.SelectedIndex : DefaultDepthIndex;
         CmbDepth.Items.Clear();
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthQuick"), Tag = AuditDepth.Quick });
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthStandard"), Tag = AuditDepth.Standard });
         CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthDeep"), Tag = AuditDepth.Deep });
-        CmbDepth.SelectedIndex = 1;
+        CmbDepth.SelectedIndex = selectedDepth;
 
         // Accessibility names
         System.Windows.Automation.AutomationProperties.SetName(TxtScope, L("ToolAuditScope"));
