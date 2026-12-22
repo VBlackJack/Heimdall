@@ -2315,7 +2315,7 @@
   "ServerDialogAutoTunnelPort": "Choisir le port du tunnel automatiquement",
   "ServerDialogManualLocalPort": "Port local manuel",
   "TunnelingSocksSectionTitle": "Proxy SOCKS5",
-  "TunnelingSocksDesc": "Ouvre un port proxy SOCKS5 local via la passerelle. Mettre \u00e0 0 pour d\u00e9sactiver.",
+  "TunnelingSocksDesc": "Ouvre un port proxy SOCKS5 local via la connexion SSH. Mettre \u00e0 0 pour d\u00e9sactiver.",
   "TunnelingSocksPortLabel": "Port local",
   "TunnelingNoSocks": "D\u00e9sactiv\u00e9",
   "TunnelingRemoteSectionTitle": "Redirection de port inverse",

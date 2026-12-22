@@ -2091,6 +2091,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(CanCreateGateway),
         nameof(AvailableProjects),
         nameof(ConnectionTypeDisplayName),
+        nameof(ShowsForwardCards),
         nameof(CanUseWinRmSsl),
         nameof(CanSkipWinRmCertificate),
         nameof(WinRmUseSslHelpText),
@@ -2394,6 +2395,14 @@ public partial class ServerDialogViewModel : ObservableValidator
         SupportsGateway
         && !DirectConnection
         && !string.IsNullOrWhiteSpace(SelectedGatewayId);
+
+    /// <summary>
+    /// A SOCKS or remote forward applies without a gateway too, so a profile saved with one keeps
+    /// its cards. Fixed at load: it does not follow typing, or emptying a box would hide it.
+    /// </summary>
+    public bool ShowsForwardCards => UsesGateway || _loadedWithForward;
+
+    private bool _loadedWithForward;
 
     public bool CanSelectGateway => SupportsGateway && !DirectConnection;
 
@@ -3429,6 +3438,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         vm.SocksProxyPort = dto.SocksProxyPort;
         vm.RemoteBindPort = dto.RemoteBindPort;
         vm.RemoteLocalPort = dto.RemoteLocalPort;
+        vm._loadedWithForward = dto.SocksProxyPort > 0 || dto.RemoteBindPort > 0;
         vm.SshLocalForwardsText = FormatSshLocalForwards(dto.SshLocalForwards);
         vm.SshStartupCommand = dto.SshStartupCommand ?? "";
         vm.SshEnvironmentVariablesText = dto.SshEnvironmentVariables is { Count: > 0 }
@@ -3798,6 +3808,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         TestReachabilityCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SupportsGateway));
         OnPropertyChanged(nameof(UsesGateway));
+        OnPropertyChanged(nameof(ShowsForwardCards));
         OnPropertyChanged(nameof(UsesLocalTunnelPort));
         OnPropertyChanged(nameof(CanSelectGateway));
         OnPropertyChanged(nameof(HasNoGateway));

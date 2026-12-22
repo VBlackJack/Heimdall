@@ -2315,7 +2315,7 @@
   "ServerDialogAutoTunnelPort": "Elegir el puerto del t\u00fanel autom\u00e1ticamente",
   "ServerDialogManualLocalPort": "Puerto local manual",
   "TunnelingSocksSectionTitle": "Proxy SOCKS5",
-  "TunnelingSocksDesc": "Abre un puerto proxy SOCKS5 local a trav\u00e9s de la pasarela. Pon 0 para desactivarlo.",
+  "TunnelingSocksDesc": "Abre un puerto proxy SOCKS5 local a trav\u00e9s de la conexi\u00f3n SSH. Pon 0 para desactivarlo.",
   "TunnelingSocksPortLabel": "Puerto local",
   "TunnelingNoSocks": "Desactivado",
   "TunnelingRemoteSectionTitle": "Reenv\u00edo de puerto remoto",
