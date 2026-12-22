@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-22: Two network tools show their errors, and the agent key list its choice
+
+- Ping Monitor and Traceroute: when the gateway fails, the reason is shown. Both showed an empty error.
+- Traceroute: when the gateway answers but returns no route, the message says so, instead of a failed connection with "Unknown error".
+- Ping Monitor: stopping while the gateway connects is no longer treated as a failure.
+- Gateway and session dialogs: the "SSH agent key" list shows the chosen key. It was blank in the gateway dialog as soon as a key was chosen, and in the session dialog when that key was loaded. The saved choice was not affected.
+
 ## 2026-12-22: A gateway says which agent key is missing
 
 - SSH gateways: when the agent key chosen for a gateway is loaded in no agent, the message names the key and the gateway's settings, instead of "Connection failed." or, with no agent running, the advice to configure a password. This covers sessions, tunnels and most tools that go through a gateway, which showed an English sentence about the session.
