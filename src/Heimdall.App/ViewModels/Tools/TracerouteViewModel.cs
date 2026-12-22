@@ -193,10 +193,13 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
         _statusRecipe = status;
     }
 
-    // Text first: the view copies it when ShowError changes and ignores later changes.
+    // Text first: the view copies it when ShowError changes and ignores later changes. A route
+    // notice may already be shown, so ShowError is lowered first: the failure is then a new one,
+    // shown and announced when it happens.
     private void SetError(Func<string> render)
     {
         var error = new LocalizedText(render);
+        ShowError = false;
         ErrorText = error.Value;
         _errorRecipe = error;
         ShowError = true;

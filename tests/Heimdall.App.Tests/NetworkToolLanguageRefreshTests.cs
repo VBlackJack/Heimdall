@@ -130,6 +130,39 @@ public sealed class NetworkToolLanguageRefreshTests
     }
 
     [Fact]
+    public async Task Traceroute_AFailureAfterARouteNotice_IsShownAsANewError()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        TracerouteViewModel? vm = null;
+        List<string> shown = [];
+        var service = new FakeTraceService
+        {
+            Failure = new InvalidOperationException("boom"),
+            BeforeFailure = () =>
+            {
+                // The route notice, written as the view writes it, while the trace runs.
+                vm!.ShowError = false;
+                vm.ErrorText = RouteNotice;
+                vm.ShowError = true;
+                shown.Clear();
+            },
+        };
+        vm = new TracerouteViewModel(service);
+        vm.Initialize(localizer);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TracerouteViewModel.ShowError) && vm.ShowError)
+            {
+                shown.Add(vm.ErrorText);
+            }
+        };
+
+        await vm.TraceAsync(new TraceInputs("127.0.0.1", 5));
+
+        Assert.Equal(localizer.Format("ToolTraceErrorResolve", "boom"), Assert.Single(shown));
+    }
+
+    [Fact]
     public async Task Traceroute_TheCompletionLine_FollowsTheLanguage()
     {
         LocalizationManager localizer = await CreateLocalizerAsync();
@@ -252,12 +285,18 @@ public sealed class NetworkToolLanguageRefreshTests
     {
         public Exception? Failure { get; init; }
 
+        public Action? BeforeFailure { get; init; }
+
         public Task<bool> TraceAsync(
             TraceInputs inputs,
             IProgress<TraceHopResult>? onHop,
             IProgress<(int Current, int Total)>? onProgress,
             IProgress<HopHostnameUpdate>? onHostname,
-            CancellationToken ct) => Failure is null ? Task.FromResult(true) : Task.FromException<bool>(Failure);
+            CancellationToken ct)
+        {
+            BeforeFailure?.Invoke();
+            return Failure is null ? Task.FromResult(true) : Task.FromException<bool>(Failure);
+        }
 
         public void SetGateway(SshGatewayDto? gateway)
         {
