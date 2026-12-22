@@ -102,6 +102,29 @@ public sealed class KnownHostsExportAllKeysTests : IDisposable
     }
 
     [Fact]
+    public void ExportFile_ExistingFile_RemovesTheLineOfAHostWhoseOnlyKeyIsRevoked()
+    {
+        HostKeyStore store = new();
+        HostKeyTrustService trust = new(store);
+        trust.Trust(
+            Host,
+            Port,
+            HostKeyFormats.ComputeSha256Fingerprint(_ed25519),
+            Ed25519,
+            HostKeySource.UserConfirmed,
+            Convert.ToBase64String(_ed25519));
+        KnownHostsExporter exporter = new(trust);
+        exporter.ExportFile(FilePath);
+        trust.AddRevokedKey(Host, HostKeyFormats.ComputeSha256Fingerprint(_ed25519));
+
+        KnownHostsExportReport report = exporter.ExportFile(FilePath);
+
+        Assert.Equal(0, report.Written);
+        Assert.Equal(0, report.Preserved);
+        Assert.DoesNotContain(Convert.ToBase64String(_ed25519), File.ReadAllText(FilePath), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ExportFile_LeavesARevokedKeyOut()
     {
         HostKeyTrustService trust = TwoApprovedKeys();

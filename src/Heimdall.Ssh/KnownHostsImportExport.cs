@@ -425,16 +425,17 @@ public sealed class KnownHostsExporter(
                 continue;
             }
 
+            // The host is managed even when nothing is written for it, so that its old lines go.
+            if (!hosts.TryGetValue(key, out SortedDictionary<string, string>? byType))
+            {
+                hosts[key] = byType = new(StringComparer.Ordinal);
+            }
+
             // A revoked key is no longer approved: ssh must not be told to accept it.
             TryReadExportHost(hostPort, out string host, out int port);
             if (_trustService.IsRevoked(host, port, entry.Fingerprint))
             {
                 continue;
-            }
-
-            if (!hosts.TryGetValue(key, out SortedDictionary<string, string>? byType))
-            {
-                hosts[key] = byType = new(StringComparer.Ordinal);
             }
 
             byType.TryAdd(KnownHostsParser.CanonicalizeKeyType(entry.Algorithm), line);
