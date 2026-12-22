@@ -12,6 +12,17 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-23: Tool texts already on screen follow a language change
+
+- ARP Monitor, Banner Grabber, SSL/TLS Certificate Inspector, Default Credential Scanner, Firewall Rule Tester, SMB Enumerator, SNMP Walker, TCP Traceroute, Hosts File Editor, HTTP Status Codes, Network Calculator, Subnet Calculator, Crontab Builder, Privilege Launcher and the external tools: changing the interface language while the tool is open now also translates its results, status and error lines, buttons and lists. Nothing is run, reloaded or saved again, and the choices made in the tool are kept.
+- Password Generator and Network Cartography: the lines and lists that stayed in the previous language are translated too. The passwords on screen do not change.
+- SecNumCloud audit: the results on screen, and the exports made afterwards, are in the language of the interface. Before, they stayed in the language of the audit. The progress lines of a running audit keep the language they were written in.
+- The gateway list of every tool, and the open help of HTTP Security Headers, SSH Server Audit, SSH Key Generator and SSH Config Generator, are translated too.
+- Other tools still keep some texts in the previous language until the next run, such as the results of SSH Server Audit, SSL/TLS Auditor and Port Scanner. A message that says a gateway was removed keeps its language.
+- Password Generator: with a masked batch, the copy button of a row copies the password of that row. It copied the first password of the same length. A failed export is no longer shown after a later export succeeded.
+- TCP Traceroute: a failure that comes after the "gateway removed" message is shown. Firewall Rule Tester: the error of an earlier attempt no longer stays above new results.
+- SSL/TLS Certificate Inspector: the copied report and the CSV file name of a port scan name the scanned host, not the content of the host box. A scan that finds no certificate says so instead of showing an empty area.
+
 ## 2026-12-22: Texts, presets and stop buttons after a language change
 
 - Network Cartography: changing the interface language translates the knowledge base, statistics and comparison lines and the "No comparison" entry. A comparison you closed no longer comes back.
