@@ -90,6 +90,27 @@ public sealed class PasswordGeneratorLanguageSourceTests
         Assert.DoesNotContain(directWrite, applyLocalization, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ASuccessfulExport_ForgetsTheEarlierFailure()
+        => SourceStatements.AssertStatementChain(
+            ViewMethod("private void OnBatchExport("), "try", "ForgetBatchExportFailure();");
+
+    [Fact]
+    public void ANewBatch_ForgetsTheFailedExportOfTheOneBefore()
+        => SourceStatements.AssertStatementChain(
+            ViewMethod("private void OnVmPropertyChanged("),
+            "else if (string.Equals(e.PropertyName, nameof(PasswordGeneratorViewModel.GeneratedPassword)",
+            "ForgetBatchExportFailure();");
+
+    [Fact]
+    public void ForgettingAFailedExport_WritesTheBatchTitleBack()
+    {
+        string method = ViewMethod("private void ForgetBatchExportFailure()");
+
+        SourceStatements.AssertStatementChain(method, "_batchExportFailure = null;");
+        SourceStatements.AssertStatementChain(method, "WriteBatchLabel();");
+    }
+
     private static string ViewMethod(string signature) => SourceStatements.Method(
         SourceStatements.Logic("src", "Heimdall.App", "Views", "Tools", "PasswordGeneratorView.xaml.cs"),
         signature);

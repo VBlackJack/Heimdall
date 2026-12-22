@@ -453,6 +453,17 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             _ => L("ToolPwdGenKeyboardHint"),
         };
 
+    private void ForgetBatchExportFailure()
+    {
+        if (_batchExportFailure is null)
+        {
+            return;
+        }
+
+        _batchExportFailure = null;
+        WriteBatchLabel();
+    }
+
     private void WriteBatchLabel()
         => BatchLabel.Text = _batchExportFailure is null
             ? L("ToolPwdGenBatch")
@@ -483,6 +494,9 @@ public partial class PasswordGeneratorView : UserControl, IToolView
             // them. The notches were only ever redrawn when a cursor moved, which is why they sat
             // still while the length slider ran.
             RefreshPlacementTicks();
+
+            // A failed export was about the batch that has just been replaced.
+            ForgetBatchExportFailure();
         }
         else if (string.Equals(e.PropertyName, nameof(PasswordGeneratorViewModel.StrengthLevel), StringComparison.Ordinal))
         {
@@ -1373,6 +1387,7 @@ public partial class PasswordGeneratorView : UserControl, IToolView
         try
         {
             File.WriteAllText(dialog.FileName, _vm.BatchAsText, Encoding.UTF8);
+            ForgetBatchExportFailure();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
