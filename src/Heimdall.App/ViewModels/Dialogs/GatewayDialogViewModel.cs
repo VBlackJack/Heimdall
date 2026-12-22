@@ -209,9 +209,11 @@ public partial class GatewayDialogViewModel : ObservableValidator
                 choices.Add(selected);
             }
 
-            _selectedSshAgentKeyChoice = selected ?? choices[0];
             _sshAgentKeyChoices = choices;
             OnPropertyChanged(nameof(SshAgentKeyChoices));
+            // The selection comes last: a control that reads it while replacing its items keeps
+            // the entry but draws an empty box when the entry's text has changed.
+            _selectedSshAgentKeyChoice = selected ?? choices[0];
             OnPropertyChanged(nameof(SelectedSshAgentKeyChoice));
         }
         finally
