@@ -133,6 +133,15 @@ public static class PrivilegedFileCommands
         + "case \"$(stat --version 2>/dev/null)\" in *GNU*) ;; *) "
         + "printf '%s\\n' 'Refusing: GNU coreutils are required for a privileged transfer.' >&2; exit 77;; esac; ";
 
+    // coreutils older than 8.24 (RHEL 7, CentOS 7, Amazon Linux 2) has no "sync -f". There the
+    // payload alone is flushed through dd; the parent folder is not flushed, because the only other
+    // choice, a global sync, flushes every disk, network mounts included, and can hang. "command"
+    // asks the installed tool and not a function of the caller.
+    private const string SyncFileSystemFallback =
+        "case \"$(command sync --help 2>/dev/null)\" in *--file-system*) ;; *) "
+        + "sync() { case \"$2\" in payload) flush=$(dd if=/dev/null of=payload conv=notrunc,fsync 2>&1) "
+        + "|| { printf '%s\\n' \"$flush\" >&2; return 1; } ;; esac; };; esac; ";
+
     // The refusal helper of the two scripts below. It writes the reason on standard error and ends
     // the script, and the shell's exit trap then runs the cleanup. The reason token (its first
     // argument) is only read by the permission change script, so it is ignored here. A write
@@ -317,6 +326,7 @@ public static class PrivilegedFileCommands
         "set -eu; umask 077; target=$1; work=; entered=0; pdev=; "
         + AbsolutePathOnly
         + ToolingProbe
+        + SyncFileSystemFallback
         + WriteRefuseFunction
         + WriteDenyFunction
         + "cleanup() { if [ \"$entered\" = 1 ]; then rm -f -- original payload || :; " + RemoveClaim + "entered=0; fi; "
