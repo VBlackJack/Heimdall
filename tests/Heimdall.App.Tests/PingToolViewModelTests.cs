@@ -128,6 +128,41 @@ public class PingToolViewModelTests
     }
 
     [Fact]
+    public async Task Stop_WhileTheGatewayConnects_ShowsNoError()
+    {
+        var service = new FakePingService
+        {
+            WaitForCancellationOnStart = true,
+        };
+        var vm = new PingToolViewModel(service);
+
+        var task = vm.StartAsync(new PingInputs("example.com", 1000, 1), 10);
+        Assert.True(vm.IsRunning);
+        vm.Stop();
+        await task.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(vm.ShowError);
+        Assert.Equal(string.Empty, vm.ErrorText);
+        Assert.False(vm.IsRunning);
+        Assert.Equal(0, service.PingCallCount);
+    }
+
+    [Fact]
+    public async Task StartAsync_GatewayConnectCancelledWithoutStop_SetsError()
+    {
+        var service = new FakePingService
+        {
+            ThrowOnStart = new OperationCanceledException("timed out"),
+        };
+        var vm = new PingToolViewModel(service);
+
+        await vm.StartAsync(new PingInputs("example.com", 1000, 1), 10);
+
+        Assert.True(vm.ShowError);
+        Assert.Contains("timed out", vm.ErrorText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task StartAsync_PingThrows_RecordsAsError()
     {
         var service = new FakePingService
@@ -218,6 +253,7 @@ public class PingToolViewModelTests
         public Queue<PingProbeResult> Queue { get; } = new();
         public Exception? ThrowOnStart { get; set; }
         public Exception? ThrowOnPing { get; set; }
+        public bool WaitForCancellationOnStart { get; set; }
         public TimeSpan DelayPerPing { get; set; }
         public SshGatewayDto? LastGateway { get; private set; }
         public bool SessionEnded { get; private set; }
@@ -236,7 +272,9 @@ public class PingToolViewModelTests
             }
 
             SessionEnded = false;
-            return Task.CompletedTask;
+            return WaitForCancellationOnStart
+                ? Task.Delay(Timeout.InfiniteTimeSpan, ct)
+                : Task.CompletedTask;
         }
 
         public async Task<PingProbeResult> PingAsync(string host, int seq, int timeoutMs, CancellationToken ct)
