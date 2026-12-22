@@ -112,6 +112,115 @@ public static class SshKeyRotator
             OldKeyRemovedMarker);
     }
 
+    /// <summary>
+    /// Installs the new public key of a rotation with the restrictions of the old one, read on the same
+    /// connection. Nothing is written when they cannot be read and carried over exactly.
+    /// </summary>
+    public static async Task<SshKeyRotationDeployResult> DeployNewKeyAsync(
+        SshConnectionParams connectionParams,
+        string? oldPublicKeyLine,
+        string newPublicKeyLine,
+        HostKeyStore hostKeyStore,
+        IHostKeyVerifier verifier,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(connectionParams);
+        ArgumentNullException.ThrowIfNull(hostKeyStore);
+        ArgumentNullException.ThrowIfNull(verifier);
+
+        if (!TryExtractKeyIdentity(oldPublicKeyLine, out string oldIdentity))
+        {
+            // Without the old public key there is no line to look for.
+            return new SshKeyRotationDeployResult(
+                await SshPublicKeyDeployer.DeployAsync(connectionParams, newPublicKeyLine, hostKeyStore, verifier, ct)
+                    .ConfigureAwait(false));
+        }
+
+        if (!SshPublicKeyDeployer.TryValidatePublicKeyLine(newPublicKeyLine, out string normalizedNewKey))
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(
+                false,
+                false,
+                "Invalid OpenSSH public key line.",
+                SshPublicKeyDeployErrorCode.InvalidPublicKey));
+        }
+
+        try
+        {
+            using var client = await SshAuthorizedKeysService
+                .OpenConnectedClientAsync(connectionParams, hostKeyStore, verifier, ct)
+                .ConfigureAwait(false);
+            return await DeployOnConnectionAsync(
+                    (command, token) => SshAuthorizedKeysService.RunCommandOnClientAsync(client, command, token),
+                    oldIdentity,
+                    normalizedNewKey,
+                    ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(
+                false,
+                false,
+                ex.Message,
+                SshPublicKeyDeployErrorCode.Exception)
+            {
+                Failure = FailureClassifier.Classify(ex, connectionParams)
+            });
+        }
+    }
+
+    // The part of the deployment that runs on the open connection.
+    internal static async Task<SshKeyRotationDeployResult> DeployOnConnectionAsync(
+        Func<string, CancellationToken, Task<(int? ExitStatus, string Output, string Error)>> run,
+        string oldIdentity,
+        string newPublicKeyLine,
+        CancellationToken ct)
+    {
+        string nonce = SshAuthorizedKeysService.NewListNonce();
+        var (listExit, listOutput, listError) = await run(
+                SshAuthorizedKeysService.BuildListCommand(AuthorizedKeysFileSet.Default, nonce), ct)
+            .ConfigureAwait(false);
+        SshKeyRestrictionScan scan = SshKeyRestrictionScan.FromListing(
+            listExit, listOutput, listError, nonce, oldIdentity, DateTimeOffset.UtcNow);
+        if (scan.Refusal != SshKeyRestrictionRefusal.None)
+        {
+            return new SshKeyRotationDeployResult(new SshPublicKeyDeployResult(false, false), scan.Refusal);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var (exit, output, error) = await run(
+                SshAuthorizedKeysService.BuildAddKeyCommand(newPublicKeyLine, scan.Options), ct)
+            .ConfigureAwait(false);
+        return new SshKeyRotationDeployResult(ToDeployResult(exit, output, error))
+        {
+            CopiedOptions = scan.Options,
+            ExpiresOn = scan.ExpiresOn,
+            HardwareProtectionLost = scan.HardwareProtectionLost,
+            OldKeyChecked = true
+        };
+    }
+
+    private static SshPublicKeyDeployResult ToDeployResult(int? exitStatus, string output, string error)
+    {
+        SshAuthorizedKeysMutationResult added = SshAuthorizedKeysService.ParseAddResponse(exitStatus, output, error);
+        if (added.Success)
+        {
+            return new SshPublicKeyDeployResult(true, added.AlreadyPresent);
+        }
+
+        SshPublicKeyDeployErrorCode code = added.ErrorCode == SshAuthorizedKeysErrorCode.SymlinkRefused
+            ? SshPublicKeyDeployErrorCode.SymlinkRefused
+            : exitStatus == 0
+                ? SshPublicKeyDeployErrorCode.ConfirmationMissing
+                : SshPublicKeyDeployErrorCode.RemoteCommandFailed;
+        return new SshPublicKeyDeployResult(false, false, added.ErrorMessage, code, exitStatus);
+    }
+
     internal static bool TryExtractKeyIdentity(string? publicKeyLine, out string identity)
     {
         identity = string.Empty;
