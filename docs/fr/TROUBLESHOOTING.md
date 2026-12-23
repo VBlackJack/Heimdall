@@ -1379,18 +1379,21 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
 <a id="ftp-name-refused"></a>
 ## 70. FTP - "Refusé : le nom ... ne peut pas être envoyé tel quel au serveur FTP"
 
-**Symptôme** : en FTP ou FTPS, une suppression, un renommage, un déplacement, un téléversement, un téléchargement ou un nouveau dossier est refusé avec "Refusé : le nom "..." ne peut pas être envoyé tel quel au serveur FTP. Réessayer ne changera rien : changez le nom, sur le serveur si l'élément s'y trouve déjà." Une suppression peut aussi être refusée avec "Refusé : le serveur liste le nom "..." plusieurs fois (des noms qui ne diffèrent que par des espaces se ressemblent)."
+**Symptôme** : en FTP ou FTPS, une suppression, un renommage, un déplacement, un téléversement, un téléchargement, un nouveau dossier ou l'ouverture d'un dossier est refusé avec "Refusé : le nom "..." ne peut pas être envoyé tel quel au serveur FTP. Réessayer ne changera rien : changez le nom, sur le serveur si l'élément s'y trouve déjà." Une suppression peut aussi être refusée avec "Refusé : le serveur liste le nom "..." plusieurs fois (des noms qui ne diffèrent que par des espaces se ressemblent)."
 
-**Cause racine** : la bibliothèque cliente FTP modifie certains chemins avant de les envoyer (une espace à la fin d'un nom, une barre oblique inverse) et en rejette d'autres (un chemin qui contient `%`, `;`, `|`, `..` ou une marque de sens d'écriture). Les versions jusqu'à v2026.121401 pouvaient agir sur un autre fichier (`notes.txt` alors que vous aviez choisi le même nom avec une espace à la fin), ou s'arrêter au milieu d'un dossier. Heimdall vérifie désormais tout le chemin d'abord : tout ce que contient un dossier portant un tel nom est donc refusé aussi.
+**Cause racine** : la bibliothèque cliente FTP modifie certains chemins avant de les envoyer (une espace à la fin d'un nom, une barre oblique inverse) et en rejette d'autres (un chemin qui contient `%`, `;`, `|`, `..` ou une marque de sens d'écriture). Les versions jusqu'à v2026.121401 pouvaient agir sur un autre fichier (`notes.txt` alors que vous aviez choisi le même nom avec une espace à la fin), ou s'arrêter au milieu d'un dossier. Heimdall vérifie désormais tout le chemin d'abord : tout ce que contient un dossier portant un tel nom est donc refusé aussi. L'ouverture fait exception : un dossier situé sous un dossier dont le nom finit par une espace s'ouvre toujours. Les versions jusqu'à v2026.122301 ne vérifiaient pas l'ouverture d'un dossier et pouvaient en montrer un autre.
+
+Sur un serveur qui n'annonce pas UTF8, la bibliothèque envoie aussi chaque caractère hors ASCII sous la forme `?`. Les versions jusqu'à v2026.122301 pouvaient alors agir sur `?.txt` quand le nom était `é.txt`. Heimdall y refuse désormais ces noms. Les serveurs qui annoncent UTF8 les acceptent.
 
 **Solution** :
 
 1. Si l'élément est sur le serveur, renommez-le avec un autre outil : Heimdall ne peut pas le renommer en FTP.
-2. Pour un téléversement, renommez le fichier local et relancez le lot. Le lot s'est arrêté sur ce fichier, et les fichiers envoyés avant lui sont sur le serveur.
+2. Pour un téléversement, renommez le fichier local et relancez le lot. Le lot s'est arrêté sur ce fichier, et les fichiers envoyés avant lui sont sur le serveur. Quand ce nom est celui d'un dossier qui contient des fichiers, le lot est refusé avant tout envoi.
 3. Si le serveur propose aussi SFTP, utilisez une session SFTP. Elle accepte ces noms, sauf une barre oblique inverse, que Heimdall n'affiche pas.
 4. Quand un nom est listé deux fois, renommez l'une des deux entrées sur le serveur, puis supprimez.
+5. Pour un nom accentué, activez UTF8 dans les réglages du serveur FTP s'il propose cette option, puis reconnectez-vous. Sans elle, les noms accentués déjà présents sur le serveur sont listés avec `?` ou `??` à la place de chaque lettre accentuée et Heimdall ne peut pas les atteindre.
 
-**Fichiers** : `Heimdall.Sftp/FtpBrowser.cs` (`ThrowIfRewritten`, `ReadCheckedChildrenAsync`), `Heimdall.Sftp/RemoteNameRefusedException.cs`
+**Fichiers** : `Heimdall.Sftp/FtpBrowser.cs` (`ThrowIfRewritten`, `SurvivesEncoding`, `ReadCheckedChildrenAsync`), `Heimdall.Sftp/RemoteNameRefusedException.cs`
 
 ---
 

@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-23: FTP names the server's encoding cannot carry are refused
+
+- FTP: on a server that does not announce UTF8, a name with an accent (or any other character outside ASCII) is refused for a delete, a rename, a move, an upload, a download and a new folder, before anything is sent. Before, each of these characters was sent as `?`, so the operation reached another name: deleting `é.txt` deleted `?.txt`, and a new folder `été` was created as `?t?`.
+- FTP, on every server: opening a folder whose path cannot be sent unchanged (a space at the end of its name, `%`, `;`, a backslash, or an accent on a server that does not announce UTF8) is refused with the same explanation. Before, the pane could show the content of another folder, or a folder that looked empty.
+- On servers that announce UTF8, accents work as before.
+- Known limit, not changed: a server that does not announce UTF8 and already holds accented names lists them with `?` or `??` in place of each accented letter. Such an entry cannot be told from one really named that way, and the delete of a folder that holds one can stop halfway.
+
 ## 2026-12-23: A leftover host key file no longer stops Heimdall from starting
 
 - Native OpenSSH: at startup, Heimdall removes the temporary host key files left by a run that did not close normally. When Windows had since given the process number of that run to a program Heimdall may not inspect (a system process, for example), the cleanup failed and Heimdall did not start. That file no longer blocks the start: it is left alone for 12 hours, then removed at the next start.

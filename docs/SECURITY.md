@@ -1345,10 +1345,15 @@ itself refuses can still leave the folder partly emptied. On a server without
 MLSD, a hidden entry is seen only by the second attempt, after the visible
 files are gone. A path that the FTP client library would change or reject
 (white space at the end of a name, a backslash, `%`, `;`, `|`, `..`, a text
-direction mark) is refused for a delete, a rename, a move, an upload, a
-download and a new folder, because it could reach another file. A listing that
-shows one name twice refuses the delete. Limit: a link that the server presents
-as a folder cannot be told from a folder.
+direction mark, and any character outside ASCII when the server does not
+announce UTF8) is refused for a delete, a rename, a move, an upload, a
+download and a new folder, because it could reach another file. A folder is not
+opened either when its path would be sent changed. A listing that shows one name
+twice refuses the delete. Limits: a link that the server presents as a folder
+cannot be told from a folder. From a server that does not announce UTF8, each
+byte of a character outside ASCII is read as `?`, so that entry cannot be told
+from one really named that way: a rename, a download or an upload on it reaches
+the latter, and the delete of a folder that holds it can stop halfway.
 
 FTP upload keeps the two-step replacement and is not atomic. FluentFTP exposes no
 atomic replace, so `FtpAtomicUpload.CommitRenameAsync` moves an existing

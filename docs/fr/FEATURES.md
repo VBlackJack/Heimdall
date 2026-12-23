@@ -146,7 +146,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - La validation de l'hôte et du port est identique à celle des gestionnaires SSH/SFTP
 - L'analyse des listages de répertoires est déléguée à FluentFTP pour couvrir les variantes de serveurs
 - Les fichiers et les dossiers peuvent être renommés et déplacés. Un renommage vers un nom déjà pris est refusé, un déplacement prend un nom libre, et un dossier ne peut pas être déplacé dans lui-même. Une suppression retire un lien que le serveur liste comme tel sans toucher à sa cible, et un couper vers un serveur SFTP ne retire de la source que ce qui a été copié
-- Un nom que FTP ne peut pas transmettre tel quel (une espace à la fin, `%`, `;`, `|`, `..`, une barre oblique inverse) est refusé avec une explication, au lieu d'atteindre un autre fichier. Un téléchargement de dossier ou un collage vers un autre serveur peut encore s'arrêter sur un tel nom, et garde ce qui est déjà copié
+- Un nom que FTP ne peut pas transmettre tel quel (une espace à la fin, `%`, `;`, `|`, `..`, une barre oblique inverse et, sur un serveur qui n'annonce pas UTF8, un accent ou tout autre caractère hors ASCII) est refusé avec une explication, au lieu d'être envoyé sous un autre nom. Un téléchargement de dossier ou un collage vers un autre serveur peut encore s'arrêter sur un tel nom, et garde ce qui est déjà copié
 
 ### Citrix
 - Intégration StoreBrowse pour les applications et bureaux publiés

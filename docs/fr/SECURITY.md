@@ -1510,11 +1510,17 @@ peut encore laisser le dossier en partie vidé. Sur un serveur sans MLSD, une
 entrée cachée n'est vue que par la seconde tentative, une fois les fichiers
 visibles supprimés. Un chemin que la bibliothèque cliente FTP modifierait ou
 rejetterait (une espace à la fin d'un nom, une barre oblique inverse, `%`, `;`,
-`|`, `..`, une marque de sens d'écriture) est refusé pour une suppression, un
-renommage, un déplacement, un téléversement, un téléchargement et un nouveau
-dossier, car il pourrait atteindre un autre fichier. Une liste qui montre deux
-fois le même nom fait refuser la suppression. Limite : un lien que le serveur
-présente comme un dossier ne peut pas être distingué d'un dossier.
+`|`, `..`, une marque de sens d'écriture, et tout caractère hors ASCII quand le
+serveur n'annonce pas UTF8) est refusé pour une suppression, un renommage, un
+déplacement, un téléversement, un téléchargement et un nouveau dossier, car il
+pourrait atteindre un autre fichier. Un dossier n'est pas ouvert non plus quand
+son chemin serait envoyé modifié. Une liste qui montre deux fois le même nom
+fait refuser la suppression. Limites : un lien que le serveur présente comme un
+dossier ne peut pas être distingué d'un dossier. Depuis un serveur qui n'annonce
+pas UTF8, chaque octet d'un caractère hors ASCII est lu comme `?` : cette entrée
+ne peut pas être distinguée d'une entrée qui porte vraiment ce nom. Un
+renommage, un téléchargement ou un téléversement atteint alors cette dernière,
+et la suppression d'un dossier qui la contient peut s'arrêter en cours de route.
 
 La remontée FTP conserve le remplacement en deux étapes et n'est pas atomique.
 FluentFTP n'expose pas de remplacement atomique, donc
