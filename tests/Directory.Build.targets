@@ -1,0 +1,21 @@
+<Project>
+
+  <!--
+    A nested Directory.Build.targets REPLACES the one above it rather than merging with
+    it, so one added above this folder later must still be imported.
+  -->
+  <PropertyGroup>
+    <ParentDirectoryBuildTargets>$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))</ParentDirectoryBuildTargets>
+  </PropertyGroup>
+  <Import Project="$(ParentDirectoryBuildTargets)" Condition="'$(ParentDirectoryBuildTargets)' != ''" />
+
+  <!--
+    Automatic, so that a future test project that references the application is isolated
+    without anybody remembering it. Lacking InternalsVisibleTo it does not compile, rather
+    than running unprotected.
+  -->
+  <ItemGroup Condition="'@(ProjectReference->WithMetadataValue('Filename', 'Heimdall.App'))' != ''">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared\ProductIsolation.cs" Link="Shared\ProductIsolation.cs" />
+  </ItemGroup>
+
+</Project>

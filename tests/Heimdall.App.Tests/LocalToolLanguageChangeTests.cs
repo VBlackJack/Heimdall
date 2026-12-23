@@ -384,8 +384,8 @@ public sealed class LocalToolLanguageChangeTests
 
     /// <summary>
     /// Runs the body on an STA thread with an application, for the views' resources, and a way to
-    /// switch the language. The dispatcher is never pumped, which would start the application:
-    /// the switch resumes on a queue of its own, so that the views are told on their own thread.
+    /// switch the language. The dispatcher is never pumped: the switch resumes on a queue of its
+    /// own, so that the views are told on their own thread.
     /// </summary>
     private static void Run(Action<LocalizationManager, Action<string>> body)
     {
