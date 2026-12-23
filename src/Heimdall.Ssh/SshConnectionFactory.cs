@@ -16,7 +16,6 @@
 
 using System.Buffers.Binary;
 using System.Runtime.ExceptionServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Ssh;
@@ -1065,8 +1064,9 @@ public static class SshConnectionFactory
                 skippedKey.Throw();
             }
 
+            Exception loadFailure = skippedKey.SourceException;
             Core.Logging.FileLogger.Warn(
-                $"SSH: the inherited key could not be loaded and is skipped for {Core.Logging.LogIdentity.Profile(connectionParams.ProfileId)}.");
+                $"SSH: the inherited key could not be loaded and is skipped for {Core.Logging.LogIdentity.Profile(connectionParams.ProfileId)} ({loadFailure.GetType().Name} HResult=0x{loadFailure.HResult:X8}).");
         }
 
         // Fallback: if still no auth method, add NoneAuthenticationMethod.
@@ -1188,7 +1188,9 @@ public static class SshConnectionFactory
             Core.Logging.FileLogger.Warn(
                 $"SSH key file could not be loaded; trying password fallback ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
         }
-        catch (Exception ex) when (connectionParams.KeyIsInherited && IsKeyLoadFailure(ex))
+        // Any way a key fails to load: the parsers behind it throw types of their own, outside SSH.NET's.
+        catch (Exception ex) when (connectionParams.KeyIsInherited
+            && ex is not (OperationCanceledException or OutOfMemoryException))
         {
             keyFile?.Dispose();
             return ExceptionDispatchInfo.Capture(ex);
@@ -1201,16 +1203,6 @@ public static class SshConnectionFactory
 
         return null;
     }
-
-    // Missing, unreadable, locked by a passphrase or not a key.
-    private static bool IsKeyLoadFailure(Exception ex) =>
-        ex is IOException
-            or UnauthorizedAccessException
-            or SshException
-            or FormatException
-            or ArgumentException
-            or NotSupportedException
-            or CryptographicException;
 
     private static bool CanFallBackToPasswordAfterKeyLoadFailure(
         Exception ex,
