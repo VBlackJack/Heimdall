@@ -73,8 +73,7 @@ public sealed class FirewallTesterStaleErrorTests
     {
         SourceStatements.AssertStatementChain(
             Method("private void ResetKeepingRouteNotice("),
-            "if (_routeNotice is not null)",
-            "TxtError.Visibility = Visibility.Visible;");
+            "_viewState.Reset(showEmptyState, keepError: _routeNotice is not null);");
         SourceStatements.AssertStatementChain(
             Method("private void ReportRouteStatus("),
             "_routeNotice = message;");

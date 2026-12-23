@@ -278,15 +278,11 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
     }
 
-    // Reset hides the error line. The route notice is put back without being announced again.
+    // While the route notice is on screen the error line is left alone: a line that is hidden and
+    // shown again is announced again.
     private void ResetKeepingRouteNotice(bool showEmptyState = true)
     {
-        _viewState.Reset(showEmptyState);
-        if (_routeNotice is not null)
-        {
-            TxtError.Text = _routeNotice;
-            TxtError.Visibility = Visibility.Visible;
-        }
+        _viewState.Reset(showEmptyState, keepError: _routeNotice is not null);
     }
 
     private string BuildLocalizedSummary(IReadOnlyList<FwProbeResult> results)
@@ -465,12 +461,28 @@ public partial class FirewallTesterView : UserControl, IToolView
     private void OnGatewaySelected(SshGatewayDto? gateway)
     {
         // The fallback to a direct connection that goes with the notice passes null.
+        string? notice = _routeNotice;
         if (gateway is not null)
         {
             _routeNotice = null;
+            if (notice is not null)
+            {
+                HideRouteNotice(notice);
+            }
         }
 
         _vm.SetGateway(gateway);
+    }
+
+    // The notice explained a route that is no longer chosen.
+    private void HideRouteNotice(string notice)
+    {
+        _viewState.HideError();
+        if (string.Equals(_vm.ErrorText, notice, StringComparison.Ordinal))
+        {
+            _vm.ShowError = false;
+            _vm.ErrorText = string.Empty;
+        }
     }
 
     private void OnPresetClick(object sender, RoutedEventArgs e)

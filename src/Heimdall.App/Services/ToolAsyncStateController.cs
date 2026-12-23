@@ -63,12 +63,18 @@ internal sealed class ToolAsyncStateController
         _controlsToDisable = controlsToDisable ?? [];
     }
 
-    public void Reset(bool showEmptyState = true)
+    /// <summary>
+    /// Puts the surface back to its idle state.
+    /// </summary>
+    /// <param name="showEmptyState">Whether the empty state is shown.</param>
+    /// <param name="keepError">
+    /// Leaves the error line as it is. Hiding it and showing it again would announce it again.
+    /// </param>
+    public void Reset(bool showEmptyState = true, bool keepError = false)
     {
-        if (_errorText is not null)
+        if (!keepError)
         {
-            _errorText.Text = string.Empty;
-            _errorText.Visibility = Visibility.Collapsed;
+            HideError();
         }
 
         if (_loadingBar is not null)
@@ -89,6 +95,16 @@ internal sealed class ToolAsyncStateController
         if (_statusText is not null)
         {
             _statusText.Text = string.Empty;
+        }
+    }
+
+    /// <summary>Empties and hides the error line, and changes nothing else.</summary>
+    public void HideError()
+    {
+        if (_errorText is not null)
+        {
+            _errorText.Text = string.Empty;
+            _errorText.Visibility = Visibility.Collapsed;
         }
     }
 
