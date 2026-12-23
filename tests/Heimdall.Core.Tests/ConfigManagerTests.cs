@@ -87,6 +87,14 @@ public class ConfigManagerTests : IDisposable
         Assert.Equal(expected, ApplicationDataPathResolver.Resolve());
     }
 
+    // This process never overrides the root, so the refusal can be checked from a clean state.
+    [Fact]
+    public void DataRoot_ARelativeOverride_IsRefused_BeforeAnythingIsSet()
+    {
+        Assert.Throws<ArgumentException>(() => ApplicationDataPathResolver.UseDataRoot("relative"));
+        Assert.False(ApplicationDataPathResolver.IsOverridden);
+    }
+
     // ── InitializeAsync ────────────────────────────────────────────────
 
     [Fact]
