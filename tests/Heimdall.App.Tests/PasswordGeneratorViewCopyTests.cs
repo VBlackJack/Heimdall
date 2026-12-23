@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls.Primitives;
@@ -31,24 +30,13 @@ namespace Heimdall.App.Tests;
 
 /// <summary>
 /// The copy button of a row copies the password of that row. The view is built with a recording
-/// clipboard and a preset file of its own, so nothing reaches the real ones. Passwords are
+/// clipboard and a preset store held in memory, so nothing reaches the real ones. Passwords are
 /// compared with <see cref="Assert.True(bool, string)"/> so that a failure never prints one.
 /// </summary>
 [Collection(CredentialDialogPasswordDirtyCollection.Name)]
-public sealed class PasswordGeneratorViewCopyTests : IDisposable
+public sealed class PasswordGeneratorViewCopyTests
 {
     private const int Rows = 3;
-
-    private readonly string _presetsDirectoryPath = Path.Combine(
-        Path.GetTempPath(), nameof(PasswordGeneratorViewCopyTests), Guid.NewGuid().ToString("N"));
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_presetsDirectoryPath))
-        {
-            Directory.Delete(_presetsDirectoryPath, recursive: true);
-        }
-    }
 
     [Theory]
     [InlineData(0)]
@@ -166,7 +154,7 @@ public sealed class PasswordGeneratorViewCopyTests : IDisposable
             var clipboard = new MaskedCopyTestSupport.RecordingClipboard();
             using ServiceProvider services = new ServiceCollection()
                 .AddSingleton<IClipboardService>(clipboard)
-                .AddSingleton<IPasswordPresetStorage>(new PasswordPresetStorage(_presetsDirectoryPath))
+                .AddSingleton<IPasswordPresetStorage>(new InMemoryPresetStorage())
                 .BuildServiceProvider();
             application.HostServices = services;
             PasswordGeneratorView? view = null;
@@ -188,6 +176,19 @@ public sealed class PasswordGeneratorViewCopyTests : IDisposable
                 ResetApplicationSingleton(application);
             }
         });
+    }
+
+    /// <summary>
+    /// Holds the presets without sealing them: the real file store goes through the process-wide
+    /// credential protector, which these tests have no reason to touch.
+    /// </summary>
+    private sealed class InMemoryPresetStorage : IPasswordPresetStorage
+    {
+        private PasswordGeneratorStore _store = new();
+
+        public PasswordGeneratorStore Load() => _store;
+
+        public void Save(PasswordGeneratorStore store) => _store = store;
     }
 
     private static App CreateApplication()
