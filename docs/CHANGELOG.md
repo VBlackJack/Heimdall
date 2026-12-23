@@ -12,6 +12,10 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-23: A leftover host key file no longer stops Heimdall from starting
+
+- Native OpenSSH: at startup, Heimdall removes the temporary host key files left by a run that did not close normally. When Windows had since given the process number of that run to a program Heimdall may not inspect (a system process, for example), the cleanup failed and Heimdall did not start. That file no longer blocks the start: it is left alone for 12 hours, then removed at the next start.
+
 ## 2026-12-23: The host key files of native OpenSSH follow the data directory
 
 - Native OpenSSH: an instance started with `--data-dir` writes its temporary host key files in that directory, and cleans up only there. It used the user's own data folder. Without the option, the location does not change.

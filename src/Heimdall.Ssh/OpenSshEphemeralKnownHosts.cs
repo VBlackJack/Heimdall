@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
@@ -298,6 +299,12 @@ public sealed class OpenSshKnownHostsJanitor
         catch (InvalidOperationException)
         {
             return false;
+        }
+        catch (Win32Exception)
+        {
+            // Exists, but its state cannot be read (access denied): keep the file, which stays
+            // subject to the age limit.
+            return true;
         }
     }
 
