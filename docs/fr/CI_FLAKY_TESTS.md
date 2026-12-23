@@ -260,6 +260,22 @@ second bloque. Les résultats des chaînes informatives de la CI pour le commit 
 release sont aussi écrits dans les notes de version générées par le
 pré-contrôle de release (voir `scripts/InformationalLaneReport.ps1`).
 
+## Observés dans la chaîne bloquante, non marqués
+
+Un test cité ici a échoué une fois dans la chaîne bloquante, puis a réussi à la
+relance du même commit. Il ne porte pas de marqueur, donc il bloque toujours, et
+il est tenu hors de l'inventaire ci-dessus à dessein. Une seule occurrence est
+une observation, pas un diagnostic.
+
+- `PlinkPasswordPipeDeadlineTests.AClientThatConnectsAndReadsOnlyAfterTheDeadlineGetsNothing`
+  (`tests/Heimdall.Ssh.Tests`), exécution `51342240644` du 2026-12-23 : la
+  tentative 1 a échoué, la tentative 2 a réussi sur le même commit. Ce qui a
+  échoué est la précondition du test lui-même : son client doit être connecté au
+  named pipe moins de 500 ms après le démarrage du serveur, sinon le test ne
+  prouve rien. Les assertions sur le mot de passe n'ont pas été atteintes : cette
+  tentative ne dit donc rien de l'échéance du pipe de mot de passe. La raison de
+  la lenteur de la connexion n'est pas établie.
+
 ## Instabilités corrigées par réécriture plutôt que par marquage
 
 Tout échec propre au runner ne mérite pas un marqueur. Deux tests SSH faisaient

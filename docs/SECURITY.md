@@ -1332,7 +1332,8 @@ server-side copy command, which is the only route that reserves the destination
 exclusively. FTP rename, cut and move check the destination and refuse one that
 already holds a file or a folder, then issue a plain rename. A small window
 remains between that check and the rename: an entry created in it may still be
-overwritten.
+overwritten. The check also misses a link whose target no longer exists: a
+rename to the name of such a link can replace that link.
 
 An FTP delete does not follow a link. A recursive delete sent to a link empties
 the folder it points to, so Heimdall reads the kind of each entry in the
@@ -1356,8 +1357,9 @@ opened either when its path would be sent changed. A listing that shows one name
 twice refuses the delete. Limits: a link that the server presents as a folder
 cannot be told from a folder. From a server that does not announce UTF8, each
 byte of a character outside ASCII is read as `?`, so that entry cannot be told
-from one really named that way: a rename, a download or an upload on it reaches
-the latter, and the delete of a folder that holds it can stop halfway.
+from one really named that way: opening it, a rename, a download or an upload
+on it reaches the latter, and the delete of a folder that holds it can stop
+halfway.
 
 FTP upload keeps the two-step replacement and is not atomic. FluentFTP exposes no
 atomic replace, so `FtpAtomicUpload.CommitRenameAsync` moves an existing

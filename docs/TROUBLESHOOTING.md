@@ -1381,7 +1381,7 @@ After a failure of the embedded client, the retry through Plink is simply skippe
 
 **Symptom**: Over FTP or FTPS, a delete, rename, move, upload, download, new folder or the opening of a folder is refused with "Refused: the name "..." cannot be sent to the FTP server unchanged. Trying again will not help: change the name, on the server if the entry is already there." A delete can also be refused with "Refused: the server lists the name "..." more than once (names that differ only by spaces look alike)."
 
-**Root cause**: The FTP client library changes some paths before it sends them (a space at the end of a name, a backslash) and rejects others (a path that contains `%`, `;`, `|`, `..` or a text direction mark). Versions up to v2026.121401 could act on another file (`notes.txt` when you chose the same name with a space at the end), or stop in the middle of a folder. Heimdall now checks the whole path first, so everything inside a folder with such a name is refused too. Opening is the exception: a folder below one whose name ends in a space still opens. Versions up to v2026.122301 did not check the opening of a folder and could show another one.
+**Root cause**: The FTP client library changes some paths before it sends them (a space at the end of a name, a backslash) and rejects others (a path that contains `%`, `;`, `|`, `..` or a text direction mark). Versions up to v2026.121401 could act on another file (`notes.txt` when you chose the same name with a space at the end), or stop in the middle of a folder. Heimdall now checks the whole path first, so everything inside a folder with such a name is refused too. Opening is the exception: a folder below one whose name ends in a space still opens. Versions up to v2026.122301 did not check the opening of a folder and could show another one. This can still happen on a server without MLSD: a folder whose name ends in a space is shown there without that space, so opening it asks for the name without the space and can show another folder.
 
 On a server that does not announce UTF8, the library also sends every character outside ASCII as `?`. Versions up to v2026.122301 could then act on `?.txt` when the name was `é.txt`. Heimdall now refuses these names there. Servers that announce UTF8 accept them.
 
@@ -1392,6 +1392,7 @@ On a server that does not announce UTF8, the library also sends every character 
 3. If the server also offers SFTP, use an SFTP session. It accepts these names, except a backslash, which Heimdall does not show.
 4. When a name is listed twice, rename one of the two entries on the server, then delete.
 5. For an accented name, turn on UTF8 in the FTP server's settings if it has that option, then reconnect. Without it, accented names already on the server are listed with `?` or `??` in place of each accented letter and Heimdall cannot reach them.
+6. If you typed the path or opened a bookmark, write the path with `/`: `/pub`, not `\pub`. A bookmark saved with a backslash cannot be edited: remove it, open the folder with the right path, then add it again.
 
 **Files**: `Heimdall.Sftp/FtpBrowser.cs` (`ThrowIfRewritten`, `SurvivesEncoding`, `ReadCheckedChildrenAsync`), `Heimdall.Sftp/RemoteNameRefusedException.cs`
 
