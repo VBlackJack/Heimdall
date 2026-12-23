@@ -35,6 +35,12 @@ namespace Heimdall.App.ViewModels.Tools;
 public interface ICertProber
 {
     /// <summary>
+    /// Opens the route the probes share, before the first of them, and throws when it cannot
+    /// be opened. A prober that reaches its targets directly has nothing to open.
+    /// </summary>
+    Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
     /// Retrieves a certificate from a host:port. Returns null on failure.
     /// Caller must dispose the returned <see cref="CertProbeResult"/>.
     /// </summary>
@@ -295,6 +301,25 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
 
         try
         {
+            // Once, before the ports: a port that does not answer is skipped without a word,
+            // and a gateway that fails must not be taken for that.
+            try
+            {
+                await prober.ConnectAsync(ct);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                SetError(() => Lk("ToolCertErrorTimeout"));
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Core.Logging.FileLogger.Warn($"CertInspector gateway connection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                string detail = ex.Message;
+                SetError(() => string.Format(Lk("ToolTunnelFailed"), detail));
+                return;
+            }
+
             using var semaphore = new SemaphoreSlim(CertInspectorEngine.MaxConcurrentProbes);
 
             var tasks = ports.Select(async port =>
@@ -378,13 +403,20 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         if (fatalError)
             return;
 
-        ShowScanResults = true;
-
         List<CertInspectionSummary> sorted;
         lock (collectedResults)
         {
             sorted = collectedResults.OrderBy(result => result.Port).ToList();
         }
+
+        // A scan stopped before its last port cannot say that there is nothing to find.
+        if (sorted.Count == 0 && ct.IsCancellationRequested && completed < ports.Count)
+        {
+            ShowEmptyState = true;
+            return;
+        }
+
+        ShowScanResults = true;
 
         if (sorted.Count == 0)
         {
@@ -513,6 +545,14 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             _gateway = gateway;
             _commandLock = gateway is not null ? new SemaphoreSlim(1, 1) : null;
+        }
+
+        public async Task ConnectAsync(CancellationToken ct)
+        {
+            if (_gateway is not null)
+            {
+                await EnsureTunnelAsync(ct).ConfigureAwait(false);
+            }
         }
 
         public async Task<CertProbeResult?> ProbeAsync(string host, int port, CancellationToken ct)

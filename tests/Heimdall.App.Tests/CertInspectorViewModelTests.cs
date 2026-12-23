@@ -14,10 +14,14 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
+using Heimdall.Core.Configuration;
+using Heimdall.Core.Localization;
 using Heimdall.Core.Security;
 
 namespace Heimdall.App.Tests;
@@ -216,6 +220,79 @@ public class CertInspectorViewModelTests
 
         Assert.Contains("443", csv);
         Assert.Contains("csv.test", csv);
+    }
+
+    [Fact]
+    public async Task Scan_GatewayThatCannotBeOpened_ShowsItsFailureAndNoResults()
+    {
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        using var vm = new CertInspectorViewModel();
+        vm.Initialize(localizer);
+        // The real prober: with no application services, opening the gateway route fails.
+        vm.SetGateway(new SshGatewayDto { Host = "127.0.0.1", Port = 22 });
+        vm.Host = "test.example.com";
+        vm.Port = string.Empty;
+
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        string Expected() => string.Format(
+            localizer["ToolTunnelFailed"], ToolGatewayConnector.ToolGatewayServicesUnavailableKey);
+        Assert.True(vm.ShowError);
+        Assert.Equal(Expected(), vm.ErrorMessage);
+        Assert.False(vm.ShowScanResults);
+        Assert.False(vm.ShowScanNoResults);
+        Assert.False(vm.ShowProgress);
+        Assert.False(vm.IsChecking);
+
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.Equal(Expected(), vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Scan_StoppedBeforeTheLastPort_DoesNotSayNothingWasFound()
+    {
+        using var vm = new CertInspectorViewModel();
+        vm.Initialize(null);
+        int probes = 0;
+        vm.SetProber(new FakeProber((_, _, _) =>
+        {
+            probes++;
+            vm.CancelCommand.Execute(null);
+            return Task.FromResult<CertProbeResult?>(null);
+        }));
+        vm.Host = "test.example.com";
+        vm.Port = string.Empty;
+        vm.SelectedProfile = "custom";
+        vm.CustomPorts = "443,8443";
+
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, probes);
+        Assert.False(vm.ShowScanNoResults);
+        Assert.False(vm.ShowScanResults);
+        Assert.True(vm.ShowEmptyState);
+        Assert.False(vm.ShowError);
+    }
+
+    [Fact]
+    public async Task Scan_EveryPortTriedAndNoCertificate_SaysNothingWasFound()
+    {
+        using var vm = new CertInspectorViewModel();
+        vm.Initialize(null);
+        vm.SetProber(new FakeProber());
+        vm.Host = "test.example.com";
+        vm.Port = string.Empty;
+        vm.SelectedProfile = "custom";
+        vm.CustomPorts = "443,8443";
+
+        await vm.CheckCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ShowScanResults);
+        Assert.True(vm.ShowScanNoResults);
+        Assert.False(vm.ShowEmptyState);
     }
 
     private sealed class FakeProber : ICertProber
