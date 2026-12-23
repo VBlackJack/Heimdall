@@ -76,6 +76,15 @@ bibliothèque de commandes sont alors lus et écrits dans ce dossier au lieu de
 instance tourne donc à côté de la vôtre. `--data-dir=<chemin>` fonctionne aussi, et
 un chemin relatif part du dossier courant. Sans l'option, rien ne change.
 
+### Les tests unitaires démarrent isolés du vrai dossier de données
+
+`tests/Directory.Build.targets` compile `tests/Shared/ProductIsolation.cs` dans
+chaque projet de test qui référence `Heimdall.App` : avant tout test, le démarrage
+du produit est coupé et le dossier de données est un dossier temporaire. Un nouveau
+projet de ce genre a besoin d'une entrée `InternalsVisibleTo`, rien de plus. Un test
+ne doit ni remettre l'interrupteur à false ni appeler `UseDataRoot`. Seuls les chemins
+qui passent par `ApplicationDataPathResolver` sont redirigés.
+
 ## Pièges du script de build
 
 `Build.ps1 -SkipTests` saute la passe de tests, mais saute aussi la compilation

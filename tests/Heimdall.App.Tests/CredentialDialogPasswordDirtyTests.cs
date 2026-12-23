@@ -68,8 +68,20 @@ public sealed class CredentialDialogPasswordDirtyTests
             finally
             {
                 application.Shutdown();
+
+                // Shutdown without a later pump leaves the singleton in place, and any later
+                // application in this process would then throw.
+                ResetApplicationSingleton();
             }
         });
+    }
+
+    private static void ResetApplicationSingleton()
+    {
+        BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        typeof(Application).GetField("_appInstance", flags)!.SetValue(null, null);
+        typeof(Application).GetField("_appCreatedInThisAppDomain", flags)!.SetValue(null, false);
+        typeof(Application).GetField("_isShuttingDown", flags)!.SetValue(null, false);
     }
 
     private static App CreateApplication()
