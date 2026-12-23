@@ -12,16 +12,25 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-23: Corrections to the changes of 2026-12-22
+
+- SSH key tools (deploy, authorized keys, guided rotation, fleet scan): a default key of the folder that cannot be loaded (missing file, locked key, damaged file) no longer stops them when a password, an agent key or a typed answer can sign in. A key named by the profile is still reported.
+- Gateway test: "Stop test" also ends the wait for an SSH agent that is asked to sign.
+- Network tools through a gateway: a refused host certificate, a revoked or changed host key, a silent agent and a declined signature on the last gateway are described in the interface language.
+- Terminal: with a remote program that uses the mouse (tmux, vim, htop), text selected with Shift+drag stays selected until it is copied, and the right click copies it. The right click asked to paste the previous clipboard instead.
+- Terminal: selecting the same text a second time counts as a selection again. Ctrl+C interrupted the program and the right click pasted the previous clipboard.
+- RDP import: replacing a profile with a file that writes the same IPv6 address another way keeps its saved passwords.
+
 ## 2026-12-23: Tool texts already on screen follow a language change
 
 - ARP Monitor, Banner Grabber, SSL/TLS Certificate Inspector, Default Credential Scanner, Firewall Rule Tester, SMB Enumerator, SNMP Walker, TCP Traceroute, Hosts File Editor, HTTP Status Codes, Network Calculator, Subnet Calculator, Crontab Builder, Privilege Launcher and the external tools: changing the interface language while the tool is open now also translates its results, status and error lines, buttons and lists. Nothing is run, reloaded or saved again, and the choices made in the tool are kept.
 - Password Generator and Network Cartography: the lines and lists that stayed in the previous language are translated too. The passwords on screen do not change.
 - SecNumCloud audit: the results on screen, and the exports made afterwards, are in the language of the interface. Before, they stayed in the language of the audit. The CSV file keeps its English column names and statuses. The progress lines of a running audit keep the language they were written in.
 - The gateway list of every tool, and the open help of HTTP Security Headers, SSH Server Audit, SSH Key Generator and SSH Config Generator, are translated too.
-- Other tools still keep some texts in the previous language until the next run, such as the results of SSH Server Audit, SSL/TLS Auditor and Port Scanner. A message that says a gateway was removed keeps its language, except in SSH Server Audit, where a language change hides it.
+- Other tools still keep some texts in the previous language until the next run, such as the fleet summary of SSH Server Audit and the results of SSL/TLS Auditor and Port Scanner. The findings of SSH Server Audit are always in English. A message that says a gateway was removed keeps its language, except in SSH Server Audit, where a language change hides it.
 - Password Generator: with a masked batch, the copy button of a row copies the password of that row. It copied the first password of the same length. A failed export is no longer shown after a later export succeeded.
 - TCP Traceroute: a failure that comes after the "gateway removed" message is shown. Firewall Rule Tester: the error of an earlier attempt no longer stays above new results.
-- SSL/TLS Certificate Inspector: the copied report and the CSV file name of a port scan name the scanned host, not the content of the host box. A scan that finds no certificate says so, and a scan whose gateway cannot be opened shows why, instead of an empty area.
+- SSL/TLS Certificate Inspector: the copied report and the CSV file name of a port scan name the scanned host, not the content of the host box. A scan that finds no certificate says so, unless it was stopped before its last port, and a scan whose gateway cannot be opened shows why, instead of an empty area.
 
 ## 2026-12-22: Texts, presets and stop buttons after a language change
 
@@ -38,7 +47,7 @@ All notable changes to Heimdall are documented in this file.
 ## 2026-12-22: Two network tools show their errors, and the agent key list its choice
 
 - Ping Monitor and Traceroute: when the gateway fails, the reason is shown. Both showed an empty error.
-- Traceroute: when the gateway answers but returns no route, the message says so, instead of a failed connection with "Unknown error".
+- Traceroute: when the gateway answers but returns no route, the message says so. It showed an empty error too.
 - Ping Monitor: stopping while the gateway connects is no longer treated as a failure.
 - Gateway and session dialogs: the "SSH agent key" list shows the chosen key. It was blank in the gateway dialog as soon as a key was chosen, and in the session dialog when that key was loaded. The saved choice was not affected.
 
@@ -98,7 +107,7 @@ All notable changes to Heimdall are documented in this file.
 - SSH fleet compliance: a pinned RSA host key is judged on its size when it is known. From 2048 bits it is no longer flagged as a legacy algorithm, and a shorter one is reported as too short.
 - SSH server fleet audit: two machines with the same address behind different gateways no longer share one baseline.
 - Settings import: the settings that change how connections and secrets are protected are now listed first and in full (RDP authentication and redirections, locks, Windows Hello, host key checks, session logging, the update check and others).
-- SSH audit findings and fleet verdicts are shown in the interface language. CSV exports stay in English.
+- SSH fleet compliance findings and SSH server fleet verdicts are shown in the interface language. The findings of a single server audit and the CSV and HTML exports stay in English.
 
 ## 2026-12-22: Tunnels to IPv6 targets, health panel and local terminal closing
 
@@ -110,13 +119,13 @@ All notable changes to Heimdall are documented in this file.
 
 ## 2026-12-22: FTP deletes, moves and cuts touch only what was selected
 
-- FTP: deleting a link to a folder, or a folder that holds a link, no longer empties the folder the link points to.
+- FTP: deleting a link to a folder no longer empties the folder it points to. A folder that holds a link can now be deleted: the link goes with it, and what the link points to is not touched. Before, that delete stopped halfway, without touching the target.
 - FTP: a name the FTP client would change or reject (a trailing space, `%`, `;`, `|` or `..`) is now refused with an explanation, for delete, rename, move, upload, download and new folder, instead of acting on another file or stopping halfway.
 - FTP: deleting is refused when the server's listing shows the same name twice, instead of possibly emptying the wrong folder.
 - FTP: cutting to another server now deletes from the source only what was copied. Hidden or newly added files stay, with their folder, and a warning says so.
 - FTP: renaming and moving folders now works. An existing file or folder at the destination is still refused, and so is moving a folder into itself.
 - FTP: cancelling an upload at the moment of replacement can no longer leave only the `.bak` file.
-- SFTP and FTP: when a folder delete fails part way, the pane is refreshed to show what is left.
+- FTP: when a folder delete fails part way, the pane is refreshed to show what is left. Over SFTP, this happens only when the delete ran over the time limit.
 
 ## 2026-12-22: OpenSSH config import and export say what they cannot carry
 

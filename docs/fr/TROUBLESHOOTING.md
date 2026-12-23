@@ -84,6 +84,11 @@ Index de tous les problèmes rencontrés pendant le développement et de leurs s
 67. [SSH - Une session avec une clé d'agent choisie est refusée sur le chemin Plink](#ssh-agent-key-plink-refused)
 68. [SSH - Se connecter avec Kerberos ou une clé Pageant par Plink](#ssh-plink-kerberos-pageant)
 69. [Antivirus - Heimdall est signalé comme une menace](#antivirus-flags-heimdall)
+70. [FTP - "Refusé : le nom ... ne peut pas être envoyé tel quel au serveur FTP"](#ftp-name-refused)
+71. [Terminal - Sélectionner du texte ne le copie plus, ou Ctrl+C copie au lieu d'interrompre](#terminal-copy-on-select-changed)
+72. [SSH - "Le certificat d'hôte présenté par le serveur est invalide, expiré ou ne correspond pas au nom d'hôte"](#ssh-host-certificate-refused)
+73. [SSH - "L'agent SSH n'a pas répondu à temps à la demande de signature"](#ssh-agent-sign-timeout)
+74. [SSH - OpenSSH refuse une clé privée générée par une ancienne version de Heimdall](#ssh-old-private-key-refused)
 
 ---
 
@@ -131,7 +136,7 @@ WinForms.Application.DoEvents();
 - La valeur 0 désactive le délai.
 - Le délai ne s'applique que lorsque les mises à jour dynamiques de résolution sont activées pour le serveur. Le champ par serveur s'affiche pour les modes de résolution "Adapter à la fenêtre" et "Fixe".
 
-**Redimensionnement avant l'ouverture de session** : tant que l'écran de connexion distant est affiché, la session refuse un redimensionnement en direct. Heimdall se rabattait alors sur une reconnexion complète, et cette reconnexion échouait avec le code 4360 quand le délai prenait fin avant que l'utilisateur ait ouvert sa session. Depuis ce correctif, un redimensionnement refusé avant l'ouverture de session reste en attente : il est appliqué 5 secondes après l'ouverture de la session distante, sans reconnexion. Si vous choisissez une résolution ou basculez en plein écran avant d'ouvrir la session, un message vous le signale. Un serveur qui ne signale jamais l'ouverture de session retrouve la reconnexion de secours 3 minutes après la connexion.
+**Redimensionnement avant l'ouverture de session** : tant que l'écran de connexion distant est affiché, la session refuse un redimensionnement en direct. Heimdall se rabattait alors sur une reconnexion complète, et cette reconnexion échouait avec le code 4360 quand le délai prenait fin avant que l'utilisateur ait ouvert sa session. Depuis ce correctif, un redimensionnement refusé avant l'ouverture de session reste en attente : il est appliqué 5 secondes après l'ouverture de la session distante, sans reconnexion. Si vous choisissez une résolution avant d'ouvrir la session, ou basculez en plein écran dans une session sans résolution choisie ni fixe, un message vous le signale. Une résolution choisie ou fixe est conservée en plein écran : la bascule elle-même n'affiche donc aucun message. Un serveur qui ne signale jamais l'ouverture de session retrouve la reconnexion de secours 3 minutes après la connexion.
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `EnableResolutionUpdatesAsync()`
 
@@ -1161,7 +1166,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 **Solution** :
 
 1. Exporter de nouveau depuis l'ordinateur d'origine avec Exporter les paramètres..., et importer ce fichier.
-2. Après l'import, vérifier les modifications énumérées, en commençant par celles placées sous "Vérifiez d'abord ceux-ci", qui décident de ce que Heimdall exécute sur cet ordinateur, puis appuyer sur Enregistrer.
+2. Après l'import, vérifier les modifications énumérées, en commençant par celles placées sous "Vérifiez d'abord ceux-ci", qui décident de ce que Heimdall exécute sur cet ordinateur et de la protection de vos connexions et de vos secrets, puis appuyer sur Enregistrer.
 3. Les secrets ne voyagent jamais dans le fichier (mot de passe maître, PIN, jeton d'accès Git, secret de déverrouillage du fournisseur d'identifiants, passerelles SSH) : les renseigner de nouveau sur le nouvel ordinateur. Les chemins du profil utilisateur ne voyagent que si vous avez accepté de les inclure à l'export.
 
 **Fichiers** : `ViewModels/Settings/SettingsTransfer.cs`, `ViewModels/SettingsViewModel.cs`
@@ -1368,3 +1373,84 @@ Après un échec du client intégré, le nouvel essai par Plink est simplement i
 **À éviter** : n'ajoutez pas d'exclusion d'antivirus pour le dossier de Heimdall, quelle que soit la façon dont vous l'avez installé. Par défaut, l'installeur place Heimdall dans un dossier où tout programme lancé sous votre compte peut écrire : l'exclusion couvrirait aussi tout ce qui y serait déposé.
 
 **Limites** : les empreintes couvrent les fichiers de la page Releases, pas chaque fichier qu'ils contiennent. Elles ne permettent donc pas de vérifier `Heimdall.dll` ou `Heimdall.exe` une fois installés. Une empreinte identique prouve que le téléchargement est le fichier publié. Ce n'est pas une analyse antivirus, et comme `SHA256SUMS.txt` se trouve sur la même page que les fichiers, elle ne révélerait pas un problème dans la version publiée elle-même.
+
+---
+
+<a id="ftp-name-refused"></a>
+## 70. FTP - "Refusé : le nom ... ne peut pas être envoyé tel quel au serveur FTP"
+
+**Symptôme** : en FTP ou FTPS, une suppression, un renommage, un déplacement, un téléversement, un téléchargement ou un nouveau dossier est refusé avec "Refusé : le nom "..." ne peut pas être envoyé tel quel au serveur FTP. Réessayer ne changera rien : changez le nom, sur le serveur si l'élément s'y trouve déjà." Une suppression peut aussi être refusée avec "Refusé : le serveur liste le nom "..." plusieurs fois (des noms qui ne diffèrent que par des espaces se ressemblent)."
+
+**Cause racine** : la bibliothèque cliente FTP modifie certains chemins avant de les envoyer (une espace à la fin d'un nom, une barre oblique inverse) et en rejette d'autres (un chemin qui contient `%`, `;`, `|`, `..` ou une marque de sens d'écriture). Les versions jusqu'à v2026.121401 pouvaient agir sur un autre fichier (`notes.txt` alors que vous aviez choisi le même nom avec une espace à la fin), ou s'arrêter au milieu d'un dossier. Heimdall vérifie désormais tout le chemin d'abord : tout ce que contient un dossier portant un tel nom est donc refusé aussi.
+
+**Solution** :
+
+1. Si l'élément est sur le serveur, renommez-le avec un autre outil : Heimdall ne peut pas le renommer en FTP.
+2. Pour un téléversement, renommez le fichier local et relancez le lot. Le lot s'est arrêté sur ce fichier, et les fichiers envoyés avant lui sont sur le serveur.
+3. Si le serveur propose aussi SFTP, utilisez une session SFTP. Elle accepte ces noms, sauf une barre oblique inverse, que Heimdall n'affiche pas.
+4. Quand un nom est listé deux fois, renommez l'une des deux entrées sur le serveur, puis supprimez.
+
+**Fichiers** : `Heimdall.Sftp/FtpBrowser.cs` (`ThrowIfRewritten`, `ReadCheckedChildrenAsync`), `Heimdall.Sftp/RemoteNameRefusedException.cs`
+
+---
+
+<a id="terminal-copy-on-select-changed"></a>
+## 71. Terminal - Sélectionner du texte ne le copie plus, ou Ctrl+C copie au lieu d'interrompre
+
+**Symptôme** : après une mise à jour, sélectionner du texte dans un terminal ne copie rien. Ou bien un clic droit copie alors que vous attendiez un collage, ou Ctrl+C n'arrête pas le programme en cours.
+
+**Cause racine** : le comportement par défaut a changé. Une sélection que vous avez faite et qui est encore visible est maintenant copiée par le clic droit ou Ctrl+C, puis effacée. Sans sélection de ce type, le clic droit colle et Ctrl+C interrompt.
+
+**Solution** :
+
+1. Pour interrompre alors que du texte est sélectionné, appuyez deux fois sur Ctrl+C : la première fois copie et efface la sélection.
+2. Pour retrouver l'ancien comportement, activez **Copier le texte dès qu'il est sélectionné** dans `Paramètres > Terminal`, enregistrez les paramètres, puis rouvrez le terminal.
+
+---
+
+<a id="ssh-host-certificate-refused"></a>
+## 72. SSH - "Le certificat d'hôte présenté par le serveur est invalide, expiré ou ne correspond pas au nom d'hôte"
+
+**Symptôme** : une session, un tunnel ou un outil qui se connectait est refusé avec "Le certificat d'hôte présenté par le serveur est invalide, expiré ou ne correspond pas au nom d'hôte pour une autorité de certification approuvée. La connexion a été bloquée."
+
+**Cause racine** : le serveur présente un certificat d'hôte signé par une autorité de certification approuvée dans Heimdall (`@cert-authority`), et ce certificat est expiré, pas encore valide ou émis pour un autre nom. Ce contrôle s'applique à chaque connexion, même quand la clé d'hôte est déjà approuvée. Le cas habituel est une session réglée sur une adresse IP alors que le certificat ne porte que le nom complet de l'hôte.
+
+**Solution** :
+
+1. Mettez dans la session le nom inscrit dans le certificat, au lieu de l'adresse IP ou d'un nom court.
+2. Sinon, demandez à l'administrateur du serveur de renouveler le certificat ou d'ajouter l'adresse à ses noms (`ssh-keygen -L -f <certificat>` les affiche).
+3. Si cette autorité ne doit pas se porter garante de cet hôte, retirez sa règle dans `Paramètres > SSH & SFTP > Clés d'hôtes approuvées` et, si besoin, ajoutez-la de nouveau avec un motif d'hôte plus étroit.
+
+Un certificat encore valide qui ne porte qu'un motif correspondant (`*.example.com`) ou aucun nom n'est pas refusé : la clé enregistrée ou l'invite décide.
+
+---
+
+<a id="ssh-agent-sign-timeout"></a>
+## 73. SSH - "L'agent SSH n'a pas répondu à temps à la demande de signature"
+
+**Symptôme** : une connexion ou un tunnel échoue après environ 30 secondes avec "L'agent SSH n'a pas répondu à temps à la demande de signature. Cherchez une fenêtre de confirmation de l'agent, puis réessayez."
+
+**Cause racine** : l'agent a reçu la demande et n'a jamais répondu. En général, il vous attend : une fenêtre de confirmation cachée derrière une autre, un code PIN, ou un contact sur une clé matérielle. Heimdall attend 30 secondes, puis abandonne. Un tunnel réglé pour se reconnecter automatiquement s'arrête là.
+
+**Solution** :
+
+1. Cherchez la fenêtre de l'agent (Pageant ou le logiciel de la clé matérielle), répondez, puis reconnectez-vous.
+2. Pour un tunnel, utilisez **Reconnecter le tunnel** sur sa ligne.
+3. Si aucune fenêtre n'apparaît, redémarrez l'agent et chargez de nouveau la clé.
+
+---
+
+<a id="ssh-old-private-key-refused"></a>
+## 74. SSH - OpenSSH refuse une clé privée générée par une ancienne version de Heimdall
+
+**Symptôme** : `ssh`, `ssh-keygen` ou `ssh-add` refuse un fichier de clé privée au format OpenSSH créé par Heimdall (générateur de clés ou rotation guidée), alors que le client intégré de Heimdall se connecte avec.
+
+**Cause racine** : les anciennes versions écrivaient le fichier sans saut de ligne après sa dernière ligne, et OpenSSH en exige un. Les clés générées maintenant l'ont ; les fichiers existants ne sont pas modifiés.
+
+**Solution** : lancez ceci une seule fois dans PowerShell, avec le chemin complet de la clé privée :
+
+```powershell
+[IO.File]::AppendAllText("C:\chemin\vers\cle_privee", "`n")
+```
+
+Un éditeur de texte ne convient que s'il ajoute un saut de ligne Unix (LF) : OpenSSH refuse aussi le fichier avec un saut de ligne Windows (CRLF). Vous pouvez aussi faire tourner la clé.

@@ -34,6 +34,10 @@ Estos componentes están incluidos en el repositorio y se distribuyen dentro del
 | gsudo `gsudo.exe` | 2.5.1 | Gerardo Grignoli | MIT | https://github.com/gerardog/gsudo |
 | draw.io embed | 31.4.5 | JGraph Ltd | Apache-2.0 | https://github.com/jgraph/drawio |
 | Microsoft Edge WebView2 SDK | 1.0.2903.40 | Microsoft Corporation | Propietaria, redistribuible | https://developer.microsoft.com/microsoft-edge/webview2/ |
+| xterm.js (con addon-fit 0.10.0 y addon-webgl 0.18.0) | 5.5.0 | The xterm.js authors | MIT | https://github.com/xtermjs/xterm.js |
+| noVNC | 1.5.0 | The noVNC Authors | MPL-2.0 | https://github.com/novnc/noVNC |
+| pako | 1.0.3 | Nodeca | MIT / Zlib | https://github.com/nodeca/pako |
+| Paquete del editor Milkdown | 7.23.0 | Milkdown | MIT (también incluye DOMPurify 3.5.1, MPL-2.0 OR Apache-2.0) | https://github.com/Milkdown/milkdown |
 
 PuTTY tiene el copyright 1997-2026 de Simon Tatham. Solo se redistribuye
 `plink.exe`, no el conjunto completo de herramientas PuTTY.
@@ -42,15 +46,18 @@ El árbol de draw.io situado en `src/Heimdall.App/Assets/drawio/` es un subconju
 recortado de la distribución original; los elementos eliminados y los motivos
 se documentan en [VENDORED.md](src/Heimdall.App/Assets/drawio/VENDORED.md).
 
-### El único componente sin licencia aprobada por la OSI
+### Los componentes sin licencia aprobada por la OSI
 
 Los tres ensamblados de WebView2 de `src/Heimdall.App/lib/webview2/`
 (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Wpf.dll`,
 `WebView2Loader.dll`) son componentes redistribuibles de Microsoft. Pueden
 redistribuirse libremente según los términos de licencia del SDK de Microsoft
 Edge WebView2, pero esa licencia es propietaria y no está aprobada por la OSI.
-Todos los demás componentes que distribuye Heimdall tienen una licencia aprobada
-por la OSI.
+La edición Self-Contained también incluye el Fixed Version Runtime 159.0.4402.78
+de Microsoft Edge WebView2, un segundo componente redistribuible de Microsoft. Las
+dos ediciones incluyen los runtimes .NET y Windows Desktop, cuyos paquetes declaran
+la licencia MIT. SQLite es de dominio público. Todos los demás componentes que
+distribuye Heimdall tienen una licencia aprobada por la OSI.
 
 Se señala expresamente porque los programas de firma de código para proyectos de
 código abierto preguntan si el proyecto contiene componentes propietarios, y
@@ -64,25 +71,24 @@ Referencias directas de los proyectos distribuidos que se encuentran en `src/`.
 |---|---|---|
 | AvalonEdit | 6.3.1.120 | MIT |
 | CommunityToolkit.Mvvm | 8.4.0 | MIT |
-| FluentFTP | 54.2.0 | MIT |
-| JsonSchema.Net | 7.0.4 | MIT |
+| FluentFTP | 55.1.0 | MIT |
+| JsonSchema.Net | 7.4.0 | MIT |
 | Konscious.Security.Cryptography.Argon2 | 1.3.1 | MIT |
-| LibGit2Sharp | 0.31.0 | MIT |
-| Microsoft.EntityFrameworkCore.Sqlite | 10.0.14 | MIT |
-| Microsoft.Extensions.Caching.Memory | 10.0.14 | MIT |
-| Microsoft.Extensions.DependencyInjection | 10.0.14 | MIT |
-| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.14 | MIT |
-| Microsoft.Extensions.Logging.Abstractions | 10.0.14 | MIT |
+| LibGit2Sharp | 0.32.0 | MIT |
+| Microsoft.EntityFrameworkCore.Sqlite | 10.0.16 | MIT |
+| Microsoft.Extensions.Caching.Memory | 10.0.16 | MIT |
+| Microsoft.Extensions.DependencyInjection | 10.0.16 | MIT |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.16 | MIT |
 | SQLitePCLRaw.bundle_e_sqlite3 | 3.0.5 | Apache-2.0 |
 | SSH.NET | 2026.0.1 | MIT |
-| System.Management | 10.0.14 | MIT |
-| System.Security.Cryptography.ProtectedData | 10.0.14 | MIT |
-| ThemeForge.Theme | 2.1.0 | Apache-2.0 |
-| YamlDotNet | 16.3.0 | MIT |
+| System.Management | 10.0.16 | MIT |
+| System.Security.Cryptography.ProtectedData | 10.0.16 | MIT |
+| ThemeForge.Theme | 2.2.0 | Apache-2.0 |
+| YamlDotNet | 18.1.2 | MIT |
 
 `ThemeForge.Theme` lo publica el autor de Heimdall y también utiliza la licencia Apache-2.0.
 
-Contando las dependencias transitivas, la aplicación distribuida incluye 44
+Contando las dependencias transitivas, la aplicación distribuida incluye 38
 paquetes distintos. La tabla anterior enumera las referencias directas; la lista
 completa de dependencias, incluidas las versiones resueltas al compilar, se
 obtiene mediante:
@@ -101,13 +107,13 @@ no como aviso de redistribución.
 |---|---|---|
 | FlaUI.Core | 5.0.0 | MIT |
 | FlaUI.UIA3 | 5.0.0 | MIT |
-| FluentAssertions | 6.12.2 | Apache-2.0 |
-| Microsoft.Extensions.TimeProvider.Testing | 10.8.0 | MIT |
-| Microsoft.NET.Test.Sdk | 17.14.1 | MIT |
-| Xunit.StaFact | 1.1.11 | MS-PL |
-| coverlet.collector | 6.0.4, 10.0.1 | MIT |
+| FluentAssertions | 7.2.2 | Apache-2.0 |
+| Microsoft.Extensions.TimeProvider.Testing | 10.11.1 | MIT |
+| Microsoft.NET.Test.Sdk | 17.14.2 | MIT |
+| Xunit.StaFact | 1.2.69 | MS-PL |
+| coverlet.collector | 10.1.1 | MIT |
 | xunit | 2.9.3 | Apache-2.0 |
-| xunit.runner.visualstudio | 3.1.4 | Apache-2.0 |
+| xunit.runner.visualstudio | 4.0.2 | Apache-2.0 |
 
 ## Cómo se verifica este archivo
 
@@ -121,8 +127,11 @@ Las licencias se leen en los componentes; nunca se dan por supuestas por su repu
   con los metadatos de versión integrados en el binario.
 - draw.io: la versión y la licencia registradas en `VENDORED.md`, junto con la
   información del proyecto de origen.
+- xterm.js, noVNC, pako y el paquete de Milkdown: la versión y la licencia
+  registradas en cada `VENDORED.md`, y la entrada DOMPurify del archivo de bloqueo
+  del paquete.
 
 Revise este archivo siempre que se añada o elimine una dependencia, se actualice
 a una nueva versión principal o se renueve un binario de `Assets/` o `lib/`.
 
-Última verificación: 2026-08-31, respecto al commit `9c4241d6`.
+Última verificación: 2026-12-22, respecto al commit `7b85b77c`.

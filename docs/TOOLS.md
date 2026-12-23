@@ -177,7 +177,8 @@ have DI access.
 
 Gateway routing is view-level, not purely registry-level. `ToolGatewayConnector`
 creates an SSH client for remote command execution through an SSH gateway and
-requires a pinned gateway host key before connecting. Current views with a
+requires, before connecting, a pinned gateway host key or a trusted
+`@cert-authority` rule that covers the gateway. Current views with a
 `CmbRouteVia` route selector are:
 
 - `BannerGrabberView`
@@ -1087,10 +1088,12 @@ a Debug output.
 Run `scripts/Vendor-DrawIo.ps1` against an upstream `src/main/webapp` checkout.
 It copies the shipped subset, re-applies Heimdall's two edits (the
 `heimdallDrawioApp` hook in `js/bootstrap.js`, the Content-Security-Policy in
-`index.html`) and rewrites the version rows of `VENDORED.md` and both
-`THIRD-PARTY-NOTICES` files. `DrawioAssetGuardTests` then checks that those
-manifests match the version the bundle reports. Smoke-test the tool end to end
-before committing: the guards read source, not behaviour.
+`index.html`) and rewrites the version rows of `VENDORED.md` and of the English
+and French `THIRD-PARTY-NOTICES` files. `DrawioAssetGuardTests` then checks that
+those manifests match the version the bundle reports. Update the row of
+`THIRD-PARTY-NOTICES.es.md` by hand: neither the script nor the test covers it.
+Smoke-test the tool end to end before committing: the guards read source, not
+behaviour.
 
 ## Command Library And TwinShell
 

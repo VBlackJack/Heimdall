@@ -148,6 +148,7 @@ Celles-ci restent préférables en test de fumée manuel :
 - flux d'épinglage/désépinglage via le ContextMenu des outils de la barre latérale et comportement du clic droit sans lancement
 - fermeture de la palette de commandes lors d'un changement de premier plan inter-processus
 - passe au Narrateur ou à NVDA sur les contrôles nouvellement ajoutés
+- copie et collage dans le terminal : sélection puis clic droit, sélection puis Ctrl+C, Ctrl+C sans sélection, la même chose avec **Copier le texte dès qu'il est sélectionné** activé, un collage contenant un caractère d'échappement (aperçu et confirmation), et un hyperlien (adresse au survol, rien au simple clic, ouverture avec Ctrl+clic)
 
 ## Étendre le harnais
 

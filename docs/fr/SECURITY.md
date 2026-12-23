@@ -344,10 +344,13 @@ Les décisions de confiance sur les clés d'hôte sont résolues **avant** le
 `Connect()` réel, via une sonde de pré-authentification
 (`SshConnectionFactory.ProbeHostKeyAsync` avec `NoneAuthenticationMethod`). La
 connexion réelle utilise ensuite un `PinnedFingerprintVerifier` strict et
-synchrone qui n'accepte que l'empreinte pré-résolue. Le callback
-`HostKeyReceived` de SSH.NET n'effectue aucun travail asynchrone, aucun
-dispatch UI et aucun appel à `IHostKeyVerifier.VerifyAsync` depuis son
-intérieur - cet invariant dispose d'un test de non-régression dédié
+synchrone qui n'accepte que l'empreinte pré-résolue, ou une clé dont une
+`@cert-authority` approuvée se porte garante pour cet hôte. Il applique de
+nouveau les règles de certificat (`HostCertificateRules`) : un certificat
+révoqué ou non valide est refusé même si sa clé est épinglée. Le callback
+`HostKeyReceived` de SSH.NET n'effectue aucun travail asynchrone, aucun dispatch
+UI et aucun appel à `IHostKeyVerifier.VerifyAsync` depuis son intérieur - cet
+invariant dispose d'un test de non-régression dédié
 (`IHostKeyVerifierIntegrationTests.AttachHostKeyVerification_RejectsInteractiveVerifierSynchronously`).
 
 Les chemins d'exécution de production exigent `HostKeyStore` et
@@ -357,9 +360,14 @@ vérificateur fail-closed sûr pour les tests ou les contextes non interactifs ;
 `AutoAcceptHostKeyVerifier.Instance` est réservé aux flux de test explicites
 qui nécessitent une acceptation à la première utilisation.
 `ToolGatewayConnector` refuse d'acheminer le trafic d'un outil à travers une
-passerelle qui n'a pas encore d'empreinte épinglée ; l'utilisateur doit d'abord
-mener une session SSH interactive normale afin que la clé d'hôte soit capturée
-dans `HostKeyStore` par le chemin de confiance confirmée.
+passerelle qui n'a pas encore d'empreinte épinglée, sauf si une règle
+`@cert-authority` approuvée la couvre : une telle passerelle n'est acceptée que
+si elle présente un certificat valide de cette autorité qui la nomme. Sinon,
+l'utilisateur doit d'abord mener une session SSH interactive normale afin que la
+clé d'hôte soit capturée dans `HostKeyStore` par le chemin de confiance
+confirmée. Le refus dit si la clé n'est pas approuvée, si elle est révoquée ou
+si son certificat est invalide. Le test de parcours de la fenêtre de passerelle
+suit la même règle.
 
 Les entrées de confiance portent des métadonnées (`FirstSeen`, `LastSeen`,
 `Algorithm`, `Source`, `PublicKeyBase64`) via `HostKeyEntry`. Un même hôte peut
@@ -513,9 +521,17 @@ aussi.
 L'import résout les paramètres avec la règle de première correspondance d'OpenSSH :
 pour chaque mot-clé, la première valeur obtenue parmi les blocs `Host` concernés,
 dans l'ordre du fichier, l'emporte (un bloc `Host *` compte à sa position), et les
-lignes placées avant le premier `Host` s'appliquent à tous les hôtes. Un rebond qui
-a son propre `ProxyJump` est importé à plat avec un avertissement dans l'aperçu :
-une passerelle parente manquante n'est donc jamais silencieuse.
+lignes placées avant le premier `Host` s'appliquent à tous les hôtes. Quand le premier
+rebond d'une route a son propre `ProxyJump` ou `ProxyCommand`, il est importé à plat
+avec un avertissement dans l'aperçu : une passerelle parente manquante n'est donc
+jamais silencieuse. Un hôte dont le rebond n'a pas été compris ou ne peut pas être
+appliqué (un `ProxyCommand`, un cycle, un bloc à motif, une ligne `Host` placée plus
+bas) est affiché décoché, avec un avertissement qui le nomme, car l'importer tel quel
+le connecterait en direct, ou par un autre rebond ; un rebond défini dans un bloc
+`Match` est seulement signalé. Tout cocher coche aussi ces hôtes. L'analyse borne
+aussi le nombre d'hôtes (10 000), de rebonds par route (32) et de lignes
+`LocalForward` par hôte (256), ainsi que la longueur des valeurs, et l'aperçu dit
+quelle limite a été atteinte.
 
 Sur une clé qui a changé, l'invite met par défaut et en focus **Refuser** : le
 réflexe Entrée appris sur l'invite de première utilisation, où Entrée accepte,
@@ -552,9 +568,15 @@ hachées, donc une ligne en clair ne peut pas masquer en silence un hôte déjà
 approuvé par une entrée hachée. Un jeton haché ne peut apparier que le jeton
 identique : son hôte en clair est inconnu, il n'est donc jamais haché sous les
 sels stockés. L'export écrit de l'UTF-8 sans marque d'ordre des octets, que
-OpenSSH ne retire pas, et préserve mot pour mot chaque ligne dont Heimdall
-n'est pas à l'origine (y compris `@cert-authority`, `@revoked`, les entrées
-hachées et toute ligne multi-hôtes dont les alias ne sont pas tous gérés).
+OpenSSH ne retire pas. Il conserve mot pour mot les lignes `@cert-authority` et
+`@revoked`, les entrées hachées, les lignes des hôtes que Heimdall ne connaît
+pas et toute ligne multi-hôtes dont les alias ne sont pas tous gérés. Les lignes
+d'un hôte géré par Heimdall sont remplacées, quel que soit leur auteur, par une
+ligne par type de clé approuvé ; la ligne d'une clé révoquée est retirée. Une
+ligne reste quand Heimdall n'a aucune clé à écrire à sa place (pas de clé
+publique enregistrée) et que sa clé n'est pas révoquée. Une seconde clé du même
+type pour un hôte ne peut pas être écrite et est comptée dans l'état de
+l'export.
 
 Le terminal SSH intégré prend en charge l'authentification keyboard-interactive,
 y compris une clé privée suivie d'un code de vérification. Après vérification de la clé
@@ -707,6 +729,19 @@ s'ouvre quand même, le nom d'utilisateur reste renseigné, un court avis indiqu
 que le mot de passe n'a pas été envoyé, et l'utilisateur le saisit dans la
 session.
 
+**Un mot de passe enregistré refusé n'est pas envoyé deux fois de suite.** Quand
+un serveur refuse le mot de passe enregistré d'une session RDP embarquée (raison
+de déconnexion 2055), la connexion suivante de ce profil vers le même hôte, le
+même compte et la même passerelle RD ne l'envoie pas, car chaque refus compte
+pour le verrouillage du compte. Un avis le dit et l'utilisateur saisit le mot de
+passe. Il n'est retenu qu'une fois, et pas du tout quand le mot de passe,
+l'hôte, le compte ou la passerelle RD a changé (un changement de passerelle SSH
+ne compte pas). Heimdall garde ce refus en mémoire seulement, avec le mot de
+passe sous sa forme protégée, jusqu'à la connexion suivante ou jusqu'à sa
+fermeture. Le journal dit que l'envoi automatique du mot de passe a été sauté,
+jamais le mot de passe, l'hôte ni le compte. Les lancements externes par mstsc
+ne sont pas concernés.
+
 **La vérification n'existe que sur le chemin embarqué.** `RdpCertificateGate`
 n'a de site d'appel que dans `src/Heimdall.App/Views/EmbeddedRdpView.xaml.cs`,
 nulle part ailleurs. Un lancement qui aboutit au client externe - un profil dont
@@ -737,8 +772,11 @@ serveur.
 **L'identifiant `TERMSRV` est circonscrit à la session et balayé.** Quand il est
 déposé, l'entrée est écrite avec `CRED_PERSIST_SESSION` et un marqueur de propriété Heimdall,
 supprimée après le délai de nettoyage configurable, et supprimée immédiatement
-quand Heimdall se ferme avec un nettoyage encore en attente. Ce qu'un plantage
-laisse derrière lui est récupéré par
+quand Heimdall se ferme avec un nettoyage encore en attente. Quand le profil garde
+le domaine dans son propre champ, le nom de compte est enregistré sous la forme
+`DOMAIN\user`, pour que mstsc retrouve l'entrée avec le domaine qu'il lit dans le
+fichier `.rdp` ; un nom d'utilisateur qui contient déjà `\` ou `@` est enregistré
+tel quel. Ce qu'un plantage laisse derrière lui est récupéré par
 `CredentialManagerHelper.SweepStaleOwnedCredentials`, qui s'exécute au démarrage
 et avant chaque lancement externe : elle énumère `TERMSRV/*` et supprime les
 entrées de type mot de passe de domaine dont le marqueur est plus ancien que la
@@ -985,11 +1023,14 @@ sur le descripteur qu'il ouvre, que le fichier déposé est un fichier ordinaire
 avec un seul lien ; le nettoyage est fait par l'utilisateur connecté lui-même, jamais par root.
 Un remplacement accepté utilise un renommage atomique ; une création seule publie
 par lien physique exclusif (`ln -T`, qui refuse une destination devenue un
-répertoire au lieu de créer le lien à l'intérieur). Le nettoyage ne retire que les
-fichiers temporaires. Les décisions de conflit des transferts ordinaires atteignent
-aussi le commit final : une cible libre ou un renommage automatique n'autorise pas de
-remplacement. La façon dont chaque transport crée un nouveau fichier est décrite plus
-bas, sous "Garanties de validation des remontées distantes".
+répertoire au lieu de créer le lien à l'intérieur). Le contenu est écrit sur le disque avant
+cette validation et le dossier après, tous deux avec `sync -f`. Sur un serveur dont la commande
+`sync` n'a pas cette option (coreutils antérieur à 8.24, comme RHEL 7), seul le contenu l'est :
+une coupure de courant juste après l'enregistrement peut encore l'annuler. Le nettoyage ne retire
+que les fichiers temporaires. Les décisions de conflit des transferts ordinaires atteignent aussi
+le commit final : une cible libre ou un renommage automatique n'autorise pas de remplacement. La
+façon dont chaque transport crée un nouveau fichier est décrite plus bas, sous "Garanties de
+validation des remontées distantes".
 
 Le répertoire privé créé à côté de la destination est vérifié avant usage, avec les
 mêmes briques que le changement de permissions en root : root tient le dossier de la
@@ -1457,16 +1498,36 @@ dossier, puis émettent un renommage simple. Une courte fenêtre subsiste entre
 cette vérification et le renommage : une entrée créée pendant cet intervalle
 peut encore être écrasée.
 
+Une suppression FTP ne suit pas un lien. Une suppression récursive envoyée à un
+lien vide le dossier vers lequel il pointe : Heimdall lit donc la nature de
+chaque entrée dans la liste de son dossier parent. Seule une entrée listée comme
+dossier est vidée. Un lien, une entrée de nature inconnue ou absente de la liste
+reçoit un seul DELE et, s'il est refusé, un seul RMD, qui ne réussit que sur un
+dossier vide. Chaque dossier situé en dessous est listé avant la première
+suppression : un nom que Heimdall refuse arrête donc la suppression avant que
+quoi que ce soit ne soit retiré ; une suppression que le serveur refuse lui-même
+peut encore laisser le dossier en partie vidé. Sur un serveur sans MLSD, une
+entrée cachée n'est vue que par la seconde tentative, une fois les fichiers
+visibles supprimés. Un chemin que la bibliothèque cliente FTP modifierait ou
+rejetterait (une espace à la fin d'un nom, une barre oblique inverse, `%`, `;`,
+`|`, `..`, une marque de sens d'écriture) est refusé pour une suppression, un
+renommage, un déplacement, un téléversement, un téléchargement et un nouveau
+dossier, car il pourrait atteindre un autre fichier. Une liste qui montre deux
+fois le même nom fait refuser la suppression. Limite : un lien que le serveur
+présente comme un dossier ne peut pas être distingué d'un dossier.
+
 La remontée FTP conserve le remplacement en deux étapes et n'est pas atomique.
 FluentFTP n'expose pas de remplacement atomique, donc
 `FtpAtomicUpload.CommitRenameAsync` déplace une destination existante vers un
 fichier voisin `.bak`, déplace le fichier temporaire remonté à sa place, puis
 supprime la sauvegarde. Une validation en échec restaure la sauvegarde, et une
 restauration en échec lève une `InvalidOperationException` portant à la fois
-l'erreur de validation et l'erreur de restauration. Entre les deux
-déplacements, la destination n'existe pas : un lecteur concurrent peut donc
-observer un fichier manquant, et un plantage peut laisser la charge utile sous
-le voisin `.bak`. Heimdall ne reprend pas depuis cet état : un voisin
+l'erreur de validation et l'erreur de restauration. Entre les deux déplacements,
+la destination n'existe pas : un lecteur concurrent peut donc observer un
+fichier manquant, et un plantage ou une connexion perdue peut laisser la charge
+utile sous le voisin `.bak`. Une annulation ne le peut pas : elle est prise en
+compte avant le premier déplacement, et une fois celui-ci commencé, les deux
+vont à leur terme. Heimdall ne reprend pas depuis cet état : un voisin
 `<nom>.<guid>.bak` laissé par une validation interrompue est le fichier
 précédent, à renommer à la main.
 
@@ -1539,26 +1600,14 @@ révocation de sa chaîne ne peut plus être déterminé : l'adversaire contre l
 une épingle existe détient une clé volée, révoquée depuis, et bloque OCSP et
 CRL. Une épingle auto-signée confirmée par l'utilisateur n'a jamais eu de statut
 vérifiable et garde son comportement. Une épingle refusée est signalée comme
-telle, avec d'autres mots qu'un clic sur Refuser. Le
-canal de données souffre d'une limitation tierce dans FluentFTP 54.2.0 :
-`FtpDataStream` installe un gestionnaire d'acceptation de certificat
-inconditionnel, si bien que Heimdall ne peut pas vérifier l'identité de ce
-canal. Ce comportement est également présent dans les sources amont actuelles.
-Aucune option de `FtpConfig` n'expose la validation du certificat du canal de
-données, et fournir un second callback via `ConfigureAuthentication` est rejeté
-par .NET, car `SslStream` a déjà été construit avec le callback de FluentFTP.
-
-La garantie exacte présentée à l'utilisateur est la suivante :
-
-*FTPS ne peut etre considere comme liant l'identite du canal de donnees a
-celle du canal de controle que si le serveur exige la reprise de session TLS
-et qu'un transfert reel reussit sous cette politique. Sans cette exigence
-serveur, la garantie est indisponible.*
-
-.NET autorise la reprise de session mais n'expose aucune API permettant à
-Heimdall de l'exiger ou d'observer si elle a eu lieu. Les sessions FTPS actives
-affichent donc un avertissement persistant et non bloquant indiquant que
-l'identité du canal de données n'est pas vérifiée.
+telle, avec d'autres mots qu'un clic sur Refuser. Le certificat du canal de
+données est vérifié lui aussi depuis FluentFTP 55.1.0 : le certificat accepté
+sur le canal de contrôle est accepté de nouveau, et tout autre certificat passe
+par le rappel de validation de Heimdall, qui refuse un certificat différent de
+celui épinglé. Jusqu'à FluentFTP 54.2.0, la bibliothèque acceptait n'importe
+quel certificat sur ce canal. Les sessions FTPS actives affichent encore l'avis
+permanent écrit pour cet ancien comportement, qui dit que l'identité du canal de
+données n'est pas vérifiée.
 
 ### Énumération des identités par l'agent SSH
 
@@ -1567,11 +1616,16 @@ Les implémentations d'`ISshAgent` (`PageantAgent`, `OpenSshPipeAgent`, ainsi qu
 jamais de handle IPC d'une requête à l'autre. Chaque appel à `GetIdentities`,
 `Sign` ou à la gestion active des clés ouvre un nouveau mapping de mémoire
 partagée (Pageant) ou une nouvelle connexion de tube nommé (agent OpenSSH), puis
-le libère avant de retourner. Les sondes de disponibilité ont un délai de
-250 ms ; les requêtes réelles ont un délai de 5 s. Un tube introuvable, un
-dépassement de délai et un serveur de tube non approuvé retournent
-"indisponible" sans lever d'exception. La
-préférence de l'utilisateur entre les agents est un réglage d'exécution
+le libère avant de retourner. Les sondes de disponibilité ont un délai de 250
+ms ; les requêtes réelles ont un délai de 5 s, sauf une demande de signature, qui
+attend jusqu'à 30 s parce que l'agent peut demander une confirmation à son
+utilisateur. Un agent qui reste silencieux est signalé comme tel
+(`SshAgentTimeoutException`), jamais comme une annulation, la reconnexion
+automatique d'un tunnel ne réessaie pas dans ce cas, et annuler une session, un
+tunnel ou la connexion d'un outil à sa passerelle met fin à l'attente. Pour les
+sondes et les listes de clés, un tube introuvable, un dépassement de délai et un
+serveur de tube non approuvé retournent "indisponible" sans lever d'exception.
+La préférence de l'utilisateur entre les agents est un réglage d'exécution
 (`AppSettings.SshAgentPreference`) ; les changements prennent effet à la
 prochaine tentative de connexion, sans redémarrage de l'application.
 
@@ -1661,12 +1715,12 @@ confirmation parce que le serveur ne liste pas les clés publiques lève aussi l
 refus qui retenait le repli plink d'une passerelle SSH unique, si bien que
 l'écart décrit plus haut (plink signe sans la confirmation) devient atteignable
 dans un cas de plus ; un refus de l'agent lui-même n'est pas un refus de
-l'utilisateur et n'est pas couvert ici. Les clés matérielles FIDO2 (`sk-*`) et leurs certificats
-utilisent un délai de signature de 30 s (sans `SMTO_ABORTIFHUNG` sur Pageant pour
-ne pas interrompre l'attente du contact matériel) et affichent un rappel dans la
-barre d'état. Comme SSH.NET `2026.0.1` refuse nativement l'ouverture du canal
-`auth-agent@openssh.com`, le transfert d'agent `-A` reste sur la voie Plink sans
-contournement par réflexion.
+l'utilisateur et n'est pas couvert ici. Chaque clé d'agent dispose d'un délai de
+signature de 30 s (sur Pageant sans `SMTO_ABORTIFHUNG`, pour ne pas interrompre
+l'attente d'une confirmation ou d'un contact) ; les clés matérielles FIDO2 (`sk-*`)
+et leurs certificats affichent en plus un rappel dans la barre d'état. Comme
+SSH.NET `2026.0.1` refuse nativement l'ouverture du canal `auth-agent@openssh.com`,
+le transfert d'agent `-A` reste sur la voie Plink sans contournement par réflexion.
 
 ### Vérification consultative DNS SSHFP
 
@@ -1725,7 +1779,25 @@ d'éviter toute fuite DNS split-horizon.
   partagé décrit ci-dessous, en refusant les liens symboliques (`-L`), en ne
   remplaçant le fichier que si l'ancienne clé a réellement été trouvée et retirée
   (une ancienne clé absente est signalée, jamais un succès) et en vérifiant
-  l'invariant `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`.
+  l'invariant `[ -s "$tmp" ] && grep -Fq -- "$new_id" "$tmp"`. Avant d'installer la
+  nouvelle clé, la rotation lit `~/.ssh/authorized_keys` et
+  `~/.ssh/authorized_keys2` sur la même connexion et recopie sur la nouvelle clé les
+  options placées devant l'ancienne (`from=`, `restrict`, `no-pty`, `expiry-time=`
+  et d'autres) : une rotation n'élargit donc pas un accès. Elle s'arrête sans rien
+  modifier sur le serveur quand les options ne peuvent pas être reprises exactement
+  (réponse inattendue du serveur ; fichier qui est un lien symbolique, illisible ou
+  trop volumineux ; ligne illisible qui contient l'ancienne clé ; plusieurs lignes
+  avec des options différentes ; `command=`, `cert-authority` ou `principals=` ;
+  barre oblique inverse, caractère de contrôle, longueur excessive ou date
+  illisible) ou quand l'ancienne clé a déjà expiré. Les options recopiées sont
+  affichées dans la fenêtre et jamais journalisées. Sans ancienne clé publique
+  lisible (`.pub`), aucune restriction n'est cherchée et la fenêtre le dit. La
+  protection par contact ou code PIN d'une ancienne clé matérielle n'est pas
+  reprise, et la fenêtre le dit. Une ancienne clé encore présente dans
+  `authorized_keys2` après l'étape de retrait est signalée ; la rotation ne réécrit
+  jamais ce fichier. Quand le dossier de la session fournit encore l'ancienne clé,
+  la case de retrait est décochée au départ. Limite connue : seuls ces deux fichiers
+  par défaut sont lus, pas un autre `AuthorizedKeysFile`.
 - **Gestionnaire distant `authorized_keys`** (`SshAuthorizedKeysService`,
   `SshAuthorizedKeysDialogViewModel`) : analyse les entrées OpenSSH avec options
   entre guillemets et empreintes SHA-256, rejette les espaces hors guillemets et
@@ -1834,7 +1906,11 @@ d'éviter toute fuite DNS split-horizon.
 - **Conformité hors-ligne du parc SSH** (`SshFleetComplianceAnalyzer`) : aucun
   accès réseau, refus des chemins UNC `\\` et `//`, lecture locale bornée à
   256 Ko, audit des clés OpenSSH, FIDO2 (`sk-*`) et PuTTY PPK v2/v3, signalement
-  des fichiers de clés corrompus ou illisibles et neutralisation des cellules CSV.
+  des fichiers de clés corrompus ou illisibles sans arrêter l'analyse et
+  neutralisation des cellules CSV. Une clé d'hôte RSA épinglée est jugée sur sa
+  taille : sous 2048 bits elle est signalée comme trop courte, à partir de 2048
+  bits elle n'est pas signalée. Quand la clé enregistrée ne donne pas sa taille,
+  une clé enregistrée comme `ssh-rsa` est signalée comme un ancien algorithme.
 - **Alertes proactives de certificat SSH, proxies sortants, `RemoteCommand`/`SetEnv` et lecteur `.cast`** :
   `SshCertificateExpiryEvaluator` vérifie le certificat utilisateur explicite ou
   voisin `-cert.pub` à la connexion (refus des chemins UNC/périphériques, plafond
@@ -2135,7 +2211,7 @@ relancé.
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
-L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive.
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive. Quand un fichier `.rdp` remplace un profil existant et change son protocole, son hôte, son port, sa passerelle Bureau à distance ou son compte, les mots de passe enregistrés pour cet hôte sont effacés, pour qu'un fichier ne puisse pas détourner un mot de passe stocké vers une autre machine ; le récapitulatif d'import dit combien ont été effacés.
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
@@ -2241,11 +2317,11 @@ lu comme produisant ce type.
 ### Ouvrir un lien hors de Heimdall
 
 Trois surfaces confient une URL au shell : la bannière de mise à jour, depuis un flux de release
-GitHub ; le terminal, quand un hôte distant imprime un message `open-url` ; et l'éditeur de
-diagramme, quand une cellule d'un fichier possiblement importé porte un lien. Les trois
-aboutissent à `Process.Start` avec `UseShellExecute = true`, l'appel qui laisse Windows choisir un
-gestionnaire d'après le schéma : un `javascript:` ou un `file:` qui l'atteint est un gestionnaire
-que Heimdall n'a jamais choisi.
+GitHub ; le terminal, quand vous faites Ctrl+clic sur une URL ou un lien que l'hôte distant a
+affiché ; et l'éditeur de diagramme, quand une cellule d'un fichier possiblement importé porte un
+lien. Les trois aboutissent à `Process.Start` avec `UseShellExecute = true`, l'appel qui laisse
+Windows choisir un gestionnaire d'après le schéma : un `javascript:` ou un `file:` qui l'atteint est
+un gestionnaire que Heimdall n'a jamais choisi.
 
 Une seule décision se tient devant les trois. `ExternalUrlPolicy.TryResolveLaunchable` analyse la
 chaîne comme une URI **absolue**, exige que le schéma soit `http` ou `https`, et rend la forme
@@ -2258,6 +2334,12 @@ laquelle vous êtes connecté a choisi d'imprimer : c'est la seule des trois don
 choisit l'entrée. C'était aussi la plus loin de l'attention de tous, la barrière ayant été
 trouvée en regardant la bannière de mise à jour.
 
+Le texte d'un lien de terminal peut nommer une adresse et mener à une autre. Un
+simple clic n'ouvre donc rien, et le survol affiche l'adresse réelle : la partie
+nom d'utilisateur est omise, les caractères cachés sont écrits sous forme de
+codes, et l'adresse est coupée après 300 caractères. Le lecteur de sessions
+enregistrées affiche l'adresse et n'ouvre rien.
+
 La décision s'épelait autrefois trois fois, une par site, et le commentaire de classe décrivait
 cette duplication comme la reprise du "canonical open-url pattern from the views". Réparer une
 copie aurait laissé les deux autres, ce qui est la défaillance que ce dépôt a rencontrée plus
@@ -2267,6 +2349,25 @@ une garde qui lit la source, parce qu'aucun des trois n'est atteignable depuis u
 Ce que cela ne fait pas : la décision porte sur le seul schéma. Une URL `https` bien formée vers
 un hôte hostile est lancée, comme elle le serait depuis n'importe quel navigateur. Rien ici
 n'inspecte la destination.
+
+### Coller dans un terminal
+
+Tout collage dans un terminal intégré (Ctrl+V, Ctrl+Shift+V, Shift+Insert, clic
+droit, touche Coller) est lu et examiné par Heimdall avant tout envoi. Les
+séquences qui ouvrent ou ferment un collage encadré sont retirées : un
+presse-papiers piégé ne peut pas sortir du collage et faire passer la suite pour
+une saisie au clavier. Heimdall demande d'abord une confirmation quand le texte
+contient un saut de ligne, correspond à une commande destructrice connue, ou
+contient un caractère de contrôle autre qu'une tabulation ou un saut de ligne.
+La boîte de dialogue dit combien il y a de ces caractères de contrôle, et son
+aperçu les écrit sous forme de codes.
+
+Ce que cela ne fait pas : une fois le collage confirmé, les autres caractères de
+contrôle sont collés tels quels. Les caractères de mise en forme invisibles
+(largeur nulle, sens du texte) ne sont pas recherchés. Un aperçu long est coupé,
+et le dit. La liste des commandes destructrices est une liste de motifs et
+laisse passer ce qu'elle ne décrit pas. Une session ouverte dans PuTTY externe a
+sa propre fenêtre, et un collage n'y est pas examiné.
 
 ### Collage du presse-papiers entre endpoints distincts
 
@@ -2319,6 +2420,15 @@ disponibles, l'état rafraîchi est ce que vous voyez ; un rafraîchissement en 
 verdict. La source est conservée et l'entrée de presse-papiers est conservée dans les deux cas, car
 un rechargement en échec ne transforme jamais une issue non confirmée en succès et n'autorise jamais
 la suppression de la source.
+
+Une fois chaque noeud publié et si rien n'a été laissé de côté, la source du
+couper est supprimée. Une source SFTP est supprimée en entier, y compris un
+fichier qui y a été ajouté pendant la copie. Une source FTP ne perd que les
+fichiers copiés, puis chaque dossier copié qui est vide : un fichier caché que
+la liste ne montrait pas, ou un fichier ajouté pendant la copie, reste avec son
+dossier, et le volet dit que le dossier source n'a pas pu être supprimé. Un
+dossier SFTP dont la suppression a dépassé la limite de dix minutes est signalé
+de la même façon, car une partie a peut-être déjà disparu.
 
 L'atomicité est par noeud, pas transactionnelle à l'échelle d'une arborescence. Un collage interrompu
 en cours de route peut laisser une arborescence partielle sur la destination. C'est délibéré :
