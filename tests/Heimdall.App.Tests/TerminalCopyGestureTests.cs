@@ -495,7 +495,7 @@ public sealed class TerminalCopyGestureTests
             [
                 "{",
                 "return mouseReportsReachProgram && !copyOnSelect && userSelectionActive && term.hasSelection()",
-                "&& term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();",
+                "&& term.getSelection() !== '' && term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();",
                 "}",
             ],
             ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function selectionAwaitsCopy()")));
@@ -510,6 +510,9 @@ public sealed class TerminalCopyGestureTests
         Assert.Equal(
             [
                 "{",
+                "if (event.button === 0 && event.target !== terminalElement && (event.shiftKey || term.modes.mouseTrackingMode === 'none')) {",
+                "userSelectionActive = true;",
+                "}",
                 "if (event.shiftKey || !selectionAwaitsCopy()) {",
                 "return;",
                 "}",
@@ -539,7 +542,7 @@ public sealed class TerminalCopyGestureTests
         Assert.Equal(
             [
                 "{",
-                "if (event.buttons === 0 && selectionAwaitsCopy()) {",
+                "if (event.buttons === 0 && term.modes.mouseTrackingMode === 'any' && selectionAwaitsCopy()) {",
                 "event.stopPropagation();",
                 "}",
                 "}",

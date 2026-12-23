@@ -1312,8 +1312,9 @@
             // moves, and xterm drops the selection with each report it sends. True while the user's
             // own selection is on screen and waits for an explicit copy.
             function selectionAwaitsCopy() {
+                // Blank cells have nothing to copy and must not keep the right press from the program.
                 return mouseReportsReachProgram && !copyOnSelect && userSelectionActive && term.hasSelection()
-                    && term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();
+                    && term.getSelection() !== '' && term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();
             }
 
             // ── Host message handling ────────────────────────────────
@@ -1889,6 +1890,12 @@
                 // here, in the capture phase, before xterm can report them. The right press then
                 // has no release report either, since xterm only listens for it after a press.
                 terminalElement.addEventListener('mousedown', function (event) {
+                    // This press selects. xterm raises no change when the same cells are selected
+                    // again after a clear, so the selection is marked as the user's here. A press on
+                    // the pane itself (below a held grid) never reaches xterm and selects nothing.
+                    if (event.button === 0 && event.target !== terminalElement && (event.shiftKey || term.modes.mouseTrackingMode === 'none')) {
+                        userSelectionActive = true;
+                    }
                     if (event.shiftKey || !selectionAwaitsCopy()) {
                         return;
                     }
@@ -1904,7 +1911,8 @@
                     term.clearSelection();
                 }, true);
                 terminalElement.addEventListener('mousemove', function (event) {
-                    if (event.buttons === 0 && selectionAwaitsCopy()) {
+                    // Only the any-motion mode reports bare moves; elsewhere the link hover needs them.
+                    if (event.buttons === 0 && term.modes.mouseTrackingMode === 'any' && selectionAwaitsCopy()) {
                         event.stopPropagation();
                     }
                 }, true);
