@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Reflection;
 using System.Text;
 using Heimdall.Core.Ssh;
 
@@ -175,6 +178,57 @@ public sealed class OpenSshBackendTests : IDisposable
         Assert.True(File.Exists(liveFile));
         Assert.False(File.Exists(deadPidFile));
         Assert.False(File.Exists(oldFile));
+    }
+
+    // Windows process id 0 is used because .NET always answers it with "access denied"
+    // (Win32Exception), whatever the rights of the test host, so the test needs no child process
+    // and gives the same result on an elevated CI runner. A file name cannot carry id 0
+    // (TryExtractPid refuses it), so the default probe is read from a janitor built with its
+    // defaults and asked about id 0. Ownership is stubbed because an elevated host creates files
+    // owned by the Administrators group.
+    [Fact]
+    public void KnownHostsJanitor_KeepsTheFileOfAProcessItMayNotRead_AndGoesOnWithTheSweep()
+    {
+        const int UnreadableProcessId = 0;
+        using Process refused = Process.GetProcessById(UnreadableProcessId);
+        Assert.Throws<Win32Exception>(() => _ = refused.HasExited);
+
+        Func<int, bool> defaultProbe = ReadDefaultProcessProbe(new OpenSshKnownHostsJanitor(directory: _tempDir));
+
+        string recentFile = Path.Combine(_tempDir, "kh-4242-recent.txt");
+        string oldFile = Path.Combine(_tempDir, "kh-4343-old.txt");
+        File.WriteAllText(recentFile, "a");
+        File.WriteAllText(oldFile, "b");
+
+        DateTime now = DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(recentFile, now.AddMinutes(-5));
+        File.SetLastWriteTimeUtc(oldFile, now.AddHours(-24));
+
+        OpenSshKnownHostsJanitor janitor = new(
+            directory: _tempDir,
+            isProcessAlive: _ => defaultProbe(UnreadableProcessId),
+            isOwnedByCurrentUser: _ => true,
+            utcNow: () => now);
+
+        int deleted = janitor.SweepStaleFiles();
+
+        Assert.Equal(1, deleted);
+        Assert.True(File.Exists(recentFile));
+        Assert.False(File.Exists(oldFile));
+    }
+
+    /// <summary>
+    /// Reads the process probe a janitor was built with, so that the default one can be asked
+    /// about a process id that no file name can carry.
+    /// </summary>
+    private static Func<int, bool> ReadDefaultProcessProbe(OpenSshKnownHostsJanitor janitor)
+    {
+        FieldInfo field = typeof(OpenSshKnownHostsJanitor)
+            .GetField("_isProcessAlive", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("_isProcessAlive not found - check field name or visibility.");
+
+        return field.GetValue(janitor) as Func<int, bool>
+            ?? throw new InvalidOperationException("_isProcessAlive is not a Func<int, bool>.");
     }
 
     [Fact]
