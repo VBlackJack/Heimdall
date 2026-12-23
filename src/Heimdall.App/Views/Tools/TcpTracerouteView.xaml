@@ -22,6 +22,7 @@
     <UserControl.Resources>
         <conv:HopStatusToBrushConverter x:Key="HopStatusToBrushConverter"/>
         <conv:HopStatusToTextConverter x:Key="HopStatusToTextConverter"/>
+        <conv:HopAccessibleRowNameConverter x:Key="HopAccessibleRowNameConverter"/>
     </UserControl.Resources>
     <Grid Margin="0">
         <Grid.RowDefinitions>
@@ -174,11 +175,11 @@
                            BasedOn="{StaticResource ThemedDataGridRowStyle}">
                         <Setter Property="AutomationProperties.Name">
                             <Setter.Value>
-                                <MultiBinding Converter="{StaticResource AccessibleRowNameConverter}">
+                                <MultiBinding Converter="{StaticResource HopAccessibleRowNameConverter}">
                                     <Binding Source="{x:Static loc:LocalizationSource.Instance}" Path="[A11yTracerouteHopRow]"/>
                                     <Binding Path="Hop"/>
                                     <Binding Path="Address"/>
-                                    <Binding Path="Status" Converter="{StaticResource HopStatusToTextConverter}"/>
+                                    <Binding Path="Status"/>
                                 </MultiBinding>
                             </Setter.Value>
                         </Setter>
@@ -197,9 +198,16 @@
                     <DataGridTemplateColumn x:Name="ColStatus" Width="*">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Status, Converter={StaticResource HopStatusToTextConverter}}"
-                                           Foreground="{Binding Status, Converter={StaticResource HopStatusToBrushConverter}}"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Foreground="{Binding Status, Converter={StaticResource HopStatusToBrushConverter}}"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Text>
+                                        <!-- The second binding only re-runs the converter on a language change. -->
+                                        <MultiBinding Converter="{StaticResource HopStatusToTextConverter}">
+                                            <Binding Path="Status"/>
+                                            <Binding Source="{x:Static loc:LocalizationSource.Instance}" Path="[ToolTraceStatusReply]"/>
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

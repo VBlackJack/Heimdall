@@ -52,8 +52,19 @@ public sealed class HopStatusToBrushConverter : IValueConverter
 /// <summary>
 /// Maps a <see cref="HopStatus"/> to the localized status text.
 /// </summary>
-public sealed class HopStatusToTextConverter : IValueConverter
+/// <remarks>
+/// As a multi-value converter it takes the status first. The values after it are not read: they
+/// are there so that a change to one, a locale string in practice, converts the status again. A
+/// binding on the status alone would keep the text of the previous language.
+/// </remarks>
+public sealed class HopStatusToTextConverter : IValueConverter, IMultiValueConverter
 {
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        => Convert(values is { Length: > 0 } ? values[0] : null, targetType, parameter, culture);
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not HopStatus status)
@@ -72,5 +83,30 @@ public sealed class HopStatusToTextConverter : IValueConverter
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>
+/// Names a hop row from the row format, the hop, the address and the status, in that order. The
+/// status is worded here, at each conversion, so that the name follows the language of the format.
+/// </summary>
+public sealed class HopAccessibleRowNameConverter : IMultiValueConverter
+{
+    private const int StatusIndex = 3;
+
+    private static readonly HopStatusToTextConverter StatusText = new();
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        object[] worded = [.. values];
+        if (worded.Length > StatusIndex)
+        {
+            worded[StatusIndex] = StatusText.Convert(worded[StatusIndex], typeof(string), parameter, culture);
+        }
+
+        return AccessibleRowNameConverter.Format(worded, culture);
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }

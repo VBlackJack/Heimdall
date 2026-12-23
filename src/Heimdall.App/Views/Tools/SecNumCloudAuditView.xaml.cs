@@ -53,6 +53,12 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     private bool _isAuditing;
     /// <summary>Words the "Detected" line, so that a language change can word it again.</summary>
     private Func<string>? _describeDetected;
+
+    /// <summary>Words the error on screen again; null when there is none, or when it must stay as written.</summary>
+    private Func<string>? _describeError;
+
+    /// <summary>One action per translated text of the shown results, to word them again in place.</summary>
+    private readonly List<Action> _rewriteResultTexts = [];
     private bool _disposed;
     private GatewayRouteSelector? _routeSelector;
     private Heimdall.Core.Configuration.SshGatewayDto? _selectedGateway;
@@ -133,13 +139,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
         TxtEmptyState.Text = L("ToolAuditEmptyState");
 
-        // This also runs on a language change, which must not undo the chosen depth.
-        int selectedDepth = CmbDepth.SelectedIndex >= 0 ? CmbDepth.SelectedIndex : DefaultDepthIndex;
-        CmbDepth.Items.Clear();
-        CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthQuick"), Tag = AuditDepth.Quick });
-        CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthStandard"), Tag = AuditDepth.Standard });
-        CmbDepth.Items.Add(new ComboBoxItem { Content = L("ToolAuditDepthDeep"), Tag = AuditDepth.Deep });
-        CmbDepth.SelectedIndex = selectedDepth;
+        WordDepthList();
 
         // Accessibility names
         System.Windows.Automation.AutomationProperties.SetName(TxtScope, L("ToolAuditScope"));
@@ -167,7 +167,85 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         {
             TxtGatewayChecksLocal.Text = L(GatewayChecksLocalKey);
         }
+
+        RewriteShownTexts();
     }
+
+    /// <summary>
+    /// Fills the depth list once, then only renames its entries: this also runs on a language
+    /// change, which must not undo the chosen depth.
+    /// </summary>
+    private void WordDepthList()
+    {
+        if (CmbDepth.Items.Count == 0)
+        {
+            CmbDepth.Items.Add(new ComboBoxItem { Tag = AuditDepth.Quick });
+            CmbDepth.Items.Add(new ComboBoxItem { Tag = AuditDepth.Standard });
+            CmbDepth.Items.Add(new ComboBoxItem { Tag = AuditDepth.Deep });
+        }
+
+        foreach (ComboBoxItem entry in CmbDepth.Items)
+        {
+            entry.Content = entry.Tag switch
+            {
+                AuditDepth.Quick => L("ToolAuditDepthQuick"),
+                AuditDepth.Deep => L("ToolAuditDepthDeep"),
+                _ => L("ToolAuditDepthStandard"),
+            };
+        }
+
+        if (CmbDepth.SelectedIndex < 0)
+        {
+            CmbDepth.SelectedIndex = DefaultDepthIndex;
+        }
+    }
+
+    /// <summary>
+    /// Words again what is already on screen: the results, the error and, when no audit is
+    /// running, the footer and the completion line. Only texts change, and nothing is announced.
+    /// </summary>
+    private void RewriteShownTexts()
+    {
+        foreach (Action rewrite in _rewriteResultTexts)
+        {
+            rewrite();
+        }
+
+        if (_describeError is not null)
+        {
+            TxtError.Text = _describeError();
+        }
+
+        if (_isAuditing || _lastReport is null)
+        {
+            return;
+        }
+
+        TxtFooterStats.Text = DescribeFooterStats(_lastReport);
+
+        // Outside an audit, this line is empty or holds the completion sentence.
+        if (TxtPhase.Text.Length > 0)
+        {
+            TxtPhase.Text = DescribeCompletion(_lastReport);
+        }
+    }
+
+    /// <summary>Writes a text of the results now, and again at each language change.</summary>
+    private void Word(Action write)
+    {
+        write();
+        _rewriteResultTexts.Add(write);
+    }
+
+    private string DescribeFooterStats(AuditReport report) => string.Join(
+        " | ",
+        string.Format(L("ToolAuditDuration"), FormatDuration(report.EndTime - report.StartTime)),
+        DescribeCheckCount(_localizer, report.Chapters.Sum(c => c.Checks.Count)));
+
+    private string DescribeCompletion(AuditReport report) =>
+        AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks)) is { } score
+            ? string.Format(L("ToolAuditComplete"), score)
+            : L("ToolAuditCompleteNoScore");
 
     private void ShowDetected(Func<string> describe)
     {
@@ -398,7 +476,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             ProgressPanel.Visibility = Visibility.Collapsed;
             TxtPhase.Text = string.Empty;
             TxtCurrentCheck.Text = string.Empty;
-            ShowInlineError(L("ToolAuditErrorScope"));
+            ShowInlineError(() => L("ToolAuditErrorScope"));
             RestoreContentState();
             return;
         }
@@ -410,7 +488,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             ProgressPanel.Visibility = Visibility.Collapsed;
             TxtPhase.Text = string.Empty;
             TxtCurrentCheck.Text = string.Empty;
-            ShowInlineError(L(errorKey));
+            ShowInlineError(() => L(errorKey));
             RestoreContentState();
             return;
         }
@@ -475,24 +553,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 HideInlineError();
                 DisplayResults(report);
 
-                var totalChecks = report.Chapters.Sum(c => c.Checks.Count);
-                var compliance = AuditScore.Compute(report.Chapters.SelectMany(c => c.Checks));
-
-                var duration = report.EndTime - report.StartTime;
-                var hostCount = (scope.Targets.Count > 0 ? scope.Targets.Count : 0) +
-                                (scope.Subnet is not null ? 1 : 0);
-
-                var stats = new List<string>
-                {
-                    string.Format(L("ToolAuditDuration"), FormatDuration(duration)),
-                    DescribeCheckCount(_localizer, totalChecks),
-                };
-                TxtFooterStats.Text = string.Join(" | ", stats);
-
-                var completeMsg = compliance is { } score
-                    ? string.Format(L("ToolAuditComplete"), score)
-                    : L("ToolAuditCompleteNoScore");
-                TxtPhase.Text = completeMsg;
+                TxtFooterStats.Text = DescribeFooterStats(report);
+                TxtPhase.Text = DescribeCompletion(report);
                 TxtCurrentCheck.Text = "";
             });
         }
@@ -514,7 +576,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 ProgressPanel.Visibility = Visibility.Collapsed;
                 TxtPhase.Text = string.Empty;
                 TxtCurrentCheck.Text = string.Empty;
-                ShowInlineError($"{L("ToolAuditError")}: {ex.Message}");
+                string message = ex.Message;
+                ShowInlineError(() => $"{L("ToolAuditError")}: {message}");
                 RestoreContentState();
             });
         }
@@ -577,6 +640,13 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             BtnExportHtml.IsEnabled = hasResults;
             BtnExportCsv.IsEnabled = hasResults;
             BtnExportDrawio.IsEnabled = hasResults && _lastReport!.NetworkSnapshot is not null;
+
+            // A language change leaves the footer alone during an audit; an audit that was
+            // stopped or failed writes none, so the one of the shown results is written again.
+            if (_lastReport is not null)
+            {
+                TxtFooterStats.Text = DescribeFooterStats(_lastReport);
+            }
         }
     }
 
@@ -585,6 +655,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     private void DisplayResults(AuditReport report)
     {
         ResultsPanel.Children.Clear();
+        _rewriteResultTexts.Clear();
         ComplianceBadgePanel.Visibility = Visibility.Visible;
         ResultsScroller.Visibility = Visibility.Visible;
         EmptyStatePanel.Visibility = Visibility.Collapsed;
@@ -602,20 +673,23 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             ? GetComplianceBrush(percent)
             : (Brush)FindResource("TextDisabledBrush");
 
-        TxtPassCount.Text = $"{L("ToolAuditPass")}: {tally.Pass}";
         TxtPassCount.SetResourceReference(TextBlock.ForegroundProperty, "SuccessTextBrush");
-        TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {tally.Warning}";
         TxtWarnCount.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
-        TxtFailCount.Text = $"{L("ToolAuditFail")}: {tally.Fail}";
         TxtFailCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
-        TxtErrorCount.Text = $"{L("ToolAuditError")}: {tally.Error}";
         TxtErrorCount.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
 
         // The percentage is the live region, and it speaks for the whole badge: four regions
         // updated together would queue four announcements for one audit.
-        AutomationProperties.SetName(
-            TxtCompliancePercent,
-            $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text}, {TxtErrorCount.Text})");
+        Word(() =>
+        {
+            TxtPassCount.Text = $"{L("ToolAuditPass")}: {tally.Pass}";
+            TxtWarnCount.Text = $"{L("ToolAuditWarn")}: {tally.Warning}";
+            TxtFailCount.Text = $"{L("ToolAuditFail")}: {tally.Fail}";
+            TxtErrorCount.Text = $"{L("ToolAuditError")}: {tally.Error}";
+            AutomationProperties.SetName(
+                TxtCompliancePercent,
+                $"{L("ToolAuditCompliance")}: {TxtCompliancePercent.Text} ({TxtPassCount.Text}, {TxtWarnCount.Text}, {TxtFailCount.Text}, {TxtErrorCount.Text})");
+        });
         Behaviors.LiveRegionBehavior.Announce(TxtCompliancePercent);
 
         // Chapters as Expanders
@@ -643,7 +717,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             VerticalAlignment = VerticalAlignment.Center,
         };
         passLabel.SetResourceReference(TextBlock.ForegroundProperty, "SuccessTextBrush");
-        System.Windows.Automation.AutomationProperties.SetName(passLabel, $"{L("ToolAuditPass")}: {chapter.PassCount}");
+        Word(() => AutomationProperties.SetName(passLabel, $"{L("ToolAuditPass")}: {chapter.PassCount}"));
         countsPanel.Children.Add(passLabel);
 
         var warnLabel = new TextBlock
@@ -655,7 +729,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             VerticalAlignment = VerticalAlignment.Center,
         };
         warnLabel.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
-        System.Windows.Automation.AutomationProperties.SetName(warnLabel, $"{L("ToolAuditWarn")}: {chapter.WarnCount}");
+        Word(() => AutomationProperties.SetName(warnLabel, $"{L("ToolAuditWarn")}: {chapter.WarnCount}"));
         countsPanel.Children.Add(warnLabel);
 
         var failLabel = new TextBlock
@@ -667,18 +741,18 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             VerticalAlignment = VerticalAlignment.Center,
         };
         failLabel.SetResourceReference(TextBlock.ForegroundProperty, "ErrorTextBrush");
-        System.Windows.Automation.AutomationProperties.SetName(failLabel, $"{L("ToolAuditFail")}: {chapter.FailCount}");
+        Word(() => AutomationProperties.SetName(failLabel, $"{L("ToolAuditFail")}: {chapter.FailCount}"));
         countsPanel.Children.Add(failLabel);
 
         headerPanel.Children.Add(countsPanel);
 
         var titleText = new TextBlock
         {
-            Text = $"{chapter.Name} ({chapter.SecNumCloudRef})",
             FontSize = (double)FindResource("FontSizeBodyLarge"),
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        Word(() => titleText.Text = $"{chapter.Name} ({chapter.SecNumCloudRef})");
         titleText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         headerPanel.Children.Add(titleText);
 
@@ -699,7 +773,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             Margin = new Thickness(0, 0, 0, 4),
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
         };
-        System.Windows.Automation.AutomationProperties.SetName(expander, $"{chapter.Name} {chapter.SecNumCloudRef}");
+        Word(() => AutomationProperties.SetName(expander, $"{chapter.Name} {chapter.SecNumCloudRef}"));
 
         return expander;
     }
@@ -722,12 +796,12 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         };
         var statusText = new TextBlock
         {
-            Text = GetStatusLabel(check.Status),
             Foreground = (Brush)FindResource("TextOnAccentBrush"),
             FontSize = (double)FindResource("FontSizeSmallCaption"),
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
         };
+        Word(() => statusText.Text = GetStatusLabel(check.Status));
         statusBorder.Child = statusText;
         Grid.SetColumn(statusBorder, 0);
         grid.Children.Add(statusBorder);
@@ -741,30 +815,32 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             Foreground = (Brush)FindResource("TextPrimaryBrush"),
         };
         headerLine.Inlines.Add(new System.Windows.Documents.Run(check.Id) { FontWeight = FontWeights.SemiBold });
-        headerLine.Inlines.Add(new System.Windows.Documents.Run($" - {check.Name}"));
+        var nameRun = new System.Windows.Documents.Run();
+        Word(() => nameRun.Text = $" - {check.Name}");
+        headerLine.Inlines.Add(nameRun);
         detailsPanel.Children.Add(headerLine);
 
         var clauseText = new TextBlock
         {
-            Text = check.IsInformational
-                ? $"{check.SecNumCloudClause} - {L("AuditCheckInformational")}"
-                : check.SecNumCloudClause,
             FontSize = (double)FindResource("FontSizeCaption"),
             Foreground = (Brush)FindResource("TextSecondaryBrush"),
             Margin = new Thickness(0, 2, 0, 2),
         };
+        Word(() => clauseText.Text = check.IsInformational
+            ? $"{check.SecNumCloudClause} - {L("AuditCheckInformational")}"
+            : check.SecNumCloudClause);
         detailsPanel.Children.Add(clauseText);
 
         if (!string.IsNullOrWhiteSpace(check.Summary))
         {
             var summaryText = new TextBlock
             {
-                Text = check.Summary,
                 FontSize = (double)FindResource("FontSizeBody"),
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 4),
             };
+            Word(() => summaryText.Text = check.Summary);
             detailsPanel.Children.Add(summaryText);
         }
 
@@ -778,14 +854,14 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                 IsExpanded = false,
                 Margin = new Thickness(0, 2, 0, 0),
             };
-            System.Windows.Automation.AutomationProperties.SetName(evidenceExpander, string.Format(L("ToolAuditEvidenceFor"), check.Id));
+            Word(() => AutomationProperties.SetName(evidenceExpander, string.Format(L("ToolAuditEvidenceFor"), check.Id)));
 
             var evidenceHeader = new TextBlock
             {
-                Text = DescribeEvidenceCount(_localizer, check.Evidence.Count),
                 FontSize = (double)FindResource("FontSizeCaption"),
                 Foreground = (Brush)FindResource("TextSecondaryBrush"),
             };
+            Word(() => evidenceHeader.Text = DescribeEvidenceCount(_localizer, check.Evidence.Count));
             evidenceExpander.Header = evidenceHeader;
 
             var evidencePanel = new StackPanel();
@@ -811,18 +887,17 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
                 var evDetail = new TextBlock
                 {
-                    Text = ev.Detail,
                     FontSize = (double)FindResource("FontSizeCaption"),
                     Foreground = (Brush)FindResource("TextSecondaryBrush"),
                     TextWrapping = TextWrapping.Wrap,
                 };
+                Word(() => evDetail.Text = ev.Detail);
                 evStack.Children.Add(evDetail);
 
                 if (!string.IsNullOrWhiteSpace(ev.RawData))
                 {
                     var evRaw = new TextBox
                     {
-                        Text = ev.RawData,
                         IsReadOnly = true,
                         FontSize = (double)FindResource("FontSizeSmallCaption"),
                         FontFamily = (System.Windows.Media.FontFamily)FindResource("FontFamilyMonospace"),
@@ -834,7 +909,17 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
                         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         Margin = new Thickness(0, 2, 0, 0),
                     };
-                    System.Windows.Automation.AutomationProperties.SetName(evRaw, string.Format(L("ToolAuditRawDataFor"), ev.Host));
+                    Word(() =>
+                    {
+                        // Writing a text box again drops its selection and scroll: only when it changed.
+                        string raw = ev.RawData;
+                        if (evRaw.Text != raw)
+                        {
+                            evRaw.Text = raw;
+                        }
+
+                        AutomationProperties.SetName(evRaw, string.Format(L("ToolAuditRawDataFor"), ev.Host));
+                    });
                     evStack.Children.Add(evRaw);
                 }
 
@@ -859,7 +944,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
             Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 2, 0, 2),
         };
-        System.Windows.Automation.AutomationProperties.SetName(cardBorder, $"{check.Id} {GetStatusLabel(check.Status)}");
+        Word(() => AutomationProperties.SetName(cardBorder, $"{check.Id} {GetStatusLabel(check.Status)}"));
 
         return cardBorder;
     }
@@ -887,7 +972,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SecNumCloud HTML export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
+            string message = ex.Message;
+            ShowInlineError(() => string.Format(L("StatusExportFailed"), message));
         }
     }
 
@@ -912,7 +998,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SecNumCloud CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
+            string message = ex.Message;
+            ShowInlineError(() => string.Format(L("StatusExportFailed"), message));
         }
     }
 
@@ -939,7 +1026,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SecNumCloud Draw.io export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ShowInlineError(string.Format(L("StatusExportFailed"), ex.Message));
+            string message = ex.Message;
+            ShowInlineError(() => string.Format(L("StatusExportFailed"), message));
         }
     }
 
@@ -978,14 +1066,16 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     private string FormatDuration(TimeSpan ts)
         => DurationFormatter.FormatWithTenths(ts, L, CultureInfo.CurrentCulture);
 
-    private void ShowInlineError(string message)
+    private void ShowInlineError(Func<string> describe)
     {
-        TxtError.Text = message;
+        _describeError = describe;
+        TxtError.Text = describe();
         TxtError.Visibility = Visibility.Visible;
     }
 
     private void HideInlineError()
     {
+        _describeError = null;
         TxtError.Text = string.Empty;
         TxtError.Visibility = Visibility.Collapsed;
     }
@@ -1027,6 +1117,8 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
 
     private void ReportRouteStatus(string message)
     {
+        // Written once: a language change must not put an older error back over it.
+        _describeError = null;
         TxtError.Text = message;
         TxtError.Visibility = Visibility.Visible;
     }
@@ -1054,6 +1146,7 @@ public partial class SecNumCloudAuditView : UserControl, IToolView
     {
         if (_disposed) return;
         ApplyLocalization();
+        _routeSelector?.Relocalize();
         if (HelpPanel.Visibility == Visibility.Visible)
         {
             TxtHelpContent.Text = L("ToolHelpSECNUMCLOUD").Replace("\\n", "\n");

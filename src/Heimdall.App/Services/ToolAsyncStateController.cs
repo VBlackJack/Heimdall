@@ -63,12 +63,18 @@ internal sealed class ToolAsyncStateController
         _controlsToDisable = controlsToDisable ?? [];
     }
 
-    public void Reset(bool showEmptyState = true)
+    /// <summary>
+    /// Puts the surface back to its idle state.
+    /// </summary>
+    /// <param name="showEmptyState">Whether the empty state is shown.</param>
+    /// <param name="keepError">
+    /// Leaves the error line as it is. Hiding it and showing it again would announce it again.
+    /// </param>
+    public void Reset(bool showEmptyState = true, bool keepError = false)
     {
-        if (_errorText is not null)
+        if (!keepError)
         {
-            _errorText.Text = string.Empty;
-            _errorText.Visibility = Visibility.Collapsed;
+            HideError();
         }
 
         if (_loadingBar is not null)
@@ -89,6 +95,16 @@ internal sealed class ToolAsyncStateController
         if (_statusText is not null)
         {
             _statusText.Text = string.Empty;
+        }
+    }
+
+    /// <summary>Empties and hides the error line, and changes nothing else.</summary>
+    public void HideError()
+    {
+        if (_errorText is not null)
+        {
+            _errorText.Text = string.Empty;
+            _errorText.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -141,6 +157,26 @@ internal sealed class ToolAsyncStateController
         {
             _statusText.Text = status;
         }
+    }
+
+    /// <summary>
+    /// Writes a shown error again, typically in the language the user just switched to.
+    /// Does nothing when no error is shown, and changes nothing but the text.
+    /// </summary>
+    /// <remarks>
+    /// It does not announce. The error is not a new event: the screen reader user heard it when it
+    /// happened, and the error region is assertive, so raising it here would interrupt what they
+    /// are doing, the language choice included, once per open tool.
+    /// </remarks>
+    /// <param name="message">The new wording of the error that is shown.</param>
+    public void RewriteError(string message)
+    {
+        if (_errorText is null || _errorText.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        _errorText.Text = message;
     }
 
     public void ShowResults(string? status = null)

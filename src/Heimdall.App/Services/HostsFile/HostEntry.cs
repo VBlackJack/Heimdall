@@ -180,6 +180,19 @@ public sealed class HostEntry : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>
+    /// Has the translated words of the row read again after a language change. A row without a
+    /// problem raises nothing for it, its problem text being empty in every language.
+    /// </summary>
+    internal void RefreshLocalizedTexts()
+    {
+        OnPropertyChanged(nameof(EnabledDisplay));
+        if (Problem != HostEntryProblem.None)
+        {
+            OnPropertyChanged(nameof(ProblemDisplay));
+        }
+    }
+
     private void OnProblemMayHaveChanged()
     {
         OnPropertyChanged(nameof(Problem));

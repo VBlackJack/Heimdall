@@ -43,6 +43,12 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
     private const int DefaultTimeoutMs = 60_000;
     private readonly ToolAsyncStateController _viewState;
 
+    // What the status line, the error and the output say, kept as recipes so that a language
+    // change can write them again. The error and the output are null when they are not ours.
+    private LocalizedText? _statusLine;
+    private LocalizedText? _errorLine;
+    private LocalizedText? _ownOutput;
+
     public ExternalToolWrapperView()
     {
         InitializeComponent();
@@ -67,7 +73,12 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
 
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
+        _statusLine = new LocalizedText(() => L("ExtToolStatusReady"));
+        _errorLine = null;
+        _ownOutput = null;
         ApplyLocalization();
 
         if (_toolInfo is null) return;
@@ -96,10 +107,13 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
                 user: null,
                 out args,
                 out _);
-            TxtError.Text = string.Format(
+            string rejectionKey = ExternalToolLaunchService.RejectionMessageKey(rejection!.Reason);
+            string rejectedToken = rejection.Token;
+            _errorLine = new LocalizedText(() => string.Format(
                 CultureInfo.CurrentCulture,
-                L(ExternalToolLaunchService.RejectionMessageKey(rejection!.Reason)),
-                rejection.Token);
+                L(rejectionKey),
+                rejectedToken));
+            TxtError.Text = _errorLine.Value;
             TxtError.Visibility = Visibility.Visible;
         }
 
@@ -108,7 +122,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         // Warn upfront if tool requires elevation (output won't be captured)
         if (_toolInfo.RequiresElevation)
         {
-            TxtStatus.Text = L("ExtToolElevationWarning");
+            ShowStatusLine(() => L("ExtToolElevationWarning"));
         }
 
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
@@ -133,10 +147,12 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         TxtOutput.Text = string.Empty;
         ResultsGrid.ItemsSource = null;
         ResultsGrid.Columns.Clear();
+        _errorLine = null;
+        _ownOutput = null;
 
         try
         {
-            var (exitCode, stdout, stderr) = await RunToolAsync(
+            var (exitCode, stdout, stderr, ownMessageKey) = await RunToolAsync(
                 _toolInfo.ExecutablePath, TxtArguments.Text, _cts.Token);
 
             if (_cts.Token.IsCancellationRequested) return;
@@ -144,6 +160,10 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
             if (exitCode != 0 && !string.IsNullOrWhiteSpace(stderr))
             {
                 _viewState.ShowError(stderr.Trim(), showEmptyState: false, keepResultsVisible: true);
+                if (ownMessageKey is not null)
+                {
+                    _errorLine = new LocalizedText(() => L(ownMessageKey));
+                }
             }
 
             var output = stdout;
@@ -163,17 +183,26 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
                 DisplayTextOutput(output);
             }
 
-            TxtStatus.Text = string.Format(CultureInfo.InvariantCulture,
-                L("ExtToolStatusComplete"), exitCode,
-                DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
+            // A sentence of ours never reads as a table, so it is in the text box.
+            if (ownMessageKey is not null)
+            {
+                _ownOutput = new LocalizedText(() => L(ownMessageKey));
+            }
+
+            string completedAt = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            ShowStatusLine(() => string.Format(CultureInfo.InvariantCulture,
+                L("ExtToolStatusComplete"), exitCode, completedAt));
         }
         catch (OperationCanceledException)
         {
-            _viewState.ShowError(L("ExtToolErrorTimeout"), L("ExtToolStatusTimeout"), showEmptyState: false);
+            _errorLine = new LocalizedText(() => L("ExtToolErrorTimeout"));
+            _viewState.ShowError(_errorLine.Value, showEmptyState: false);
+            ShowStatusLine(() => L("ExtToolStatusTimeout"));
         }
         catch (Exception ex)
         {
-            _viewState.ShowError(ex.Message, L("ExtToolStatusError"), showEmptyState: false);
+            _viewState.ShowError(ex.Message, showEmptyState: false);
+            ShowStatusLine(() => L("ExtToolStatusError"));
         }
         finally
         {
@@ -189,7 +218,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         catch { /* best effort */ }
     }
 
-    private async Task<(int ExitCode, string Stdout, string Stderr)> RunToolAsync(
+    private async Task<(int ExitCode, string Stdout, string Stderr, string? OwnMessageKey)> RunToolAsync(
         string exePath, string arguments, CancellationToken ct)
     {
         // Elevated processes require UseShellExecute=true, which prevents stdout redirect.
@@ -221,7 +250,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
 
             await process.WaitForExitAsync(ct);
 
-            return (process.ExitCode, await stdoutTask, await stderrTask);
+            return (process.ExitCode, await stdoutTask, await stderrTask, null);
         }
         catch (OperationCanceledException)
         {
@@ -241,7 +270,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
     /// Cannot capture stdout (Windows limitation), so the tool opens in its own window.
     /// No shell interpolation - arguments are passed directly to the process, not via cmd.exe.
     /// </summary>
-    private async Task<(int ExitCode, string Stdout, string Stderr)> RunElevatedToolAsync(
+    private async Task<(int ExitCode, string Stdout, string Stderr, string? OwnMessageKey)> RunElevatedToolAsync(
         string exePath, string arguments, CancellationToken ct)
     {
         try
@@ -260,7 +289,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
             process.Start();
             await process.WaitForExitAsync(ct);
 
-            return (process.ExitCode, L("ExtToolElevatedNoCapture"), "");
+            return (process.ExitCode, L("ExtToolElevatedNoCapture"), "", "ExtToolElevatedNoCapture");
         }
         catch (OperationCanceledException)
         {
@@ -272,7 +301,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
             // ERROR_CANCELLED - user declined UAC
-            return (-1, "", L("ExtToolElevationCancelled"));
+            return (-1, "", L("ExtToolElevationCancelled"), "ExtToolElevationCancelled");
         }
         finally
         {
@@ -306,7 +335,8 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         ResultsGrid.Visibility = Visibility.Visible;
         TxtOutput.Visibility = Visibility.Collapsed;
 
-        TxtStatus.Text = DescribeRowCount(_localizer, table.Rows.Count);
+        int rowCount = table.Rows.Count;
+        ShowStatusLine(() => DescribeRowCount(_localizer, rowCount));
     }
 
     private void DisplayTextOutput(string text)
@@ -351,7 +381,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         BtnRun.Content = L("ExtToolBtnRun");
         BtnStop.Content = L("ExtToolBtnStop");
         BtnCopy.Content = L("ToolBtnCopyToClipboard");
-        TxtStatus.Text = L("ExtToolStatusReady");
+        TxtStatus.Text = _statusLine?.Value ?? L("ExtToolStatusReady");
 
         System.Windows.Automation.AutomationProperties.SetName(BtnRun, L("ExtToolBtnRun"));
         System.Windows.Automation.AutomationProperties.SetName(BtnStop, L("ExtToolBtnStop"));
@@ -366,6 +396,31 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
         System.Windows.Automation.AutomationProperties.SetName(LoadingBar, L("ExtToolA11yLoading"));
     }
 
+    private void ShowStatusLine(Func<string> render)
+    {
+        _statusLine = new LocalizedText(render);
+        TxtStatus.Text = _statusLine.Value;
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+        if (_errorLine is not null)
+        {
+            _viewState.RewriteError(_errorLine.Value);
+        }
+
+        if (_ownOutput is not null)
+        {
+            TxtOutput.Text = _ownOutput.Value;
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = DescribeHelp();
+        }
+    }
+
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         if (HelpPanel.Visibility == Visibility.Visible)
@@ -374,13 +429,18 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
             return;
         }
 
+        TxtHelpContent.Text = DescribeHelp();
+        HelpPanel.Visibility = Visibility.Visible;
+    }
+
+    private string DescribeHelp()
+    {
         var desc = _toolInfo?.DescriptionKey is not null ? L(_toolInfo.DescriptionKey) : "";
         var exePath = _toolInfo?.ExecutablePath ?? "";
         var provider = _toolInfo?.ProviderName ?? "";
 
-        TxtHelpContent.Text = string.Format(CultureInfo.InvariantCulture,
+        return string.Format(CultureInfo.InvariantCulture,
             L("ExtToolHelpTemplate"), _toolInfo?.Name ?? "", desc, provider, exePath);
-        HelpPanel.Visibility = Visibility.Visible;
     }
 
     private void OnCloseHelpClick(object sender, RoutedEventArgs e)
@@ -404,6 +464,7 @@ public partial class ExternalToolWrapperView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _cts?.Cancel();
         _cts?.Dispose();
         try { if (_runningProcess is { HasExited: false }) _runningProcess.Kill(entireProcessTree: true); }

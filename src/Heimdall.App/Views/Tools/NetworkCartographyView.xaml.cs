@@ -389,7 +389,37 @@ public partial class NetworkCartographyView : UserControl, IToolView
             : Visibility.Visible;
     }
 
-    private CartographyRowViewModel ToRow(HostScanResult host)
+    /// <summary>
+    /// Words the translated cells and tooltips of the rows again. The rows stay, and with them
+    /// the selection, the sort and the scroll position.
+    /// </summary>
+    private void RewriteRowTexts()
+    {
+        // Each row is projected again from its own host. The rows are not in the order of the
+        // view model's list: they are appended as hosts answer, and the finished list is sorted.
+        for (var index = 0; index < _results.Count; index++)
+        {
+            var row = _results[index];
+            if (row.Host is null)
+            {
+                continue;
+            }
+
+            var fresh = ToRow(row.Host, row.ProjectedAtUtc);
+            row.TakeTranslatedTexts(fresh);
+            if (ResultsGrid.ItemContainerGenerator.ContainerFromItem(row) is DataGridRow container
+                && !string.IsNullOrEmpty(row.DetailTooltip))
+            {
+                container.ToolTip = row.DetailTooltip;
+            }
+        }
+    }
+
+    private CartographyRowViewModel ToRow(HostScanResult host) => ToRow(host, DateTime.UtcNow);
+
+    /// <param name="host">The host to show.</param>
+    /// <param name="projectedAtUtc">The moment the row's uptime is counted to.</param>
+    private CartographyRowViewModel ToRow(HostScanResult host, DateTime projectedAtUtc)
     {
         var openPortsList = host.Services.Where(s => s.IsOpen).Select(s => s.Port).OrderBy(p => p).ToList();
         var openPorts = openPortsList.AsEnumerable();
@@ -495,7 +525,7 @@ public partial class NetworkCartographyView : UserControl, IToolView
                 tooltipParts.Add($"{L("ToolNetMapTipSmbGuid")}: {host.SmbInfo.ServerGuid}");
             if (host.SmbInfo.ServerStartTime is not null)
             {
-                var uptime = DateTime.UtcNow - host.SmbInfo.ServerStartTime.Value;
+                var uptime = projectedAtUtc - host.SmbInfo.ServerStartTime.Value;
                 tooltipParts.Add($"{L("ToolNetMapTipUptime")}: {DescribeUptime(_localizer, uptime)}");
             }
         }
@@ -526,6 +556,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
 
         return new CartographyRowViewModel
         {
+            Host = host,
+            ProjectedAtUtc = projectedAtUtc,
             IpAddress = host.IpAddress,
             Hostname = host.Hostname ?? "-",
             OsGuess = osGuess,
@@ -595,7 +627,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"NetworkCartography CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = string.Format(L("StatusExportFailed"), ex.Message);
+            var reason = ex.Message;
+            _vm.ShowStatus(() => string.Format(L("StatusExportFailed"), reason));
         }
     }
 
@@ -633,7 +666,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"NetworkCartography Draw.io export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = string.Format(L("StatusExportFailed"), ex.Message);
+            var reason = ex.Message;
+            _vm.ShowStatus(() => string.Format(L("StatusExportFailed"), reason));
         }
     }
 
@@ -663,7 +697,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"NetworkCartography edit diagram failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = string.Format(L("ToolNetMapErrorEditDiagramFailed"), ex.Message);
+            var reason = ex.Message;
+            _vm.ShowStatus(() => string.Format(L("ToolNetMapErrorEditDiagramFailed"), reason));
         }
     }
 
@@ -710,7 +745,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
             return;
         }
 
-        _vm.StatusText = string.Format(L("ToolNetMapDetectingSubnet"), gateway.Name);
+        var gatewayName = gateway.Name;
+        _vm.ShowStatus(() => string.Format(L("ToolNetMapDetectingSubnet"), gatewayName));
 
         try
         {
@@ -718,18 +754,19 @@ public partial class NetworkCartographyView : UserControl, IToolView
             if (subnets.Count > 0)
             {
                 _vm.Subnet = subnets[0];
-                _vm.StatusText = DescribeDetectedSubnets(_localizer, subnets.Count, gateway.Name);
+                var subnetCount = subnets.Count;
+                _vm.ShowStatus(() => DescribeDetectedSubnets(_localizer, subnetCount, gatewayName));
                 TxtSubnet.ToolTip = subnets.Count > 1 ? string.Join("\n", subnets) : null;
             }
             else
             {
-                _vm.StatusText = L("ToolNetMapSubnetDetectFailed");
+                _vm.ShowStatus(() => L("ToolNetMapSubnetDetectFailed"));
             }
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"NetworkCartography subnet detection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = L("ToolNetMapSubnetDetectFailed");
+            _vm.ShowStatus(() => L("ToolNetMapSubnetDetectFailed"));
         }
     }
 
@@ -822,7 +859,9 @@ public partial class NetworkCartographyView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"KB clear failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _vm.StatusText = _localizer is null ? L(KbClearFailedKey) : DescribeKbClearFailure(ex, _localizer);
+            // The exception itself is kept: how it is worded depends on its type.
+            var failure = ex;
+            _vm.ShowStatus(() => _localizer is null ? L(KbClearFailedKey) : DescribeKbClearFailure(failure, _localizer));
         }
     }
 
@@ -871,6 +910,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
         {
             TxtHelpContent.Text = L("ToolHelpNETMAP").Replace("\\n", "\n");
         }
+        _routeSelector?.Relocalize();
+        RewriteRowTexts();
         _vm.RefreshLocalizedTexts();
         RefreshUiFromVm();
     }
@@ -899,22 +940,42 @@ public partial class NetworkCartographyView : UserControl, IToolView
     /// <summary>
     /// Row view model for DataGrid binding.
     /// </summary>
-    internal sealed class CartographyRowViewModel
+    internal sealed class CartographyRowViewModel : INotifyPropertyChanged
     {
+        /// <inheritdoc />
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        /// <summary>The host the row shows.</summary>
+        public HostScanResult? Host { get; init; }
+
+        /// <summary>When the row was projected from its host.</summary>
+        public DateTime ProjectedAtUtc { get; init; }
+
+        /// <summary>Takes the translated texts of a newer projection of the same host.</summary>
+        internal void TakeTranslatedTexts(CartographyRowViewModel fresh)
+        {
+            TlsStatus = fresh.TlsStatus;
+            CertStatus = fresh.CertStatus;
+            DetailTooltip = fresh.DetailTooltip;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TlsStatus)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CertStatus)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DetailTooltip)));
+        }
+
         public string IpAddress { get; init; } = "";
         public string? Hostname { get; init; }
         public string OsGuess { get; init; } = "";
         public string PortSummary { get; init; } = "";
         public string ServiceSummary { get; init; } = "";
-        public string TlsStatus { get; init; } = "";
+        public string TlsStatus { get; set; } = "";
         public string? CertSubject { get; init; }
         public string? CertExpires { get; init; }
         public string? CertAlgorithm { get; init; }
-        public string? CertStatus { get; init; }
+        public string? CertStatus { get; set; }
         public string PrimaryRoleName { get; init; } = "";
         public string Confidence { get; init; } = "";
         public string DetailsSummary { get; init; } = "";
-        public string DetailTooltip { get; init; } = "";
+        public string DetailTooltip { get; set; } = "";
         public string VlanSegment { get; set; } = "";
         public string Manufacturer { get; init; } = "";
         public string MacAddress { get; init; } = "";

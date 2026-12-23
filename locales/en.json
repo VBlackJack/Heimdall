@@ -4265,6 +4265,7 @@
   "ToolCertScanFoundCertificatesOne": "{0} certificate found",
   "ToolCertScanFoundPorts": "{0} ports scanned",
   "ToolCertScanFoundPortsOne": "{0} port scanned",
+  "ToolCertScanNoResults": "No TLS certificates found on the scanned ports.",
   "ToolCertScanPortHeader": "Port {0} ({1})",
   "ToolCertScanErrorCustomPorts": "Enter at least one valid port in the custom field.",
   "ToolCertCsvPort": "Port",

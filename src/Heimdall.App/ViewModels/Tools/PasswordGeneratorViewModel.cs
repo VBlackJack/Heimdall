@@ -691,7 +691,20 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     public bool ShowFloorSearchNotice => !string.IsNullOrEmpty(FloorSearchNoticeText);
 
     partial void OnFloorSearchNoticeTextChanged(string value)
-        => OnPropertyChanged(nameof(ShowFloorSearchNotice));
+    {
+        if (value.Length == 0)
+        {
+            _floorSearchNotice = null;
+        }
+
+        OnPropertyChanged(nameof(ShowFloorSearchNotice));
+    }
+
+    /// <summary>How <see cref="FloorSearchNoticeText"/> was worded, to word it again.</summary>
+    private LocalizedText? _floorSearchNotice;
+
+    /// <summary>The sentences <see cref="FloorNoticeText"/> is made of, in order.</summary>
+    private readonly List<LocalizedText> _floorNotices = [];
 
     /// <summary>The case mode of the mode on screen, or <c>null</c> where there is none.</summary>
     internal SyllableCase? CurrentCaseMode => CurrentMode switch
@@ -1164,6 +1177,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
         EffectiveLeetDigits = LeetDigits;
         EffectiveLeetSpecials = LeetSpecials;
         FloorOutOfReach = false;
+        _floorNotices.Clear();
         FloorNoticeText = string.Empty;
 
         var floor = EntropyFloorBits;
@@ -1461,7 +1475,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     /// What a search for the minimum found: whether it got there, the most it could reach, and
     /// the writing of what it found.
     /// </summary>
-    private readonly record struct FloorFound(bool Reached, double Ceiling, Func<string>? Apply);
+    private readonly record struct FloorFound(bool Reached, double Ceiling, Func<Func<string>>? Apply);
 
     /// <summary>
     /// The settings as they stood before a minimum moved them, which is everything a search is
@@ -1538,7 +1552,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     internal void ApplyFloorToSettings()
     {
         var floor = EntropyFloorBits;
-        var sentence = string.Empty;
+        Func<string>? sentence = null;
         var undo = _beforeFloor;
 
         // Back to the operator's own settings before deciding anything. A search that started
@@ -1598,7 +1612,9 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
         // the settings moved, and that announcement clears them both.
         RegenerateIfReady();
         _beforeFloor = undo;
-        FloorSearchNoticeText = sentence;
+        var notice = sentence is null ? null : new LocalizedText(sentence);
+        FloorSearchNoticeText = notice?.Value ?? string.Empty;
+        _floorSearchNotice = notice;
     }
 
     /// <summary>
@@ -1652,7 +1668,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
             return new FloorFound(true, ceiling, () =>
             {
                 Length = chosen;
-                return string.Format(
+                return () => string.Format(
                     L("ToolPwdGenFloorSetLength"),
                     chosen.ToString(CultureInfo.InvariantCulture),
                     floor.ToString(CultureInfo.InvariantCulture));
@@ -1697,7 +1713,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                         SyllableLength = l;
                         SyllableDigits = d;
                         SyllableSpecials = s;
-                        return DescribeFloorSetSyllable(_localizer, l, d, s, floor);
+                        return () => DescribeFloorSetSyllable(_localizer, l, d, s, floor);
                     });
                 }
             }
@@ -1748,7 +1764,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                         PassphraseWordCount = w;
                         PassphraseDigits = d;
                         PassphraseSpecials = s;
-                        return DescribeFloorSetPassphrase(_localizer, w, d, s, floor);
+                        return () => DescribeFloorSetPassphrase(_localizer, w, d, s, floor);
                     });
                 }
             }
@@ -1789,7 +1805,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
                 {
                     LeetDigits = d;
                     LeetSpecials = s;
-                    return DescribeFloorSetLeet(_localizer, d, s, floor);
+                    return () => DescribeFloorSetLeet(_localizer, d, s, floor);
                 });
             }
         }
@@ -1798,14 +1814,17 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     }
 
     private void NoteFloorRaise(string chosen, string used)
-        => FloorNoticeText = string.Format(L("ToolPwdGenFloorRaised"), chosen, used);
+    {
+        _floorNotices.Clear();
+        AppendNotice(() => string.Format(L("ToolPwdGenFloorRaised"), chosen, used));
+    }
 
     /// <summary>
     /// Says how many digits and specials the chosen length had room for, when it had room for
     /// fewer than were asked for.
     /// </summary>
     private void NoteCountsCut(int digits, int specials)
-        => AppendNotice(DescribeCountsCut(_localizer, digits, specials));
+        => AppendNotice(() => DescribeCountsCut(_localizer, digits, specials));
 
     /// <summary>The notice that the length was set for a syllable password.</summary>
     internal static string DescribeFloorSetSyllable(LocalizationManager? localizer, int length, int digits, int specials, int floor)
@@ -1858,7 +1877,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     /// without anybody noticing.
     /// </summary>
     private void NoteClassesNotPromised()
-        => AppendNotice(L("ToolPwdGenClassesNotPromised"));
+        => AppendNotice(() => L("ToolPwdGenClassesNotPromised"));
 
     /// <summary>
     /// Adds a sentence to the notice line, keeping what is already on it.
@@ -1867,10 +1886,36 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     /// The floor may have written first. Both things happened, so the line says both rather than
     /// the second one silently taking the place of the first.
     /// </remarks>
-    private void AppendNotice(string sentence)
-        => FloorNoticeText = string.IsNullOrEmpty(FloorNoticeText)
-            ? sentence
-            : FloorNoticeText + " " + sentence;
+    private void AppendNotice(Func<string> sentence)
+    {
+        _floorNotices.Add(new LocalizedText(sentence));
+        FloorNoticeText = JoinFloorNotices();
+    }
+
+    private string JoinFloorNotices() => string.Join(" ", _floorNotices.Select(notice => notice.Value));
+
+    /// <summary>
+    /// Words again, in the current language, the texts that describe the password on screen and
+    /// the settings it came from. Nothing is generated and no setting is written.
+    /// </summary>
+    internal void RefreshLocalizedTexts()
+    {
+        UpdateStrengthIndicator(LastEntropyBits);
+        UpdateWordListSummary();
+
+        if (_floorNotices.Count > 0)
+        {
+            FloorNoticeText = JoinFloorNotices();
+        }
+
+        if (_floorSearchNotice is { } searchNotice)
+        {
+            FloorSearchNoticeText = searchNotice.Value;
+        }
+
+        OnPropertyChanged(nameof(CustomSpecialsNotice));
+        OnPropertyChanged(nameof(PresetsUnreadableNotice));
+    }
 
     /// <summary>
     /// Brings the two position lists to the number of characters the current mode inserts,

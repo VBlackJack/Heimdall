@@ -43,6 +43,8 @@ public partial class BannerGrabberView : UserControl, IToolView
     private Action<string, string, ToolContext?>? _openToolAction;
     private Func<string, bool>? _isToolAvailable;
     private Action<bool>? _setBusy;
+    private LocalizedText? _viewError;
+    private bool _relocalizing;
     private readonly ToolAsyncStateController _viewState;
     private readonly ObservableCollection<BannerResult> _results = [];
     private readonly BannerGrabViewModel _vm;
@@ -75,7 +77,9 @@ public partial class BannerGrabberView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _openToolAction = ToolContextMenuHelper.GetOpenToolAction(context);
         _isToolAvailable = context?.IsToolAvailable;
         _setBusy = context?.SetBusyAction;
@@ -106,7 +110,7 @@ public partial class BannerGrabberView : UserControl, IToolView
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolBannerTitle");
-        BtnGrab.Content = L("ToolBannerBtnGrab");
+        UpdateGrabButtonLabel();
         BtnCopy.Content = L("ToolBannerBtnCopy");
         BtnExportCsv.Content = L("ToolBannerBtnExport");
 
@@ -115,7 +119,6 @@ public partial class BannerGrabberView : UserControl, IToolView
         ColBanner.Header = L("ToolBannerColBanner");
         ColResponseTime.Header = L("ToolBannerColTime");
 
-        System.Windows.Automation.AutomationProperties.SetName(BtnGrab, L("ToolBannerBtnGrab"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopy, L("ToolBannerBtnCopy"));
         System.Windows.Automation.AutomationProperties.SetName(TxtHost, L("ToolBannerHostLabel"));
         System.Windows.Automation.AutomationProperties.SetName(TxtPorts, L("ToolBannerPortsLabel"));
@@ -151,6 +154,55 @@ public partial class BannerGrabberView : UserControl, IToolView
 
         TxtHost.Tag = L("ToolWatermarkHostnameOrIp");
         TxtPorts.Tag = L("ToolWatermarkPortList");
+    }
+
+    /// <summary>Words the grab button by what a click on it does now.</summary>
+    private void UpdateGrabButtonLabel()
+    {
+        string label = _vm.IsGrabbing ? L("ToolBannerBtnStop") : L("ToolBannerBtnGrab");
+        BtnGrab.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnGrab, label);
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // The view model's changes must not reach RefreshUiFromVm, which rebuilds the rows and
+        // resets the panels: only the texts are written again, below.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        ApplyLocalization();
+        TxtProgressCount.Text = _vm.ProgressCountText;
+
+        // An export or clipboard failure is shown by the view alone: it is rewritten from its
+        // own recipe, never replaced by the view model's text.
+        if (_viewError is not null)
+        {
+            _viewState.RewriteError(_viewError.Value);
+        }
+        else if (_vm.ShowError)
+        {
+            _viewState.RewriteError(_vm.ErrorText);
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpBANNER").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
+
+        _routeSelector?.Relocalize();
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -284,8 +336,10 @@ public partial class BannerGrabberView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"BannerGrabber CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string detail = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusExportFailed"), detail));
             _viewState.ShowError(
-                string.Format(L("StatusExportFailed"), ex.Message),
+                _viewError.Value,
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -312,8 +366,10 @@ public partial class BannerGrabberView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"BannerGrabber clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string detail = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusClipboardCopyFailed"), detail));
             _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
+                _viewError.Value,
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -403,6 +459,11 @@ public partial class BannerGrabberView : UserControl, IToolView
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_relocalizing)
+        {
+            return;
+        }
+
         if (e.PropertyName is nameof(BannerGrabViewModel.Completed)
             or nameof(BannerGrabViewModel.ResultCountText))
         {
@@ -424,6 +485,9 @@ public partial class BannerGrabberView : UserControl, IToolView
 
     private void RefreshUiFromVm()
     {
+        // Every path below either hides the error or writes the view model's.
+        _viewError = null;
+
         if (_vm.IsGrabbing)
         {
             _setBusy?.Invoke(true);
@@ -460,19 +524,17 @@ public partial class BannerGrabberView : UserControl, IToolView
         ProgressPanel.Visibility = _vm.IsGrabbing ? Visibility.Visible : Visibility.Collapsed;
         TxtResultCount.Text = _vm.ResultCountText;
 
+        UpdateGrabButtonLabel();
+
         if (_vm.IsGrabbing)
         {
-            BtnGrab.Content = L("ToolBannerBtnStop");
             BtnGrab.Foreground = (System.Windows.Media.Brush)FindResource("ErrorTextBrush");
             BtnGrab.Style = (Style)FindResource("SecondaryButtonStyle");
-            System.Windows.Automation.AutomationProperties.SetName(BtnGrab, L("ToolBannerBtnStop"));
         }
         else
         {
-            BtnGrab.Content = L("ToolBannerBtnGrab");
             BtnGrab.ClearValue(Button.ForegroundProperty);
             BtnGrab.Style = (Style)FindResource("PrimaryButtonStyle");
-            System.Windows.Automation.AutomationProperties.SetName(BtnGrab, L("ToolBannerBtnGrab"));
         }
     }
 
@@ -483,9 +545,7 @@ public partial class BannerGrabberView : UserControl, IToolView
     private void ReportRouteStatus(string message)
     {
         // Through the ViewModel, which is what the view's own refresh reads back.
-        _vm.ShowError = false;
-        _vm.ErrorText = message;
-        _vm.ShowError = true;
+        _vm.ShowRouteStatus(message);
     }
 
     public void Dispose()
@@ -496,6 +556,7 @@ public partial class BannerGrabberView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         TxtHost.KeyDown -= OnHostKeyDown;

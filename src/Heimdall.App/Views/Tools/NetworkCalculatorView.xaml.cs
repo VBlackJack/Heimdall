@@ -37,6 +37,10 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
     private LocalizationManager? _localizer;
 
+    // Built from the values of the calculation, not from the boxes, which may have changed since.
+    private LocalizedText? _result;
+    private LocalizedText? _error;
+
     public NetworkCalculatorView()
     {
         InitializeComponent();
@@ -45,7 +49,9 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
 
         // Enter key handlers for single-line inputs
@@ -148,7 +154,7 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
         if (lines.Count == 0)
         {
-            ShowError(L("ToolNetCalcErrorNoCidrs"));
+            ShowError(() => L("ToolNetCalcErrorNoCidrs"));
             return;
         }
 
@@ -157,7 +163,8 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         {
             if (!TryParseCidr(line, out var network, out var prefix))
             {
-                ShowError(string.Format(L("ToolNetCalcErrorInvalidCidr"), line));
+                string rejected = line;
+                ShowError(() => string.Format(L("ToolNetCalcErrorInvalidCidr"), rejected));
                 return;
             }
             networks.Add((network, prefix));
@@ -194,18 +201,22 @@ public partial class NetworkCalculatorView : UserControl, IToolView
             supernetBroadcast = supernetNetwork | ~supernetMask;
         }
 
-        var sb = new StringBuilder();
-        sb.AppendLine(string.Format(L("ToolNetCalcSupernetResult"),
-            UintToIp(supernetNetwork), supernetPrefix));
-        sb.AppendLine(string.Format(L("ToolNetCalcSupernetRange"),
-            UintToIp(supernetNetwork), UintToIp(supernetBroadcast)));
-
         long totalHosts = (1L << (Ipv4Bits - supernetPrefix)) - 2;
         if (totalHosts < 0) totalHosts = 0;
-        sb.AppendLine(string.Format(L("ToolNetCalcSupernetHosts"), totalHosts.ToString("N0")));
 
-        ShowResult(sb.ToString().TrimEnd());
+        ShowResult(DescribeSupernet(supernetNetwork, supernetPrefix, supernetBroadcast, totalHosts));
     }
+
+    private Func<string> DescribeSupernet(uint network, int prefix, uint broadcast, long totalHosts) => () =>
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Format(L("ToolNetCalcSupernetResult"),
+            UintToIp(network), prefix));
+        sb.AppendLine(string.Format(L("ToolNetCalcSupernetRange"),
+            UintToIp(network), UintToIp(broadcast)));
+        sb.AppendLine(string.Format(L("ToolNetCalcSupernetHosts"), totalHosts.ToString("N0")));
+        return sb.ToString().TrimEnd();
+    };
 
     // ── Range to CIDR ───────────────────────────────────────────
 
@@ -216,7 +227,7 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         if (!IPAddress.TryParse(TxtStartIp.Text.Trim(), out var startAddr) ||
             !IPAddress.TryParse(TxtEndIp.Text.Trim(), out var endAddr))
         {
-            ShowError(L("ToolNetCalcErrorInvalidIpRange"));
+            ShowError(() => L("ToolNetCalcErrorInvalidIpRange"));
             return;
         }
 
@@ -225,11 +236,15 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
         if (start > end)
         {
-            ShowError(L("ToolNetCalcErrorStartAfterEnd"));
+            ShowError(() => L("ToolNetCalcErrorStartAfterEnd"));
             return;
         }
 
-        var cidrs = RangeToCidrs(start, end);
+        ShowResult(DescribeRange(RangeToCidrs(start, end)));
+    }
+
+    private Func<string> DescribeRange(IReadOnlyList<string> cidrs) => () =>
+    {
         var sb = new StringBuilder();
         sb.AppendLine(L("ToolNetCalcRangeResult"));
         foreach (var cidr in cidrs)
@@ -237,8 +252,8 @@ public partial class NetworkCalculatorView : UserControl, IToolView
             sb.AppendLine($"  {cidr}");
         }
 
-        ShowResult(sb.ToString().TrimEnd());
-    }
+        return sb.ToString().TrimEnd();
+    };
 
     // ── VLAN Planner ────────────────────────────────────────────
 
@@ -248,13 +263,13 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
         if (!int.TryParse(TxtHostsNeeded.Text.Trim(), out var hostsNeeded) || hostsNeeded <= 0)
         {
-            ShowError(L("ToolNetCalcErrorInvalidHostCount"));
+            ShowError(() => L("ToolNetCalcErrorInvalidHostCount"));
             return;
         }
 
         if (!IPAddress.TryParse(TxtBaseNetwork.Text.Trim(), out var baseAddr))
         {
-            ShowError(L("ToolNetCalcErrorInvalidBaseNetwork"));
+            ShowError(() => L("ToolNetCalcErrorInvalidBaseNetwork"));
             return;
         }
 
@@ -275,15 +290,21 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         long usableHosts = (1L << hostBits) - 2;
         if (usableHosts < 0) usableHosts = 0;
 
+        ShowResult(DescribeVlan(networkUint, prefix, mask, broadcastUint, usableHosts, hostsNeeded));
+    }
+
+    private Func<string> DescribeVlan(
+        uint network, int prefix, uint mask, uint broadcast, long usableHosts, int hostsNeeded) => () =>
+    {
         var sb = new StringBuilder();
         sb.AppendLine(string.Format(L("ToolNetCalcVlanNetwork"),
-            UintToIp(networkUint), prefix));
+            UintToIp(network), prefix));
         sb.AppendLine(string.Format(L("ToolNetCalcVlanSubnetMask"),
             UintToIp(mask)));
         sb.AppendLine(string.Format(L("ToolNetCalcVlanBroadcast"),
-            UintToIp(broadcastUint)));
+            UintToIp(broadcast)));
         sb.AppendLine(string.Format(L("ToolNetCalcVlanUsableRange"),
-            UintToIp(networkUint + 1), UintToIp(broadcastUint - 1)));
+            UintToIp(network + 1), UintToIp(broadcast - 1)));
         sb.AppendLine(string.Format(L("ToolNetCalcVlanUsableHosts"),
             usableHosts.ToString("N0")));
         sb.AppendLine(string.Format(L("ToolNetCalcVlanRequested"),
@@ -293,8 +314,8 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         sb.AppendLine(string.Format(L("ToolNetCalcVlanUtilization"),
             utilization.ToString("F1")));
 
-        ShowResult(sb.ToString().TrimEnd());
-    }
+        return sb.ToString().TrimEnd();
+    };
 
     // ── Helpers ─────────────────────────────────────────────────
 
@@ -315,15 +336,17 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         EmptyStatePanel.Visibility = Visibility.Visible;
     }
 
-    private void ShowError(string message)
+    private void ShowError(Func<string> render)
     {
-        TxtError.Text = message;
+        _error = new LocalizedText(render);
+        TxtError.Text = _error.Value;
         TxtError.Visibility = Visibility.Visible;
     }
 
-    private void ShowResult(string text)
+    private void ShowResult(Func<string> render)
     {
-        TxtResult.Text = text;
+        _result = new LocalizedText(render);
+        TxtResult.Text = _result.Value;
         EmptyStatePanel.Visibility = Visibility.Collapsed;
         ResultsPanel.Visibility = Visibility.Visible;
     }
@@ -419,6 +442,27 @@ public partial class NetworkCalculatorView : UserControl, IToolView
         return result;
     }
 
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+
+        // Only the texts: a result or an error that is hidden stays hidden.
+        if (_result is not null)
+        {
+            TxtResult.Text = _result.Value;
+        }
+
+        if (_error is not null)
+        {
+            TxtError.Text = _error.Value;
+        }
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpNETCALC").Replace("\\n", "\n");
+        }
+    }
+
     private void OnHelpClick(object sender, RoutedEventArgs e)
     {
         if (HelpPanel.Visibility == Visibility.Visible)
@@ -439,6 +483,7 @@ public partial class NetworkCalculatorView : UserControl, IToolView
 
     public void Dispose()
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         TxtSupernetInput.PreviewKeyDown -= OnSupernetInputPreviewKeyDown;
         GC.SuppressFinalize(this);
     }

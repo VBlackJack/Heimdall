@@ -33,6 +33,8 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _cts;
     private LocalizationManager? _localizer;
     private bool _gatewayConfigured;
+    private LocalizedText? _statusRecipe;
+    private LocalizedText? _errorRecipe;
 
     [ObservableProperty] private bool _isTracing;
     [ObservableProperty] private string _errorText = string.Empty;
@@ -79,7 +81,7 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
         MaxHops = inputs.MaxHops;
         ShowError = false;
         ErrorText = string.Empty;
-        StatusText = Lk("ToolTraceResolving");
+        SetStatus(() => Lk("ToolTraceResolving"));
         SessionCompleted = false;
         ProgressIndeterminate = false;
 
@@ -99,9 +101,9 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
             CurrentHop = progress.Current;
             MaxHops = progress.Total;
             ProgressIndeterminate = progress.Current == 0;
-            StatusText = progress.Current > 0
+            SetStatus(() => progress.Current > 0
                 ? string.Format(Lk("ToolTraceHopProgress"), progress.Current, progress.Total)
-                : Lk("ToolTraceResolving");
+                : Lk("ToolTraceResolving"));
         });
 
         var onHostname = new Progress<HopHostnameUpdate>(update =>
@@ -121,14 +123,12 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
             {
                 SessionCompleted = true;
                 ProgressIndeterminate = false;
-                StatusText = DescribeComplete(_localizer, Hops.Count);
+                int hops = Hops.Count;
+                SetStatus(() => DescribeComplete(_localizer, hops));
             }
             else if (!ct.IsCancellationRequested)
             {
-                // Text first, here and below: the view copies it when ShowError changes and
-                // ignores later changes.
-                ErrorText = Lk("ToolTraceGatewayNoRoute");
-                ShowError = true;
+                SetError(() => Lk("ToolTraceGatewayNoRoute"));
             }
         }
         catch (OperationCanceledException)
@@ -137,10 +137,9 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            ErrorText = FormatMessage(
-                _gatewayConfigured ? "ToolTunnelFailed" : "ToolTraceErrorResolve",
-                ex.Message);
-            ShowError = true;
+            string key = _gatewayConfigured ? "ToolTunnelFailed" : "ToolTraceErrorResolve";
+            string reason = ex.Message;
+            SetError(() => FormatMessage(key, reason));
         }
         finally
         {
@@ -160,6 +159,50 @@ public sealed partial class TracerouteViewModel : ObservableObject, IDisposable
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
+    }
+
+    /// <summary>
+    /// Writes the status and the error again in the current language. The hops and the trace
+    /// itself are left as they are.
+    /// </summary>
+    public void RefreshLocalizedTexts()
+    {
+        if (_statusRecipe is { } status)
+        {
+            StatusText = status.Value;
+            _statusRecipe = status;
+        }
+
+        if (_errorRecipe is { } error)
+        {
+            ErrorText = error.Value;
+            _errorRecipe = error;
+        }
+    }
+
+    // A text written from outside, a route notice for one, has no recipe: it must not be replaced
+    // by an older one at the next language change.
+    partial void OnStatusTextChanged(string value) => _statusRecipe = null;
+
+    partial void OnErrorTextChanged(string value) => _errorRecipe = null;
+
+    private void SetStatus(Func<string> render)
+    {
+        var status = new LocalizedText(render);
+        StatusText = status.Value;
+        _statusRecipe = status;
+    }
+
+    // Text first: the view copies it when ShowError changes and ignores later changes. A route
+    // notice may already be shown, so ShowError is lowered first: the failure is then a new one,
+    // shown and announced when it happens.
+    private void SetError(Func<string> render)
+    {
+        var error = new LocalizedText(render);
+        ShowError = false;
+        ErrorText = error.Value;
+        _errorRecipe = error;
+        ShowError = true;
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;

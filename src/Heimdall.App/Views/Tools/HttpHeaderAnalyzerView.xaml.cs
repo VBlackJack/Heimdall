@@ -277,6 +277,11 @@ public partial class HttpHeaderAnalyzerView : UserControl, IToolView
     private void OnLocaleChanged(string _)
     {
         ApplyLocalization();
+        _routeSelector?.Relocalize();
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpHTTPHEADERS").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
     }
 
     private string L(string key) => _localizer?[key] ?? key;

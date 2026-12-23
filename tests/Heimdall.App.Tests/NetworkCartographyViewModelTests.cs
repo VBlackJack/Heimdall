@@ -343,6 +343,138 @@ public sealed class NetworkCartographyViewModelTests : IDisposable
         await vm.WaitForInitialLoadAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefreshLocalizedTexts_WritesTheStatusOfAFinishedScanAgain(bool foundHosts)
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var vm = CreateViewModel();
+        vm.Initialize(localizer);
+        await vm.WaitForInitialLoadAsync();
+        vm.SetScanner(new FakeScanner
+        {
+            OnScan = (_, _, _, _) => Task.FromResult(
+                foundHosts ? CreateSnapshot("10.0.0.0/30", "10.0.0.1") : CreateSnapshot("10.0.0.0/30")),
+        });
+        vm.Subnet = "10.0.0.0/30";
+        await vm.ScanCommand.ExecuteAsync(null);
+        string english = vm.StatusText;
+
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.NotEqual(english, vm.StatusText);
+        Assert.Equal(
+            foundHosts
+                ? NetworkCartographyViewModel.DescribeComplete(
+                    localizer, 1, 1, 1, TimeSpan.Zero, System.Globalization.CultureInfo.CurrentCulture)
+                : localizer["ToolNetMapNoHostsFound"],
+            vm.StatusText);
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_KeepsTheReasonOfAFailedScan()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var vm = CreateViewModel();
+        vm.Initialize(localizer);
+        await vm.WaitForInitialLoadAsync();
+        vm.SetScanner(new FakeScanner
+        {
+            OnScan = (_, _, _, _) => throw new InvalidOperationException("reason from the scanner"),
+        });
+        vm.Subnet = "10.0.0.0/30";
+        await vm.ScanCommand.ExecuteAsync(null);
+
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.Equal(
+            string.Format(localizer["ToolNetMapErrorScanFailed"], "reason from the scanner"),
+            vm.StatusText);
+        Assert.True(vm.ShowError);
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_DuringAScan_WritesTheStatusAndProgressAgain()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanner = new FakeScanner
+        {
+            OnScan = async (_, _, _, _) =>
+            {
+                await release.Task;
+                return CreateSnapshot("10.0.0.0/30");
+            }
+        };
+        var vm = CreateViewModel();
+        vm.Initialize(localizer);
+        await vm.WaitForInitialLoadAsync();
+        vm.SetScanner(scanner);
+        vm.Subnet = "10.0.0.0/30";
+        var scan = vm.ScanCommand.ExecuteAsync(null);
+        string englishStatus = vm.StatusText;
+        Assert.NotEmpty(vm.ProgressText);
+
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.NotEqual(englishStatus, vm.StatusText);
+        Assert.Equal(string.Format(localizer["ToolNetMapStatusDiscovery"], 0, 2), vm.StatusText);
+        Assert.Equal(string.Format(localizer["ToolNetMapScanProgress"], 0, 2), vm.ProgressText);
+        Assert.True(vm.IsScanning);
+        release.SetResult();
+        await scan.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, scanner.ScanCallCount);
+        // The line the scan cleared stays cleared.
+        vm.RefreshLocalizedTexts();
+        Assert.Empty(vm.ProgressText);
+    }
+
+    [Fact]
+    public async Task RefreshLocalizedTexts_DoesNotBringBackTheLineBeforeOneWrittenAsIs()
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        var vm = CreateViewModel();
+        vm.Initialize(localizer);
+        await vm.WaitForInitialLoadAsync();
+        vm.ShowStatus(() => localizer["ToolNetMapKbCleared"]);
+        vm.StatusText = "gateway removed";
+
+        await localizer.SwitchLocaleAsync("fr");
+        vm.RefreshLocalizedTexts();
+
+        Assert.Equal("gateway removed", vm.StatusText);
+    }
+
+    [Fact]
+    public void ARow_TakesTheTranslatedTextsAndKeepsTheRest()
+    {
+        var row = new Heimdall.App.Views.Tools.NetworkCartographyView.CartographyRowViewModel
+        {
+            IpAddress = "10.0.0.1",
+            TlsStatus = "old tls",
+            DetailTooltip = "old tooltip",
+        };
+        var raised = new List<string?>();
+        row.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        row.TakeTranslatedTexts(new Heimdall.App.Views.Tools.NetworkCartographyView.CartographyRowViewModel
+        {
+            TlsStatus = "new tls",
+            CertStatus = "new certificate",
+            DetailTooltip = "new tooltip",
+        });
+
+        Assert.Equal("10.0.0.1", row.IpAddress);
+        Assert.Equal("new tls", row.TlsStatus);
+        Assert.Equal("new certificate", row.CertStatus);
+        Assert.Equal("new tooltip", row.DetailTooltip);
+        Assert.Contains(nameof(row.TlsStatus), raised);
+    }
+
     /// <summary>
     /// A finished scan compared with an older one that had another host: one new, one removed.
     /// </summary>

@@ -30,7 +30,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
 {
     private sealed class ScanProgressUpdate
     {
-        public required string Status { get; init; }
+        public required LocalizedText Status { get; init; }
 
         public required bool IsIndeterminate { get; init; }
 
@@ -54,6 +54,9 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
     }
 
     private LocalizationManager? _localizer;
+    private LocalizedText? _error;
+    private LocalizedText? _progressText;
+    private LocalizedText? _summary;
     private CancellationTokenSource? _cts;
     private SshGatewayDto? _selectedGateway;
     private ICredentialScanner? _scanner;
@@ -106,6 +109,40 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         _selectedGateway = gateway;
     }
 
+    /// <summary>
+    /// Writes the shown error, progress status and summary again in the current language, each
+    /// from the state it was first built from. It starts and stops nothing.
+    /// </summary>
+    public void RefreshLocalizedTexts()
+    {
+        if (ShowError && _error is not null)
+        {
+            ErrorMessage = _error.Value;
+        }
+
+        if (_progressText is not null)
+        {
+            ProgressStatus = _progressText.Value;
+        }
+
+        if (_summary is not null)
+        {
+            SummaryText = _summary.Value;
+        }
+    }
+
+    /// <summary>
+    /// Shows a sentence of the route selector. It says what happened once and keeps the language
+    /// it was written in.
+    /// </summary>
+    public void ShowRouteStatus(string message)
+    {
+        ShowError = false;
+        _error = LocalizedText.Fixed(message);
+        ErrorMessage = message;
+        ShowError = true;
+    }
+
     [RelayCommand]
     private async Task ScanAsync()
     {
@@ -117,13 +154,13 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         var host = Host.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
         if (!InputValidator.Validate(host, "Address"))
         {
-            SetError(Lk("ErrorInvalidHost"));
+            SetError(() => Lk("ErrorInvalidHost"));
             return;
         }
 
@@ -145,7 +182,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
             if (detectedServices.Count == 0)
             {
                 ScanResults = [];
-                SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
+                ShowSummary(scanFinished: true);
                 return;
             }
 
@@ -158,23 +195,19 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
             run.MarkCompleted();
             ScanResults = finalResults;
             ProgressValue = 100;
-            SummaryText = DefaultCredentialEngine.BuildSummaryText(ScanResults, CreateLocalize(), _localizer);
+            ShowSummary(scanFinished: true);
         }
         catch (OperationCanceledException)
         {
             // A stopped scan has not tested every service: it never reads as secured.
-            SummaryText = DefaultCredentialEngine.BuildSummaryText(
-                ScanResults,
-                CreateLocalize(),
-                _localizer,
-                scanFinished: false);
+            ShowSummary(scanFinished: false);
         }
         catch (Exception ex)
         {
             // Never the exception message: a library message can carry a command line, and with it a credential.
             Core.Logging.FileLogger.Warn(
                 $"DefaultCredential scanner failed: {ex.GetType().Name} (HResult 0x{ex.HResult:X8})");
-            SetError(ScanFailureMessage(ex, _selectedGateway is not null, Lk));
+            SetError(ScanFailureRecipe(ex, _selectedGateway is not null, Lk));
         }
         finally
         {
@@ -231,7 +264,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         ShowProgress = true;
         ProgressIsIndeterminate = true;
         ProgressValue = 0;
-        ProgressStatus = Lk("ToolDefCredDetecting");
+        ShowProgressStatus(new LocalizedText(() => Lk("ToolDefCredDetecting")));
 
         var detectedServices = new List<(int Port, string Service)>();
         var portsToScan = DefaultCredentialPresets.ServicePorts.Keys.ToList();
@@ -287,7 +320,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
 
             ShowProgress = true;
             ProgressIsIndeterminate = update.IsIndeterminate;
-            ProgressStatus = update.Status;
+            ShowProgressStatus(update.Status);
             ProgressValue = update.Total > 0
                 ? (int)(update.Completed * 100.0 / update.Total)
                 : 0;
@@ -295,11 +328,7 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
             if (update.ResultsSnapshot is not null)
             {
                 ScanResults = update.ResultsSnapshot;
-                SummaryText = DefaultCredentialEngine.BuildSummaryText(
-                    ScanResults,
-                    CreateLocalize(),
-                    _localizer,
-                    scanFinished: Volatile.Read(ref scanEnded) != 0);
+                ShowSummary(scanFinished: Volatile.Read(ref scanEnded) != 0);
             }
         });
 
@@ -323,7 +352,8 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
                         ct.ThrowIfCancellationRequested();
 
                         var (user, pass) = credentials[index];
-                        var statusText = string.Format(Lk("ToolDefCredTesting"), service, user, pass);
+                        var statusText = new LocalizedText(
+                            () => string.Format(Lk("ToolDefCredTesting"), service, user, pass));
                         progress.Report(new ScanProgressUpdate
                         {
                             Status = statusText,
@@ -402,16 +432,41 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
         ProgressValue = 0;
         ProgressStatus = string.Empty;
         ShowResults = false;
+        _error = null;
+        _progressText = null;
+        _summary = null;
         SummaryText = string.Empty;
         ScanResults = [];
         ShowEmptyState = false;
     }
 
-    private void SetError(string message)
+    private void SetError(Func<string> message)
     {
         ResetState();
-        ErrorMessage = message;
+        _error = new LocalizedText(message);
+        ErrorMessage = _error.Value;
         ShowError = true;
+    }
+
+    private void ShowProgressStatus(LocalizedText status)
+    {
+        _progressText = status;
+        ProgressStatus = status.Value;
+    }
+
+    /// <summary>
+    /// Shows the summary of the results as they are now. The recipe keeps them together with
+    /// whether the scan had finished: a later wording of a stopped scan still says it stopped.
+    /// </summary>
+    private void ShowSummary(bool scanFinished)
+    {
+        IReadOnlyList<CredTestResultDto> results = ScanResults;
+        _summary = new LocalizedText(() => DefaultCredentialEngine.BuildSummaryText(
+            results,
+            CreateLocalize(),
+            _localizer,
+            scanFinished));
+        SummaryText = _summary.Value;
     }
 
     /// <summary>The locale key of the message for a scan that failed.</summary>
@@ -428,20 +483,29 @@ public sealed partial class DefaultCredentialViewModel : ObservableObject, IDisp
     /// the kind of exception, with its type name, never its message.
     /// </summary>
     internal static string ScanFailureMessage(Exception ex, bool throughGateway, Func<string, string> localize)
+        => ScanFailureRecipe(ex, throughGateway, localize)();
+
+    /// <summary>
+    /// <see cref="ScanFailureMessage"/> as a recipe. It keeps the kind of the exception and not
+    /// the exception.
+    /// </summary>
+    private static Func<string> ScanFailureRecipe(Exception ex, bool throughGateway, Func<string, string> localize)
     {
         ArgumentNullException.ThrowIfNull(ex);
         ArgumentNullException.ThrowIfNull(localize);
 
-        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        string typeName = ex.GetType().Name;
         if (throughGateway)
         {
             // Through a gateway, any failure (a connect timeout included) is the gateway's.
-            return string.Format(culture, localize(ScanGatewayFailedKey), ex.GetType().Name);
+            return () => string.Format(
+                System.Globalization.CultureInfo.CurrentCulture, localize(ScanGatewayFailedKey), typeName);
         }
 
-        return ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException
+        bool timedOut = ex is Renci.SshNet.Common.SshOperationTimeoutException or TimeoutException;
+        return () => timedOut
             ? localize(ScanTimedOutKey)
-            : string.Format(culture, localize(ScanFailedKey), ex.GetType().Name);
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, localize(ScanFailedKey), typeName);
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;
