@@ -15,6 +15,8 @@
  */
 
 using System.Buffers.Binary;
+using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Ssh;
@@ -991,9 +993,10 @@ public static class SshConnectionFactory
         var recorder = new SshAuthenticationRecorder();
 
         // Private key authentication (with optional passphrase)
+        ExceptionDispatchInfo? skippedKey = null;
         if (!string.IsNullOrWhiteSpace(connectionParams.KeyPath))
         {
-            AddPrivateKeyMethod(methods, connectionParams, ownedResources, recorder);
+            skippedKey = AddPrivateKeyMethod(methods, connectionParams, ownedResources, recorder);
         }
 
         // Password authentication.
@@ -1052,6 +1055,18 @@ public static class SshConnectionFactory
             {
                 methods.Add(agentMethod);
             }
+        }
+
+        // Decided once every other method is in: an inherited key is skipped only if one of them is left.
+        if (skippedKey is not null)
+        {
+            if (methods.Count == 0)
+            {
+                skippedKey.Throw();
+            }
+
+            Core.Logging.FileLogger.Warn(
+                $"SSH: the inherited key could not be loaded and is skipped for {Core.Logging.LogIdentity.Profile(connectionParams.ProfileId)}.");
         }
 
         // Fallback: if still no auth method, add NoneAuthenticationMethod.
@@ -1135,7 +1150,8 @@ public static class SshConnectionFactory
         return File.Exists(autoCertPath) ? autoCertPath : null;
     }
 
-    private static void AddPrivateKeyMethod(
+    // Returns the load failure of an inherited key, for the caller to drop or raise.
+    private static ExceptionDispatchInfo? AddPrivateKeyMethod(
         ICollection<AuthenticationMethod> methods,
         SshConnectionParams connectionParams,
         ICollection<IDisposable>? ownedResources,
@@ -1172,12 +1188,29 @@ public static class SshConnectionFactory
             Core.Logging.FileLogger.Warn(
                 $"SSH key file could not be loaded; trying password fallback ({ex.GetType().Name} HResult=0x{ex.HResult:X8}).");
         }
+        catch (Exception ex) when (connectionParams.KeyIsInherited && IsKeyLoadFailure(ex))
+        {
+            keyFile?.Dispose();
+            return ExceptionDispatchInfo.Capture(ex);
+        }
         catch
         {
             keyFile?.Dispose();
             throw;
         }
+
+        return null;
     }
+
+    // Missing, unreadable, locked by a passphrase or not a key.
+    private static bool IsKeyLoadFailure(Exception ex) =>
+        ex is IOException
+            or UnauthorizedAccessException
+            or SshException
+            or FormatException
+            or ArgumentException
+            or NotSupportedException
+            or CryptographicException;
 
     private static bool CanFallBackToPasswordAfterKeyLoadFailure(
         Exception ex,

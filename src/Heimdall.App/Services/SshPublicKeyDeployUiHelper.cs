@@ -324,6 +324,7 @@ internal static class SshPublicKeyDeployUiHelper
                 LogicalPort = logicalPort,
                 Username = target.SshUsername ?? string.Empty,
                 KeyPath = string.IsNullOrWhiteSpace(target.SshKeyPath) ? null : target.SshKeyPath,
+                KeyIsInherited = SshKeyRotationOtherUsersMatcher.IsKeyInherited(ownKeyPath, target),
                 CertificatePath = string.IsNullOrWhiteSpace(target.SshCertificatePath) ? null : target.SshCertificatePath,
                 ProxyType = logicalHost is not null ? SshProxyType.None : target.SshProxyType,
                 ProxyHost = logicalHost is not null || string.IsNullOrWhiteSpace(target.SshProxyHost) ? null : target.SshProxyHost.Trim(),

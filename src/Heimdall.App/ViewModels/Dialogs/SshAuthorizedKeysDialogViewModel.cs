@@ -636,6 +636,7 @@ public sealed partial class SshAuthorizedKeysDialogViewModel : ObservableObject
                 LogicalPort = logicalPort,
                 Username = _target.SshUsername ?? string.Empty,
                 KeyPath = string.IsNullOrWhiteSpace(_target.SshKeyPath) ? null : _target.SshKeyPath,
+                KeyIsInherited = SshKeyRotationOtherUsersMatcher.IsKeyInherited(_ownKeyPath, _target),
                 CertificatePath = string.IsNullOrWhiteSpace(_target.SshCertificatePath) ? null : _target.SshCertificatePath,
                 Password = password,
                 KeyPassphrase = passphrase,

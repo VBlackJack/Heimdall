@@ -166,6 +166,7 @@ public sealed partial class SshKeyRotationDialogViewModel
                 LogicalPort = context.LogicalPort,
                 Username = Target.SshUsername ?? string.Empty,
                 KeyPath = string.IsNullOrWhiteSpace(Target.SshKeyPath) ? null : Target.SshKeyPath,
+                KeyIsInherited = SshKeyRotationOtherUsersMatcher.IsKeyInherited(owner._ownKeyPath, Target),
                 CertificatePath = string.IsNullOrWhiteSpace(Target.SshCertificatePath) ? null : Target.SshCertificatePath,
                 Password = currentPassword,
                 KeyPassphrase = currentPassphrase,

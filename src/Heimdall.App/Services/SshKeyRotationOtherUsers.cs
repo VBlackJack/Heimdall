@@ -85,6 +85,10 @@ internal static class SshKeyRotationOtherUsersMatcher
 {
     private const int MaxPublicKeyFileBytes = 64 * 1024;
 
+    /// <summary>Whether the key of <paramref name="effective"/> is not one the profile names itself.</summary>
+    public static bool IsKeyInherited(string? ownKeyPath, ServerProfileDto effective) =>
+        string.IsNullOrWhiteSpace(ownKeyPath) && !string.IsNullOrWhiteSpace(effective.SshKeyPath);
+
     /// <summary>Every local and shared profile and gateway that uses the old key on the target's server.</summary>
     public static SshKeyOtherUsers Find(
         ServerProfileDto target,
