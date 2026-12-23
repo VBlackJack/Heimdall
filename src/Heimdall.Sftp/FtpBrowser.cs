@@ -17,6 +17,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
@@ -44,6 +45,18 @@ public sealed class FtpBrowser
 
     /// <summary>Length of a permission string that carries the entry type as its first character.</summary>
     private const int TypedPermissionsLength = 10;
+
+    /// <summary>Text of the RMD refusal that says the folder still holds something.</summary>
+    private const string NotEmptyReplyText = "not empty";
+
+    /// <summary>What a Unix LIST line puts between the name of a link and its target.</summary>
+    private const string LinkArrow = " -> ";
+
+    /// <summary>Attempts at removing the temporary file of a cancelled upload.</summary>
+    private const int CancelledUploadRollbackAttempts = 3;
+
+    /// <summary>Lets the server finish with a cut transfer before each of those attempts.</summary>
+    private static readonly TimeSpan CancelledUploadRollbackPause = TimeSpan.FromMilliseconds(250);
     private const X509ChainStatusFlags NonOverridableChainErrors =
         X509ChainStatusFlags.NotTimeValid
         | X509ChainStatusFlags.NotTimeNested
@@ -78,6 +91,13 @@ public sealed class FtpBrowser
     /// <summary>How long a synchronous disconnect waits for the operation lock before forcing the teardown.</summary>
     private static readonly TimeSpan DefaultDisconnectLockTimeout = TimeSpan.FromMilliseconds(250);
     private readonly TimeSpan _disconnectLockTimeout;
+
+    /// <summary>The further wait of a disconnect when the lock is held by a cancelled upload's rollback.</summary>
+    private static readonly TimeSpan DefaultCancelledRollbackDisconnectTimeout = TimeSpan.FromSeconds(3);
+    private readonly TimeSpan _cancelledRollbackDisconnectTimeout = DefaultCancelledRollbackDisconnectTimeout;
+
+    /// <summary>True only while the temporary file of a cancelled upload is being removed.</summary>
+    private volatile bool _cancelledUploadRollbackRunning;
 
     /// <summary>How long a parent listing read by a delete may answer for another file of that folder.</summary>
     private static readonly TimeSpan KeptListingLifetime = TimeSpan.FromSeconds(10);
@@ -139,12 +159,14 @@ public sealed class FtpBrowser
     }
 
     /// <summary>
-    /// Lets a test choose the disconnect bound, the way the SFTP browser does. With the default
-    /// bound, a test that holds the lock races its own clock against it.
+    /// Lets a test choose the disconnect bounds, the way the SFTP browser does. With the default
+    /// bounds, a test that holds the lock races its own clock against them.
     /// </summary>
-    internal FtpBrowser(TimeSpan disconnectLockTimeout)
+    internal FtpBrowser(TimeSpan disconnectLockTimeout, TimeSpan? cancelledRollbackDisconnectTimeout = null)
         : this(new FtpsCertificateStore(), RejectingFtpsCertificateVerifier.Instance, disconnectLockTimeout)
     {
+        _cancelledRollbackDisconnectTimeout =
+            cancelledRollbackDisconnectTimeout ?? DefaultCancelledRollbackDisconnectTimeout;
     }
 
     /// <summary>Lets a test age the kept parent listing.</summary>
@@ -535,7 +557,17 @@ public sealed class FtpBrowser
             }
             catch
             {
-                await RollbackUploadTempFileAsync(client, tempRemotePath).ConfigureAwait(false);
+                bool cancelled = ct.IsCancellationRequested;
+                _cancelledUploadRollbackRunning = cancelled;
+                try
+                {
+                    await RollbackUploadTempFileAsync(client, tempRemotePath, cancelled).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _cancelledUploadRollbackRunning = false;
+                }
+
                 throw;
             }
         }
@@ -744,6 +776,59 @@ public sealed class FtpBrowser
             }
         }
 
+        try
+        {
+            await RemoveEmptyDirectoryAsync(client, path, ct).ConfigureAwait(false);
+        }
+        catch (FtpCommandException refusal) when (!ct.IsCancellationRequested
+            && client.HasFeature(FtpCapability.MLST)
+            && refusal.Message.Contains(NotEmptyReplyText, StringComparison.OrdinalIgnoreCase))
+        {
+            await RemoveUnlistedLinksAsync(client, path, depth, refusal, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// For a folder MLSD shows as empty while RMD says it is not: some servers leave links out of
+    /// MLSD. LIST -a is read once, and only when it shows nothing but links are they removed and RMD
+    /// sent again. Anything else rethrows the refusal with nothing more removed.
+    /// </summary>
+    private static async Task RemoveUnlistedLinksAsync(
+        AsyncFtpClient client,
+        string path,
+        int depth,
+        FtpCommandException refusal,
+        CancellationToken ct)
+    {
+        List<FtpListItem> remaining = [];
+        try
+        {
+            remaining = await ReadCheckedChildrenAsync(
+                client, path, FtpListOption.ForceList | FtpListOption.AllFiles, depth, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A cancelled listing can surface as another error; it is not a refused delete.
+            ct.ThrowIfCancellationRequested();
+            FileLogger.Warn($"FtpBrowser: full listing after a refused RMD failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            ExceptionDispatchInfo.Throw(refusal);
+        }
+
+        if (remaining.Count == 0
+            || remaining.Exists(static child => ClassifyForDelete(child) != RemoteEntryKind.SymbolicLink))
+        {
+            ct.ThrowIfCancellationRequested();
+            ExceptionDispatchInfo.Throw(refusal);
+        }
+
+        foreach (FtpListItem link in remaining)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            // DELE only: no RMD may reach what a link points to.
+            await client.DeleteFile(path.TrimEnd('/') + "/" + link.Name, ct).ConfigureAwait(false);
+        }
+
         await RemoveEmptyDirectoryAsync(client, path, ct).ConfigureAwait(false);
     }
 
@@ -779,6 +864,11 @@ public sealed class FtpBrowser
             }
 
             ThrowIfRewritten(client, path.TrimEnd('/') + "/" + child.Name);
+            if (IsNameTrimmedByParser(child))
+            {
+                throw new RemoteNameRefusedException(RemoteNameRefusalReason.NameNotSendable, child.Name);
+            }
+
             if (!names.Add(child.Name))
             {
                 throw new RemoteNameRefusedException(RemoteNameRefusalReason.RepeatedName, child.Name);
@@ -786,6 +876,26 @@ public sealed class FtpBrowser
         }
 
         return children;
+    }
+
+    /// <summary>
+    /// Whether the Unix LIST parser dropped white space ending the name, so that the path built from
+    /// it would lead elsewhere. MLSD and DOS lines carry no permissions and are not judged.
+    /// </summary>
+    private static bool IsNameTrimmedByParser(FtpListItem item)
+    {
+        if (string.IsNullOrEmpty(item.RawPermissions) || item.Input is null)
+        {
+            return false;
+        }
+
+        string line = item.Input.TrimEnd('\r', '\n');
+        if (!string.IsNullOrEmpty(item.LinkTarget))
+        {
+            return !line.Contains(item.Name + LinkArrow, StringComparison.Ordinal);
+        }
+
+        return line != line.TrimEnd() && item.Name == item.Name.TrimEnd();
     }
 
     /// <summary>Lists every folder below, removing nothing and entering no link.</summary>
@@ -1101,7 +1211,10 @@ public sealed class FtpBrowser
         // for the whole of a stalled transfer. When the lock is not obtained the client is
         // torn down under the operation that holds it, which is what unblocks that
         // operation.
-        bool lockTaken = _opLock.Wait(_disconnectLockTimeout);
+        // The rollback of a cancelled upload pauses and may reconnect. It is bounded, and tearing
+        // the client down under it leaves the temporary file on the server, so it gets longer.
+        bool lockTaken = _opLock.Wait(_disconnectLockTimeout)
+            || (_cancelledUploadRollbackRunning && _opLock.Wait(_cancelledRollbackDisconnectTimeout));
         bool disconnected;
         try
         {
@@ -1573,19 +1686,64 @@ public sealed class FtpBrowser
         }
     }
 
-    private static async Task RollbackUploadTempFileAsync(AsyncFtpClient client, string tempRemotePath)
+    /// <summary>
+    /// Removes what a failed upload left, without ever throwing. After a cancellation a server can
+    /// answer errors for a moment while it ends the transfer, so the attempt is repeated; a dead
+    /// link is given up at once, since the operation lock is held meanwhile.
+    /// </summary>
+    private static async Task RollbackUploadTempFileAsync(
+        AsyncFtpClient client,
+        string tempRemotePath,
+        bool cancelled)
     {
-        try
+        int attempts = cancelled ? CancelledUploadRollbackAttempts : 1;
+        Exception? failure = null;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            if (await client.FileExists(tempRemotePath, CancellationToken.None).ConfigureAwait(false))
+            if (cancelled)
             {
-                await client.DeleteFile(tempRemotePath, CancellationToken.None).ConfigureAwait(false);
+                await Task.Delay(CancelledUploadRollbackPause, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            try
+            {
+                if (await client.FileExists(tempRemotePath, CancellationToken.None).ConfigureAwait(false))
+                {
+                    await client.DeleteFile(tempRemotePath, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
+
+                failure = null;
+            }
+            catch (FtpException ex) when (!IsConnectionFailure(ex))
+            {
+                failure = ex;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                break;
             }
         }
-        catch (Exception ex)
+
+        if (failure is not null)
         {
-            FileLogger.Warn($"FTP temp upload rollback failed ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            FileLogger.Warn($"FTP temp upload rollback failed ({failure.GetType().Name}, HResult 0x{failure.HResult:X8}).");
         }
+    }
+
+    /// <summary>Whether a timeout or a socket error is the exception or one it wraps.</summary>
+    private static bool IsConnectionFailure(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException or IOException or SocketException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static X509Certificate2 CopyCertificate(X509Certificate certificate)
