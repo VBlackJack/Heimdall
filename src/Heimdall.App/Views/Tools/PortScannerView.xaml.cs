@@ -585,6 +585,7 @@ public partial class PortScannerView : UserControl, IToolView
     {
         if (_disposed) return;
         ApplyLocalization();
+        _routeSelector?.Relocalize();
         if (HelpPanel.Visibility == Visibility.Visible)
         {
             TxtHelpContent.Text = L("ToolHelpPORTSCAN").Replace("\\n", "\n");

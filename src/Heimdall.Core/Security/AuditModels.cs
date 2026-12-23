@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+using System.Diagnostics.CodeAnalysis;
+using Heimdall.Core.Localization;
+
 namespace Heimdall.Core.Security;
 
 // ── Enumerations ─────────────────────────────────────────────────────
@@ -78,8 +81,25 @@ public sealed class AuditReport
 /// </summary>
 public sealed class AuditChapter
 {
+    private LocalizedText _name = LocalizedText.Fixed("");
+
+    /// <summary>A chapter whose texts are set by an object initializer.</summary>
+    public AuditChapter()
+    {
+    }
+
+    /// <summary>A chapter whose name is worded again, in the current language, at each read.</summary>
+    [SetsRequiredMembers]
+    public AuditChapter(string id, Func<string> name, string secNumCloudRef)
+    {
+        Id = id;
+        Name = string.Empty; // Satisfies the required member; the recipe replaces it.
+        _name = new LocalizedText(name);
+        SecNumCloudRef = secNumCloudRef;
+    }
+
     public required string Id { get; init; }
-    public required string Name { get; init; }
+    public required string Name { get => _name.Value; init => _name = LocalizedText.Fixed(value); }
     public required string SecNumCloudRef { get; init; }
     public List<AuditCheck> Checks { get; init; } = [];
 
@@ -94,11 +114,29 @@ public sealed class AuditChapter
 /// </summary>
 public sealed class AuditCheck
 {
+    private LocalizedText _name = LocalizedText.Fixed("");
+    private LocalizedText _summary = LocalizedText.Fixed("");
+
+    /// <summary>A check whose texts are set by an object initializer.</summary>
+    public AuditCheck()
+    {
+    }
+
+    /// <summary>A check whose name is worded again, in the current language, at each read.</summary>
+    [SetsRequiredMembers]
+    public AuditCheck(string id, Func<string> name, string secNumCloudClause)
+    {
+        Id = id;
+        Name = string.Empty; // Satisfies the required member; the recipe replaces it.
+        _name = new LocalizedText(name);
+        SecNumCloudClause = secNumCloudClause;
+    }
+
     public required string Id { get; init; }
-    public required string Name { get; init; }
+    public required string Name { get => _name.Value; init => _name = LocalizedText.Fixed(value); }
     public required string SecNumCloudClause { get; init; }
     public AuditStatus Status { get; set; } = AuditStatus.Skipped;
-    public string Summary { get; set; } = "";
+    public string Summary { get => _summary.Value; set => _summary = LocalizedText.Fixed(value); }
     public List<AuditEvidence> Evidence { get; init; } = [];
 
     /// <summary>
@@ -106,6 +144,10 @@ public sealed class AuditCheck
     /// its status but left out of the compliance score.
     /// </summary>
     public bool IsInformational { get; init; }
+
+    /// <summary>Sets a summary that is worded again, in the current language, at each read.</summary>
+    /// <param name="summary">Words the summary; it must capture values that do not change later.</param>
+    public void SetSummary(Func<string> summary) => _summary = new LocalizedText(summary);
 }
 
 /// <summary>The compliance score of an audit: passed checks over the checks that were scored.</summary>
@@ -155,7 +197,32 @@ public sealed record AuditTally(int Pass, int Warning, int Fail, int Error);
 /// </summary>
 public sealed class AuditEvidence
 {
+    private LocalizedText _detail = LocalizedText.Fixed("");
+    private LocalizedText _rawData = LocalizedText.Fixed("");
+
+    /// <summary>Evidence whose texts are set by an object initializer.</summary>
+    public AuditEvidence()
+    {
+    }
+
+    /// <summary>Evidence whose detail is worded again, in the current language, at each read.</summary>
+    [SetsRequiredMembers]
+    public AuditEvidence(string host, Func<string> detail)
+    {
+        Host = host;
+        Detail = string.Empty; // Satisfies the required member; the recipe replaces it.
+        _detail = new LocalizedText(detail);
+    }
+
+    /// <summary>Evidence whose detail and raw data are both worded again at each read.</summary>
+    [SetsRequiredMembers]
+    public AuditEvidence(string host, Func<string> detail, Func<string> rawData)
+        : this(host, detail)
+    {
+        _rawData = new LocalizedText(rawData);
+    }
+
     public required string Host { get; init; }
-    public required string Detail { get; init; }
-    public string RawData { get; init; } = "";
+    public required string Detail { get => _detail.Value; init => _detail = LocalizedText.Fixed(value); }
+    public string RawData { get => _rawData.Value; init => _rawData = LocalizedText.Fixed(value); }
 }

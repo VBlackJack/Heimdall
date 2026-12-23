@@ -35,6 +35,12 @@ namespace Heimdall.App.ViewModels.Tools;
 public interface ICertProber
 {
     /// <summary>
+    /// Opens the route the probes share, before the first of them, and throws when it cannot
+    /// be opened. A prober that reaches its targets directly has nothing to open.
+    /// </summary>
+    Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
     /// Retrieves a certificate from a host:port. Returns null on failure.
     /// Caller must dispose the returned <see cref="CertProbeResult"/>.
     /// </summary>
@@ -56,6 +62,10 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
     private CancellationTokenSource? _cts;
     private SshGatewayDto? _selectedGateway;
     private ICertProber? _prober;
+    private LocalizedText? _error;
+    private LocalizedText? _progressText;
+    private LocalizedText? _detailsText;
+    private LocalizedText? _summaryText;
 
     [ObservableProperty] private string _host = string.Empty;
     [ObservableProperty] private string _port = string.Empty;
@@ -83,6 +93,9 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
     [ObservableProperty] private IReadOnlyList<CertInspectionSummary> _scanResults = [];
     [ObservableProperty] private string _scanSummaryText = string.Empty;
 
+    /// <summary>The host of the listed scan results, whatever the host box holds since.</summary>
+    public string ScannedHost { get; private set; } = string.Empty;
+
     /// <summary>
     /// True when Port is empty, triggering multi-port scan mode.
     /// </summary>
@@ -108,6 +121,45 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         _selectedGateway = gateway;
     }
 
+    /// <summary>
+    /// Writes the shown error, progress count, details report and scan summary again in the
+    /// current language, each from what it was first built from.
+    /// </summary>
+    public void RefreshLocalizedTexts()
+    {
+        if (ShowError && _error is not null)
+        {
+            ErrorMessage = _error.Value;
+        }
+
+        if (_progressText is not null)
+        {
+            ProgressCount = _progressText.Value;
+        }
+
+        if (_detailsText is not null)
+        {
+            SingleDetailsText = _detailsText.Value;
+        }
+
+        if (_summaryText is not null)
+        {
+            ScanSummaryText = _summaryText.Value;
+        }
+    }
+
+    /// <summary>
+    /// Shows a sentence of the route selector. It says what happened once and keeps the language
+    /// it was written in.
+    /// </summary>
+    public void ShowRouteStatus(string message)
+    {
+        ShowError = false;
+        _error = LocalizedText.Fixed(message);
+        ErrorMessage = message;
+        ShowError = true;
+    }
+
     [RelayCommand]
     private async Task CheckAsync()
     {
@@ -131,19 +183,19 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         var host = Host.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
         if (!InputValidator.Validate(host, "Address"))
         {
-            SetError(Lk("ErrorInvalidHost"));
+            SetError(() => Lk("ErrorInvalidHost"));
             return;
         }
 
         if (!int.TryParse(Port.Trim(), out var port) || port is <= 0 or > 65535)
         {
-            SetError(Lk("ToolCertErrorInvalidPort"));
+            SetError(() => Lk("ToolCertErrorInvalidPort"));
             return;
         }
 
@@ -162,7 +214,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
             var probeResult = await prober.ProbeAsync(host, port, _cts.Token);
             if (probeResult is null)
             {
-                SetError(string.Format(Lk("ToolCertErrorConnection"), Lk("ToolCertErrorNoCertificate")));
+                SetError(() => string.Format(Lk("ToolCertErrorConnection"), Lk("ToolCertErrorNoCertificate")));
                 return;
             }
 
@@ -170,21 +222,25 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
             {
                 var summary = CertInspectorEngine.BuildSummary(probeResult, host, port);
                 SingleResult = summary;
-                SingleDetailsText = CertInspectorEngine.BuildDetailsText(summary, host, CreateLocalize(), _localizer);
+                // The host of this check, not the one the box holds when the language changes.
+                _detailsText = new LocalizedText(
+                    () => CertInspectorEngine.BuildDetailsText(summary, host, CreateLocalize(), _localizer));
+                SingleDetailsText = _detailsText.Value;
                 ShowSingleResult = true;
             }
         }
         catch (OperationCanceledException)
         {
-            SetError(Lk("ToolCertErrorTimeout"));
+            SetError(() => Lk("ToolCertErrorTimeout"));
         }
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"CertInspector certificate retrieval failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            var errorMessage = _selectedGateway is not null
-                ? string.Format(Lk("ToolTunnelFailed"), ex.Message)
-                : string.Format(Lk("ToolCertErrorConnection"), ex.Message);
-            SetError(errorMessage);
+            bool throughGateway = _selectedGateway is not null;
+            string detail = ex.Message;
+            SetError(() => throughGateway
+                ? string.Format(Lk("ToolTunnelFailed"), detail)
+                : string.Format(Lk("ToolCertErrorConnection"), detail));
         }
         finally
         {
@@ -200,20 +256,20 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         var host = Host.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
         if (!InputValidator.Validate(host, "Address"))
         {
-            SetError(Lk("ErrorInvalidHost"));
+            SetError(() => Lk("ErrorInvalidHost"));
             return;
         }
 
         var ports = GetScanPorts();
         if (ports.Count == 0)
         {
-            SetError(Lk("ToolCertScanErrorCustomPorts"));
+            SetError(() => Lk("ToolCertScanErrorCustomPorts"));
             return;
         }
 
@@ -227,7 +283,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         ProgressMax = ports.Count;
         ProgressValue = 0;
         ProgressPercent = "0%";
-        ProgressCount = string.Format(Lk("ToolCertScanProgress"), 0, ports.Count);
+        ShowProgressCount(0, ports.Count);
         IsChecking = true;
 
         var prober = _prober ?? new DefaultProber(_selectedGateway);
@@ -238,13 +294,32 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             ProgressValue = state.Completed;
             ProgressPercent = $"{(int)(state.Completed * 100.0 / state.Total)}%";
-            ProgressCount = string.Format(Lk("ToolCertScanProgress"), state.Completed, state.Total);
+            ShowProgressCount(state.Completed, state.Total);
         });
 
         var completed = 0;
 
         try
         {
+            // Once, before the ports: a port that does not answer is skipped without a word,
+            // and a gateway that fails must not be taken for that.
+            try
+            {
+                await prober.ConnectAsync(ct);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                SetError(() => Lk("ToolCertErrorTimeout"));
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Core.Logging.FileLogger.Warn($"CertInspector gateway connection failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                string detail = ex.Message;
+                SetError(() => string.Format(Lk("ToolTunnelFailed"), detail));
+                return;
+            }
+
             using var semaphore = new SemaphoreSlim(CertInspectorEngine.MaxConcurrentProbes);
 
             var tasks = ports.Select(async port =>
@@ -312,7 +387,8 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"CertInspector scan failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            SetError(string.Format(Lk("ToolCertErrorConnection"), ex.Message));
+            string detail = ex.Message;
+            SetError(() => string.Format(Lk("ToolCertErrorConnection"), detail));
             fatalError = true;
         }
         finally
@@ -327,13 +403,20 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         if (fatalError)
             return;
 
-        ShowScanResults = true;
-
         List<CertInspectionSummary> sorted;
         lock (collectedResults)
         {
             sorted = collectedResults.OrderBy(result => result.Port).ToList();
         }
+
+        // A scan stopped before its last port cannot say that there is nothing to find.
+        if (sorted.Count == 0 && ct.IsCancellationRequested && completed < ports.Count)
+        {
+            ShowEmptyState = true;
+            return;
+        }
+
+        ShowScanResults = true;
 
         if (sorted.Count == 0)
         {
@@ -341,22 +424,28 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         }
         else
         {
+            ScannedHost = host;
             ScanResults = sorted;
-            ScanSummaryText = string.Format(
-                Lk("ToolCertScanFound"),
-                _localizer?.FormatCount(
-                    sorted.Count,
-                    "ToolCertScanFoundCertificatesOne",
-                    "ToolCertScanFoundCertificates",
-                    sorted.Count) ?? "ToolCertScanFoundCertificates",
-                _localizer?.FormatCount(
-                    ports.Count,
-                    "ToolCertScanFoundPortsOne",
-                    "ToolCertScanFoundPorts",
-                    ports.Count) ?? "ToolCertScanFoundPorts");
+            int certificateCount = sorted.Count;
+            int portCount = ports.Count;
+            _summaryText = new LocalizedText(() => DescribeScanSummary(certificateCount, portCount));
+            ScanSummaryText = _summaryText.Value;
             ShowScanFooter = true;
         }
     }
+
+    private string DescribeScanSummary(int certificateCount, int portCount) => string.Format(
+        Lk("ToolCertScanFound"),
+        _localizer?.FormatCount(
+            certificateCount,
+            "ToolCertScanFoundCertificatesOne",
+            "ToolCertScanFoundCertificates",
+            certificateCount) ?? "ToolCertScanFoundCertificates",
+        _localizer?.FormatCount(
+            portCount,
+            "ToolCertScanFoundPortsOne",
+            "ToolCertScanFoundPorts",
+            portCount) ?? "ToolCertScanFoundPorts");
 
     /// <summary>
     /// Returns the CSV content for the current scan results.
@@ -381,7 +470,7 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             var service = NetworkToolPresets.GetTlsServiceLabel(item.Port);
             builder.AppendLine($"=== {string.Format(Lk("ToolCertScanPortHeader"), item.Port, service)} ===");
-            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, Host.Trim(), localize, _localizer));
+            builder.AppendLine(CertInspectorEngine.BuildDetailsText(item, ScannedHost, localize, _localizer));
             builder.AppendLine();
         }
 
@@ -415,15 +504,27 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         ShowEmptyState = false;
         SingleResult = null;
         SingleDetailsText = string.Empty;
+        ScannedHost = string.Empty;
         ScanResults = [];
         ScanSummaryText = string.Empty;
+        _error = null;
+        _progressText = null;
+        _detailsText = null;
+        _summaryText = null;
     }
 
-    private void SetError(string message)
+    private void SetError(Func<string> message)
     {
         ResetState();
-        ErrorMessage = message;
+        _error = new LocalizedText(message);
+        ErrorMessage = _error.Value;
         ShowError = true;
+    }
+
+    private void ShowProgressCount(int completed, int total)
+    {
+        _progressText = new LocalizedText(() => string.Format(Lk("ToolCertScanProgress"), completed, total));
+        ProgressCount = _progressText.Value;
     }
 
     private string Lk(string key) => _localizer?[key] ?? key;
@@ -444,6 +545,14 @@ public sealed partial class CertInspectorViewModel : ObservableObject, IDisposab
         {
             _gateway = gateway;
             _commandLock = gateway is not null ? new SemaphoreSlim(1, 1) : null;
+        }
+
+        public async Task ConnectAsync(CancellationToken ct)
+        {
+            if (_gateway is not null)
+            {
+                await EnsureTunnelAsync(ct).ConfigureAwait(false);
+            }
         }
 
         public async Task<CertProbeResult?> ProbeAsync(string host, int port, CancellationToken ct)

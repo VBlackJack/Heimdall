@@ -193,7 +193,10 @@ public partial class HashGeneratorView : UserControl, IToolView
         _vm.HashFileCommand.Execute(filePath);
     }
 
-    private void OnLocaleChanged(string _) => ApplyLocalization();
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+    }
 
     private string L(string key) => _localizer?[key] ?? key;
 }

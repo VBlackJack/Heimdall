@@ -33,6 +33,8 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
     private readonly object _lock = new();
     private CancellationTokenSource? _cts;
     private LocalizationManager? _localizer;
+    private LocalizedText? _error;
+    private LocalizedText? _progressText;
 
     [ObservableProperty] private bool _isGrabbing;
     [ObservableProperty] private string _errorText = string.Empty;
@@ -58,19 +60,45 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
         _service.SetGateway(gateway);
     }
 
+    /// <summary>Writes the shown error and the progress count again in the current language.</summary>
+    public void RefreshLocalizedTexts()
+    {
+        if (ShowError && _error is not null)
+        {
+            ErrorText = _error.Value;
+        }
+
+        if (_progressText is not null)
+        {
+            ProgressCountText = _progressText.Value;
+        }
+    }
+
+    /// <summary>
+    /// Shows a sentence of the route selector. It says what happened once and keeps the language
+    /// it was written in.
+    /// </summary>
+    public void ShowRouteStatus(string message)
+    {
+        ShowError = false;
+        _error = LocalizedText.Fixed(message);
+        ErrorText = message;
+        ShowError = true;
+    }
+
     public async Task GrabAsync(string host, string portsText)
     {
         if (string.IsNullOrWhiteSpace(host))
         {
             ClearResults();
-            SetError(Lk("ToolValidationHostRequired"));
+            SetError(() => Lk("ToolValidationHostRequired"));
             return;
         }
 
         if (!InputValidator.Validate(host, "Address"))
         {
             ClearResults();
-            SetError(Lk("ErrorInvalidHost"));
+            SetError(() => Lk("ErrorInvalidHost"));
             return;
         }
 
@@ -78,7 +106,7 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
         if (ports.Count == 0)
         {
             ClearResults();
-            SetError(Lk("ToolValidationPortRangeRequired"));
+            SetError(() => Lk("ToolValidationPortRangeRequired"));
             return;
         }
 
@@ -94,10 +122,11 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
         IsGrabbing = true;
         ShowError = false;
         ErrorText = string.Empty;
+        _error = null;
         Completed = 0;
         Total = ports.Count;
         ProgressPercent = 0;
-        ProgressCountText = string.Format(Lk("ToolBannerProgress"), 0, ports.Count);
+        ShowProgressCount(0, ports.Count);
         UpdateResultCountText();
 
         try
@@ -107,7 +136,7 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
                 Completed = update.Completed;
                 Total = update.Total;
                 ProgressPercent = update.Total > 0 ? (int)(update.Completed * 100.0 / update.Total) : 0;
-                ProgressCountText = string.Format(Lk("ToolBannerProgress"), update.Completed, update.Total);
+                ShowProgressCount(update.Completed, update.Total);
 
                 if (update.LatestResult is { } probe)
                 {
@@ -154,7 +183,7 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
             Completed = _allResults.Count;
             Total = ports.Count;
             ProgressPercent = Total > 0 ? (int)(Completed * 100.0 / Total) : 0;
-            ProgressCountText = string.Format(Lk("ToolBannerProgress"), Completed, Total);
+            ShowProgressCount(Completed, Total);
             UpdateResultCountText();
         }
         catch (OperationCanceledException)
@@ -163,7 +192,8 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            SetError(ex.Message);
+            string message = ex.Message;
+            SetError(() => message);
         }
         finally
         {
@@ -217,14 +247,22 @@ public sealed partial class BannerGrabViewModel : ObservableObject, IDisposable
         Completed = 0;
         Total = 0;
         ProgressPercent = 0;
+        _progressText = null;
         ProgressCountText = string.Empty;
         UpdateResultCountText();
     }
 
-    private void SetError(string message)
+    private void SetError(Func<string> message)
     {
+        _error = new LocalizedText(message);
         ShowError = true;
-        ErrorText = message;
+        ErrorText = _error.Value;
+    }
+
+    private void ShowProgressCount(int completed, int total)
+    {
+        _progressText = new LocalizedText(() => string.Format(Lk("ToolBannerProgress"), completed, total));
+        ProgressCountText = _progressText.Value;
     }
 
     private void UpdateResultCountText()

@@ -42,6 +42,9 @@ public partial class TcpTracerouteView : UserControl, IToolView
     private Action<bool>? _setBusy;
     private readonly ToolAsyncStateController _viewState;
     private readonly TracerouteViewModel _vm;
+    private LocalizedText? _shownStatus;
+    private LocalizedText? _shownError;
+    private bool _relocalizing;
 
     public TcpTracerouteView()
     {
@@ -67,7 +70,9 @@ public partial class TcpTracerouteView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
         ApplyLocalization();
@@ -94,7 +99,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolTraceTitle");
-        BtnTrace.Content = L("ToolTraceBtnTrace");
+        ApplyTraceButtonText();
         BtnCopy.Content = L("ToolTraceBtnCopy");
         LblMaxHops.Text = L("ToolTraceMaxHops");
 
@@ -104,7 +109,6 @@ public partial class TcpTracerouteView : UserControl, IToolView
         ColLatency.Header = L("ToolTraceColLatency");
         ColStatus.Header = L("ToolTraceColStatus");
 
-        System.Windows.Automation.AutomationProperties.SetName(BtnTrace, L("ToolTraceBtnTrace"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopy, L("ToolTraceBtnCopy"));
         System.Windows.Automation.AutomationProperties.SetName(TxtHost, L("ToolTraceHostLabel"));
         System.Windows.Automation.AutomationProperties.SetName(TxtMaxHops, L("ToolTraceMaxHops"));
@@ -123,6 +127,54 @@ public partial class TcpTracerouteView : UserControl, IToolView
 
         TxtEmptyState.Text = L("ToolTraceEmptyState");
         TxtHost.Tag = L("ToolWatermarkHostnameOrIp");
+    }
+
+    private void ApplyTraceButtonText()
+    {
+        string label = L(_vm.IsTracing ? "ToolTraceBtnStop" : "ToolTraceBtnTrace");
+        BtnTrace.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnTrace, label);
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed) return;
+
+        ApplyLocalization();
+
+        // The view model raises property changes, which this view would answer by showing, and
+        // announcing, the error again.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        if (_vm.IsTracing)
+        {
+            TxtProgressStatus.Text = _vm.StatusText;
+        }
+
+        if (_shownStatus is not null)
+        {
+            TxtStatus.Text = _shownStatus.Value;
+        }
+
+        if (_shownError is not null)
+        {
+            _viewState.RewriteError(_shownError.Value);
+        }
+
+        _routeSelector?.Relocalize();
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpTCPTRACE").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
     }
 
     private void OnGatewaySelected(SshGatewayDto? gateway)
@@ -161,20 +213,22 @@ public partial class TcpTracerouteView : UserControl, IToolView
     {
         var (inputs, errorKey) = _vm.ValidateInputs(TxtHost.Text, TxtMaxHops.Text);
         _viewState.Reset();
-        SetStatus(string.Empty);
+        SetStatus(null);
 
         if (errorKey is not null)
         {
-            ShowTraceError(L(errorKey));
+            ShowTraceError(() => L(errorKey));
             return;
         }
 
         TxtMaxHops.Text = inputs!.MaxHops.ToString(CultureInfo.InvariantCulture);
         _setBusy?.Invoke(true);
-        BtnTrace.Content = L("ToolTraceBtnStop");
+        // Written before the view model reports the run, so not through ApplyTraceButtonText.
+        string stopLabel = L("ToolTraceBtnStop");
+        BtnTrace.Content = stopLabel;
         BtnTrace.Foreground = (Brush)FindResource("ErrorTextBrush");
         BtnTrace.Style = (Style)FindResource("SecondaryButtonStyle");
-        System.Windows.Automation.AutomationProperties.SetName(BtnTrace, L("ToolTraceBtnStop"));
+        System.Windows.Automation.AutomationProperties.SetName(BtnTrace, stopLabel);
         TxtHost.IsReadOnly = true;
         TxtMaxHops.IsReadOnly = true;
         CmbRouteVia.IsEnabled = false;
@@ -198,10 +252,9 @@ public partial class TcpTracerouteView : UserControl, IToolView
     private void ReleaseTraceUi()
     {
         _setBusy?.Invoke(false);
-        BtnTrace.Content = L("ToolTraceBtnTrace");
+        ApplyTraceButtonText();
         BtnTrace.ClearValue(Button.ForegroundProperty);
         BtnTrace.Style = (Style)FindResource("PrimaryButtonStyle");
-        System.Windows.Automation.AutomationProperties.SetName(BtnTrace, L("ToolTraceBtnTrace"));
         TxtHost.IsReadOnly = false;
         TxtMaxHops.IsReadOnly = false;
         CmbRouteVia.IsEnabled = true;
@@ -220,6 +273,11 @@ public partial class TcpTracerouteView : UserControl, IToolView
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_relocalizing)
+        {
+            return;
+        }
+
         switch (e.PropertyName)
         {
             case nameof(TracerouteViewModel.CurrentHop):
@@ -235,14 +293,16 @@ public partial class TcpTracerouteView : UserControl, IToolView
             case nameof(TracerouteViewModel.StatusText):
                 TxtProgressStatus.Text = _vm.StatusText;
                 TxtStatus.Text = _vm.StatusText;
+                _shownStatus = new LocalizedText(() => _vm.StatusText);
                 break;
 
             case nameof(TracerouteViewModel.SessionCompleted) when _vm.SessionCompleted:
-                SetStatus(TracerouteViewModel.DescribeComplete(_localizer, _vm.Hops.Count));
+                int hops = _vm.Hops.Count;
+                SetStatus(() => TracerouteViewModel.DescribeComplete(_localizer, hops));
                 break;
 
             case nameof(TracerouteViewModel.ShowError) when _vm.ShowError:
-                ShowTraceError(_vm.ErrorText, keepResultsVisible: _vm.Hops.Count > 0);
+                ShowTraceError(() => _vm.ErrorText, keepResultsVisible: _vm.Hops.Count > 0);
                 break;
         }
     }
@@ -255,19 +315,22 @@ public partial class TcpTracerouteView : UserControl, IToolView
         }
     }
 
-    private void SetStatus(string message, string brushResourceKey = "TextSecondaryBrush")
+    // Keeps how the status was worded, so that a language change can word it again.
+    private void SetStatus(Func<string>? render, string brushResourceKey = "TextSecondaryBrush")
     {
-        TxtStatus.Text = message;
+        _shownStatus = render is null ? null : new LocalizedText(render);
+        TxtStatus.Text = _shownStatus?.Value ?? string.Empty;
         TxtStatus.SetResourceReference(TextBlock.ForegroundProperty, brushResourceKey);
     }
 
-    private void ShowTraceError(string message, bool keepResultsVisible = false)
+    private void ShowTraceError(Func<string> render, bool keepResultsVisible = false)
     {
+        _shownError = new LocalizedText(render);
         _viewState.ShowError(
-            message,
+            _shownError.Value,
             showEmptyState: !keepResultsVisible,
             keepResultsVisible: keepResultsVisible);
-        SetStatus(message, "ErrorTextBrush");
+        SetStatus(render, "ErrorTextBrush");
     }
 
     private void OnCopyClick(object sender, RoutedEventArgs e)
@@ -286,8 +349,10 @@ public partial class TcpTracerouteView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"Traceroute clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string reason = ex.Message;
+            _shownError = new LocalizedText(() => string.Format(L("StatusClipboardCopyFailed"), reason));
             _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
+                _shownError.Value,
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -332,6 +397,7 @@ public partial class TcpTracerouteView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         TxtHost.KeyDown -= OnHostKeyDown;
         _vm.PropertyChanged -= OnVmPropertyChanged;

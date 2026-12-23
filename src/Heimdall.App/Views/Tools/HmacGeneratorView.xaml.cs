@@ -169,7 +169,10 @@ public partial class HmacGeneratorView : UserControl, IToolView
 
     private void OnCloseHelpClick(object sender, RoutedEventArgs e) => HelpPanel.Visibility = Visibility.Collapsed;
 
-    private void OnLocaleChanged(string _) => ApplyLocalization();
+    private void OnLocaleChanged(string _)
+    {
+        ApplyLocalization();
+    }
 
     private string L(string key) => _localizer?[key] ?? key;
 }

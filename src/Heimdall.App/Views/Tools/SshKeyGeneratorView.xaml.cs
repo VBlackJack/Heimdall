@@ -95,7 +95,14 @@ public partial class SshKeyGeneratorView : UserControl, IToolView
 
     private void OnLocaleChanged(string _)
     {
-        Dispatcher.BeginInvoke(ApplyLocalization);
+        Dispatcher.BeginInvoke(() =>
+        {
+            ApplyLocalization();
+            if (HelpPanel.Visibility == Visibility.Visible)
+            {
+                TxtHelpContent.Text = L("ToolHelpSSHKEY").Replace("\\n", "\n");
+            }
+        });
     }
 
     private void ApplyLocalization()

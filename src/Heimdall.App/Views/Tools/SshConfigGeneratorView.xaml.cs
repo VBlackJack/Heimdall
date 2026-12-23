@@ -99,7 +99,14 @@ public partial class SshConfigGeneratorView : UserControl, IToolView
 
     private void OnLocaleChanged(string _)
     {
-        Dispatcher.BeginInvoke(ApplyLocalization);
+        Dispatcher.BeginInvoke(() =>
+        {
+            ApplyLocalization();
+            if (HelpPanel.Visibility == Visibility.Visible)
+            {
+                TxtHelpContent.Text = L("ToolHelpSSHCONFIG").Replace("\\n", "\n");
+            }
+        });
     }
 
     private void ApplyLocalization()

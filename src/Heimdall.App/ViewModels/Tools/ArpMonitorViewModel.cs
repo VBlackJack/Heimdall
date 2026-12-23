@@ -33,6 +33,7 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
     private Task? _pollingTask;
     private bool _disposed;
     private string _lastRefreshTimestamp = string.Empty;
+    private (string Ip, string PreviousMac, string NewMac)? _alert;
 
     [ObservableProperty] private bool _isRunning;
     [ObservableProperty] private bool _isRefreshing;
@@ -44,7 +45,14 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _emptyStateText = string.Empty;
     [ObservableProperty] private bool _isAlertVisible;
     [ObservableProperty] private string _alertTitle = string.Empty;
-    [ObservableProperty] private string _alertMessage = string.Empty;
+    private string _alertMessage = string.Empty;
+
+    /// <summary>The sentence of the alert banner, which is a live region.</summary>
+    public string AlertMessage
+    {
+        get => _alertMessage;
+        set => SetProperty(ref _alertMessage, value);
+    }
 
     public ObservableCollection<ArpEntry> Entries { get; } = [];
 
@@ -60,6 +68,26 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
     {
         _localizer = localizer;
         RebuildLocalizedState();
+    }
+
+    /// <summary>
+    /// Writes every translated text again in the current language. It reads nothing from the
+    /// network table and changes no state.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="AlertMessage"/> is rewritten without a change notification: it is bound to a
+    /// live region that announces each new value, and this one is not a new alert. The view puts
+    /// the new wording on screen itself.
+    /// </remarks>
+    public void RefreshLocalizedTexts()
+    {
+        RebuildLocalizedState();
+
+        if (_alert is { } alert)
+        {
+            AlertTitle = L("ToolArpAlertTitle");
+            _alertMessage = DescribeAlert(alert.Ip, alert.PreviousMac, alert.NewMac);
+        }
     }
 
     public async Task StartAsync(int intervalMs, CancellationToken cancellationToken = default)
@@ -271,8 +299,9 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
 
         if (!string.IsNullOrEmpty(alertIp) && alertPreviousMac is not null && alertNewMac is not null)
         {
+            _alert = (alertIp, alertPreviousMac, alertNewMac);
             AlertTitle = L("ToolArpAlertTitle");
-            AlertMessage = string.Format(L("ToolArpAlertMacChanged"), alertIp, alertPreviousMac, alertNewMac);
+            AlertMessage = DescribeAlert(alertIp, alertPreviousMac, alertNewMac);
             IsAlertVisible = true;
         }
     }
@@ -315,6 +344,9 @@ internal sealed partial class ArpMonitorViewModel : ObservableObject, IDisposabl
             }
         }
     }
+
+    private string DescribeAlert(string ip, string previousMac, string newMac)
+        => string.Format(L("ToolArpAlertMacChanged"), ip, previousMac, newMac);
 
     private string BuildClipboardText()
     {

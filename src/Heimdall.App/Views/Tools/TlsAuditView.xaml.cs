@@ -473,6 +473,7 @@ public partial class TlsAuditView : UserControl, IToolView
     {
         if (_disposed) return;
         ApplyLocalization();
+        _routeSelector?.Relocalize();
         if (HelpPanel.Visibility == Visibility.Visible)
         {
             TxtHelpContent.Text = L("ToolHelpTLSAUDIT").Replace("\\n", "\n", StringComparison.Ordinal);

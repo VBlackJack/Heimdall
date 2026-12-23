@@ -45,6 +45,8 @@ public partial class SnmpWalkerView : UserControl, IToolView
     private readonly ObservableCollection<SnmpEntry> _results = [];
     private readonly ObservableCollection<CommunityResult> _communityResults = [];
     private readonly SnmpWalkerViewModel _vm;
+    private LocalizedText? _viewError;
+    private bool _relocalizing;
 
     public SnmpWalkerView()
     {
@@ -82,7 +84,9 @@ public partial class SnmpWalkerView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
         ApplyLocalization();
@@ -111,7 +115,7 @@ public partial class SnmpWalkerView : UserControl, IToolView
     private void ApplyLocalization()
     {
         HeaderTitle.Text = L("ToolSnmpTitle");
-        BtnWalk.Content = L("ToolSnmpBtnWalk");
+        ApplyWalkButtonText();
         BtnCopy.Content = L("ToolSnmpBtnCopy");
         BtnExportCsv.Content = L("ToolSnmpBtnExport");
         BtnTestCommunities.Content = L("ToolSnmpBtnTestCommunities");
@@ -127,7 +131,6 @@ public partial class SnmpWalkerView : UserControl, IToolView
         BtnPresetTcp.Content = L("ToolSnmpPresetTcp");
         BtnPresetUdp.Content = L("ToolSnmpPresetUdp");
 
-        System.Windows.Automation.AutomationProperties.SetName(BtnWalk, L("ToolSnmpBtnWalk"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopy, L("ToolSnmpBtnCopy"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportCsv, L("ToolSnmpBtnExport"));
         System.Windows.Automation.AutomationProperties.SetName(BtnTestCommunities, L("ToolSnmpBtnTestCommunities"));
@@ -158,6 +161,55 @@ public partial class SnmpWalkerView : UserControl, IToolView
         TxtCommunity.Tag = L("ToolSnmpCommunity");
         TxtOid.Tag = L("ToolSnmpOid");
         TxtEmptyState.Text = L("ToolSnmpEmptyState");
+    }
+
+    private void ApplyWalkButtonText()
+    {
+        string label = L(_vm.IsWalking && !_isTestingCommunities ? "ToolSnmpBtnStop" : "ToolSnmpBtnWalk");
+        BtnWalk.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnWalk, label);
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed) return;
+
+        ApplyLocalization();
+
+        // The view model raises property changes, which the view's refresh would answer by
+        // showing, and announcing, the error again.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        if (TxtStatus.Text.Length > 0)
+        {
+            TxtStatus.Text = _vm.StatusText;
+        }
+
+        _viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);
+        RelabelCommunityResults();
+        _routeSelector?.Relocalize();
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpSNMPWALK").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
+    }
+
+    // In place, from what is shown: the view model may still hold results that a later walk cleared.
+    private void RelabelCommunityResults()
+    {
+        for (var index = 0; index < _communityResults.Count; index++)
+        {
+            _communityResults[index] = _communityResults[index] with { Status = L("ToolSnmpCommunityAccepted") };
+        }
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -275,10 +327,8 @@ public partial class SnmpWalkerView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SNMP Walker clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
-                showEmptyState: false,
-                keepResultsVisible: true);
+            string reason = ex.Message;
+            ShowViewError(() => string.Format(L("StatusClipboardCopyFailed"), reason));
         }
     }
 
@@ -308,15 +358,24 @@ public partial class SnmpWalkerView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SNMP Walker CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _viewState.ShowError(
-                string.Format(L("StatusExportFailed"), ex.Message),
-                showEmptyState: false,
-                keepResultsVisible: true);
+            string reason = ex.Message;
+            ShowViewError(() => string.Format(L("StatusExportFailed"), reason));
         }
+    }
+
+    private void ShowViewError(Func<string> render)
+    {
+        _viewError = new LocalizedText(render);
+        _viewState.ShowError(_viewError.Value, showEmptyState: false, keepResultsVisible: true);
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_relocalizing)
+        {
+            return;
+        }
+
         if (e.PropertyName is nameof(SnmpWalkerViewModel.IsWalking)
             or nameof(SnmpWalkerViewModel.StatusText)
             or nameof(SnmpWalkerViewModel.ShowError)
@@ -338,6 +397,7 @@ public partial class SnmpWalkerView : UserControl, IToolView
         {
             _viewState.End();
             _viewState.Reset(showEmptyState: _results.Count == 0);
+            _viewError = null;
             _viewState.ShowError(
                 _vm.ErrorText,
                 _vm.StatusText,
@@ -356,9 +416,7 @@ public partial class SnmpWalkerView : UserControl, IToolView
             _viewState.Reset(showEmptyState: true);
         }
 
-        BtnWalk.Content = _vm.IsWalking && !_isTestingCommunities
-            ? L("ToolSnmpBtnStop")
-            : L("ToolSnmpBtnWalk");
+        ApplyWalkButtonText();
         BtnWalk.IsEnabled = !_isTestingCommunities;
     }
 
@@ -400,6 +458,7 @@ public partial class SnmpWalkerView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         TxtHost.KeyDown -= OnHostKeyDown;

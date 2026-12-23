@@ -39,6 +39,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
     private GatewayRouteSelector? _routeSelector;
     private readonly ToolAsyncStateController _viewState;
     private bool _disposed;
+    private LocalizedText? _viewError;
 
     public SmbEnumeratorView()
     {
@@ -66,9 +67,13 @@ public partial class SmbEnumeratorView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
         _setBusy = context?.SetBusyAction;
+
+        // The view model subscribes first, so its texts are already rewritten when the view reads them.
         _vm.UpdateLocalizer(localizer);
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         ApplyLocalization();
 
         _vm.HostInput = string.Empty;
@@ -112,7 +117,6 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         LblRouteVia.Text = L("ToolTunnelRouteVia");
         TxtHost.Tag = L("ToolWatermarkHostnameOrIp");
         TxtEmptyState.Text = L("ToolSmbEmptyState");
-        TxtStatus.Text = string.Empty;
 
         AutomationProperties.SetName(TxtHost, L("ToolSmbHostLabel"));
         AutomationProperties.SetName(BtnCopy, L("ToolSmbBtnCopy"));
@@ -135,6 +139,20 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         BtnHelp.ToolTip = L("ToolHelpTooltip");
 
         ApplyBusyButtonState();
+    }
+
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed) return;
+
+        ApplyLocalization();
+        _viewState.RewriteError(_viewError?.Value ?? _vm.ErrorMessage);
+        _routeSelector?.Relocalize();
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpSMBENUM").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
     }
 
     private void OnGatewaySelected(SshGatewayDto? gateway)
@@ -193,6 +211,11 @@ public partial class SmbEnumeratorView : UserControl, IToolView
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_vm.IsRelocalizing)
+        {
+            return;
+        }
+
         switch (e.PropertyName)
         {
             case nameof(SmbEnumeratorViewModel.IsBusy):
@@ -219,6 +242,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
 
         if (_vm.HasError)
         {
+            _viewError = null;
             _viewState.ShowError(
                 _vm.ErrorMessage,
                 _vm.StatusMessage,
@@ -268,8 +292,10 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"SmbEnumerator clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string reason = ex.Message;
+            _viewError = new LocalizedText(() => string.Format(L("StatusClipboardCopyFailed"), reason));
             _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
+                _viewError.Value,
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -294,6 +320,7 @@ public partial class SmbEnumeratorView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.Dispose();

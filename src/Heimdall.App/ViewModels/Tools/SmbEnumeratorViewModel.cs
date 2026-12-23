@@ -36,8 +36,7 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
     private CancellationTokenSource? _cts;
     private bool _disposed;
     private SmbEnumerationResult? _lastResult;
-    private string? _lastErrorKey;
-    private string _lastErrorArg = string.Empty;
+    private LocalizedText? _errorRecipe;
 
     [ObservableProperty] private string _hostInput = string.Empty;
     [ObservableProperty] private string _statusMessage = string.Empty;
@@ -81,6 +80,12 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
     /// Gets the last localized report.
     /// </summary>
     public string LastReport => Result?.Report ?? string.Empty;
+
+    /// <summary>
+    /// Gets whether the changes being raised only reword what is shown, after a language change:
+    /// nothing happened, so the view must not show or announce it again.
+    /// </summary>
+    public bool IsRelocalizing { get; private set; }
 
     /// <summary>
     /// Updates the localization source and reprojects existing data.
@@ -129,19 +134,13 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
         var host = HostInput.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
-            _lastErrorKey = "ToolValidationHostRequired";
-            _lastErrorArg = string.Empty;
-            HasError = true;
-            ErrorMessage = L("ToolValidationHostRequired");
+            SetError(() => L("ToolValidationHostRequired"));
             return;
         }
 
         if (!InputValidator.Validate(host, "Address"))
         {
-            _lastErrorKey = "ErrorInvalidHost";
-            _lastErrorArg = string.Empty;
-            HasError = true;
-            ErrorMessage = L("ErrorInvalidHost");
+            SetError(() => L("ErrorInvalidHost"));
             return;
         }
 
@@ -163,10 +162,9 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
 
             if (outcome.Result is null)
             {
-                _lastErrorKey = outcome.ErrorKey ?? "ToolSmbErrorConnection";
-                _lastErrorArg = outcome.ErrorArg ?? string.Empty;
-                HasError = true;
-                ErrorMessage = FormatError(_lastErrorKey, _lastErrorArg);
+                string key = outcome.ErrorKey ?? "ToolSmbErrorConnection";
+                string arg = outcome.ErrorArg ?? string.Empty;
+                SetError(() => FormatError(key, arg));
                 return;
             }
 
@@ -181,10 +179,8 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
         }
         catch (Exception ex)
         {
-            _lastErrorKey = "ToolSmbErrorConnection";
-            _lastErrorArg = ex.Message;
-            HasError = true;
-            ErrorMessage = FormatError(_lastErrorKey, _lastErrorArg);
+            string reason = ex.Message;
+            SetError(() => FormatError("ToolSmbErrorConnection", reason));
         }
         finally
         {
@@ -250,8 +246,6 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
         ErrorMessage = string.Empty;
         StatusMessage = string.Empty;
         _lastResult = null;
-        _lastErrorKey = null;
-        _lastErrorArg = string.Empty;
         Findings.Clear();
         Result = null;
         OnPropertyChanged(nameof(HasFindings));
@@ -259,8 +253,16 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
 
     private void OnLocaleChanged(string _)
     {
-        Relocalize();
-        RefreshLocalizedMessages();
+        IsRelocalizing = true;
+        try
+        {
+            Relocalize();
+            RefreshLocalizedMessages();
+        }
+        finally
+        {
+            IsRelocalizing = false;
+        }
     }
 
     private void Relocalize()
@@ -290,10 +292,23 @@ public sealed partial class SmbEnumeratorViewModel : ObservableObject, IDisposab
 
     private void RefreshLocalizedMessages()
     {
-        if (HasError && !string.IsNullOrWhiteSpace(_lastErrorKey))
+        if (HasError && _errorRecipe is { } error)
         {
-            ErrorMessage = FormatError(_lastErrorKey, _lastErrorArg);
+            ErrorMessage = error.Value;
+            _errorRecipe = error;
         }
+    }
+
+    // A text written from outside, a route notice for one, has no recipe: it must not be replaced
+    // by an older error at the next language change.
+    partial void OnErrorMessageChanged(string value) => _errorRecipe = null;
+
+    private void SetError(Func<string> render)
+    {
+        var message = new LocalizedText(render);
+        HasError = true;
+        ErrorMessage = message.Value;
+        _errorRecipe = message;
     }
 
     private SmbFindingViewItem ProjectFinding(SmbFinding finding)

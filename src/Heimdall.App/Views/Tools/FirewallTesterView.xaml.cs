@@ -42,6 +42,13 @@ public partial class FirewallTesterView : UserControl, IToolView
     private Action<bool>? _setBusy;
     private readonly ToolAsyncStateController _viewState;
     private readonly FirewallTesterViewModel _vm;
+    private readonly List<Action> _heatmapTexts = [];
+    private LocalizedText? _viewError;
+    private bool _relocalizing;
+
+    // The "gateway removed" sentence on screen, while it still explains the route: until a
+    // gateway is chosen again, or an error takes its place.
+    private string? _routeNotice;
 
     public FirewallTesterView()
     {
@@ -74,7 +81,9 @@ public partial class FirewallTesterView : UserControl, IToolView
     /// </summary>
     public void Initialize(ToolContext? context, LocalizationManager? localizer)
     {
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _localizer = localizer;
+        if (_localizer is not null) _localizer.LocaleChanged += OnLocaleChanged;
         _setBusy = context?.SetBusyAction;
         _vm.Initialize(localizer);
 
@@ -93,6 +102,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         HeatmapGrid.Children.Clear();
         HeatmapGrid.RowDefinitions.Clear();
         HeatmapGrid.ColumnDefinitions.Clear();
+        _routeNotice = null;
         _viewState.Reset();
         RefreshUiFromVm();
 
@@ -104,7 +114,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         HeaderTitle.Text = L("ToolFwTitle");
         LblHosts.Text = L("ToolFwHostsLabel");
         LblPorts.Text = L("ToolFwPortsLabel");
-        BtnTest.Content = L("ToolFwBtnTest");
+        ApplyTestButtonText();
         BtnCopy.Content = L("ToolFwBtnCopy");
         BtnExportCsv.Content = L("ToolFwBtnExport");
 
@@ -116,9 +126,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         TxtEmptyState.Text = L("ToolFwEmptyState");
         TxtHosts.Tag = L("ToolFwTestHostsPlaceholder");
         TxtPorts.Tag = L("ToolWatermarkPortList");
-        LblSummary.Text = string.Empty;
 
-        System.Windows.Automation.AutomationProperties.SetName(BtnTest, L("ToolFwBtnTest"));
         System.Windows.Automation.AutomationProperties.SetName(BtnCopy, L("ToolFwBtnCopy"));
         System.Windows.Automation.AutomationProperties.SetName(BtnExportCsv, L("ToolFwBtnExport"));
         System.Windows.Automation.AutomationProperties.SetName(TxtHosts, L("ToolFwHostsLabel"));
@@ -134,6 +142,66 @@ public partial class FirewallTesterView : UserControl, IToolView
 
         BtnCopy.ToolTip = L("ToolBtnCopyToClipboard");
         BtnHelp.ToolTip = L("ToolHelpTooltip");
+    }
+
+    private void ApplyTestButtonText()
+    {
+        string label = L(_vm.IsTesting ? "ToolFwBtnStop" : "ToolFwBtnTest");
+        BtnTest.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(BtnTest, label);
+    }
+
+    // Rewrites texts only: the heatmap is not built again, which would show the results panel over
+    // a run or an error, and no error is announced a second time.
+    private void OnLocaleChanged(string _)
+    {
+        if (_disposed) return;
+
+        ApplyLocalization();
+
+        // The view model raises property changes, which the view's refresh would answer by
+        // showing, and announcing, the error again.
+        _relocalizing = true;
+        try
+        {
+            _vm.RefreshLocalizedTexts();
+        }
+        finally
+        {
+            _relocalizing = false;
+        }
+
+        TxtProgressCount.Text = _vm.ProgressCountText;
+        if (LblSummary.Text.Length > 0)
+        {
+            LblSummary.Text = _vm.SummaryText;
+        }
+
+        foreach (Action rewrite in _heatmapTexts)
+        {
+            rewrite();
+        }
+
+        _viewState.RewriteError(_viewError?.Value ?? _routeNotice ?? _vm.ErrorText);
+        _routeSelector?.Relocalize();
+
+        if (HelpPanel.Visibility == Visibility.Visible)
+        {
+            TxtHelpContent.Text = L("ToolHelpFWTEST").Replace("\\n", "\n", StringComparison.Ordinal);
+        }
+    }
+
+    private void ShowViewError(
+        Func<string> render,
+        bool showEmptyState = true,
+        bool keepResultsVisible = false)
+    {
+        _viewError = new LocalizedText(render);
+        _routeNotice = null;
+        _viewState.ShowError(
+            _viewError.Value,
+            showEmptyState: showEmptyState,
+            keepResultsVisible: keepResultsVisible);
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)
@@ -172,6 +240,9 @@ public partial class FirewallTesterView : UserControl, IToolView
             return;
         }
 
+        // An error of an earlier attempt must not stay above the results of this one.
+        _viewError = null;
+        ResetKeepingRouteNotice(showEmptyState: false);
         LblSummary.Text = string.Empty;
         HeatmapGrid.Children.Clear();
         HeatmapGrid.RowDefinitions.Clear();
@@ -180,7 +251,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         var (hosts, ports, errorKey) = _vm.ParseAndValidateInputs(TxtHosts.Text, TxtPorts.Text);
         if (errorKey is not null)
         {
-            _viewState.ShowError(L(errorKey));
+            ShowViewError(() => L(errorKey));
             return;
         }
 
@@ -202,9 +273,16 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
         else
         {
-            _viewState.Reset();
+            ResetKeepingRouteNotice();
             LblSummary.Text = string.Empty;
         }
+    }
+
+    // While the route notice is on screen the error line is left alone: a line that is hidden and
+    // shown again is announced again.
+    private void ResetKeepingRouteNotice(bool showEmptyState = true)
+    {
+        _viewState.Reset(showEmptyState, keepError: _routeNotice is not null);
     }
 
     private string BuildLocalizedSummary(IReadOnlyList<FwProbeResult> results)
@@ -233,6 +311,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         HeatmapGrid.Children.Clear();
         HeatmapGrid.RowDefinitions.Clear();
         HeatmapGrid.ColumnDefinitions.Clear();
+        _heatmapTexts.Clear();
 
         var results = _vm.GetAllResults();
         var lookup = results.ToDictionary(result => (result.Host, result.Port));
@@ -269,7 +348,10 @@ public partial class FirewallTesterView : UserControl, IToolView
                 Foreground = textPrimary,
                 Margin = new Thickness(2, 4, 2, 4),
             };
-            System.Windows.Automation.AutomationProperties.SetName(header, string.Format(L("ToolFwA11yPort"), ports[column]));
+            int headerPort = ports[column];
+            AddHeatmapText(() => System.Windows.Automation.AutomationProperties.SetName(
+                header,
+                string.Format(L("ToolFwA11yPort"), headerPort)));
             Grid.SetRow(header, 0);
             Grid.SetColumn(header, column + 1);
             HeatmapGrid.Children.Add(header);
@@ -310,22 +392,6 @@ public partial class FirewallTesterView : UserControl, IToolView
                     _ => disabledBrush,
                 };
 
-                var tooltipText = result?.Status switch
-                {
-                    ProbeStatus.Open => $"{L("ToolFwStatusOpen")} - {result.ResponseTimeMs} ms",
-                    ProbeStatus.Closed => L("ToolFwStatusClosed"),
-                    ProbeStatus.Timeout => L("ToolFwStatusTimeout"),
-                    _ => L("ToolFwStatusTimeout"),
-                };
-
-                var localizedStatus = result?.Status switch
-                {
-                    ProbeStatus.Open => L("ToolFwStatusOpen"),
-                    ProbeStatus.Closed => L("ToolFwStatusClosed"),
-                    ProbeStatus.Timeout => L("ToolFwStatusTimeout"),
-                    _ => L("ToolFwStatusTimeout"),
-                };
-
                 var symbolText = new TextBlock
                 {
                     Text = StatusSymbol(result?.Status),
@@ -344,12 +410,9 @@ public partial class FirewallTesterView : UserControl, IToolView
                     Margin = new Thickness(1),
                     MinHeight = 24,
                     MinWidth = 24,
-                    ToolTip = tooltipText,
                     Child = symbolText,
                 };
-                System.Windows.Automation.AutomationProperties.SetName(
-                    cell,
-                    string.Format(L("ToolFwA11yCell"), host, port, localizedStatus));
+                AddHeatmapText(() => ApplyCellTexts(cell, host, port, result));
                 Grid.SetRow(cell, row + 1);
                 Grid.SetColumn(cell, column + 1);
                 HeatmapGrid.Children.Add(cell);
@@ -357,6 +420,30 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
 
         _viewState.ShowResults();
+    }
+
+    // Writes a translated heatmap text now, and keeps how to write it again.
+    private void AddHeatmapText(Action write)
+    {
+        write();
+        _heatmapTexts.Add(write);
+    }
+
+    private void ApplyCellTexts(Border cell, string host, int port, FwProbeResult? result)
+    {
+        string status = result?.Status switch
+        {
+            ProbeStatus.Open => L("ToolFwStatusOpen"),
+            ProbeStatus.Closed => L("ToolFwStatusClosed"),
+            _ => L("ToolFwStatusTimeout"),
+        };
+
+        cell.ToolTip = result?.Status == ProbeStatus.Open
+            ? $"{status} - {result.ResponseTimeMs} ms"
+            : status;
+        System.Windows.Automation.AutomationProperties.SetName(
+            cell,
+            string.Format(L("ToolFwA11yCell"), host, port, status));
     }
 
     /// <summary>
@@ -373,7 +460,29 @@ public partial class FirewallTesterView : UserControl, IToolView
 
     private void OnGatewaySelected(SshGatewayDto? gateway)
     {
+        // The fallback to a direct connection that goes with the notice passes null.
+        string? notice = _routeNotice;
+        if (gateway is not null)
+        {
+            _routeNotice = null;
+            if (notice is not null)
+            {
+                HideRouteNotice(notice);
+            }
+        }
+
         _vm.SetGateway(gateway);
+    }
+
+    // The notice explained a route that is no longer chosen.
+    private void HideRouteNotice(string notice)
+    {
+        _viewState.HideError();
+        if (string.Equals(_vm.ErrorText, notice, StringComparison.Ordinal))
+        {
+            _vm.ShowError = false;
+            _vm.ErrorText = string.Empty;
+        }
     }
 
     private void OnPresetClick(object sender, RoutedEventArgs e)
@@ -416,8 +525,9 @@ public partial class FirewallTesterView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"FirewallTester CSV export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _viewState.ShowError(
-                string.Format(L("StatusExportFailed"), ex.Message),
+            string reason = ex.Message;
+            ShowViewError(
+                () => string.Format(L("StatusExportFailed"), reason),
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -444,8 +554,9 @@ public partial class FirewallTesterView : UserControl, IToolView
         catch (Exception ex)
         {
             Core.Logging.FileLogger.Warn($"FirewallTester clipboard copy failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _viewState.ShowError(
-                string.Format(L("StatusClipboardCopyFailed"), ex.Message),
+            string reason = ex.Message;
+            ShowViewError(
+                () => string.Format(L("StatusClipboardCopyFailed"), reason),
                 showEmptyState: false,
                 keepResultsVisible: true);
         }
@@ -453,6 +564,11 @@ public partial class FirewallTesterView : UserControl, IToolView
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_relocalizing)
+        {
+            return;
+        }
+
         RefreshUiFromVm();
     }
 
@@ -462,20 +578,18 @@ public partial class FirewallTesterView : UserControl, IToolView
 
         if (_vm.IsTesting)
         {
-            BtnTest.Content = L("ToolFwBtnStop");
+            ApplyTestButtonText();
             BtnTest.Foreground = (Brush)FindResource("ErrorTextBrush");
             BtnTest.Style = (Style)FindResource("SecondaryButtonStyle");
-            System.Windows.Automation.AutomationProperties.SetName(BtnTest, L("ToolFwBtnStop"));
             ProgressPanel.Visibility = Visibility.Visible;
             EmptyStatePanel.Visibility = Visibility.Collapsed;
             ResultsPanel.Visibility = Visibility.Collapsed;
         }
         else
         {
-            BtnTest.Content = L("ToolFwBtnTest");
+            ApplyTestButtonText();
             BtnTest.ClearValue(Button.ForegroundProperty);
             BtnTest.Style = (Style)FindResource("PrimaryButtonStyle");
-            System.Windows.Automation.AutomationProperties.SetName(BtnTest, L("ToolFwBtnTest"));
             ProgressPanel.Visibility = Visibility.Collapsed;
         }
 
@@ -490,11 +604,17 @@ public partial class FirewallTesterView : UserControl, IToolView
 
         if (_vm.ShowError)
         {
+            _viewError = null;
+            if (!string.Equals(_vm.ErrorText, _routeNotice, StringComparison.Ordinal))
+            {
+                _routeNotice = null;
+            }
+
             _viewState.ShowError(_vm.ErrorText);
         }
         else if (!_vm.IsTesting && _vm.GetAllResults().Count == 0)
         {
-            _viewState.Reset();
+            ResetKeepingRouteNotice();
         }
     }
 
@@ -507,6 +627,8 @@ public partial class FirewallTesterView : UserControl, IToolView
         // Through the ViewModel, which is what the view's own refresh reads back.
         _vm.ShowError = false;
         _vm.ErrorText = message;
+        _viewError = null;
+        _routeNotice = message;
         _vm.ShowError = true;
     }
 
@@ -518,6 +640,7 @@ public partial class FirewallTesterView : UserControl, IToolView
         }
 
         _disposed = true;
+        if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
         _routeSelector?.Dispose();
         _vm.PropertyChanged -= OnVmPropertyChanged;
         _vm.Dispose();
