@@ -146,7 +146,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - Host and port validation matches SSH/SFTP handlers
 - Directory listing parsing is delegated to FluentFTP across server variants
 - Files and folders can be renamed and moved. A rename onto a name already in use is refused, a move takes a free name instead, and a folder cannot be moved into itself. A delete removes a link the server lists as such without touching its target, and a cut to an SFTP server removes from the source only what was copied
-- A name FTP cannot carry unchanged (a space at the end, `%`, `;`, `|`, `..`, a backslash) is refused with an explanation, instead of reaching another file. A folder download or a paste to another server can still stop at such a name, and keeps what was already copied
+- A name FTP cannot carry unchanged (a space at the end, `%`, `;`, `|`, `..`, a backslash and, on a server that does not announce UTF8, an accent or any other character outside ASCII) is refused with an explanation, instead of being sent as another name. A folder download or a paste to another server can still stop at such a name, and keeps what was already copied
 
 ### Citrix
 - StoreBrowse integration for published applications and desktops

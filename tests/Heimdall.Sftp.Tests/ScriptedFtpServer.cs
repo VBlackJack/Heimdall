@@ -28,6 +28,9 @@ internal sealed record ScriptedFtpOptions
     /// <summary>Advertise MLSD in FEAT and answer it (a listing that includes dot-named entries).</summary>
     public bool AdvertiseMlsd { get; init; }
 
+    /// <summary>Leave UTF8 out of FEAT, so the client stays in ASCII.</summary>
+    public bool OmitUtf8 { get; init; }
+
     /// <summary>Whether LIST -a also returns the "." and ".." entries, as many servers do.</summary>
     public bool ListAllReturnsDotEntries { get; init; }
 
@@ -331,9 +334,10 @@ internal sealed class ScriptedFtpServer : IDisposable
             case "SYST":
                 return "215 UNIX Type: L8";
             case "FEAT":
+                string utf8 = _options.OmitUtf8 ? string.Empty : " UTF8\r\n";
                 return _options.AdvertiseMlsd
-                    ? "211-Features:\r\n MLST type*;size*;modify*;\r\n MLSD\r\n SIZE\r\n UTF8\r\n211 End"
-                    : "211-Features:\r\n SIZE\r\n UTF8\r\n211 End";
+                    ? "211-Features:\r\n MLST type*;size*;modify*;\r\n MLSD\r\n SIZE\r\n" + utf8 + "211 End"
+                    : "211-Features:\r\n SIZE\r\n" + utf8 + "211 End";
             case "PWD":
                 return $"257 \"{cwd}\" is current directory.";
             case "OPTS":

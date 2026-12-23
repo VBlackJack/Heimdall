@@ -21,6 +21,7 @@ using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using FluentFTP;
 using FluentFTP.Exceptions;
 using FluentFTP.Helpers;
@@ -351,6 +352,7 @@ public sealed class FtpBrowser
             AsyncFtpClient client = GetConnectedClient();
             _keptListing = null;
             string targetPath = NormalizePath(path ?? CurrentDirectory);
+            ThrowIfFolderNotSendable(client, targetPath);
             FtpListItem[] items = await client.GetListing(targetPath, ct).ConfigureAwait(false);
             (result, rawNames, refused) = MapListing(items, targetPath);
 
@@ -414,6 +416,7 @@ public sealed class FtpBrowser
         {
             AsyncFtpClient client = GetConnectedClient();
             string resolved = ResolvePath(path, CurrentDirectory);
+            ThrowIfFolderNotSendable(client, resolved);
             bool exists = await client.DirectoryExists(resolved, ct).ConfigureAwait(false);
             if (!exists)
             {
@@ -1067,7 +1070,8 @@ public sealed class FtpBrowser
     /// <summary>
     /// Refuses a path that would not reach the server, or its listing, as written. The sanitizer of
     /// FluentFTP 55.1.0 changes some paths silently (white space around the whole path, a backslash)
-    /// and throws on others (%, ;, |, "..", bidirectional marks), so it is asked first. White space
+    /// and throws on others (%, ;, |, "..", bidirectional marks), so it is asked first. A character
+    /// the connection's encoding cannot write would be sent as another one. White space
     /// ending any segment is refused too, since that segment is the end of the path whenever its own
     /// folder is listed or removed.
     /// </summary>
@@ -1080,20 +1084,57 @@ public sealed class FtpBrowser
             return;
         }
 
-        string leaf = Array.FindLast(segments, static segment => segment.Length > 0) ?? path;
-        throw new RemoteNameRefusedException(RemoteNameRefusalReason.NameNotSendable, padded ?? leaf);
+        throw new RemoteNameRefusedException(
+            RemoteNameRefusalReason.NameNotSendable,
+            padded ?? FindUnsentName(client, path));
+    }
+
+    /// <summary>
+    /// Refuses to open a folder that would not reach the server as written: a path sent as something
+    /// else could show another folder, or an empty one, under the name asked for. White space ending
+    /// a parent segment is sent as it is, so it is not refused here.
+    /// </summary>
+    private static void ThrowIfFolderNotSendable(AsyncFtpClient client, string normalizedPath)
+    {
+        if (!IsSentUnchanged(client, normalizedPath))
+        {
+            throw new RemoteNameRefusedException(
+                RemoteNameRefusalReason.NameNotSendable,
+                FindUnsentName(client, normalizedPath));
+        }
+    }
+
+    /// <summary>The first name of a refused path that is not sent as written, else its last one.</summary>
+    private static string FindUnsentName(AsyncFtpClient client, string path)
+    {
+        string? unsent = Array.Find(
+            NormalizePath(path).Split('/', StringSplitOptions.RemoveEmptyEntries),
+            segment => !IsSentUnchanged(client, "/" + segment));
+        return unsent
+            ?? Array.FindLast(path.Split('/'), static segment => segment.Length > 0)
+            ?? path;
     }
 
     private static bool IsSentUnchanged(AsyncFtpClient client, string path)
     {
         try
         {
-            return string.Equals(SanitizerModule.SanitizePath(client, path), path, StringComparison.Ordinal);
+            return string.Equals(SanitizerModule.SanitizePath(client, path), path, StringComparison.Ordinal)
+                && SurvivesEncoding(client.Encoding, path);
         }
         catch (FtpSanitizeException)
         {
             return false;
         }
+    }
+
+    /// <summary>Whether the path reads back unchanged once written in that encoding.</summary>
+    internal static bool SurvivesEncoding(Encoding? encoding, string path)
+    {
+        // Disconnect may dispose the client under a running operation, which clears its encoding;
+        // the next command then fails by itself.
+        return encoding is null
+            || string.Equals(encoding.GetString(encoding.GetBytes(path)), path, StringComparison.Ordinal);
     }
 
     /// <summary>Checks a path that is about to be removed and returns its normalized form.</summary>

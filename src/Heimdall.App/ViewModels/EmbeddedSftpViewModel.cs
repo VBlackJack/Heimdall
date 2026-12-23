@@ -1977,10 +1977,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 // A missing planned parent has no existing children and therefore no conflicts.
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException))
             {
                 // Anything else says nothing about what the destination holds. It used to be
-                // read as "no conflicts", and every file went out as a replacement.
+                // read as "no conflicts", and every file went out as a replacement. A refused name
+                // leaves as it is: checking the connection would not help.
                 throw new RemoteUploadInventoryException(parentDirectory, ex);
             }
         }
@@ -4277,6 +4278,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         if (ex is SftpSudoNotRunException notRun)
         {
             return DescribeSudoNotRun(notRun, DescribeListingFailure(path, notRun.Refusal));
+        }
+
+        if (ex is RemoteNameRefusedException nameRefusal)
+        {
+            return DescribeNameRefusal(nameRefusal.Reason, nameRefusal.EntryName);
         }
 
         SftpListingFailure failure = SftpListingErrorClassifier.Classify(ex, _browser?.IsConnected == true);
