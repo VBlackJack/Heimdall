@@ -17,7 +17,7 @@ All notable changes to Heimdall are documented in this file.
 - FTP: on a server that does not announce UTF8, a name with an accent (or any other character outside ASCII) is refused for a delete, a rename, a move, an upload, a download and a new folder, before anything is sent. Before, each of these characters was sent as `?`, so the operation reached another name: deleting `é.txt` deleted `?.txt`, and a new folder `été` was created as `?t?`.
 - FTP, on every server: opening a folder whose path cannot be sent unchanged (a space at the end of its name, `%`, `;`, a backslash, or an accent on a server that does not announce UTF8) is refused with the same explanation. Before, the pane could show the content of another folder, or a folder that looked empty.
 - On servers that announce UTF8, accents work as before.
-- Known limit, not changed: a server that does not announce UTF8 and already holds accented names lists them with `?` or `??` in place of each accented letter. Such an entry cannot be told from one really named that way, and the delete of a folder that holds one can stop halfway.
+- Known limit, not changed: a server that does not announce UTF8 and already holds accented names lists them with `?` or `??` in place of each accented letter. Such an entry cannot be told from one really named that way, and the delete of a folder that holds one can stop halfway. A server without MLSD lists a folder whose name ends in a space without that space, so opening it from the pane still asks for the name without the space.
 
 ## 2026-12-23: A leftover host key file no longer stops Heimdall from starting
 
@@ -32,7 +32,7 @@ All notable changes to Heimdall are documented in this file.
 
 - FTP: a folder that holds a symbolic link the server leaves out of its listing (Pure-FTPd, or a broken link on ProFTPD) is deleted completely and the target is not touched. Before, the delete stopped halfway.
 - FTP: on a server without MLSD, a folder with an entry whose name ends in a space is refused before anything is deleted. Before, the delete stopped halfway.
-- FTP: the temporary `.part` file of an upload cancelled in mid-transfer is now also removed on servers that need a moment to end the transfer. Before, it stayed on the server.
+- FTP: the temporary `.part` file of an upload cancelled in mid-transfer is now also removed on servers that need a moment to end the transfer, and when the pane is closed during the upload. Before, it could stay on the server.
 
 ## 2026-12-23: A unit test can no longer start Heimdall on the user's data
 
