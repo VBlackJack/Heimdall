@@ -484,6 +484,101 @@ public sealed class TerminalCopyGestureTests
     }
 
     /// <summary>
+    /// A program with mouse reporting is sent presses and, in any-motion mode, bare moves, and
+    /// xterm.js drops the selection with each report. The hold applies only while the user's own
+    /// selection is on screen and waits for an explicit copy.
+    /// </summary>
+    [Fact]
+    public void TheMouseReportHoldAppliesOnlyToAVisibleUserSelectionUnderMouseReporting()
+    {
+        Assert.Equal(
+            [
+                "{",
+                "return mouseReportsReachProgram && !copyOnSelect && userSelectionActive && term.hasSelection()",
+                "&& term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();",
+                "}",
+            ],
+            ExecutableLines(ExtractBlock(TerminalAssetsLoader.TerminalHtml, "function selectionAwaitsCopy()")));
+    }
+
+    [Fact]
+    public void TheRightPressStopsBeforeXtermAndAnyOtherPressGivesTheSelectionUp()
+    {
+        string html = TerminalAssetsLoader.TerminalHtml;
+        string listener = ExtractBlock(html, "terminalElement.addEventListener('mousedown', function (event)");
+
+        Assert.Equal(
+            [
+                "{",
+                "if (event.shiftKey || !selectionAwaitsCopy()) {",
+                "return;",
+                "}",
+                "if (event.button === 2) {",
+                "event.preventDefault();",
+                "event.stopPropagation();",
+                "term.focus();",
+                "return;",
+                "}",
+                "term.select(0, 0, 0);",
+                "term.clearSelection();",
+                "}",
+            ],
+            ExecutableLines(listener));
+
+        // Capture on the parent of xterm's element, or xterm's own listener runs first.
+        Assert.Contains(listener + ", true);", html, StringComparison.Ordinal);
+        Assert.Contains("term.open(terminalElement);", ExecutableLines(html));
+    }
+
+    [Fact]
+    public void BareMovesStopBeforeXtermWhileTheSelectionAwaitsItsCopy()
+    {
+        string html = TerminalAssetsLoader.TerminalHtml;
+        string listener = ExtractBlock(html, "terminalElement.addEventListener('mousemove', function (event)");
+
+        Assert.Equal(
+            [
+                "{",
+                "if (event.buttons === 0 && selectionAwaitsCopy()) {",
+                "event.stopPropagation();",
+                "}",
+                "}",
+            ],
+            ExecutableLines(listener));
+        Assert.Contains(listener + ", true);", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>A recording has no program to report to, so its player keeps xterm's own handling.</summary>
+    [Fact]
+    public void TheReadOnlyPageNeverHoldsMouseReports()
+    {
+        string html = EmbeddedSshView.BuildReadOnlyTerminalHtml(null, null);
+
+        Assert.Single(
+            ExecutableLines(TerminalAssetsLoader.TerminalHtml),
+            line => line == "var mouseReportsReachProgram = true;");
+        Assert.Single(ExecutableLines(html), line => line == "var mouseReportsReachProgram = false;");
+        Assert.DoesNotContain("mouseReportsReachProgram = ", ReadHostSource("EmbeddedSshView.xaml.cs")
+            .Split("private string GetTerminalHtml()")[1]
+            .Split("internal static string BuildReadOnlyTerminalHtml(")[0], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Guards the guard: the vendored xterm.js reports bare moves, clears the selection on user
+    /// input, and listens for a release only after a press it received.
+    /// </summary>
+    [Fact]
+    public void TheVendoredXtermStillDropsTheSelectionOnAMouseReport()
+    {
+        string xterm = TerminalAssetsLoader.XtermJs;
+
+        Assert.Contains("mousemove:e=>{e.buttons||i(e)}", xterm, StringComparison.Ordinal);
+        Assert.Contains("this._coreService.onUserInput((()=>{this.hasSelection&&this.clearSelection()}))", xterm, StringComparison.Ordinal);
+        Assert.Contains("return i(e),s.mouseup&&this._document.addEventListener(\"mouseup\",s.mouseup)", xterm, StringComparison.Ordinal);
+        Assert.Contains("mouseTrackingMode:t", xterm, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Lines that can execute: trimmed, with blank and comment-only lines removed.
     /// </summary>
     private static string[] ExecutableLines(string block) => block
