@@ -74,6 +74,15 @@ single-instance lock is keyed on the data directory, so this instance runs besid
 your own. `--data-dir=<path>` works too, and a relative path is taken from the
 current directory. Without the option nothing changes.
 
+### Unit tests start isolated from the real data directory
+
+`tests/Directory.Build.targets` compiles `tests/Shared/ProductIsolation.cs` into
+every test project that references `Heimdall.App`: before any test, the product
+startup is switched off and the data directory is a temporary folder. A new such
+project needs an `InternalsVisibleTo` entry, nothing else. A test must not set the
+switch to false or call `UseDataRoot`. Only paths that go through
+`ApplicationDataPathResolver` are redirected.
+
 ## Build Script Gotchas
 
 `Build.ps1 -SkipTests` skips the test pass and also skips building test
