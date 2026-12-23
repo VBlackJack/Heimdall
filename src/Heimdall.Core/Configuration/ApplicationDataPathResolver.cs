@@ -138,4 +138,11 @@ public static class ApplicationDataPathResolver
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         return Path.Combine(dataRoot, AppConstants.UpdatesDirectoryName);
     }
+
+    /// <summary>Resolves the folder of the short-lived host key files written for native OpenSSH.</summary>
+    public static string GetOpenSshTemporaryDirectory(string dataRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        return Path.Combine(dataRoot, AppConstants.TemporaryDirectoryName, AppConstants.OpenSshTemporaryDirectoryName);
+    }
 }

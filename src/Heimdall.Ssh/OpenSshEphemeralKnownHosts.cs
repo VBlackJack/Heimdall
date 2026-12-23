@@ -19,6 +19,7 @@ using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
@@ -128,12 +129,12 @@ public sealed class OpenSshEphemeralKnownHosts : IDisposable
         return new OpenSshEphemeralKnownHosts(filePath);
     }
 
+    /// <summary>
+    /// The directory of the ephemeral files, under the application's data root: an instance started
+    /// with its own data directory neither writes in nor sweeps the user's.
+    /// </summary>
     public static string GetDefaultDirectory()
-        => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Heimdall",
-            "tmp",
-            "openssh");
+        => ApplicationDataPathResolver.GetOpenSshTemporaryDirectory(ApplicationDataPathResolver.Resolve());
 
     private static bool IsBase64Blob(string? value)
     {

@@ -17,6 +17,7 @@
 using System.IO;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
+using Heimdall.Ssh;
 
 namespace Heimdall.App.Tests;
 
@@ -70,6 +71,16 @@ public sealed class DataDirectoryArgumentTests
         string other = Path.Combine(Path.GetTempPath(), "other");
 
         Assert.Equal(other, DataDirectoryArgument.Find(["--data-dir", Absolute, $"--data-dir={other}"]));
+    }
+
+    // When the test process has a data root of its own, a hand-built path fails here; otherwise both
+    // are the user's folder and only LocalApplicationDataUsageGuardTests tells them apart.
+    [Fact]
+    public void TheOpenSshHostKeyFiles_FollowTheDataDirectory()
+    {
+        Assert.Equal(
+            ApplicationDataPathResolver.GetOpenSshTemporaryDirectory(ApplicationDataPathResolver.Resolve()),
+            OpenSshEphemeralKnownHosts.GetDefaultDirectory());
     }
 
     /// <summary>The command library moves with the data directory, so a test instance shares no database.</summary>
