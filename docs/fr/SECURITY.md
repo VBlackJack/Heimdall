@@ -1508,7 +1508,11 @@ suppression : un nom que Heimdall refuse arrête donc la suppression avant que
 quoi que ce soit ne soit retiré ; une suppression que le serveur refuse lui-même
 peut encore laisser le dossier en partie vidé. Sur un serveur sans MLSD, une
 entrée cachée n'est vue que par la seconde tentative, une fois les fichiers
-visibles supprimés. Un chemin que la bibliothèque cliente FTP modifierait ou
+visibles supprimés. Certains serveurs avec MLSD en laissent les liens de côté :
+un dossier peut alors paraître vide et être refusé quand même comme "not empty".
+Heimdall lit alors une fois `LIST -a` et, seulement si cette liste ne montre que
+des liens, retire chacun d'eux par un seul DELE, puis renvoie le RMD du dossier.
+Un chemin que la bibliothèque cliente FTP modifierait ou
 rejetterait (une espace à la fin d'un nom, une barre oblique inverse, `%`, `;`,
 `|`, `..`, une marque de sens d'écriture, et tout caractère hors ASCII quand le
 serveur n'annonce pas UTF8) est refusé pour une suppression, un renommage, un
@@ -1533,9 +1537,12 @@ la destination n'existe pas : un lecteur concurrent peut donc observer un
 fichier manquant, et un plantage ou une connexion perdue peut laisser la charge
 utile sous le voisin `.bak`. Une annulation ne le peut pas : elle est prise en
 compte avant le premier déplacement, et une fois celui-ci commencé, les deux
-vont à leur terme. Heimdall ne reprend pas depuis cet état : un voisin
-`<nom>.<guid>.bak` laissé par une validation interrompue est le fichier
-précédent, à renommer à la main.
+vont à leur terme. Le fichier temporaire `.part` d'un téléversement annulé est
+retiré en trois tentatives au plus, car un serveur peut répondre par des erreurs
+pendant qu'il termine le transfert, et la fermeture du volet attend pour cela
+jusqu'à trois secondes de plus. Un serveur qui a besoin de plus de temps peut
+garder ce fichier. Heimdall ne reprend pas une validation interrompue : le voisin
+`<nom>.<guid>.bak` qu'elle laisse est le fichier précédent, à renommer à la main.
 
 Heimdall le nomme désormais. Le listage d'un répertoire signale chaque voisin
 `.bak` qu'il reconnaît comme le sien, une fois par connexion, en disant laquelle

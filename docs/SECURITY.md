@@ -1343,8 +1343,12 @@ folder below is listed before the first removal, so a name that Heimdall
 refuses stops the delete before anything is removed; a removal that the server
 itself refuses can still leave the folder partly emptied. On a server without
 MLSD, a hidden entry is seen only by the second attempt, after the visible
-files are gone. A path that the FTP client library would change or reject
-(white space at the end of a name, a backslash, `%`, `;`, `|`, `..`, a text
+files are gone. Some servers with MLSD leave links out of it, so a folder can
+look empty and still be refused as "not empty". Heimdall then reads `LIST -a`
+once and, only when it shows nothing but links, removes each of them with a
+DELE alone, then sends the RMD of the folder again. A path that the FTP client
+library would change or reject (white space at the end of a name, a backslash,
+`%`, `;`, `|`, `..`, a text
 direction mark, and any character outside ASCII when the server does not
 announce UTF8) is refused for a delete, a rename, a move, an upload, a
 download and a new folder, because it could reach another file. A folder is not
@@ -1364,8 +1368,12 @@ restore error. Between the two moves the destination does not exist, so a
 concurrent reader can observe a missing file, and a crash or a lost connection
 can leave the payload under the `.bak` sibling. A cancellation cannot: it is
 honoured before the first move, and once that move has started both run to their
-end. Heimdall does not resume from that state: a `<name>.<guid>.bak` sibling
-left by an interrupted commit is the previous file, to be renamed back by hand.
+end. The temporary `.part` file of a cancelled upload is removed in up to three
+attempts, because a server can answer errors while it ends the transfer, and
+closing the pane waits up to three more seconds for that. A server that needs
+longer can keep the file. Heimdall does not resume an interrupted commit: a
+`<name>.<guid>.bak` sibling left by one is the previous file, to be renamed back
+by hand.
 
 Heimdall does now name it. Listing a directory reports each `.bak` sibling it
 recognises as its own, once per connection, saying which of two things it is: a
