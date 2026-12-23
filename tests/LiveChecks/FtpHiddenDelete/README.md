@@ -26,4 +26,4 @@ Output is one `PASS` or `FAIL` line per step and a final `RESULT` line; the exit
 
 ## Coverage
 
-Tested live on proftpd with MLSD disabled. IIS is not covered yet, and neither is vsftpd.
+Tested live on proftpd with MLSD disabled and on vsftpd 3.0.5. IIS is not covered yet.
