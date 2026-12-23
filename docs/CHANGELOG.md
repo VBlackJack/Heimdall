@@ -17,6 +17,17 @@ All notable changes to Heimdall are documented in this file.
 - Native OpenSSH: an instance started with `--data-dir` writes its temporary host key files in that directory, and cleans up only there. It used the user's own data folder. Without the option, the location does not change.
 - With `--data-dir`, native OpenSSH now refuses to connect when the directory is on a network share (`\\server\share`) or has a `%` in its path. The other SSH modes are not affected.
 
+## 2026-12-23: FTP deletes and cancelled uploads checked against real servers
+
+- FTP: a folder that holds a symbolic link the server leaves out of its listing (Pure-FTPd, or a broken link on ProFTPD) is deleted completely and the target is not touched. Before, the delete stopped halfway.
+- FTP: on a server without MLSD, a folder with an entry whose name ends in a space is refused before anything is deleted. Before, the delete stopped halfway.
+- FTP: the temporary `.part` file of an upload cancelled in mid-transfer is now also removed on servers that need a moment to end the transfer. Before, it stayed on the server.
+
+## 2026-12-23: A unit test can no longer start Heimdall on the user's data
+
+- Every test project that references the application now starts isolated: the product startup is off and the data directory is a temporary folder, normally removed at the end of the run. Until now each test had to switch the startup off itself, and twice a new test that did not started Heimdall on the developer's own data folder.
+- No change in the application itself.
+
 ## 2026-12-23: Corrections to the changes of 2026-12-22
 
 - SSH key tools (deploy, authorized keys, guided rotation, fleet scan): a default key of the folder that cannot be loaded (missing file, locked key, damaged file) no longer stops them when a password, an agent key or a typed answer can sign in. A key named by the profile is still reported.

@@ -180,8 +180,7 @@ public sealed class SecNumCloudAuditViewLanguageTests
     {
         RunOnStaThread(() =>
         {
-            // The application is built for its resources only. No dispatcher frame is pushed either:
-            // the first one would run the product startup on the real data of this computer.
+            // The application is built for its resources only, and no dispatcher frame is pushed.
             bool suppressed = App.SuppressProductLifecycle;
             App.SuppressProductLifecycle = true;
             App application = CreateApplication();

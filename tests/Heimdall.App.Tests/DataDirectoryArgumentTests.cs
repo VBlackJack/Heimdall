@@ -26,8 +26,9 @@ namespace Heimdall.App.Tests;
 /// never writes into the user's live profile.
 /// </summary>
 /// <remarks>
-/// The process-wide override itself is never set here: tests run in parallel and every one of
-/// them resolves paths. Only the pure parts are exercised; the hand pass runs the option end to end.
+/// The process-wide override is set once, before any test, by <c>ProductIsolation</c>; no test
+/// changes it, since tests run in parallel and every one of them resolves paths. Only the pure
+/// parts are exercised; the hand pass runs the option end to end.
 /// </remarks>
 public sealed class DataDirectoryArgumentTests
 {
@@ -98,7 +99,9 @@ public sealed class DataDirectoryArgumentTests
     [Fact]
     public void ARelativeDataRoot_IsRefused_BeforeAnythingIsSet()
     {
+        string before = ApplicationDataPathResolver.Resolve();
+
         Assert.Throws<ArgumentException>(() => ApplicationDataPathResolver.UseDataRoot("relative"));
-        Assert.False(ApplicationDataPathResolver.IsOverridden);
+        Assert.Equal(before, ApplicationDataPathResolver.Resolve());
     }
 }

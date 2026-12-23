@@ -46,6 +46,27 @@ internal sealed record ScriptedFtpOptions
     /// <summary>Whether MLSD also returns the current and parent folder facts, as most servers do.</summary>
     public bool MlsdReturnsCurrentAndParent { get; init; }
 
+    /// <summary>Entries (full paths) that MLSD leaves out while LIST still shows them.</summary>
+    public IReadOnlySet<string> HiddenFromMlsd { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A STOR keeps its file and the session even when the data connection is reset, and is never
+    /// answered, as with a cut transfer the server is still ending.
+    /// </summary>
+    public bool KeepCutUpload { get; init; }
+
+    /// <summary>
+    /// With <see cref="KeepCutUpload"/>: the control connection is dropped once the STOR ends, and
+    /// every later connection is counted and closed.
+    /// </summary>
+    public bool DieAfterCutStor { get; init; }
+
+    /// <summary>A STOR stores the file and then answers 552, so the upload fails.</summary>
+    public bool RefuseStorCompletion { get; init; }
+
+    /// <summary>How many SIZE commands following a STOR are answered with 500.</summary>
+    public int SizeErrorsAfterStor { get; init; }
+
     /// <summary>Called with each command line right after it is logged and before it is answered.</summary>
     public Action<string>? OnCommand { get; init; }
 }
@@ -66,6 +87,9 @@ internal sealed class ScriptedFtpServer : IDisposable
     private readonly List<string> _commands = [];
     private readonly Dictionary<string, string> _contents = new(StringComparer.Ordinal);
     private string? _renameSource;
+    private int _pendingSizeErrors;
+    private volatile bool _dead;
+    private int _refusedConnections;
 
     public ScriptedFtpServer(ScriptedFtpOptions options)
     {
@@ -77,6 +101,9 @@ internal sealed class ScriptedFtpServer : IDisposable
     }
 
     public int Port { get; }
+
+    /// <summary>Connections closed unanswered after the server died.</summary>
+    public int RefusedConnections => Volatile.Read(ref _refusedConnections);
 
     /// <summary>Every command line received, in order, across all connections.</summary>
     public IReadOnlyList<string> Commands
@@ -156,6 +183,13 @@ internal sealed class ScriptedFtpServer : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 TcpClient client = await _listener.AcceptTcpClientAsync(ct);
+                if (_dead)
+                {
+                    Interlocked.Increment(ref _refusedConnections);
+                    client.Dispose();
+                    continue;
+                }
+
                 _ = Task.Run(() => ServeAsync(client, ct), ct);
             }
         }
@@ -257,12 +291,33 @@ internal sealed class ScriptedFtpServer : IDisposable
         await WriteAsync(control, "150 ready", ct);
         using (TcpClient transfer = await data.AcceptTcpClientAsync(ct))
         {
-            await transfer.GetStream().CopyToAsync(Stream.Null, ct);
+            try
+            {
+                await transfer.GetStream().CopyToAsync(Stream.Null, ct);
+            }
+            catch (IOException) when (_options.KeepCutUpload)
+            {
+                // The client reset the transfer; what arrived is still a file.
+            }
         }
 
         data.Stop();
         AddFile(path);
-        await WriteAsync(control, "226 stored", ct);
+        lock (_gate)
+        {
+            _pendingSizeErrors = _options.SizeErrorsAfterStor;
+        }
+
+        if (_options.DieAfterCutStor)
+        {
+            _dead = true;
+            throw new IOException("The scripted server drops the session.");
+        }
+
+        if (!_options.KeepCutUpload)
+        {
+            await WriteAsync(control, _options.RefuseStorCompletion ? "552 storage exceeded" : "226 stored", ct);
+        }
     }
 
     private string Reply(string command, string argument, string cwd)
@@ -286,6 +341,15 @@ internal sealed class ScriptedFtpServer : IDisposable
             case "NOOP":
                 return "200 ok";
             case "SIZE":
+                lock (_gate)
+                {
+                    if (_pendingSizeErrors > 0)
+                    {
+                        _pendingSizeErrors--;
+                        return "500 unknown command";
+                    }
+                }
+
                 string sized = Resolve(cwd, argument);
                 if (!IsFile(sized))
                 {
@@ -509,7 +573,7 @@ internal sealed class ScriptedFtpServer : IDisposable
         foreach (KeyValuePair<string, bool> child in children)
         {
             string name = child.Key[prefix.Length..];
-            if (!mlsd && !all && name.StartsWith('.'))
+            if (mlsd ? _options.HiddenFromMlsd.Contains(child.Key) : !all && name.StartsWith('.'))
             {
                 continue;
             }
@@ -522,7 +586,7 @@ internal sealed class ScriptedFtpServer : IDisposable
         foreach ((string path, string target) in links)
         {
             string name = path[prefix.Length..];
-            if (!mlsd && !all && name.StartsWith('.'))
+            if (mlsd ? _options.HiddenFromMlsd.Contains(path) : !all && name.StartsWith('.'))
             {
                 continue;
             }
