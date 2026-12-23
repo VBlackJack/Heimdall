@@ -68,8 +68,10 @@ Use the aggregated solution command when checking the real baseline.
 Heimdall.exe --data-dir D:\heimdall-hand-test
 ```
 
-The profiles, settings, logs, diagram drafts and the command library are then
-read from and written to that directory instead of `%LOCALAPPDATA%`. The
+The profiles, settings, logs, diagram drafts, the command library and the
+temporary host key files of native OpenSSH are then read from and written to
+that directory instead of `%LOCALAPPDATA%`. Native OpenSSH refuses a data
+directory on a network share (`\\server\share`) or with a `%` in its path. The
 single-instance lock is keyed on the data directory, so this instance runs beside
 your own. `--data-dir=<path>` works too, and a relative path is taken from the
 current directory. Without the option nothing changes.

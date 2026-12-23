@@ -70,9 +70,12 @@ mesurer la vraie référence.
 Heimdall.exe --data-dir D:\heimdall-hand-test
 ```
 
-Les profils, les paramètres, les journaux, les brouillons de diagrammes et la
-bibliothèque de commandes sont alors lus et écrits dans ce dossier au lieu de
-`%LOCALAPPDATA%`. Le verrou d'instance unique dépend du dossier de données : cette
+Les profils, les paramètres, les journaux, les brouillons de diagrammes, la
+bibliothèque de commandes et les fichiers temporaires de clés d'hôte d'OpenSSH
+natif sont alors lus et écrits dans ce dossier au lieu de `%LOCALAPPDATA%`.
+OpenSSH natif refuse un dossier de données sur un partage réseau
+(`\\serveur\partage`) ou dont le chemin contient un `%`. Le verrou d'instance
+unique dépend du dossier de données : cette
 instance tourne donc à côté de la vôtre. `--data-dir=<chemin>` fonctionne aussi, et
 un chemin relatif part du dossier courant. Sans l'option, rien ne change.
 

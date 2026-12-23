@@ -45,6 +45,12 @@ public static class AppConstants
     /// <summary>Restrictive staging root for verified application updates.</summary>
     public const string UpdatesDirectoryName = "updates";
 
+    /// <summary>Writable subfolder holding short-lived files that must not go to the shared temporary folder.</summary>
+    public const string TemporaryDirectoryName = "tmp";
+
+    /// <summary>Subfolder of <see cref="TemporaryDirectoryName"/> holding the host key files written for native OpenSSH.</summary>
+    public const string OpenSshTemporaryDirectoryName = "openssh";
+
     /// <summary>Writable subfolder holding the imported recipe files and their index.</summary>
     public const string RecipesDirectoryName = "recipes";
 

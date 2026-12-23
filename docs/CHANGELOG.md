@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-23: The host key files of native OpenSSH follow the data directory
+
+- Native OpenSSH: an instance started with `--data-dir` writes its temporary host key files in that directory, and cleans up only there. It used the user's own data folder. Without the option, the location does not change.
+- With `--data-dir`, native OpenSSH now refuses to connect when the directory is on a network share (`\\server\share`) or has a `%` in its path. The other SSH modes are not affected.
+
 ## 2026-12-23: FTP deletes and cancelled uploads checked against real servers
 
 - FTP: a folder that holds a symbolic link the server leaves out of its listing (Pure-FTPd, or a broken link on ProFTPD) is deleted completely and the target is not touched. Before, the delete stopped halfway.
