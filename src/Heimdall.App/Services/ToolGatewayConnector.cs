@@ -229,16 +229,17 @@ internal static class ToolGatewayConnector
                 throw new InvalidOperationException(NotTrustedMessage(localizer, refused.Host, refused.Port), ex);
             }
 
-            if (!fingerprints.ContainsKey((target.Host, target.Port))
-                && FindHostKeyRejection(ex) is { } rejection)
+            if (FindHostKeyRejection(ex) is { } rejection)
             {
+                fingerprints.TryGetValue((target.Host, target.Port), out string? pinnedKey);
                 throw new InvalidOperationException(
-                    DescribeRejection(rejection, trust, localizer, target.Host, target.Port), ex);
+                    DescribeRejection(rejection, trust, localizer, target.Host, target.Port, pinnedKey), ex);
             }
 
             // The last hop is dialled here, not by the tunnel manager, and the exception's own
             // message is English and speaks of a session.
-            if (ex is SshAgentKeyNotLoadedException)
+            if (ex is SshAgentKeyNotLoadedException or SshAgentSigningDeclinedException
+                || FailureClassifier.IsAgentNotAnswering(ex))
             {
                 throw new InvalidOperationException(TunnelFailureMessageResolver.DescribeException(ex, localizer), ex);
             }
@@ -262,7 +263,7 @@ internal static class ToolGatewayConnector
 
     private static string DescribeRejection(
         HostKeyRejectedException rejection, IHostKeyTrustService trust,
-        LocalizationManager localizer, string host, int port)
+        LocalizationManager localizer, string host, int port, string? pinnedKey)
     {
         if (rejection.Reason == HostKeyRejectionReason.Revoked
             || trust.IsRevoked(host, port, rejection.PresentedFingerprint))
@@ -270,9 +271,15 @@ internal static class ToolGatewayConnector
             return localizer[SshLocalizationKeys.ErrorSshHostKeyRevoked];
         }
 
-        return rejection.Reason == HostKeyRejectionReason.CertificateInvalid
-            ? localizer[SshLocalizationKeys.ErrorSshHostCertificateInvalid]
-            : NotTrustedMessage(localizer, host, port);
+        if (rejection.Reason == HostKeyRejectionReason.CertificateInvalid)
+        {
+            return localizer[SshLocalizationKeys.ErrorSshHostCertificateInvalid];
+        }
+
+        // With a pin, the key was trusted already and the server presented another one.
+        return pinnedKey is null
+            ? NotTrustedMessage(localizer, host, port)
+            : SshFailureMessageBuilder.HostKeyMismatch(localizer, pinnedKey, rejection.PresentedFingerprint);
     }
 
     private static async Task<ParentRoute> OpenParentsAsync(

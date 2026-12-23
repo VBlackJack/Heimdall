@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using Heimdall.Core.Ssh;
 using Heimdall.Ssh.Agents;
 using Heimdall.TestSupport;
 using Renci.SshNet;
@@ -44,5 +45,38 @@ public sealed class SshAgentSignCancellationWiringTests
 
         Assert.Equal(cancellation.Token, seen);
         Assert.Equal(CancellationToken.None, SshAgentSignCancellation.Current);
+    }
+
+    [Fact]
+    public async Task TheGatewayRouteTestHandsItsTokenToWhatRunsInsideItsConnect()
+    {
+        TestHostAuthority authority = new();
+        using FakeSshCertificateServer server = new(key => authority.Certify(key, Loopback));
+        TokenRecordingRules rules = new();
+        using SshGatewayDiagnosticSession session = new(rules);
+        using CancellationTokenSource cancellation = new();
+        SshConnectionParams hop = new()
+        {
+            Host = Loopback,
+            Port = server.Port,
+            Username = "audit",
+            Password = "not-used",
+        };
+
+        await Record.ExceptionAsync(() => session.ConnectCertifiedHopAsync(hop, cancellation.Token));
+
+        Assert.Equal(cancellation.Token, rules.Seen);
+    }
+
+    /// <summary>Records the token visible while the handshake runs, then refuses the key.</summary>
+    private sealed class TokenRecordingRules : IHostCertificateRules
+    {
+        public CancellationToken Seen { get; private set; }
+
+        public HostCertificateDecision Evaluate(byte[] certificate, byte[] hostKey, string host, int port)
+        {
+            Seen = SshAgentSignCancellation.Current;
+            return HostCertificateDecision.Invalid;
+        }
     }
 }

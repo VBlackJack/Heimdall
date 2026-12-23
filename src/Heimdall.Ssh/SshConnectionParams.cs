@@ -54,6 +54,13 @@ public sealed class SshConnectionParams
     public string? KeyPath { get; init; }
 
     /// <summary>
+    /// <see cref="KeyPath"/> is not the profile's own: it comes from a folder default, so it may be
+    /// skipped when it cannot be loaded and another sign-in method is there. With none, the load
+    /// failure is raised as for any key.
+    /// </summary>
+    public bool KeyIsInherited { get; init; }
+
+    /// <summary>
     /// Optional path to an OpenSSH user certificate file (<c>-cert.pub</c>) paired with <see cref="KeyPath"/>.
     /// When omitted, a sibling <c>{KeyPath}-cert.pub</c> file is automatically detected if present.
     /// </summary>

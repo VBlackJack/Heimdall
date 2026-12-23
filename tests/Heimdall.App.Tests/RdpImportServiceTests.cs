@@ -692,6 +692,48 @@ public sealed class RdpImportServiceTests
         Assert.Empty(result.Warnings);
     }
 
+    // An IPv6 literal has several spellings, and only the bracketed one can carry a port.
+    [Theory]
+    [InlineData("2001:db8::1", "[2001:db8::1]:3389")]
+    [InlineData("[2001:db8::1]", "2001:db8::1")]
+    [InlineData("2001:db8::a", "[2001:DB8::A]:3389")]
+    [InlineData("2001:db8::1", "2001:0db8:0000:0000:0000:0000:0000:0001")]
+    [InlineData("2001:0DB8:0:0:0:0:0:1", "[2001:db8::1]")]
+    public async Task ApplyAsync_ReplaceWithAnotherSpellingOfTheSameIpv6Host_KeepsTheSavedPasswords(
+        string storedHost,
+        string fileAddress)
+    {
+        using RdpImportFixture fixture = new();
+        ServerProfileDto stored = StoredDestination(gateway: null);
+        stored.RemoteServer = storedHost;
+
+        (RdpImportResult result, ServerProfileDto replaced) = await ReplaceAsync(
+            fixture, stored, $"full address:s:{fileAddress}\nusername:s:alice\ndomain:s:CORP");
+
+        Assert.Equal("enc-rdp", replaced.RdpPasswordEncrypted);
+        Assert.Equal("enc-ssh", replaced.SshPasswordEncrypted);
+        Assert.Equal(0, result.PasswordsClearedCount);
+    }
+
+    [Theory]
+    [InlineData("2001:db8::1", "[2001:db8::2]:3389")]
+    [InlineData("2001:db8::1", "[2001:db8::1]:3390")]
+    public async Task ApplyAsync_ReplaceWithAnotherIpv6Destination_ClearsTheSavedPasswords(
+        string storedHost,
+        string fileAddress)
+    {
+        using RdpImportFixture fixture = new();
+        ServerProfileDto stored = StoredDestination(gateway: null);
+        stored.RemoteServer = storedHost;
+
+        (RdpImportResult result, ServerProfileDto replaced) = await ReplaceAsync(
+            fixture, stored, $"full address:s:{fileAddress}\nusername:s:alice\ndomain:s:CORP");
+
+        Assert.Null(replaced.RdpPasswordEncrypted);
+        Assert.Null(replaced.SshPasswordEncrypted);
+        Assert.Equal(2, result.PasswordsClearedCount);
+    }
+
     private static ServerProfileDto StoredDestination(string? gateway) =>
         new()
         {
