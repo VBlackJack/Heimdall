@@ -17,16 +17,16 @@ Heimdall est une application WPF .NET 10 organisée en solution multi-projets, a
 ## Structure de la solution
 
 ```
-Heimdall.slnx (14 projects)
+Heimdall.slnx (18 projects)
 ├── src/
 │   ├── Heimdall.Core          net10.0         Models, session diagnostics, security, config, state machine, i18n, network scanner, utilities
 │   ├── Heimdall.Ssh           net10.0         SSH engine, tunnels, Pageant, TOFU, failure classifier, health monitor
 │   ├── Heimdall.Rdp           net10.0-windows RDP + Citrix engine (ActiveX, StoreBrowse), credential autofill
 │   ├── Heimdall.Sftp          net10.0         SFTP/FTP browser (SSH.NET + FluentFTP), remote file editing
 │   ├── Heimdall.Terminal      net10.0-windows Terminal sessions (pipe mode, ConPTY, Telnet)
-│   ├── TwinShell.Core         net10.0         Terminal emulator core abstractions
-│   ├── TwinShell.Persistence  net10.0         Terminal persistence primitives
-│   ├── TwinShell.Infrastructure net10.0       Terminal infrastructure services
+│   ├── TwinShell.Core         net10.0-windows Command library models, interfaces and services
+│   ├── TwinShell.Persistence  net10.0-windows Command library storage (EF Core over SQLite)
+│   ├── TwinShell.Infrastructure net10.0-windows Command library sync (Git, JSON, YAML) and command execution
 │   └── Heimdall.App           net10.0-windows WPF application (MVVM, views, themes, DI)
 │       ├── Views: MainWindow, SessionPaneControl, SplitContainerControl,
 │       │          EmbeddedRdpView, EmbeddedSshView, EmbeddedSftpView,
@@ -41,9 +41,13 @@ Heimdall.slnx (14 projects)
 └── tests/
     ├── Heimdall.Core.Tests    State machine, HMAC integrity, input validation, PIN manager, config manager tests
     ├── Heimdall.Ssh.Tests     SSH engine tests (failure classifier, preflight, TOFU, Pageant, Plink)
+    ├── Heimdall.Sftp.Tests    SFTP and FTP browser tests (transfers, deletes, sudo file commands, remote file editing)
+    ├── Heimdall.Terminal.Tests Pipe mode, ConPTY and Telnet session tests
     ├── Heimdall.App.Tests     SplitService, SessionDiagnostic, NotesStorage, theming wrapper/bridge, Migration, EphemeralFileServer, tool coherence
     ├── Heimdall.Rdp.Tests     RDP credential autofill and broker-selection tests
-    └── Heimdall.App.UiTests   Desktop UIAutomation smoke and accessibility coverage
+    ├── Heimdall.App.UiTests   Desktop UIAutomation smoke and accessibility coverage
+    ├── TwinShell.Infrastructure.Tests Command library persistence and sync tests
+    └── fixtures/Heimdall.UpdateStub Stand-in executable for the update relauncher tests
 ```
 
 ## Graphe de dépendances
@@ -69,7 +73,7 @@ Heimdall.slnx (14 projects)
 - **Heimdall.Core** n'a aucune dépendance interne vers un autre projet (uniquement des paquets NuGet : CommunityToolkit.Mvvm, ProtectedData, abstractions DI)
 - **Heimdall.Ssh** dépend de Core + SSH.NET ; il embarque `ServerHealthMonitor` pour l'interrogation multiplexée CPU/RAM/disque sur une session SSH active (voir section 21). A ne pas confondre avec `Heimdall.App.Services.SessionHealthMonitor` (voir section 21b), qui sonde l'accessibilité de l'inventaire en TCP brut **avant / sans** se connecter
 - **Heimdall.Rdp** dépend de Core (utilise WPF + WinForms pour l'hébergement ActiveX ; inclut l'intégration Citrix StoreBrowse)
-- **Heimdall.Sftp** dépend de Core + Ssh (réutilise la fabrique de connexions SSH.NET). `SftpSessionBundle`, dans ConnectionService, regroupe SftpClient + SshClient pour les opérations sudo. `FtpBrowser` implémente `IRemoteBrowser` pour les connexions FTP
+- **Heimdall.Sftp** dépend de Core + Ssh (réutilise la fabrique de connexions SSH.NET). `SftpSessionBundle`, dans Heimdall.App, regroupe le `SftpBrowser` et les `SshConnectionParams` nécessaires aux opérations sudo. `FtpBrowser` implémente `IRemoteBrowser` pour les connexions FTP
 - **Heimdall.Terminal** dépend de Core (utilise les API Win32 pour ConPTY, le mode pipe et Telnet en TCP brut)
 - **Heimdall.App** référence les bibliothèques Heimdall et porte la racine de composition DI
 
@@ -216,7 +220,7 @@ Le mode Auto possède un contrat embarqué/externe explicite. Auto embarqué fai
 
 La validation de topologie Multimon au moment de la connexion vit dans `RdpDisplayResolver.ValidateMultimon`. Le helper est pur et vérifie les `RdpDisplayCapabilities` réelles avant que les réglages ne soient appliqués à l'hôte ActiveX : Multimon sur un hôte mono-écran, ou tout index d'écran sélectionné supérieur ou égal à `MonitorCount`, est ramené au mode mono-écran. Un `selectedmonitors` vide reste "utiliser tous les écrans". Le repli est non bloquant, journalisé en Warning et acheminé vers la surface de texte de reconnexion/statut existante (`EmbeddedRdpView.StatusTextBlock`) plutôt que vers une fenêtre modale (`2e9b938`).
 
-**Motif de propriété COM** : `selectedmonitors` est une propriété RDP documentée, mais ce n'est pas un membre de premier ordre de `IMsRdpClientNonScriptable5`. `RdpActiveXHost.TrySetSelectedMonitors` écrit via `MsRdpClientShell.SetRdpProperty("selectedmonitors", "0,2")` (chemin documenté) et ne retombe sur `IMsRdpClientNonScriptable5.SelectedMonitors` qu'en cas d'échec. Réutiliser ce motif `SetRdpProperty + repli non-scriptable` chaque fois qu'une propriété RDP documentée n'a pas de liaison C# de premier ordre sur l'interface COM.
+**Motif de propriété COM** : `selectedmonitors` est une propriété RDP documentée, mais ce n'est pas un membre de premier ordre de `IMsRdpClientNonScriptable5`. `RdpActiveXHost.ApplySelectedMonitors` l'écrit via `MsRdpClientShell.SetRdpProperty("selectedmonitors", "0,2")` (chemin documenté). Une sélection vide est écrite aussi, car un contrôle réutilisé garde la liste de la session précédente. Il n'y a pas de repli sur l'interface non-scriptable, qui n'a pas ce membre. Réutiliser `SetRdpProperty` chaque fois qu'une propriété RDP documentée n'a pas de liaison C# de premier ordre sur l'interface COM.
 
 ### 4c. Aides UX de la barre d'outils RDP et épinglage du letterbox
 
@@ -266,15 +270,16 @@ La gestion distante de `authorized_keys` (`SshAuthorizedKeysService`, `SshFleetA
 
 ### 9. Hiérarchie de types ISessionResult
 
-Toutes les opérations de connexion renvoient un `ISessionResult` (défini dans `Heimdall.Core/Models/`). Les implémentations concrètes portent l'état de session propre à chaque protocole :
-- `RdpSessionResult` - handle ActiveX, informations de résolution
-- `SshSessionResult` - flux shell ou référence de session en mode pipe
-- `SftpSessionResult` - `SftpSessionBundle` (SftpClient + SshClient pour sudo)
-- `CitrixSessionResult` - handle de session ICA
-- `LocalSessionResult` - référence de session ConPTY
-- `VncSessionResult` - handle du proxy WebSocket, informations de connexion noVNC
-- `TelnetSessionResult` - référence `TelnetSession` (TCP brut)
-- `FtpSessionResult` - référence `FtpBrowser` (IRemoteBrowser)
+Les opérations de connexion renvoient un `ConnectionResult` dont `Session` est un `ISessionResult` (interface de marquage définie dans `Heimdall.Core/Models/`). `Session` est null en cas d'échec, et aussi quand la connexion a été confiée à un client externe (mstsc.exe, un client SSH externe, un navigateur externe). Les records concrets sont dans `ProtocolSessionResults.cs` (`Heimdall.App/Services/`) et portent l'état de session propre à chaque protocole :
+- `RdpSessionResult` - le profil, le port local du tunnel et la route de passerelle
+- `SshSessionResult` - référence `SshShellSession` (SSH.NET)
+- `TerminalSessionResult` - référence `ITerminalSession` (Plink en mode pipe, OpenSSH natif, Telnet, WinRM)
+- `SftpSessionBundle` - référence `SftpBrowser` et les `SshConnectionParams` nécessaires aux opérations sudo
+- `FtpSessionBundle` - référence `FtpBrowser` (IRemoteBrowser)
+- `LocalShellBundle` - référence `ITerminalSession` (null pour un shell élevé ouvert dans sa propre fenêtre), dossier de travail et exécutable du shell
+- `VncSessionResult` - paramètres de connexion VNC ; `EmbeddedVncView` porte le proxy
+- `WebSessionResult` - l'adresse validée et ce dont le navigateur intégré a besoin
+- `CitrixSessionResult` - handle du processus Citrix Workspace et mode de lancement
 
 `ConnectionResult.Warning` est un message de statut optionnel et non bloquant, destiné aux connexions réussies qui appellent tout de même une mise en garde visible, comme un FTP avec identifiants sans TLS. Il est acheminé vers la surface de statut plutôt que vers une fenêtre modale.
 
@@ -527,7 +532,7 @@ Quatre sous-VM extraits en phase 4 :
 
 Deux sous-VM supplémentaires de la couche coquille ont été extraits en phase 2, pour refléter le modèle de liaison XAML de la barre latérale gauche :
 
-- **`SidebarViewModel`** - bascule des onglets Sessions/Outils, texte du filtre d'outils, arbre `SidebarToolCategoryViewModel`, peuplement paresseux à la première activation, sélection de la cible de bascule `Ctrl+Shift+T` (le RadioButton frère doit être coché explicitement - voir le piège `ToggleSidebarTab()` dans la section Barre latérale).
+- **`SidebarViewModel`** - bascule des onglets Sessions/Outils, texte du filtre d'outils, arbre `SidebarToolCategoryViewModel`, peuplement paresseux à la première activation, bascule `Ctrl+Shift+T` (`ToggleTabCommand` ; voir le piège dans la section Barre latérale).
 - **`ToolsTabViewModel`** - état du VM du navigateur d'outils pleine page (favoris, récents, filtre, visibilité des sections). Le rendu des sections reste dans `ToolsTabPopulationService` (qui écrit dans des panneaux XAML nommés), câblé par un événement d'injection de Panel, de sorte que le VM ne touche jamais directement un `FrameworkElement`.
 
 **Résultat** : `MainViewModel.cs` est désormais une classe coquille. Elle orchestre l'instanciation des sous-VM, les réglages partagés, l'unique `OpenToolCallback` et le pipeline `LoadAsync` composé. Chaque sous-VM est navigable indépendamment, testable isolément (ceux qui ne touchent pas `Application.Current.Dispatcher` s'exécutent proprement sous xUnit) et possède son propre cycle de vie d'abonnement aux événements via `IDisposable`.
@@ -706,7 +711,7 @@ ConnectionService.ConnectAsync(server)
         |
         +-- SFTP?
         |       +-- EmbeddedSftpView: file browser panel
-        |               +-- SftpSessionBundle: SftpClient (file ops) + SshClient (sudo exec)
+        |               +-- SftpSessionBundle: SftpBrowser (file ops) + SshConnectionParams (sudo exec)
         |               +-- RemoteFileEditor: FileSystemWatcher auto-upload (2s debounce)
         |               +-- Sudo fallback: permission denied -> staged install / no-follow read via SSH exec
         |
@@ -821,7 +826,7 @@ Avant d'incrémenter la version, une Release vérifie que tout l'arbre est propr
 
 ### Baseline de tests
 
-`dotnet test Heimdall.slnx --no-build` exécute tous les projets de test de `tests/` et rapporte le total agrégé : tout est vert et rien n'est ignoré. Les fichiers TRX partiels par projet peuvent rapporter des totaux plus faibles et être pris à tort pour une régression - toujours lancer la commande agrégée pour obtenir une baseline correcte.
+`dotnet test Heimdall.slnx --no-build` exécute tous les projets de test de la solution et rapporte le total agrégé : aucun échec, et des tests ignorés, ceux qui demandent une activation explicite ou un environnement absent du poste (par exemple les tests qui lancent le vrai exécutable, voir [CI_FLAKY_TESTS.md](CI_FLAKY_TESTS.md), et ceux qui ont besoin d'un vrai sshd ou d'un conteneur sudo). Les fichiers TRX partiels par projet peuvent rapporter des totaux plus faibles et être pris à tort pour une régression - toujours lancer la commande agrégée pour obtenir une baseline correcte.
 
 ## Architecture des outils
 
@@ -913,7 +918,7 @@ Lorsqu'un outil est ouvert depuis le menu contextuel d'un serveur, toutes les m�
 
 ### Navigation entre outils
 
-- **Ctrl+Shift+T** : bascule entre les onglets Serveurs et Outils de la barre latérale gauche (RadioButton groupés `SidebarTabServers` / `SidebarTabTools`)
+- **Ctrl+Shift+T** : bascule entre les onglets Serveurs et Outils de la barre latérale gauche (RadioButton groupés `SidebarTabSessions` / `SidebarTabTools`)
 - **Ctrl+K → "tools"** : la palette de commandes liste tous les outils regroupés par catégorie
 - **Ctrl+K → "ping 10.0.0.1"** : ouvre l'outil avec l'argument prérempli
 - **Outils récents** : les 5 derniers outils utilisés sont affichés en tête de palette à l'ouverture
@@ -988,7 +993,7 @@ L'outil Notes (n° 34) offre une expérience d'édition Markdown local-first ins
 
 **Problème** : l'ancien `ToolsQuickPanel` repliable (`MaxHeight=350`, ancré en bas de la barre latérale Serveurs) était à l'étroit et se disputait l'espace vertical avec le `TreeView` des serveurs. Le rendu des mini-cartes en code-behind figeait les brosses au moment de la construction et exigeait un filet de sécurité de reconstruction paresseuse après chaque changement de thème.
 
-**Solution** : la barre latérale gauche est désormais une zone à onglets. Deux `RadioButton` (`SidebarTabServers` / `SidebarTabTools`, `GroupName=SidebarTabs`) sont placés en haut de la barre latérale, stylés par `SidebarTabStyle` dans `CommonControls.xaml` (onglet plat avec soulignement d'accent sur `IsChecked`, survol `HighlightBrush`, focus clavier `FocusIndicatorBrush`, toutes les couleurs en `DynamicResource`). La `Visibility` de `SidebarServersContent` et de `SidebarToolsContent` est liée à l'`IsChecked` de chaque RadioButton via `BoolToVisibilityConverter`, de sorte que les deux conteneurs de contenu occupent toute la hauteur restante de la barre latérale, l'un après l'autre.
+**Solution** : la barre latérale gauche est désormais une zone à onglets. Deux `RadioButton` (`SidebarTabSessions` / `SidebarTabTools`, `GroupName=SidebarTabs`) sont placés en haut de la barre latérale, stylés par `SidebarTabStyle` dans `CommonControls.xaml` (onglet plat avec soulignement d'accent sur `IsChecked`, survol `HighlightBrush`, focus clavier `FocusIndicatorBrush`, toutes les couleurs en `DynamicResource`). La `Visibility` de `SidebarSessionsContent` et de `SidebarToolsContent` est liée à l'`IsChecked` de chaque RadioButton via `BoolToVisibilityConverter`, de sorte que les deux conteneurs de contenu occupent toute la hauteur restante de la barre latérale, l'un après l'autre.
 
 **Onglet Serveurs** : inchangé - barre d'outils (recherche, ajout, déplier/replier) au-dessus du `ServerTreeView`.
 
@@ -1006,7 +1011,7 @@ Un `HierarchicalDataTemplate` rend les en-têtes de catégorie (pastille d'accen
 
 **ContextMenu des favoris** : attaché aux seuls éléments feuille et construit par programmation en code-behind lors du clic droit. Le libellé et l'`AutomationProperties.Name` sont résolus à l'ouverture d'après l'appartenance courante à `FavoriteToolIds`, en utilisant les clés de localisation existantes `TreeCtxAddFavorite` / `TreeCtxRemoveFavorite` et `A11yPinTool` / `A11yUnpinTool`.
 
-**Piège Ctrl+Shift+T** : `RadioButton.IsChecked = !IsChecked` sur un bouton groupé ne coche **pas** automatiquement son frère - les deux finissent décochés, les deux conteneurs de contenu se replient, et la barre latérale devient vide. `ToggleSidebarTab()` fixe donc explicitement la cible : `if (SidebarTabTools.IsChecked == true) SidebarTabServers.IsChecked = true; else SidebarTabTools.IsChecked = true;`.
+**Piège Ctrl+Shift+T** : `RadioButton.IsChecked = !IsChecked` sur un bouton groupé ne coche **pas** automatiquement son frère - les deux finissent décochés, les deux conteneurs de contenu se replient, et la barre latérale devient vide. Le raccourci ne touche donc jamais aux boutons : il lance `SidebarViewModel.ToggleTabCommand`, qui inverse `IsToolsTabActive`, et les deux boutons sont liés à cette propriété en sens unique. Changer d'onglet par `SidebarViewModel.SetActiveTab`.
 
 **Persistance** : réutilise le réglage booléen existant `ShowToolsPanel` (`true` = onglet Outils actif au démarrage). Restauré dans le gestionnaire `Loaded` de la fenêtre.
 

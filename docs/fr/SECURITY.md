@@ -1496,7 +1496,9 @@ la destination de façon exclusive. Le renommage, le couper et le déplacer FTP
 vérifient la destination et refusent celle qui contient déjà un fichier ou un
 dossier, puis émettent un renommage simple. Une courte fenêtre subsiste entre
 cette vérification et le renommage : une entrée créée pendant cet intervalle
-peut encore être écrasée.
+peut encore être écrasée. Un lien dont la cible n'existe plus échappe aussi à
+cette vérification : un renommage vers le nom d'un tel lien peut remplacer ce
+lien.
 
 Une suppression FTP ne suit pas un lien. Une suppression récursive envoyée à un
 lien vide le dossier vers lequel il pointe : Heimdall lit donc la nature de
@@ -1522,9 +1524,10 @@ son chemin serait envoyé modifié. Une liste qui montre deux fois le même nom
 fait refuser la suppression. Limites : un lien que le serveur présente comme un
 dossier ne peut pas être distingué d'un dossier. Depuis un serveur qui n'annonce
 pas UTF8, chaque octet d'un caractère hors ASCII est lu comme `?` : cette entrée
-ne peut pas être distinguée d'une entrée qui porte vraiment ce nom. Un
-renommage, un téléchargement ou un téléversement atteint alors cette dernière,
-et la suppression d'un dossier qui la contient peut s'arrêter en cours de route.
+ne peut pas être distinguée d'une entrée qui porte vraiment ce nom. Une
+ouverture, un renommage, un téléchargement ou un téléversement atteint alors
+cette dernière, et la suppression d'un dossier qui la contient peut s'arrêter en
+cours de route.
 
 La remontée FTP conserve le remplacement en deux étapes et n'est pas atomique.
 FluentFTP n'expose pas de remplacement atomique, donc

@@ -235,6 +235,21 @@ never gates, the second gates. The informational lane results of the release
 commit are also written into the generated release notes by the release
 preflight (see `scripts/InformationalLaneReport.ps1`).
 
+## Observed in the blocking lane, not tagged
+
+A test listed here failed once in the blocking lane and passed on a rerun of the
+same commit. It carries no tag, so it still gates, and it is kept out of the
+inventory above on purpose. One occurrence is an observation, not a diagnosis.
+
+- `PlinkPasswordPipeDeadlineTests.AClientThatConnectsAndReadsOnlyAfterTheDeadlineGetsNothing`
+  (`tests/Heimdall.Ssh.Tests`), run `51342240644` of 2026-12-23: attempt 1
+  failed, attempt 2 passed on the same commit. What failed is the test's own
+  precondition: its client must be connected to the named pipe less than 500 ms
+  after the server starts, otherwise the test proves nothing. The assertions
+  about the password were not reached, so that attempt says nothing about the
+  deadline of the password pipe. Why the connection was slow is not
+  established.
+
 ## Flakiness fixed by rewriting instead of tagging
 
 Not every runner-only failure earns a tag. Two SSH tests failed the blocking
