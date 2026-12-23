@@ -94,10 +94,43 @@ public sealed class ToolViewLanguageSubscriptionGuardTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
-    /// <summary>Called in the handler, or posted by it to the view's dispatcher.</summary>
+    /// <summary>
+    /// Called in the handler, or posted by it to the view's dispatcher, by name or as a step of
+    /// a posted block.
+    /// </summary>
     private static bool ReachesApplyLocalization(string handler) =>
         ViewSource.IsStatementOfTheMethodBody(handler, "ApplyLocalization();")
-        || ViewSource.IsStatementOfTheMethodBody(handler, "Dispatcher.BeginInvoke(ApplyLocalization);");
+        || ViewSource.IsStatementOfTheMethodBody(handler, "Dispatcher.BeginInvoke(ApplyLocalization);")
+        || PostsABlockThatCallsIt(handler);
+
+    private static bool PostsABlockThatCallsIt(string handler)
+    {
+        const string posted = "Dispatcher.BeginInvoke(() =>";
+        if (!ViewSource.IsStatementOfTheMethodBody(handler, posted))
+        {
+            return false;
+        }
+
+        string fromPost = handler[handler.IndexOf(posted, StringComparison.Ordinal)..];
+        return fromPost[posted.Length..].TrimStart().StartsWith('{')
+            && ViewSource.IsStatementOfTheMethodBody(FirstBlock(fromPost), "ApplyLocalization();");
+    }
+
+    /// <summary>The text up to the brace that closes the first one opened.</summary>
+    private static string FirstBlock(string logic)
+    {
+        int depth = 0;
+        for (int index = logic.IndexOf('{'); index < logic.Length; index++)
+        {
+            depth += logic[index] switch { '{' => 1, '}' => -1, _ => 0 };
+            if (depth == 0)
+            {
+                return logic[..(index + 1)];
+            }
+        }
+
+        return logic;
+    }
 
     /// <summary>Asked of the compiled view, which declares the selector it keeps as a field.</summary>
     private static bool HoldsARouteSelector(string file)

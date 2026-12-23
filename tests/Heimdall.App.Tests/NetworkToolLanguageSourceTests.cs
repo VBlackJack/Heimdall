@@ -41,7 +41,7 @@ public sealed class NetworkToolLanguageSourceTests
     }
 
     [Theory]
-    [InlineData("FirewallTesterView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);")]
+    [InlineData("FirewallTesterView", "_viewState.RewriteError(_viewError?.Value ?? _routeNotice ?? _vm.ErrorText);")]
     [InlineData("SmbEnumeratorView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorMessage);")]
     [InlineData("SnmpWalkerView", "_viewState.RewriteError(_viewError?.Value ?? _vm.ErrorText);")]
     [InlineData("TcpTracerouteView", "if (_shownError is not null)", "_viewState.RewriteError(_shownError.Value);")]

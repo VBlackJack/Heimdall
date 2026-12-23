@@ -63,7 +63,9 @@ public sealed class FirewallTesterStaleErrorTests
             "{" + fromClear,
             "ResetKeepingRouteNotice(showEmptyState: false);");
 
-        Assert.Contains("_vm.ParseAndValidateInputs(", fromReset, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(
+            "{" + fromReset,
+            "var (hosts, ports, errorKey) = _vm.ParseAndValidateInputs(");
     }
 
     [Fact]

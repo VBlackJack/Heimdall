@@ -43,7 +43,10 @@ public sealed class ToolHelpPanelLanguageSourceTests
             ? ["Dispatcher.BeginInvoke(", Visible, Write]
             : [Visible, Write];
 
-        SourceStatements.AssertStatementChain(logic, chain);
-        Assert.Contains($"L(\"{key}\")", ViewSource.HandlerBody(source, handler), StringComparison.Ordinal);
+        string fromWrite = SourceStatements.AssertStatementChain(logic, chain);
+
+        // Blanking keeps every offset, so the same range of the real method holds the key.
+        string written = ViewSource.HandlerBody(source, handler);
+        Assert.StartsWith($"{Write}\"{key}\")", written[(written.Length - fromWrite.Length)..], StringComparison.Ordinal);
     }
 }
