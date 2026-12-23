@@ -243,6 +243,23 @@ public sealed class HostCertificateToolRouteTests : IDisposable
         Assert.IsType<SshAgentTimeoutException>(refusal.InnerException);
     }
 
+    [Fact]
+    public async Task ToolGateway_SaysThatTheAgentSigningWasDeclined()
+    {
+        Pin(_server.Port, _server.Fingerprint);
+        LocalizationManager localizer = await EnglishAsync();
+        SshAgentSigningDeclinedException declined = new(Loopback, _server.Port, "SHA256:declined");
+
+        InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ToolGatewayConnector.ConnectCoreAsync(
+                [Hop(Loopback, _server.Port)], _trust, localizer, keepAliveSeconds: 30, CancellationToken.None,
+                connectClient: (_, _) => throw declined,
+                hostKeyStore: _store));
+
+        Assert.Equal(localizer["ErrorSshAgentSigningDeclined"], refusal.Message);
+        Assert.Same(declined, refusal.InnerException);
+    }
+
     private async Task<string> DiagnoseAsync(int? port = null)
     {
         SshGatewayDto gateway = new()

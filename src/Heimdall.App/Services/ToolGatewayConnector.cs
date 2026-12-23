@@ -238,7 +238,8 @@ internal static class ToolGatewayConnector
 
             // The last hop is dialled here, not by the tunnel manager, and the exception's own
             // message is English and speaks of a session.
-            if (ex is SshAgentKeyNotLoadedException || FailureClassifier.IsAgentNotAnswering(ex))
+            if (ex is SshAgentKeyNotLoadedException or SshAgentSigningDeclinedException
+                || FailureClassifier.IsAgentNotAnswering(ex))
             {
                 throw new InvalidOperationException(TunnelFailureMessageResolver.DescribeException(ex, localizer), ex);
             }
