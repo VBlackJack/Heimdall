@@ -20,6 +20,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Import;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
+using Heimdall.Core.Ssh;
 
 namespace Heimdall.App.Services.Import;
 
@@ -765,7 +766,8 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
     private static bool SameHost(string? left, string? right) =>
         string.Equals(NormalizeHost(left), NormalizeHost(right), StringComparison.OrdinalIgnoreCase);
 
-    private static string NormalizeHost(string? host) => (host ?? string.Empty).Trim().TrimEnd('.');
+    // One spelling per host: brackets and compression of an IPv6 literal are not a change.
+    private static string NormalizeHost(string? host) => HostKeyHostName.Canonicalize(host ?? string.Empty);
 
     private static int EffectivePort(int port) => port > 0 ? port : Heimdall.Core.Models.DefaultPorts.Rdp;
 

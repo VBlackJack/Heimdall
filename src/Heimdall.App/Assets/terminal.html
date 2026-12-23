@@ -399,6 +399,8 @@
             var copyTooLargeText = /*{{TERMINAL_COPY_TOO_LARGE_LITERAL}}*/;
             // False on the recording player, where no link opens.
             var linksOpenable = true;
+            // False on the recording player, whose mouse reports reach no program.
+            var mouseReportsReachProgram = true;
             var linkHintText = /*{{TERMINAL_LINK_HINT_LITERAL}}*/;
             // Longest address the hyperlink hint writes; scheme and host come first and are kept.
             var linkHintMaxChars = 300;
@@ -1306,6 +1308,15 @@
                 return true;
             }
 
+            // A program with mouse reporting is told of presses and, in any-motion mode, of bare
+            // moves, and xterm drops the selection with each report it sends. True while the user's
+            // own selection is on screen and waits for an explicit copy.
+            function selectionAwaitsCopy() {
+                // Blank cells have nothing to copy and must not keep the right press from the program.
+                return mouseReportsReachProgram && !copyOnSelect && userSelectionActive && term.hasSelection()
+                    && term.getSelection() !== '' && term.modes.mouseTrackingMode !== 'none' && selectionIsInViewport();
+            }
+
             // ── Host message handling ────────────────────────────────
             function handleHostMessage(message) {
                 if (!term || typeof message !== 'string') {
@@ -1874,6 +1885,37 @@
                     }
                     postMessage('clipboard-read:');
                 });
+
+                // While a selection waits for its copy, the right press and the bare moves stop
+                // here, in the capture phase, before xterm can report them. The right press then
+                // has no release report either, since xterm only listens for it after a press.
+                terminalElement.addEventListener('mousedown', function (event) {
+                    // This press selects. xterm raises no change when the same cells are selected
+                    // again after a clear, so the selection is marked as the user's here. A press on
+                    // the pane itself (below a held grid) never reaches xterm and selects nothing.
+                    if (event.button === 0 && event.target !== terminalElement && (event.shiftKey || term.modes.mouseTrackingMode === 'none')) {
+                        userSelectionActive = true;
+                    }
+                    if (event.shiftKey || !selectionAwaitsCopy()) {
+                        return;
+                    }
+                    if (event.button === 2) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        term.focus();
+                        return;
+                    }
+                    // Any other press is the program's and gives the selection up. The legacy
+                    // mouse encoding does not make xterm do it, which would leave the moves held.
+                    term.select(0, 0, 0);
+                    term.clearSelection();
+                }, true);
+                terminalElement.addEventListener('mousemove', function (event) {
+                    // Only the any-motion mode reports bare moves; elsewhere the link hover needs them.
+                    if (event.buttons === 0 && term.modes.mouseTrackingMode === 'any' && selectionAwaitsCopy()) {
+                        event.stopPropagation();
+                    }
+                }, true);
 
                 // ── Drag-and-drop file upload onto SSH terminal ────
                 terminalElement.addEventListener('dragover', function (event) {

@@ -22,6 +22,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
+using Heimdall.Ssh.Agents;
 using Heimdall.TestSupport;
 
 namespace Heimdall.App.Tests;
@@ -186,6 +187,78 @@ public sealed class HostCertificateToolRouteTests : IDisposable
     [Fact]
     public async Task ToolGateway_WithoutAPinOrAnAuthority_StillAsksForTrust()
         => Assert.IsType<InvalidOperationException>(await ToolGatewayConnectAsync());
+
+    private void Pin(int port, string fingerprint)
+        => _trust.Trust(Loopback, port, fingerprint, ServerKeyType, HostKeySource.UserConfirmed);
+
+    [Fact]
+    public async Task ToolGateway_SaysThatTheCertificateOfAPinnedGatewayIsInvalid()
+    {
+        using FakeSshCertificateServer other = new(key => _authority.Certify(key, "elsewhere.invalid"));
+        TrustAuthority();
+        Pin(other.Port, other.Fingerprint);
+
+        await AssertRefusedAsync(await ToolGatewayConnectAsync(other.Port), "ErrorSshHostCertificateInvalid");
+        Assert.False(await other.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_SaysThatTheKeyOfAPinnedGatewayIsRevoked()
+    {
+        TrustAuthority();
+        PinAnotherKey();
+        _store.AddRevokedKey("*", _server.Fingerprint);
+
+        await AssertRefusedAsync(await ToolGatewayConnectAsync(), "ErrorSshHostKeyRevoked");
+        Assert.False(await _server.ReceivedNewKeysAsync());
+    }
+
+    [Fact]
+    public async Task ToolGateway_SaysThatAPinnedKeyChanged()
+    {
+        using FakeSshHostKeyServer plain = new();
+        Pin(plain.Port, "SHA256:another-key");
+
+        Exception? ended = await ToolGatewayConnectAsync(plain.Port);
+
+        LocalizationManager localizer = await EnglishAsync();
+        Assert.Equal(
+            SshFailureMessageBuilder.HostKeyMismatch(localizer, "SHA256:another-key", plain.Fingerprint),
+            Assert.IsType<InvalidOperationException>(ended).Message);
+    }
+
+    [Fact]
+    public async Task ToolGateway_SaysThatTheAgentDidNotAnswer()
+    {
+        Pin(_server.Port, _server.Fingerprint);
+        LocalizationManager localizer = await EnglishAsync();
+
+        InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ToolGatewayConnector.ConnectCoreAsync(
+                [Hop(Loopback, _server.Port)], _trust, localizer, keepAliveSeconds: 30, CancellationToken.None,
+                connectClient: (_, _) => throw new SshAgentTimeoutException(new TimeoutException()),
+                hostKeyStore: _store));
+
+        Assert.Equal(localizer[TunnelMessageKeys.MessageKeyAgentNotAnswering], refusal.Message);
+        Assert.IsType<SshAgentTimeoutException>(refusal.InnerException);
+    }
+
+    [Fact]
+    public async Task ToolGateway_SaysThatTheAgentSigningWasDeclined()
+    {
+        Pin(_server.Port, _server.Fingerprint);
+        LocalizationManager localizer = await EnglishAsync();
+        SshAgentSigningDeclinedException declined = new(Loopback, _server.Port, "SHA256:declined");
+
+        InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ToolGatewayConnector.ConnectCoreAsync(
+                [Hop(Loopback, _server.Port)], _trust, localizer, keepAliveSeconds: 30, CancellationToken.None,
+                connectClient: (_, _) => throw declined,
+                hostKeyStore: _store));
+
+        Assert.Equal(localizer["ErrorSshAgentSigningDeclined"], refusal.Message);
+        Assert.Same(declined, refusal.InnerException);
+    }
 
     private async Task<string> DiagnoseAsync(int? port = null)
     {

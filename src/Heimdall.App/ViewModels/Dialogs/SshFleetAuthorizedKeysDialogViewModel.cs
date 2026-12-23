@@ -211,10 +211,15 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             IReadOnlyList<ServerProfileDto> allServers = await _configManager.LoadServersAsync().ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
 
-            List<ServerProfileDto> sshServers = allServers
+            var sshServers = allServers
                 .Where(static s => string.Equals(s.ConnectionType, "SSH", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrWhiteSpace(s.RemoteServer))
-                .Select(s => SshKeyRotationOtherUsersMatcher.Effective(s, settings.GroupDefaults))
+                .Select(s =>
+                {
+                    ServerProfileDto effective = SshKeyRotationOtherUsersMatcher.Effective(s, settings.GroupDefaults);
+                    bool keyIsInherited = SshKeyRotationOtherUsersMatcher.IsKeyInherited(s.SshKeyPath, effective);
+                    return (Server: effective, KeyIsInherited: keyIsInherited);
+                })
                 .ToList();
 
             if (sshServers.Count == 0)
@@ -224,7 +229,9 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             }
 
             ITunnelService? tunnelService = _services?.GetService<ITunnelService>();
-            var targets = sshServers.Select(s => BuildTarget(s, settings, tunnelService, _services, _localizer, ct)).ToList();
+            var targets = sshServers
+                .Select(s => BuildTarget(s.Server, settings, tunnelService, _services, _localizer, ct, s.KeyIsInherited))
+                .ToList();
             string query = SearchQuery?.Trim() ?? string.Empty;
             _lastExecutedQuery = query;
 
@@ -659,7 +666,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         ITunnelService? tunnelService,
         IServiceProvider? services,
         LocalizationManager localizer,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool keyIsInherited = false)
     {
         int targetPort = server.SshPort > 0 && Heimdall.Core.Security.InputValidator.ValidatePortRange(server.SshPort)
             ? server.SshPort
@@ -675,7 +683,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             connectPort: targetPort,
             logicalHost: null,
             logicalPort: null,
-            ct);
+            ct,
+            keyIsInherited);
 
         bool viaGateway = SshGatewayRoute.GatewayIdFor(server, effectiveSettings.GroupDefaults) is not null && tunnelService is not null;
         Func<CancellationToken, Task<(SshConnectionParams ResolvedParams, IDisposable? Lease)>>? resolver = null;
@@ -704,7 +713,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                             connectPort: outcome.Port,
                             logicalHost: server.RemoteServer.Trim(),
                             logicalPort: targetPort,
-                            operationCt);
+                            operationCt,
+                            keyIsInherited);
                         return (tunnelParams, lease);
                     }
                 }
@@ -717,7 +727,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                     connectPort: targetPort,
                     logicalHost: null,
                     logicalPort: null,
-                    operationCt);
+                    operationCt,
+                    keyIsInherited);
                 return (directParams, (IDisposable?)null);
             };
         }
@@ -733,7 +744,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         int connectPort,
         string? logicalHost,
         int? logicalPort,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool keyIsInherited = false)
         => new()
         {
             Host = connectHost,
@@ -742,6 +754,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             LogicalPort = logicalPort,
             Username = target.SshUsername ?? string.Empty,
             KeyPath = string.IsNullOrWhiteSpace(target.SshKeyPath) ? null : target.SshKeyPath,
+            KeyIsInherited = keyIsInherited,
             CertificatePath = string.IsNullOrWhiteSpace(target.SshCertificatePath) ? null : target.SshCertificatePath,
             Password = ConnectionHelpers.DecryptPassword(target.SshPasswordEncrypted),
             KeyPassphrase = ConnectionHelpers.DecryptPassword(target.SshKeyPassphraseEncrypted),

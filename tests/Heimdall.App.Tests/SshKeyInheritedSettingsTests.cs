@@ -223,6 +223,92 @@ public sealed class SshKeyInheritedSettingsTests : IDisposable
         }
     }
 
+    // The folder's key is not on this computer: the typed password must still reach the server,
+    // which shows as a second connection after the host key probe.
+    [Theory]
+    [InlineData(KeyTool.Deployment)]
+    [InlineData(KeyTool.Rotation)]
+    [InlineData(KeyTool.AuthorizedKeys)]
+    [InlineData(KeyTool.FleetScan)]
+    public async Task KeyTool_WithAFolderKeyThatCannotBeLoaded_SignsInWithoutIt(KeyTool tool) =>
+        Assert.Equal(2, await ConnectionsMadeByAsync(tool, ownKey: false));
+
+    [Theory]
+    [InlineData(KeyTool.Deployment)]
+    [InlineData(KeyTool.Rotation)]
+    [InlineData(KeyTool.AuthorizedKeys)]
+    [InlineData(KeyTool.FleetScan)]
+    public async Task KeyTool_WithAnOwnKeyThatCannotBeLoaded_StopsAfterTheHostKeyProbe(KeyTool tool) =>
+        Assert.Equal(1, await ConnectionsMadeByAsync(tool, ownKey: true));
+
+    public enum KeyTool
+    {
+        Deployment,
+        Rotation,
+        AuthorizedKeys,
+        FleetScan
+    }
+
+    private async Task<int> ConnectionsMadeByAsync(KeyTool tool, bool ownKey)
+    {
+        using var server = new FakeSshHostKeyServer();
+        string missingKey = Path.Combine(_rootDir, "missing_key");
+        File.Copy(_folderKey + ".pub", missingKey + ".pub");
+
+        ConfigManager config = await ConfigWithInheritingProfileAsync();
+        AppSettings settings = await config.LoadSettingsAsync();
+        settings.GroupDefaults[Folder].SshKeyPath = missingKey;
+        await config.SaveSettingsAsync(settings);
+
+        ServerProfileDto stored = InheritingProfile();
+        stored.RemoteServer = "127.0.0.1";
+        stored.SshPort = server.Port;
+        stored.SshKeyPath = ownKey ? missingKey : string.Empty;
+        stored.SshPasswordEncrypted = CredentialProtector.Protect("not-checked");
+        await config.SaveServersAsync([stored]);
+
+        IDialogService dialog = DispatchProxy.Create<IDialogService, PromptRecorder>();
+        ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IConfigManager>(config)
+            .AddSingleton(dialog)
+            .AddSingleton(new HostKeyStore())
+            .AddSingleton<IHostKeyVerifier>(new TrustingHostKeyVerifier())
+            .BuildServiceProvider();
+
+        switch (tool)
+        {
+            case KeyTool.Deployment:
+                await SshPublicKeyDeployUiHelper.DeployInteractivelyAsync(
+                    services, NewPublicKey(), new LocalizationManager(), (_, _) => { });
+                break;
+            case KeyTool.Rotation:
+                var rotation = new SshKeyRotationDialogViewModel(services, stored, settings, new LocalizationManager())
+                {
+                    NewPrivateKeyPath = Path.Combine(_rootDir, "rotated_key")
+                };
+                await rotation.StartRotationCommand.ExecuteAsync(null);
+                break;
+            case KeyTool.AuthorizedKeys:
+                var authorizedKeys = new SshAuthorizedKeysDialogViewModel(
+                    services, stored, settings, await CommandLibraryTestHelpers.CreateAppLocalizerAsync());
+                await authorizedKeys.RefreshCommand.ExecuteAsync(null);
+                break;
+            default:
+                var fleet = new SshFleetAuthorizedKeysDialogViewModel(services, config, new LocalizationManager());
+                await fleet.ScanFleetCommand.ExecuteAsync(null);
+                break;
+        }
+
+        return server.Connections;
+    }
+
+    private sealed class TrustingHostKeyVerifier : IHostKeyVerifier
+    {
+        public Task<HostKeyDecision> VerifyAsync(string host, int port, string algorithm,
+            string presentedFingerprint, string? storedFingerprint, CancellationToken ct = default) =>
+            Task.FromResult(HostKeyDecision.TrustOnce);
+    }
+
     private static string NewPublicKey() =>
         SshKeyPairGenerator.Generate(SshKeyAlgorithm.Ed25519, "deploy").PublicKeyOpenSsh;
 

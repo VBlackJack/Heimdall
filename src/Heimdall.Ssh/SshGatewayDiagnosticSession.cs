@@ -58,7 +58,8 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
         _clients.Add(client);
         client.KeepAliveInterval = TimeSpan.FromSeconds(hop.KeepAliveIntervalSeconds ?? 0);
         SshConnectionFactory.AttachPinnedHostKeyVerification(client, hop.Host, hop.Port, verifier);
-        await client.ConnectAsync(ct).ConfigureAwait(false);
+        // So that stopping the test also ends the wait for an agent that is asked to sign.
+        await SshConnectionFactory.ConnectCancellableAsync(client, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }
 

@@ -2829,6 +2829,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         html = html.Replace("/*{{TERMINAL_CONVERT_EOL}}*/", "false", StringComparison.Ordinal);
         // The player launches nothing from a recording, so its page offers no link to open.
         html = html.Replace("var linksOpenable = true;", "var linksOpenable = false;", StringComparison.Ordinal);
+        html = html.Replace("var mouseReportsReachProgram = true;", "var mouseReportsReachProgram = false;", StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_BG}}*/", ExtractThemeColor(themeJson, "background", "#282A36"), StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_FG}}*/", ExtractThemeColor(themeJson, "foreground", "#F8F8F2"), StringComparison.Ordinal);
         html = html.Replace("/*{{CSS_CURSOR}}*/", ExtractThemeColor(themeJson, "cursor", "#BD93F9"), StringComparison.Ordinal);
