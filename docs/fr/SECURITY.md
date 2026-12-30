@@ -1182,6 +1182,51 @@ Elle n'atteint pas non plus tout ce qui ressemble aux outils d'un pack. Limites 
   l'utilisateur, ce qui exécute des commandes sur un hôte distant. Cela ne concerne pas
   seulement le pack Audit.
 
+### Politique de machine des sondes de joignabilité
+
+Heimdall colore la pastille de chaque session en ouvrant une connexion vers son serveur à
+intervalle régulier (voir *Sondes en arrière-plan* dans
+[SETTINGS-FAQ.md](SETTINGS-FAQ.md#sondes-en-arrière-plan)). Sur une machine de rebond partagée par
+plusieurs personnes, chaque Heimdall ouvert sonde sa propre liste de sessions, toute la journée et
+depuis une seule adresse. Les sessions derrière une passerelle, et les sessions WinRM, Citrix et de
+shell local, ne sont jamais sondées. Une organisation peut arrêter les sondes pour toute la machine
+avec une valeur `REG_DWORD`, `SessionHealthMonitor`, sous la clé des autres politiques,
+`HKLM\Software\Policies\Heimdall` :
+
+- `0` interdit les sondes à tous les utilisateurs de la machine, quel que soit le choix de chacun.
+  `1`, et une valeur absente, signifient aucune politique.
+- Tout autre nombre, tout autre type de valeur (un `REG_SZ` qui contient `0`, par exemple) et une
+  clé illisible signifient aussi aucune politique. Un avertissement dans le journal le dit, quand la
+  journalisation est active.
+- La case dans `Paramètres > Avancé > Diagnostics` est alors décochée et grisée, avec une ligne qui
+  dit que l'organisation l'a définie. Le choix de l'utilisateur reste dans son fichier de
+  paramètres, et ni un retour aux valeurs par défaut ni un import de paramètres ne le change :
+  lever la politique le lui rend.
+- Seule la ruche par machine est lue, parce que la ruche par utilisateur est modifiable par
+  l'utilisateur que la politique contraint. La valeur est lue une fois par lancement : redémarrez
+  Heimdall après une modification. Les versions antérieures à cette politique l'ignorent.
+
+Une ligne du journal dit ce qui s'applique, au démarrage et chaque fois qu'une de ses valeurs
+change :
+
+```
+Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
+```
+
+`set by` vaut `user` (l'utilisateur) ou `organisation`, et `targets` est le nombre de sessions
+sondées à chaque intervalle. La ligne ne nomme jamais un hôte, un utilisateur ni une session.
+
+Pour reconnaître une sonde dans le journal d'un serveur ou d'un pare-feu : elle ouvre une connexion
+vers le port de la session, n'envoie rien, ne s'authentifie pas et se ferme. Une console web reçoit
+un `GET /` dont le `User-Agent` est `Heimdall-HealthProbe`. Sur la machine dont elle part, le
+processus est `Heimdall.exe`.
+
+C'est une commodité pour les administrateurs, **pas une frontière de sécurité** : un administrateur
+local peut modifier la politique, le journal appartient à chaque utilisateur, qui peut le couper,
+et rien ici ne limite les connexions qu'un utilisateur ouvre. La politique couvre seulement les
+sondes en arrière-plan, pas la recherche de mise à jour, ni la résolution DNS faite à la sélection
+d'une session, ni le volet de santé d'une session SSH ouverte.
+
 ### Recettes
 
 Une recette (voir [TOOLS.md](TOOLS.md#recettes)) est un fichier texte, écrit par

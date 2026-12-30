@@ -1061,6 +1061,45 @@ everything that resembles a pack's tools. Known limits:
   certificate inspector) can run their probe on an SSH gateway the user picks, which runs
   commands on a remote host. This is not specific to the Audit pack.
 
+### Reachability probes machine policy
+
+Heimdall colours the dot of each session by opening a connection to its server at a regular
+interval (see *Background probes* in
+[SETTINGS-FAQ.md](SETTINGS-FAQ.md#background-probes)). On a jump host shared by several people,
+every running Heimdall probes its own list of sessions, all day and from one address. Sessions
+behind a gateway, and WinRM, Citrix and local shell sessions, are never probed. An organisation can
+turn the probes off for the whole machine with one `REG_DWORD` value, `SessionHealthMonitor`, under
+the key of the other policies, `HKLM\Software\Policies\Heimdall`:
+
+- `0` forbids the probes for every user of the machine, whatever each one chose. `1`, and an
+  absent value, mean no policy.
+- Any other number, any other value type (a `REG_SZ` holding `0`, for example) and a key that
+  cannot be read also mean no policy. A warning in the log says so, when logging is on.
+- The switch in `Settings > Advanced > Diagnostics` then shows off and disabled, with a line
+  saying the organisation set it. The user's own choice stays in their settings file, and neither a
+  reset to defaults nor a settings import changes it, so lifting the policy gives it back.
+- Only the per-machine hive is read, because the per-user hive is writable by the user the policy
+  constrains. The value is read once per run: restart Heimdall after a change. Versions that
+  predate this policy ignore it.
+
+One line in the log says what applies, at startup and each time one of its values changes:
+
+```
+Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
+```
+
+`set by` is `user` or `organisation`, and `targets` is how many sessions are probed at each
+interval. The line never names a host, a user or a session.
+
+To recognise a probe in a server's or a firewall's log: it opens a connection to the session's own
+port, sends nothing, does not authenticate and closes. A web console receives a `GET /` whose
+`User-Agent` is `Heimdall-HealthProbe`. On the machine it leaves, the process is `Heimdall.exe`.
+
+This is a convenience for administrators, **not a security boundary**: a local administrator can
+change the policy, the log belongs to each user, who can turn it off, and nothing here limits the
+connections a user opens. The policy covers the background probes only, not the update check, the
+DNS lookup made when a session is selected, or the health panel of an open SSH session.
+
 ### Recipes
 
 A recipe (see [TOOLS.md](TOOLS.md#recipes)) is a text file, written by someone

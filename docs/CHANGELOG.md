@@ -12,6 +12,14 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-30: An organisation can turn the background probes off
+
+- Policy: the DWORD value `SessionHealthMonitor` set to `0` under `HKLM\Software\Policies\Heimdall` forbids the background reachability probes for every user of a machine. Meant for a shared jump host, where each running Heimdall probes its own list of sessions at every interval (60 s by default). The box in `Settings > Advanced > Diagnostics` then shows off and greyed out, with a line saying the organisation set it. Each user's own choice is kept and comes back when the policy is lifted: neither a reset to defaults nor a settings import changes it meanwhile.
+- The veto holds when a setting changes: a new check interval does not start the probes again. The value is read once per run, so a change needs a restart.
+- A value of another type or another number is ignored, and the log says so.
+- Log: one line says whether the probes run, who decided it (the user or the organisation), the interval and the number of sessions probed. It is written at startup and when one of these changes, and names no host, user or session. Before, the log did not say whether the probes ran.
+- No change without the policy: the probes and their default settings stay as they were.
+
 ## 2026-12-30: A splash image of the size it is shown at
 
 - Startup: the splash image is 1200x896 instead of 2400x1792, enough for a display at 200%. Decoded, the old one held 16 MB that stayed allocated after the splash closed. At rest, Heimdall uses about 11 MB less private memory, precompilation included (223 MB instead of 234 on the development machine, 200 sessions, no session open).
