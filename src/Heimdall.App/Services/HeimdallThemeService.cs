@@ -81,7 +81,8 @@ public sealed class HeimdallThemeService
     public int ThemeRevision => _themeService?.ThemeRevision ?? 0;
 
     /// <summary>
-    /// Raised after ThemeForge applies a theme, translated to the legacy event shape.
+    /// Raised after ThemeForge changes the theme or the accent tint, once the derived colours and
+    /// the bridge brushes are the new ones. Carries the theme id.
     /// </summary>
     public event Action<string>? ThemeChanged;
 
@@ -102,7 +103,8 @@ public sealed class HeimdallThemeService
     public string CurrentAccentTint => _themeService?.CurrentAccentTint.ToString() ?? _currentAccentTint;
 
     /// <summary>
-    /// Resolves a persisted setting to a ThemeForge id and delegates the swap.
+    /// Resolves a persisted setting to a ThemeForge id and delegates the swap. Applying the
+    /// current theme again does nothing: this runs after every settings write.
     /// </summary>
     public void ApplyTheme(string? themeName)
     {
@@ -119,22 +121,6 @@ public sealed class HeimdallThemeService
         }
 
         themeService.ApplyTheme(resolution.ThemeId);
-
-        Application? app = Application.Current;
-        if (app is null)
-        {
-            return;
-        }
-
-        // ThemeForge raises no change for a theme already applied; the derived text colours are
-        // written here as well so they exist even then.
-        RefreshDerivedTextColors(app);
-        RefreshHeimdallBridge(app);
-
-        foreach (Window window in app.Windows)
-        {
-            WindowThemeHelper.ApplyCurrentTheme(window);
-        }
     }
 
     /// <summary>
@@ -266,15 +252,20 @@ public sealed class HeimdallThemeService
     /// active theme into the application resources, where the bridge's dynamic references find
     /// them.
     /// </summary>
-    private static void RefreshDerivedTextColors(Application app)
+    private void RefreshDerivedTextColors(Application app)
     {
-        if (!app.Dispatcher.CheckAccess())
-        {
-            app.Dispatcher.Invoke(() => RefreshDerivedTextColors(app));
-            return;
-        }
+        // Without a tint the accent brushes resolve to the bridge's own, which still hold the
+        // previous theme's accent until the bridge is replaced. Hiding them makes the derivation
+        // read the accent colours of the new theme. A tint's brushes win the lookup and are current.
+        Func<string, object?> find = string.Equals(_currentAccentTint, DefaultAccentTint, StringComparison.Ordinal)
+            ? key => key is ThemeTextColours.AccentBrushKey
+                    or ThemeTextColours.AccentHoverBrushKey
+                    or ThemeTextColours.AccentPressedBrushKey
+                ? null
+                : app.TryFindResource(key)
+            : app.TryFindResource;
 
-        ThemeTextColours.Apply(app.Resources, app.TryFindResource);
+        ThemeTextColours.Apply(app.Resources, find);
     }
 
     private static bool IsHeimdallBridgeSource(Uri source)
@@ -319,16 +310,34 @@ public sealed class HeimdallThemeService
         });
     }
 
+    /// <summary>
+    /// Refreshes everything that depends on the theme. ThemeForge raises this only on a real
+    /// theme or accent tint change.
+    /// </summary>
     private void OnThemeForgeThemeChanged(object? sender, ThemeForgeChangedEventArgs args)
     {
+        Application? app = Application.Current;
+        if (app is not null && !app.Dispatcher.CheckAccess())
+        {
+            app.Dispatcher.Invoke(() => OnThemeForgeThemeChanged(sender, args));
+            return;
+        }
+
         _currentTheme = args.CurrentTheme;
         _currentAccentTint = _themeService?.CurrentAccentTint.ToString() ?? _currentAccentTint;
 
-        // Raised after a theme swap and after an accent tint change alike, once the new colours
-        // are merged: the derived text colours follow both.
-        if (Application.Current is Application app)
+        if (app is not null)
         {
+            // The bridge after the colours: new brushes must not be realised against the old
+            // derived colours. A brush in use does not reliably follow its colour key, hence the
+            // replacement on a tint change too.
             RefreshDerivedTextColors(app);
+            RefreshHeimdallBridge(app);
+
+            foreach (Window window in app.Windows)
+            {
+                WindowThemeHelper.ApplyCurrentTheme(window);
+            }
         }
 
         ThemeChanged?.Invoke(args.CurrentTheme);

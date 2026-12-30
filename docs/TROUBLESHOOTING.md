@@ -534,7 +534,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Solution**:
 1. Keep the ThemeForge palette injected by `ThemeForge.Theme.ThemeService`; do not statically merge a ThemeForge palette in `App.xaml`
-2. Keep `HeimdallThemeBridge.xaml` merged after the active palette, and let `HeimdallThemeService.RefreshHeimdallBridge` re-merge it after each `ApplyTheme`
+2. Keep `HeimdallThemeBridge.xaml` merged after the active palette, and let `HeimdallThemeService.RefreshHeimdallBridge` re-merge it after each theme or accent tint change
 3. Ensure all theme-dependent styles in `CommonControls.xaml` and `DialogCommonStyles.xaml` use `DynamicResource` for brush properties
 4. `BasedOn` must always use `StaticResource` (WPF limitation), but the referenced style itself should use `DynamicResource` for its brush properties
 5. For converters that resolve brushes via `TryFindResource`, bind them through a `MultiBinding` that adds `DataContext.ThemeRevision` (ElementName=`MainWindowRoot`) as a trailing trigger value so WPF re-runs the converter after each swap

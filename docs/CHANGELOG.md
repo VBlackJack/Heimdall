@@ -12,6 +12,11 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-30: Saving a setting no longer repaints the whole interface
+
+- Every saved setting applied the theme again to every window, even an unchanged one: switching the sidebar tab, or opening a category or a folder, held the interface for about 0.1 s, sometimes more than 0.2. The theme is now refreshed only when it changes.
+- Theme and accent color: after a change, some accents (text, outlines, the selected row, the hovered primary button) could keep the previous color until the next saved setting. They follow at once. The views that rebuild their colors on a theme change now read the new ones.
+
 ## 2026-12-23: FTP names the server's encoding cannot carry are refused
 
 - FTP: on a server that does not announce UTF8, a name with an accent (or any other character outside ASCII) is refused for a delete, a rename, a move, an upload, a download and a new folder, before anything is sent. Before, each of these characters was sent as `?`, so the operation reached another name: deleting `é.txt` deleted `?.txt`, and a new folder `été` was created as `?t?`.
