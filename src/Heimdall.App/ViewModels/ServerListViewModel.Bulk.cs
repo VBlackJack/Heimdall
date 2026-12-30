@@ -183,7 +183,9 @@ public partial class ServerListViewModel
         var confirmed = await _dialogService.ShowConfirmAsync(
             _localizer["DialogTitleDeleteSelectedItems"],
             message,
-            "danger");
+            "danger",
+            _localizer["BtnDelete"],
+            _localizer["BtnCancel"]);
 
         if (!confirmed)
         {

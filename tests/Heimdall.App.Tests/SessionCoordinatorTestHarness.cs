@@ -833,6 +833,20 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             return Task.FromResult(ConfirmResult);
         }
 
+        /// <summary>The button labels of every confirmation asked with named answers.</summary>
+        public List<(string ConfirmLabel, string DeclineLabel)> LabeledConfirmations { get; } = [];
+
+        public Task<bool> ShowConfirmAsync(
+            string title,
+            string message,
+            string severity,
+            string confirmLabel,
+            string declineLabel)
+        {
+            LabeledConfirmations.Add((confirmLabel, declineLabel));
+            return ShowConfirmAsync(title, message, severity);
+        }
+
         public Task<bool?> ShowSaveDiscardCancelAsync(string title, string message)
         {
             return Task.FromResult<bool?>(false);

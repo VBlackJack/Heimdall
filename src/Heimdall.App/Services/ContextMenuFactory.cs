@@ -819,7 +819,9 @@ public sealed class ContextMenuFactory
                     vm.Localize("TreeCtxDeleteGroupConfirm"),
                     folder.Name,
                     affectedEntryCount),
-                "warning");
+                "warning",
+                vm.Localize("BtnDelete"),
+                vm.Localize("BtnCancel"));
 
             if (!confirmed)
             {

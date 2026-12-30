@@ -154,6 +154,41 @@ public sealed partial class SessionCoordinatorPreMountTests
         });
     }
 
+    /// <summary>
+    /// The named answers are what put Enter on the decline button, so a folder is not deleted by
+    /// the key that opened its menu entry.
+    /// </summary>
+    [Fact]
+    public void DeleteFolderFromMenu_AsksWithDeleteAndCancel_AndDecliningDeletesNothing()
+    {
+        RunOnStaThread(() =>
+        {
+            using TestHarness harness = TestHarness.Create();
+            PersistSession(harness, "alpha", "Ops");
+            FolderViewModel ops = Assert.Single(harness.Main.ServerList.GroupedServers, folder => folder.FullPath == "Ops");
+            harness.DialogService.ConfirmResult = false;
+            int deletions = 0;
+
+            ContextMenuFactory.DeleteFolderFromMenuAsync(
+                    harness.Main,
+                    ops,
+                    path =>
+                    {
+                        deletions++;
+                        return new FolderDeletionService(harness.Main.ConfigManager).DeleteAsync(
+                            path,
+                            harness.Main.ServerList.FlushExpandStateForCloseAsync);
+                    })
+                .GetAwaiter()
+                .GetResult();
+
+            (string confirmLabel, string declineLabel) = Assert.Single(harness.DialogService.LabeledConfirmations);
+            Assert.Equal(harness.Main.Localize("BtnDelete"), confirmLabel);
+            Assert.Equal(harness.Main.Localize("BtnCancel"), declineLabel);
+            Assert.Equal(0, deletions);
+        });
+    }
+
     [Fact]
     public void DeleteFolderFromMenu_WithdrawsTheUndoOfTheChangeBeforeIt()
     {

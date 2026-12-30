@@ -681,6 +681,65 @@ public sealed class ServerListBulkActionTests : IDisposable
             fixture.DialogService.LastConfirmMessage);
     }
 
+    /// <summary>
+    /// The named answers are what put Enter on the decline button, so Delete followed by Enter
+    /// keeps the session.
+    /// </summary>
+    [Fact]
+    public async Task DeleteServerAsync_ForASession_AsksWithDeleteAndCancel_AndDecliningDeletesNothing()
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: false);
+        await fixture.LoadServersAsync(new AppSettings(), CreateServer("alpha", "Alpha", "ops"));
+        LocalizationManager localizer = await CreateLocalizerAsync();
+
+        await fixture.ViewModel.DeleteServerCommand.ExecuteAsync(fixture.ServerById("alpha"));
+
+        AssertAskedWithNamedAnswers(fixture.DialogService, localizer["BtnDelete"], localizer["BtnCancel"]);
+        Assert.Equal("alpha", Assert.Single(await fixture.ConfigManager.LoadServersAsync()).Id);
+    }
+
+    [Fact]
+    public async Task DeleteServerAsync_ForATool_AsksWithRemoveAndCancel_AndDecliningDeletesNothing()
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: false);
+        await fixture.LoadServersAsync(new AppSettings(), CreateTool("base64", "Base64", "ops"));
+        LocalizationManager localizer = await CreateLocalizerAsync();
+
+        await fixture.ViewModel.DeleteServerCommand.ExecuteAsync(fixture.ServerById("base64"));
+
+        Assert.NotEqual(localizer["BtnDelete"], localizer["TreeCtxRemoveTool"]);
+        AssertAskedWithNamedAnswers(fixture.DialogService, localizer["TreeCtxRemoveTool"], localizer["BtnCancel"]);
+        Assert.Equal("base64", Assert.Single(await fixture.ConfigManager.LoadServersAsync()).Id);
+    }
+
+    [Fact]
+    public async Task DeleteSelectedAsync_AsksWithDeleteAndCancel_AndDecliningDeletesNothing()
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: false);
+        await fixture.LoadServersAsync(
+            fixture.ExpandGroups("ops"),
+            CreateServer("alpha", "Alpha", "ops"),
+            CreateServer("beta", "Beta", "ops"));
+        LocalizationManager localizer = await CreateLocalizerAsync();
+        fixture.ViewModel.SelectSingle(fixture.ServerById("alpha"));
+        fixture.ViewModel.ToggleSelection(fixture.ServerById("beta"));
+
+        await fixture.ViewModel.DeleteSelectedCommand.ExecuteAsync(null);
+
+        AssertAskedWithNamedAnswers(fixture.DialogService, localizer["BtnDelete"], localizer["BtnCancel"]);
+        Assert.Equal(2, (await fixture.ConfigManager.LoadServersAsync()).Count);
+    }
+
+    private static void AssertAskedWithNamedAnswers(
+        TrackingDialogService dialogs,
+        string expectedConfirmLabel,
+        string expectedDeclineLabel)
+    {
+        (string confirmLabel, string declineLabel) = Assert.Single(dialogs.LabeledConfirmations);
+        Assert.Equal(expectedConfirmLabel, confirmLabel);
+        Assert.Equal(expectedDeclineLabel, declineLabel);
+    }
+
     [Fact]
     public async Task DeleteSelectedAsync_ForLargeSelection_UsesSummaryMessage()
     {
@@ -2898,6 +2957,20 @@ public sealed class ServerListBulkActionTests : IDisposable
             LastConfirmMessage = message;
             ConfirmCallCount++;
             return Task.FromResult(confirmResult);
+        }
+
+        /// <summary>The button labels of every confirmation asked with named answers.</summary>
+        public List<(string ConfirmLabel, string DeclineLabel)> LabeledConfirmations { get; } = [];
+
+        public Task<bool> ShowConfirmAsync(
+            string title,
+            string message,
+            string severity,
+            string confirmLabel,
+            string declineLabel)
+        {
+            LabeledConfirmations.Add((confirmLabel, declineLabel));
+            return ShowConfirmAsync(title, message, severity);
         }
 
         public Task<bool?> ShowSaveDiscardCancelAsync(string title, string message) => Task.FromResult<bool?>(null);

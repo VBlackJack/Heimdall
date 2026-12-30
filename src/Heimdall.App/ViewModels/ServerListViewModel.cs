@@ -2731,7 +2731,9 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             _localizer.Format(
                 isTool ? "ConfirmRemoveTool" : "ConfirmDeleteServer",
                 server.DisplayName),
-            "danger");
+            "danger",
+            _localizer[isTool ? "TreeCtxRemoveTool" : "BtnDelete"],
+            _localizer["BtnCancel"]);
 
         if (!confirmed)
         {
