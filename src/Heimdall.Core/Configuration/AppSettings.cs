@@ -420,7 +420,7 @@ public sealed class AppSettings
 
     public bool SidebarCollapsed { get; set; }
     [SettingRange(0, 1000)]
-    public int SidebarWidth { get; set; } = 220;
+    public int SidebarWidth { get; set; } = 320;
     public bool ShowToolsPanel { get; set; }
 
     /// <summary>

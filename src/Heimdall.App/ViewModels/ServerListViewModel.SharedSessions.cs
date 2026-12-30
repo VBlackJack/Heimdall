@@ -252,6 +252,37 @@ public partial class ServerListViewModel
     public int SharedServerCount => _allServers.Count(server => server.IsShared);
 
     /// <summary>
+    /// How many sessions of the inventory are the user's own, tools included: the shared ones are
+    /// counted apart.
+    /// </summary>
+    /// <remarks>
+    /// Raised from the end of the filter pass, which every change to the inventory goes through, so
+    /// a count shown outside the tree follows an add or a delete without waiting for a reload.
+    /// </remarks>
+    public int LocalServerCount => _allServers.Count(server => !server.IsShared);
+
+    /// <summary>The value of <see cref="LocalServerCount"/> last announced; none yet means zero.</summary>
+    private int _announcedLocalServerCount;
+
+    /// <summary>Raises <see cref="LocalServerCount"/> when the number has changed.</summary>
+    /// <remarks>
+    /// The shell writes its own count from the document it read before handing it to the list. A
+    /// pass that changes no local row, such as shared sessions arriving before the first load, must
+    /// not overwrite that number.
+    /// </remarks>
+    private void RaiseLocalServerCountIfChanged()
+    {
+        int count = LocalServerCount;
+        if (count == _announcedLocalServerCount)
+        {
+            return;
+        }
+
+        _announcedLocalServerCount = count;
+        OnPropertyChanged(nameof(LocalServerCount));
+    }
+
+    /// <summary>
     /// Brings the shared rows in line with what the provider holds now and rebuilds the tree; the
     /// local rows are left as they are.
     /// </summary>

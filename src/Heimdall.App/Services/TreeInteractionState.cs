@@ -436,6 +436,32 @@ public sealed class TreeInteractionState
     }
 
     /// <summary>
+    /// The node whose row can take focus for <paramref name="node"/> without opening anything:
+    /// the outermost closed folder above it, otherwise the node itself.
+    /// </summary>
+    /// <param name="roots">The top-level folders the tree shows.</param>
+    /// <param name="node">The session or folder the focus belongs to.</param>
+    /// <returns>The node to focus, or <see langword="null"/> when the tree does not show
+    /// <paramref name="node"/>, a filter having removed it.</returns>
+    internal static object? ResolveVisibleFocusTarget(IEnumerable<FolderViewModel> roots, object node)
+    {
+        if (!TryBuildItemPath(roots, node, out IReadOnlyList<object> path))
+        {
+            return null;
+        }
+
+        foreach (object step in path)
+        {
+            if (!ReferenceEquals(step, node) && step is FolderViewModel { IsExpanded: false })
+            {
+                return step;
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>
     /// Materializes each direct child in a root-to-node item path. Ancestor
     /// folders are expanded before their child panel is queried.
     /// </summary>

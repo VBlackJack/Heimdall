@@ -1597,12 +1597,16 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
     /// </summary>
     public LocalizationManager GetLocalizer() => _localizer;
 
-    /// <summary>The shared sessions the tree lists change the status bar count.</summary>
+    /// <summary>The sessions the tree lists, local and shared, change the status bar count.</summary>
     private void OnServerListPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ServerListViewModel.SharedServerCount))
         {
             OnPropertyChanged(nameof(ServerCountText));
+        }
+        else if (e.PropertyName == nameof(ServerListViewModel.LocalServerCount))
+        {
+            ServerCount = ServerList.LocalServerCount;
         }
     }
 

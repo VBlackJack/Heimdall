@@ -60,7 +60,8 @@ public interface IContextMenuCallbacks
     }
 
     /// <summary>
-    /// Selects and reveals a folder after a tree-rebuilding operation.
+    /// Selects and reveals a folder after a tree-rebuilding operation, and puts keyboard focus
+    /// on its row: the rebuild dropped focus to the window, where the arrow keys do nothing.
     /// </summary>
     void SelectFolder(string fullPath)
     {

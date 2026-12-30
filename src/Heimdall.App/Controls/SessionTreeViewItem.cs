@@ -17,6 +17,7 @@
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace Heimdall.App.Controls;
 
@@ -27,6 +28,13 @@ namespace Heimdall.App.Controls;
 /// It produces itself as the container for its own children, so every level of the tree - not just
 /// the top one - reports selection through <see cref="SessionTreeViewItemAutomationPeer"/>. Styling
 /// is unaffected: a style or template targeting <see cref="TreeViewItem"/> applies to this type.
+/// <para>
+/// It also overrides <see cref="OnKeyDown"/> because WPF starts arrow and page navigation from the
+/// row carrying <see cref="TreeViewItem.IsSelected"/>, and a focused row of this tree may not carry
+/// it: a folder is never selected, and a multi-selection gesture takes the flag off the focused
+/// session. WPF then jumps to the first row, so the focused row takes the flag back just before
+/// WPF reads the key, and the selection-changed handler decides what becomes of it.
+/// </para>
 /// </remarks>
 public class SessionTreeViewItem : TreeViewItem
 {
@@ -36,4 +44,30 @@ public class SessionTreeViewItem : TreeViewItem
 
     protected override AutomationPeer OnCreateAutomationPeer()
         => new Automation.SessionTreeViewItemAutomationPeer(this);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (!e.Handled
+            && IsKeyboardFocused
+            && !IsSelected
+            && StartsNativeNavigation(e.Key, Keyboard.Modifiers))
+        {
+            SetCurrentValue(IsSelectedProperty, true);
+        }
+
+        base.OnKeyDown(e);
+    }
+
+    /// <summary>
+    /// Whether WPF moves the focus for this key starting from the natively selected row.
+    /// </summary>
+    /// <remarks>
+    /// Ctrl and Alt combinations are refused: they scroll the tree or belong to the window's own
+    /// gestures, and must not change the selection on the way.
+    /// </remarks>
+    /// <param name="key">The key pressed.</param>
+    /// <param name="modifiers">The modifiers held with it.</param>
+    internal static bool StartsNativeNavigation(Key key, ModifierKeys modifiers) =>
+        key is Key.Up or Key.Down or Key.PageUp or Key.PageDown
+        && modifiers is ModifierKeys.None or ModifierKeys.Shift;
 }

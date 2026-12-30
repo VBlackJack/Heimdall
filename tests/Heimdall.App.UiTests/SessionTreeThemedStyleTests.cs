@@ -15,6 +15,7 @@
  */
 
 using System.Collections.ObjectModel;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -118,6 +119,90 @@ public sealed class SessionTreeThemedStyleTests
             window.Close();
         }
     });
+
+    /// <summary>
+    /// The item contains its whole subtree, so a hover read on the item lit every ancestor
+    /// folder of the row under the pointer.
+    /// </summary>
+    [Fact]
+    public Task HoveringARow_LightsThatRowAndNotTheFolderAboveIt() => OnUiThread(() =>
+    {
+        ResourceDictionary theme = LoadTheme();
+        FolderViewModel root = CreateFolder();
+        TreeView tree = CreateTree(theme, root);
+        Brush hover = new SolidColorBrush(Colors.Magenta);
+        tree.Resources["HighlightBrush"] = hover;
+        Window window = Show(tree);
+
+        try
+        {
+            TreeViewItem folderRow = Assert.IsType<TreeViewItem>(
+                tree.ItemContainerGenerator.ContainerFromItem(root));
+            folderRow.IsExpanded = true;
+            tree.UpdateLayout();
+            TreeViewItem sessionRow = Assert.IsType<TreeViewItem>(
+                folderRow.ItemContainerGenerator.ContainerFromIndex(0));
+
+            PutPointerOver(Part<FrameworkElement>(sessionRow, "HeaderHost"));
+            tree.UpdateLayout();
+
+            Assert.Same(hover, Part<Border>(sessionRow, "SelectionBorder").Background);
+            Assert.NotSame(hover, Part<Border>(folderRow, "SelectionBorder").Background);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task HoveringTheExpander_LightsItsRow() => OnUiThread(() =>
+    {
+        ResourceDictionary theme = LoadTheme();
+        FolderViewModel root = CreateFolder();
+        TreeView tree = CreateTree(theme, root);
+        Brush hover = new SolidColorBrush(Colors.Magenta);
+        tree.Resources["HighlightBrush"] = hover;
+        Window window = Show(tree);
+
+        try
+        {
+            TreeViewItem folderRow = Assert.IsType<TreeViewItem>(
+                tree.ItemContainerGenerator.ContainerFromItem(root));
+
+            PutPointerOver(Part<ToggleButton>(folderRow, "Expander"));
+            tree.UpdateLayout();
+
+            Assert.Same(hover, Part<Border>(folderRow, "SelectionBorder").Background);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    private static T Part<T>(TreeViewItem row, string name)
+        where T : FrameworkElement =>
+        Assert.IsAssignableFrom<T>(row.Template.FindName(name, row));
+
+    /// <summary>
+    /// Sets IsMouseOver on an element and on everything above it, which is what WPF does for a
+    /// real pointer. The property is read-only to callers, hence WPF's own key.
+    /// </summary>
+    internal static void PutPointerOver(DependencyObject element)
+    {
+        DependencyPropertyKey key = Assert.IsType<DependencyPropertyKey>(
+            typeof(UIElement)
+                .GetField("IsMouseOverPropertyKey", BindingFlags.NonPublic | BindingFlags.Static)
+                ?.GetValue(null));
+        for (DependencyObject? current = element; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is UIElement visual)
+            {
+                visual.SetValue(key, true);
+            }
+        }
+    }
 
     private static Task OnUiThread(Action action) => WpfTestHost.Dispatcher.InvokeAsync(action).Task;
 

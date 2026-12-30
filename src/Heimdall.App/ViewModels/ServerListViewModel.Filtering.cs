@@ -489,6 +489,7 @@ public partial class ServerListViewModel
         OnPropertyChanged(nameof(ShowNoGroupDropZone));
         OnPropertyChanged(nameof(HasNoTreeResults));
         OnPropertyChanged(nameof(HasNoInventory));
+        RaiseLocalServerCountIfChanged();
         RefreshPropertiesSummary();
         return true;
     }

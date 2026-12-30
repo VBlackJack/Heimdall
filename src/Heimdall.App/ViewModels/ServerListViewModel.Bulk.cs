@@ -183,7 +183,9 @@ public partial class ServerListViewModel
         var confirmed = await _dialogService.ShowConfirmAsync(
             _localizer["DialogTitleDeleteSelectedItems"],
             message,
-            "danger");
+            "danger",
+            _localizer["BtnDelete"],
+            _localizer["BtnCancel"]);
 
         if (!confirmed)
         {
@@ -1224,6 +1226,9 @@ public partial class ServerListViewModel
 
         if (deleted)
         {
+            // The history cannot bring a deleted entry back, so the bar must stop offering to
+            // undo the change made before this one as if it were the last.
+            ClearOrganizationUndo();
             Core.Logging.FileLogger.Info(
                 $"DeleteServersCoreAsync deleted {ids.Count} item(s) in a single transaction.");
         }

@@ -833,6 +833,20 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             return Task.FromResult(ConfirmResult);
         }
 
+        /// <summary>The button labels of every confirmation asked with named answers.</summary>
+        public List<(string ConfirmLabel, string DeclineLabel)> LabeledConfirmations { get; } = [];
+
+        public Task<bool> ShowConfirmAsync(
+            string title,
+            string message,
+            string severity,
+            string confirmLabel,
+            string declineLabel)
+        {
+            LabeledConfirmations.Add((confirmLabel, declineLabel));
+            return ShowConfirmAsync(title, message, severity);
+        }
+
         public Task<bool?> ShowSaveDiscardCancelAsync(string title, string message)
         {
             return Task.FromResult<bool?>(false);
@@ -862,10 +876,13 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         public TaskCompletionSource<ServerDialogViewModel?> ServerDialogShown { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>What the session dialog returns; the default is a cancelled dialog.</summary>
+        public ServerDialogResult? ServerDialogAnswer { get; set; }
+
         public Task<ServerDialogResult?> ShowServerDialogAsync(ServerDialogViewModel? editVm = null)
         {
             ServerDialogShown.TrySetResult(editVm);
-            return Task.FromResult<ServerDialogResult?>(null);
+            return Task.FromResult(ServerDialogAnswer);
         }
 
         public Task<GatewayDialogResult?> ShowGatewayDialogAsync(GatewayDialogViewModel? editVm = null)

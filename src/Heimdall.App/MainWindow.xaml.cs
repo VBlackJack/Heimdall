@@ -4489,23 +4489,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     /// <inheritdoc />
     void IContextMenuCallbacks.SelectFolder(string fullPath)
     {
-        if (DataContext is not MainViewModel vm) return;
-
-        FolderViewModel? folder = FindFolderByPath(vm.ServerList.GroupedServers, fullPath);
-        if (folder is null) return;
-
-        _ = Dispatcher.BeginInvoke(
-            DispatcherPriority.Background,
-            new Action(() =>
-            {
-                TreeViewItem? container =
-                    GetOrRealizeSessionTreeItem(folder);
-                if (container is not null)
-                {
-                    container.IsSelected = true;
-                    container.BringIntoView();
-                }
-            }));
+        RefocusFolderRow(fullPath);
     }
 
     private static FolderViewModel? FindFolderByPath(

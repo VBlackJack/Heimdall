@@ -473,7 +473,10 @@
                                         <Setter TargetName="NoteTitleText" Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
                                         <Setter TargetName="NoteGlyph" Property="Fill" Value="{DynamicResource AccentBrush}"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=TreeViewItem}}" Value="True">
+                                    <!-- Hover is read on the row's own border, the first Border above this content:
+                                         the tree item contains its whole subtree, so reading it on the item painted
+                                         every folder above the hovered note. -->
+                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border}}" Value="True">
                                         <Setter TargetName="ItemChrome" Property="Background" Value="{DynamicResource SurfaceBrush}"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding DisplayMeta}" Value="">
