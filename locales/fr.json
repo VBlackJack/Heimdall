@@ -4038,6 +4038,7 @@
   "SettingsLabelSessionHealthCheckInterval": "Intervalle de v\u00e9rification",
   "SettingsLabelSessionHealthProbeTimeout": "D\u00e9lai d'expiration des sondes",
   "SettingsLabelSessionHealthMaxConcurrent": "Sondes simultan\u00e9es max",
+  "SettingsSessionHealthMonitorSetByPolicy": "D\u00e9fini par votre organisation : les sondes en arri\u00e8re-plan sont d\u00e9sactiv\u00e9es et ne peuvent pas \u00eatre activ\u00e9es ici.",
   "PaletteSnippetsHeader": "Snippets",
   "PaletteQuickConnectHeader": "Connexion rapide",
   "PaletteServersHeader": "Serveurs",

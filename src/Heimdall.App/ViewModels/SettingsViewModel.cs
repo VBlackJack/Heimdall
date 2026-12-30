@@ -104,6 +104,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     private readonly IConfigManager _configManager;
     private readonly SftpSudoFallbackPolicy _sftpSudoFallbackPolicy;
+    private readonly SessionHealthMonitorPolicy _sessionHealthMonitorPolicy;
     private readonly LocalizationManager _localizer;
     private readonly IDialogService _dialogService;
     private readonly PinManager _pinManager;
@@ -1514,6 +1515,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     // --- Session Health Monitor ---
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SessionHealthMonitorSwitch))]
     private bool _sessionHealthMonitorEnabled = true;
 
     [ObservableProperty]
@@ -1656,10 +1658,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         ToolRegistry? toolRegistry = null,
         RecipeSettingsViewModel? recipes = null,
         IRecipeFileDialogs? recipeFileDialogs = null,
-        IUiDispatcher? uiDispatcher = null)
+        IUiDispatcher? uiDispatcher = null,
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
     {
         _toolPackUiDispatcher = uiDispatcher;
         _sftpSudoFallbackPolicy = sftpSudoFallbackPolicy ?? new SftpSudoFallbackPolicy();
+        _sessionHealthMonitorPolicy = sessionHealthMonitorPolicy ?? new SessionHealthMonitorPolicy();
         _toolAvailability = toolAvailability;
         _toolRegistry = toolRegistry ?? new ToolRegistry();
         _toolRegistry.RecipeToolsChanged += OnRecipeToolsChanged;
@@ -1708,6 +1712,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         OnPropertyChanged(nameof(PinStatusText));
         OnPropertyChanged(nameof(VaultStatusText));
         OnPropertyChanged(nameof(AutoLockAvailabilityHint));
+        OnPropertyChanged(nameof(SessionHealthMonitorPolicyText));
 
         // The row errors are worded once, when the rows are validated.
         RevalidateMobaXtermVariables();
@@ -2951,6 +2956,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organization policy forbids is not the user's to change, so the reset leaves its
         // entry as it stands and lifting the policy gives the user's own choice back.
         defaults.DisabledToolPacks = [.. WithPolicyPacksKept(defaults.DisabledToolPacks)];
+        defaults.SessionHealthMonitorEnabled = ProbeChoiceKept(defaults.SessionHealthMonitorEnabled);
 
         // The language and the theme are kept. A reset that switches the interface into English
         // under a user who reads French leaves them in front of a panel they cannot read, the one
@@ -3152,6 +3158,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             return;
         }
 
+        changed = WithoutPinnedProbeChange(changed);
         if (changed.Count == 0)
         {
             _dialogService.ShowInfo(_localizer["SettingsImportTitle"], _localizer["SettingsImportNothingToChange"]);
@@ -3179,6 +3186,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organisation policy forbids is not the user's to change, so the file leaves
         // the user's own choice for it alone, the way the resets do.
         merged.DisabledToolPacks = [.. WithPolicyPacksKept(merged.DisabledToolPacks)];
+        merged.SessionHealthMonitorEnabled = ProbeChoiceKept(merged.SessionHealthMonitorEnabled);
 
         LoadFromSettings(merged);
         _originalLocale = localeToReturnTo;

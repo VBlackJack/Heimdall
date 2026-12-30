@@ -375,7 +375,8 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
                 null!,
                 null!,
                 null!,
-                null!);
+                null!,
+                sessionHealthMonitorPolicy: new Heimdall.Core.Security.SessionHealthMonitorPolicy(() => null));
             MainViewModel main = new MainViewModel(
                 configManager,
                 localizer,

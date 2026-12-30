@@ -6264,12 +6264,15 @@
                                     <StackPanel>
                                         <TextBlock x:Name="Mw_SettingsHealthMonitorTitle" Text="{loc:Translate SettingsSectionSessionHealthMonitor}" FontSize="{StaticResource FontSizeSubtitle}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12"/>
                                         <CheckBox x:Name="Mw_SettingsHealthMonitorEnabledCheckBox"
-                                                  IsChecked="{Binding Settings.SessionHealthMonitorEnabled, Mode=TwoWay}"
+                                                  IsChecked="{Binding Settings.SessionHealthMonitorSwitch, Mode=TwoWay}"
+                                                  IsEnabled="{Binding Settings.IsSessionHealthMonitorEditable}"
+                                                  AutomationProperties.HelpText="{Binding Settings.SessionHealthMonitorPolicyText}"
                                                   Content="{loc:Translate SettingsLabelSessionHealthMonitorEnabled}"
                                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                                   FontSize="{StaticResource FontSizeBody}"
                                                   Margin="0,0,0,12"/>
                                         <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SessionHealthMonitorEnabled]}"/>
+                                        <TextBlock x:Name="Mw_SettingsHealthMonitorPolicy" Text="{Binding Settings.SessionHealthMonitorPolicyText}" Visibility="{Binding Settings.IsSessionHealthMonitorForbidden, Converter={StaticResource BoolToVisibilityConverter}}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,12" TextWrapping="Wrap"/>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>

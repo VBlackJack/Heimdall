@@ -163,9 +163,10 @@ public partial class SettingsViewModel
 
     /// <summary>Whether the pending value of a marked setting differs from its factory default.</summary>
     internal bool IsModifiedFromDefault(string setting)
-        => setting == nameof(DisabledToolPacks)
-            ? ToolPackListsDifferOutsidePolicy((string[])DefaultPanelValueOf(setting)!)
-            : !PanelValuesEqual(setting, MarkerProperties[setting].Panel.GetValue(this), DefaultPanelValueOf(setting));
+        => !IsPinnedByProbePolicy(setting)
+            && (setting == nameof(DisabledToolPacks)
+                ? ToolPackListsDifferOutsidePolicy((string[])DefaultPanelValueOf(setting)!)
+                : !PanelValuesEqual(setting, MarkerProperties[setting].Panel.GetValue(this), DefaultPanelValueOf(setting)));
 
     /// <summary>
     /// Puts the factory default back into one setting as a pending edit.
@@ -178,6 +179,11 @@ public partial class SettingsViewModel
     /// </remarks>
     internal void ResetSettingToDefault(string setting)
     {
+        if (IsPinnedByProbePolicy(setting))
+        {
+            return;
+        }
+
         PropertyInfo panel = MarkerProperties[setting].Panel;
         object? value = DefaultPanelValueOf(setting);
         if (setting == nameof(DisabledToolPacks))
