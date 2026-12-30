@@ -1796,7 +1796,13 @@
                             </MultiTrigger.Conditions>
                             <Setter TargetName="IndentGuide" Property="Visibility" Value="Visible"/>
                         </MultiTrigger>
-                        <Trigger Property="IsMouseOver" Value="True">
+                        <!-- Hover is read on the row's own parts: the item contains its whole subtree, so
+                             hovering a child row would light every ancestor folder. The expander sits
+                             outside the row border and lights the same row. -->
+                        <Trigger SourceName="SelectionBorder" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="SelectionBorder" Property="Background" Value="{DynamicResource HighlightBrush}"/>
+                        </Trigger>
+                        <Trigger SourceName="Expander" Property="IsMouseOver" Value="True">
                             <Setter TargetName="SelectionBorder" Property="Background" Value="{DynamicResource HighlightBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
