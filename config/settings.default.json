@@ -103,7 +103,7 @@
     "sessionLoggingEnabled": false,
     "sessionLogDirectory": "logs\\sessions",
     "sidebarCollapsed": false,
-    "sidebarWidth": 220,
+    "sidebarWidth": 320,
     "showToolsPanel": true,
     "treeExpandedNodes": [],
     "tunnelGridColumnWidths": null,
