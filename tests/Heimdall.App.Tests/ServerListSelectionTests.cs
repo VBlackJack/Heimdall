@@ -1120,7 +1120,10 @@ public sealed partial class ServerListSelectionTests(ITestOutputHelper output)
             var uiDispatcher = new FakeUiDispatcher();
             var recentConnections = new RecentConnectionTracker();
             SessionHealthMonitor? healthMonitor = withHealthMonitor
-                ? new SessionHealthMonitor(actualConfigManager, new FixtureHealthProbe())
+                ? new SessionHealthMonitor(
+                    actualConfigManager,
+                    new FixtureHealthProbe(),
+                    policy: new Heimdall.Core.Security.SessionHealthMonitorPolicy(() => null))
                 : null;
 
             var viewModel = new ServerListViewModel(

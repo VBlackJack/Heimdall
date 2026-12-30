@@ -3636,7 +3636,9 @@ public sealed partial class SettingsViewModelTests : IDisposable
                 || settingNames.Contains(StripTextSuffix(property.Name))
                 || PersistedUnderAnotherName.Contains(StripTextSuffix(property.Name))
                 || property.Name is nameof(SettingsViewModel.IsCommandProvider)
-                    or nameof(SettingsViewModel.IsWindowsCredentialManagerProvider))
+                    or nameof(SettingsViewModel.IsWindowsCredentialManagerProvider)
+                    // The box that edits SessionHealthMonitorEnabled through the policy veto.
+                    or nameof(SettingsViewModel.SessionHealthMonitorSwitch))
             {
                 continue;
             }
@@ -5434,10 +5436,12 @@ public sealed partial class SettingsViewModelTests : IDisposable
         IGitIdentityReader? gitIdentityReader = null,
         SftpSudoFallbackPolicy? sftpSudoFallbackPolicy = null,
         Heimdall.App.Services.IToolAvailability? toolAvailability = null,
-        Heimdall.App.Services.ToolRegistry? toolRegistry = null)
+        Heimdall.App.Services.ToolRegistry? toolRegistry = null,
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
     {
         localizer ??= new LocalizationManager();
         sftpSudoFallbackPolicy ??= new SftpSudoFallbackPolicy(() => null);
+        sessionHealthMonitorPolicy ??= new SessionHealthMonitorPolicy(() => null);
         dialog ??= new FakeDialogService();
         updateService ??= new FakeUpdateService();
         appVersionProvider ??= new AppVersionProvider("2026.061501");
@@ -5477,7 +5481,8 @@ public sealed partial class SettingsViewModelTests : IDisposable
             gitIdentityReader: gitIdentityReader,
             sftpSudoFallbackPolicy: sftpSudoFallbackPolicy,
             toolAvailability: toolAvailability,
-            toolRegistry: toolRegistry);
+            toolRegistry: toolRegistry,
+            sessionHealthMonitorPolicy: sessionHealthMonitorPolicy);
     }
 
     // ── Git sync author prefill (D-03) ────────────────────────────

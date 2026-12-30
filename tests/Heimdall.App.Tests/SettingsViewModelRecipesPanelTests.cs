@@ -72,7 +72,8 @@ public sealed partial class SettingsViewModelTests
             profileImportService: null,
             toolRegistry: toolRegistry,
             recipes: recipes,
-            uiDispatcher: uiDispatcher);
+            uiDispatcher: uiDispatcher,
+            sessionHealthMonitorPolicy: new SessionHealthMonitorPolicy(() => null));
     }
 
     private static ToolPackSwitchViewModel RecipesSwitch(SettingsViewModel viewModel)

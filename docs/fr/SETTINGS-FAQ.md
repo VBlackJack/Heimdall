@@ -379,6 +379,18 @@ s'authentifie pas.
 fréquence, la patience et le parallélisme. Désactivez l'ensemble si vous gérez beaucoup de
 serveurs et que le bruit dans leurs journaux compte plus que les pastilles d'état.
 
+Un administrateur peut interdire les sondes à tous les utilisateurs d'une machine, une machine de
+rebond partagée par exemple. La case est alors décochée et grisée, avec une ligne qui dit que votre
+organisation l'a définie. Dans un terminal administrateur :
+
+```powershell
+reg add "HKLM\Software\Policies\Heimdall" /v SessionHealthMonitor /t REG_DWORD /d 0 /f
+```
+
+Redémarrez ensuite Heimdall. Si la journalisation est active, son journal contient alors une ligne
+qui commence par `Background reachability probes: off; set by: organisation`. Le détail et les
+limites sont dans [SECURITY.md](SECURITY.md#politique-de-machine-des-sondes-de-joignabilité).
+
 ## Modes
 
 **Mode RDP par défaut** - `Embedded` rend la session dans un onglet Heimdall. `External` lance

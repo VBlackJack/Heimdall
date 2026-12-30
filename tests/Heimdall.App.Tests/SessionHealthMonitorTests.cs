@@ -17,6 +17,7 @@
 using Heimdall.App.Services;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.Core.Configuration;
+using Heimdall.Core.Security;
 using Heimdall.Core.SessionHealth;
 
 namespace Heimdall.App.Tests;
@@ -539,7 +540,8 @@ public partial class SessionHealthMonitorTests
             configManager,
             probe,
             webProbe: null,
-            new ProfileLookup(configManager, shared.Provider));
+            new ProfileLookup(configManager, shared.Provider),
+            new SessionHealthMonitorPolicy(() => null));
         monitor.Start(new AppSettings { SessionHealthMonitorEnabled = true }, armTimer: false);
 
         await monitor.RunCycleAsync(CancellationToken.None);
@@ -738,7 +740,7 @@ public partial class SessionHealthMonitorTests
         public MonitorFixture(FakeConfigManager configManager, IHealthProbe probe, IWebHealthProbe? webProbe = null)
         {
             _configManager = configManager;
-            Monitor = new SessionHealthMonitor(configManager, probe, webProbe);
+            Monitor = new SessionHealthMonitor(configManager, probe, webProbe, policy: new SessionHealthMonitorPolicy(() => null));
             Monitor.Start(new AppSettings { SessionHealthMonitorEnabled = true }, armTimer: false);
         }
 

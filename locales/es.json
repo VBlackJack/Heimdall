@@ -4038,6 +4038,7 @@
   "SettingsLabelSessionHealthCheckInterval": "Intervalo de comprobaci\u00f3n",
   "SettingsLabelSessionHealthProbeTimeout": "Tiempo de espera del sondeo",
   "SettingsLabelSessionHealthMaxConcurrent": "M\u00e1ximo de sondeos simult\u00e1neos",
+  "SettingsSessionHealthMonitorSetByPolicy": "Definido por su organizaci\u00f3n: los sondeos en segundo plano est\u00e1n desactivados y no se pueden activar aqu\u00ed.",
   "PaletteSnippetsHeader": "Fragmentos",
   "PaletteSnippetCopied": "Fragmento copiado: {0}",
   "PaletteSnippetSent": "Enviado: {0}",

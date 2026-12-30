@@ -328,6 +328,18 @@ a connection attempt and it does not authenticate.
 and how many at a time. Turn the whole thing off if you manage many servers and the noise in
 their logs matters more to you than the status dots.
 
+An administrator can forbid the probes for every user of a machine, a shared jump host for
+example. The switch then shows off and greyed out, with a line saying your organisation set it. In
+an elevated terminal:
+
+```powershell
+reg add "HKLM\Software\Policies\Heimdall" /v SessionHealthMonitor /t REG_DWORD /d 0 /f
+```
+
+Restart Heimdall afterwards. When logging is on, its log then has a line that starts with
+`Background reachability probes: off; set by: organisation`. Details and limits are in
+[SECURITY.md](SECURITY.md#reachability-probes-machine-policy).
+
 ## Modes
 
 **Default RDP mode** - `Embedded` renders the session inside a Heimdall tab. `External` launches

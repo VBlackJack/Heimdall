@@ -4038,6 +4038,7 @@
   "SettingsLabelSessionHealthCheckInterval": "Check interval",
   "SettingsLabelSessionHealthProbeTimeout": "Probe timeout",
   "SettingsLabelSessionHealthMaxConcurrent": "Max concurrent probes",
+  "SettingsSessionHealthMonitorSetByPolicy": "Set by your organisation: background probes are turned off and cannot be turned on here.",
   "PaletteSnippetsHeader": "Snippets",
   "PaletteSnippetCopied": "Snippet copied: {0}",
   "PaletteSnippetSent": "Sent: {0}",

@@ -15,10 +15,12 @@
  */
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
+using Heimdall.Core.Security;
 using Heimdall.Core.SessionHealth;
 
 namespace Heimdall.App.Services;
@@ -37,6 +39,10 @@ namespace Heimdall.App.Services;
 /// slot - the MVP scope chose direct TCP only. A web console is asked for its page
 /// through <see cref="IWebHealthProbe"/> when one is given: an open port says
 /// nothing of a console that answers every request with an error.
+/// <para>The organisation can forbid the probes through <see cref="SessionHealthMonitorPolicy"/>;
+/// the monitor then behaves as switched off, whatever the user chose. One log line says whether
+/// the probes run, who decided, how often and against how many targets; it is written again only
+/// when one of those changes or once logging is back on, and never names a host or a session.</para>
 /// </remarks>
 public sealed class SessionHealthMonitor : IDisposable
 {
@@ -44,6 +50,7 @@ public sealed class SessionHealthMonitor : IDisposable
     private readonly IProfileLookup _profileLookup;
     private readonly IHealthProbe _probe;
     private readonly IWebHealthProbe? _webProbe;
+    private readonly SessionHealthMonitorPolicy _policy;
     private readonly ConcurrentDictionary<string, HealthState> _states = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _stateGenerations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _stateGates = new(StringComparer.Ordinal);
@@ -54,6 +61,7 @@ public sealed class SessionHealthMonitor : IDisposable
     private CancellationTokenSource? _cycleCts;
     private AppSettings? _currentSettings;
     private Schedule? _currentSchedule;
+    private ReachabilityReport? _lastReport;
     private long _nextGeneration;
     private long _lifecycleVersion;
     private bool _disposed;
@@ -64,12 +72,14 @@ public sealed class SessionHealthMonitor : IDisposable
         IConfigManager configManager,
         IHealthProbe probe,
         IWebHealthProbe? webProbe = null,
-        IProfileLookup? profileLookup = null)
+        IProfileLookup? profileLookup = null,
+        SessionHealthMonitorPolicy? policy = null)
     {
         _configManager = configManager;
         _profileLookup = profileLookup ?? ProfileLookup.LocalOnly(configManager);
         _probe = probe;
         _webProbe = webProbe;
+        _policy = policy ?? new SessionHealthMonitorPolicy();
         _configManager.SettingsChanged += OnSettingsChanged;
     }
 
@@ -82,11 +92,24 @@ public sealed class SessionHealthMonitor : IDisposable
 
     internal long LifecycleVersion => Volatile.Read(ref _lifecycleVersion);
 
+    /// <summary>Whether a scheduling cycle is armed, that is, probes can go out.</summary>
+    internal bool IsArmed
+    {
+        get
+        {
+            lock (_lifecycleGate)
+            {
+                return _cycleCts is not null;
+            }
+        }
+    }
+
     /// <summary>
     /// Boots the monitor with the given settings snapshot. Safe to call repeatedly;
     /// each call cancels the in-flight cycle and re-arms the sequential scheduler
     /// with the new interval. When <see cref="AppSettings.SessionHealthMonitorEnabled"/>
-    /// is false, the scheduler stays stopped and existing state is cleared.
+    /// is false, or the organisation forbids the probes, the scheduler stays stopped and existing
+    /// state is cleared.
     /// </summary>
     public void Start(AppSettings settings) => Start(settings, armTimer: true);
 
@@ -102,21 +125,22 @@ public sealed class SessionHealthMonitor : IDisposable
             if (_disposed) return;
 
             _currentSettings = settings;
-            _currentSchedule = Schedule.Of(settings);
+            bool isOn = IsEffectivelyOn(settings);
+            _currentSchedule = Schedule.Of(isOn, settings);
             StopUnsafe();
             long lifecycleVersion = Interlocked.Increment(ref _lifecycleVersion);
 
-            if (!settings.SessionHealthMonitorEnabled)
+            if (!isOn)
             {
+                ReportUnsafe(OffReport(settings));
                 ResetPublishedStates();
                 return;
             }
 
-            var intervalSeconds = Math.Max(SettingRanges.Of(nameof(AppSettings.SessionHealthCheckIntervalSeconds)).Min, settings.SessionHealthCheckIntervalSeconds);
-
             _cycleCts = new CancellationTokenSource();
             if (armTimer)
             {
+                int intervalSeconds = IntervalSecondsOf(settings);
                 _periodicTimer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
                 PeriodicTimer timer = _periodicTimer;
                 CancellationToken token = _cycleCts.Token;
@@ -214,9 +238,18 @@ public sealed class SessionHealthMonitor : IDisposable
                 return;
             }
 
-            if (_currentSchedule == Schedule.Of(settings))
+            bool isOn = IsEffectivelyOn(settings);
+            if (_currentSchedule == Schedule.Of(isOn, settings))
             {
                 _currentSettings = settings;
+
+                // An "off" line dropped while logging was off is said now; a line already written
+                // is not repeated. An "on" line is left to the next cycle.
+                if (!isOn)
+                {
+                    ReportUnsafe(OffReport(settings));
+                }
+
                 return;
             }
         }
@@ -230,9 +263,66 @@ public sealed class SessionHealthMonitor : IDisposable
     /// </summary>
     private readonly record struct Schedule(bool Enabled, int IntervalSeconds)
     {
-        public static Schedule Of(AppSettings settings) => new(
-            settings.SessionHealthMonitorEnabled,
+        public static Schedule Of(bool isOn, AppSettings settings) => new(
+            isOn,
             settings.SessionHealthCheckIntervalSeconds);
+    }
+
+    /// <summary>The user's switch, unless the organisation forbids the probes.</summary>
+    private bool IsEffectivelyOn(AppSettings settings)
+        => settings.SessionHealthMonitorEnabled && !_policy.IsForbidden;
+
+    private static int IntervalSecondsOf(AppSettings settings) => Math.Max(
+        SettingRanges.Of(nameof(AppSettings.SessionHealthCheckIntervalSeconds)).Min,
+        settings.SessionHealthCheckIntervalSeconds);
+
+    /// <summary>What the last log line about the probes said.</summary>
+    private readonly record struct ReachabilityReport(bool IsOn, bool IsByOrganisation, int IntervalSeconds, int Targets)
+    {
+        public string ToLogLine() => string.Create(
+            CultureInfo.InvariantCulture,
+            $"Background reachability probes: {(IsOn ? "on" : "off")}; set by: {(IsByOrganisation ? "organisation" : "user")}; interval: {IntervalSeconds} s; targets: {Targets}");
+    }
+
+    private ReachabilityReport OffReport(AppSettings settings)
+        => new(false, _policy.IsForbidden, IntervalSecondsOf(settings), 0);
+
+    /// <summary>Writes the report when it differs from the last one written.</summary>
+    /// <remarks>Runs under <see cref="_lifecycleGate"/>.</remarks>
+    private void ReportUnsafe(ReachabilityReport report)
+    {
+        // A line dropped because logging is off was never written, and must not count as such.
+        if (!FileLogger.IsEnabled)
+        {
+            _lastReport = null;
+            return;
+        }
+
+        if (_lastReport == report)
+        {
+            return;
+        }
+
+        _lastReport = report;
+        FileLogger.Info(report.ToLogLine());
+    }
+
+    /// <summary>
+    /// Says that the probes are on, unless the cycle that counted the targets has been superseded
+    /// or stopped: an "on" line must never follow the "off" line of a later stop.
+    /// </summary>
+    private void ReportCycle(AppSettings settings, int targets, long lifecycleVersion)
+    {
+        lock (_lifecycleGate)
+        {
+            // Stop and Dispose disarm without advancing the version.
+            if (_cycleCts is null || lifecycleVersion != Volatile.Read(ref _lifecycleVersion))
+            {
+                return;
+            }
+
+            ReportUnsafe(new ReachabilityReport(true, _policy.IsForbidden, IntervalSecondsOf(settings), targets));
+        }
     }
 
     /// <summary>
@@ -256,6 +346,12 @@ public sealed class SessionHealthMonitor : IDisposable
         // one, and a direct one gets its dot.
         var profiles = await _profileLookup.GetAllAsync().ConfigureAwait(false);
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        // Said before any probe goes out, and only here: the count needs the inventory.
+        ReportCycle(
+            settings,
+            profiles.Count(dto => IsTarget(dto, settings)),
+            lifecycleVersion);
 
         // The throttle is scoped to this cycle: created and disposed here, so a
         // concurrent Stop()/Start() can never dispose a semaphore an in-flight
@@ -374,6 +470,54 @@ public sealed class SessionHealthMonitor : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// Why a profile is not probed, or null when it is, with the port to probe. The one rule
+    /// behind both the probe and the target count of the log line.
+    /// </summary>
+    private static string? ProbeRefusalOf(ServerProfileDto dto, AppSettings settings, out int port)
+    {
+        port = 0;
+        if (UnprobedReason(dto, settings) is { } unprobed)
+        {
+            return unprobed;
+        }
+
+        int? resolved = ResolveProbePort(dto);
+        if (!resolved.HasValue || resolved.Value <= 0 || resolved.Value > IPEndPoint.MaxPort)
+        {
+            return "no-port";
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.RemoteServer))
+        {
+            return "no-host";
+        }
+
+        port = resolved.Value;
+        return null;
+    }
+
+    /// <summary>Whether a profile counts as a target of the probes.</summary>
+    private static bool IsTarget(ServerProfileDto dto, AppSettings settings)
+    {
+        if (string.IsNullOrEmpty(dto.Id))
+        {
+            return false;
+        }
+
+        try
+        {
+            return ProbeRefusalOf(dto, settings, out _) is null;
+        }
+        catch (Exception)
+        {
+            // Not swallowed for good: the profile's own task in ProbeOneAsync throws the same way,
+            // and that failure reaches the "SessionHealthMonitor cycle failed" warning. Letting it
+            // out here would stop every other probe.
+            return false;
+        }
+    }
+
     private async Task ProbeOneAsync(
         ServerProfileDto dto,
         AppSettings settings,
@@ -386,32 +530,11 @@ public sealed class SessionHealthMonitor : IDisposable
         // Gateway-fronted servers and protocols without a probe port short-circuit
         // before they queue against the throttle, leaving slots free for probes
         // that will actually hit the network.
-        if (UnprobedReason(dto, settings) is { } unprobed)
+        if (ProbeRefusalOf(dto, settings, out int port) is { } unprobed)
         {
             PublishState(
                 dto.Id,
                 new HealthState(HealthStatus.Unknown, DateTime.UtcNow, null, unprobed),
-                generation,
-                lifecycleVersion);
-            return;
-        }
-
-        var port = ResolveProbePort(dto);
-        if (!port.HasValue || port.Value <= 0 || port.Value > IPEndPoint.MaxPort)
-        {
-            PublishState(
-                dto.Id,
-                new HealthState(HealthStatus.Unknown, DateTime.UtcNow, null, "no-port"),
-                generation,
-                lifecycleVersion);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(dto.RemoteServer))
-        {
-            PublishState(
-                dto.Id,
-                new HealthState(HealthStatus.Unknown, DateTime.UtcNow, null, "no-host"),
                 generation,
                 lifecycleVersion);
             return;
@@ -429,7 +552,7 @@ public sealed class SessionHealthMonitor : IDisposable
                 lifecycleVersion);
             var result = ResolveWebProbeAddress(dto) is { } address && _webProbe is not null
                 ? await _webProbe.ProbeAsync(address, timeoutMs, ct).ConfigureAwait(false)
-                : await _probe.ProbeAsync(dto.RemoteServer, port.Value, timeoutMs, ct).ConfigureAwait(false);
+                : await _probe.ProbeAsync(dto.RemoteServer, port, timeoutMs, ct).ConfigureAwait(false);
             PublishState(dto.Id, result, generation, lifecycleVersion);
         }
         finally

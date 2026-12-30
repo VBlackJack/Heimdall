@@ -41,12 +41,13 @@ public sealed class SettingsDefaultMarkerMarkupTests
 
     /// <summary>
     /// The bindings that stand for a setting the panel does not edit through one control: the
-    /// credential provider type is two radio buttons, and the disabled tool packs are one switch
-    /// per pack.
+    /// credential provider type is two radio buttons, the disabled tool packs are one switch per
+    /// pack, and the reachability probes are a box that reads off under an organisation policy.
     /// </summary>
     private static readonly Dictionary<string, string[]> EditedThrough = new(StringComparer.Ordinal)
     {
         [nameof(SettingsViewModel.DisabledToolPacks)] = [nameof(SettingsViewModel.ToolPackSwitches)],
+        [nameof(SettingsViewModel.SessionHealthMonitorEnabled)] = [nameof(SettingsViewModel.SessionHealthMonitorSwitch)],
         [nameof(SettingsViewModel.CredentialProviderType)] =
         [
             nameof(SettingsViewModel.IsCommandProvider),

@@ -1244,6 +1244,8 @@ public partial class App : System.Windows.Application
             sp.GetRequiredService<IDialogService>(),
             sp.GetRequiredService<LocalizationManager>()));
         services.AddSingleton<IProfileLookup, ProfileLookup>();
+        // The organisation veto on background probes, shared by the monitor and the Settings panel.
+        services.AddSingleton<SessionHealthMonitorPolicy>(_ => new SessionHealthMonitorPolicy());
         services.AddSingleton<SessionHealthMonitor>();
         services.AddSingleton<NetworkScannerService>();
         services.AddSingleton<ToolsTabPopulationService>();
