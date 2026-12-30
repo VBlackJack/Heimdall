@@ -77,6 +77,15 @@ internal static class ThemeTextColours
     /// <summary>The theme key of the accent, which tints a selected row.</summary>
     internal const string AccentKey = "AccentColor";
 
+    /// <summary>The accent brush the application paints, which an accent tint replaces.</summary>
+    internal const string AccentBrushKey = "AccentBrush";
+
+    /// <summary>The hover shade's brush, which an accent tint replaces.</summary>
+    internal const string AccentHoverBrushKey = "AccentHoverBrush";
+
+    /// <summary>The pressed shade's brush, which an accent tint replaces.</summary>
+    internal const string AccentPressedBrushKey = "AccentPressedBrush";
+
     /// <summary>
     /// The opacity of the accent over the window on a selected row: the bridge's
     /// <c>TreeRowSelectedBrush</c>, which a test holds to this value.
@@ -212,7 +221,7 @@ internal static class ThemeTextColours
     internal static Color? ActiveAccent(Func<string, object?> find)
     {
         ArgumentNullException.ThrowIfNull(find);
-        return ColourOf(find("AccentBrush")) ?? ColourOf(find(AccentKey));
+        return ColourOf(find(AccentBrushKey)) ?? ColourOf(find(AccentKey));
     }
 
     /// <summary>
@@ -229,9 +238,9 @@ internal static class ThemeTextColours
 
         Color?[] shades =
         [
-            ColourOf(find("AccentHoverBrush")) ?? ColourOf(find("AccentHoverColor")),
-            ColourOf(find("AccentPressedBrush")) ?? ColourOf(find("AccentPressedColor")),
-            ColourOf(find("AccentBrush")) ?? ColourOf(find(AccentKey)),
+            ColourOf(find(AccentHoverBrushKey)) ?? ColourOf(find("AccentHoverColor")),
+            ColourOf(find(AccentPressedBrushKey)) ?? ColourOf(find("AccentPressedColor")),
+            ColourOf(find(AccentBrushKey)) ?? ColourOf(find(AccentKey)),
         ];
         Color[] known = [.. shades.Where(shade => shade.HasValue).Select(shade => shade!.Value)];
         if (known.Length == 0)

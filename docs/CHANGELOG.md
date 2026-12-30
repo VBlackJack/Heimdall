@@ -12,6 +12,21 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-30: A splash image of the size it is shown at
+
+- Startup: the splash image is 1200x896 instead of 2400x1792, enough for a display at 200%. Decoded, the old one held 16 MB that stayed allocated after the splash closed. At rest, Heimdall uses about 11 MB less private memory, precompilation included (223 MB instead of 234 on the development machine, 200 sessions, no session open).
+
+## 2026-12-30: Releases are precompiled
+
+- Startup: a release is published precompiled (ReadyToRun), so Heimdall and its libraries are no longer compiled from scratch at every start. On the development machine, with 200 sessions, the main window shows in 3.9 s instead of 4.8 (medians of 6 starts), and in 8.5 s instead of 10.9 on the first start from a new folder.
+- The installed size grows by about 36 MB. The Windows API library, used for Windows Hello only, is left out: it would have added 29 MB more.
+- No change to a Debug build.
+
+## 2026-12-30: Saving a setting no longer repaints the whole interface
+
+- Every saved setting applied the theme again to every window, even an unchanged one: switching the sidebar tab, or opening a category or a folder, held the interface for about 0.1 s, sometimes more than 0.2. The theme is now refreshed only when it changes.
+- Theme and accent color: after a change, some accents (text, outlines, the selected row, the hovered primary button) could keep the previous color until the next saved setting. They follow at once. The views that rebuild their colors on a theme change now read the new ones.
+
 ## 2026-12-23: FTP names the server's encoding cannot carry are refused
 
 - FTP: on a server that does not announce UTF8, a name with an accent (or any other character outside ASCII) is refused for a delete, a rename, a move, an upload, a download and a new folder, before anything is sent. Before, each of these characters was sent as `?`, so the operation reached another name: deleting `é.txt` deleted `?.txt`, and a new folder `été` was created as `?t?`.

@@ -2,7 +2,7 @@
 .SYNOPSIS
     Tests the gate that refuses a staged build folder carrying unshipped files
     (scripts/StagedPayloadGate.ps1), and that Build.ps1 no longer makes the copy that
-    put them there.
+    put them there. Also checks that a release is published precompiled.
 
 .DESCRIPTION
     The releases up to 2026.112201 shipped Assets\milkdown-editor, the
@@ -23,10 +23,14 @@
       5. A node_modules folder anywhere else is reported too.
       6. Build.ps1 runs the gate and no longer copies the Assets folder of the
          working tree.
+      7. Build.ps1 publishes a Release with PublishReadyToRun=true, and the project
+         file does not set it but keeps the Windows API projection out of it.
 
     SCOPE. Tests 1 to 5 cover the gate on fixture folders. Test 6 reads Build.ps1 as
     text: it shows the call and the copy's absence, not that a build produces a clean
-    folder. Only a build shows that, and the gate then runs on its real output.
+    folder. Only a build shows that, and the gate then runs on its real output. Test 7
+    reads both files as text too: it does not show that the published assemblies are
+    precompiled.
 
 .NOTES
     Copyright 2026 Julien Bombled
@@ -126,6 +130,24 @@ try {
     }
     if ($build -match "src\\Heimdall\.App\\Assets'") {
         $failures.Add("Build.ps1 names the Assets folder of the working tree again: copying it defeats the project's exclusions. dotnet publish already stages the assets the project includes.")
+    }
+
+    # 7. A release is published precompiled, and only by Build.ps1. Matched on lines that
+    # are not comments, so that commenting the flag out turns this red.
+    $code = @(Get-Content -LiteralPath $buildScript | Where-Object { $_ -notmatch '^\s*#' })
+    $releaseFlag = @($code | Where-Object {
+        $_ -match "^\s*if\s*\(\`$Mode\s+-eq\s+'Release'\)\s*\{\s*\`$readyToRunArgs\s*=\s*@\('-p:PublishReadyToRun=true'\)\s*\}"
+    })
+    $publish = @($code | Where-Object { $_ -match '^\s*dotnet publish\s[^#]*@readyToRunArgs\b' })
+    if ($releaseFlag.Count -ne 1 -or $publish.Count -ne 1) {
+        $failures.Add("Build.ps1 does not publish a Release with -p:PublishReadyToRun=true: every start would compile the application again.")
+    }
+    $project = [xml](Get-Content -LiteralPath $projectFile -Raw)
+    if (@($project.SelectNodes("//PublishReadyToRunExclude[@Include='Microsoft.Windows.SDK.NET.dll']")).Count -ne 1) {
+        $failures.Add("Heimdall.App.csproj no longer keeps Microsoft.Windows.SDK.NET.dll out of the precompilation: it adds 29 MB to every package for the Windows Hello calls alone.")
+    }
+    if ((Get-Content -LiteralPath $projectFile -Raw) -match '<PublishReadyToRun\b') {
+        $failures.Add("Heimdall.App.csproj sets PublishReadyToRun: it belongs in the Release publish of Build.ps1, so that the locked-mode restore of CI does not change.")
     }
 }
 finally {

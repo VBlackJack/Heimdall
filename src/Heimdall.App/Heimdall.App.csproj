@@ -109,4 +109,10 @@
     <AssemblyMetadata Include="HeimdallEdition" Value="$(HeimdallEdition)" />
   </ItemGroup>
 
+  <!-- Build.ps1 precompiles a release (ReadyToRun). This one stays IL: it is the whole Windows
+       API projection, used for Windows Hello only, and precompiled it adds 29 MB to the package. -->
+  <ItemGroup>
+    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
+  </ItemGroup>
+
 </Project>

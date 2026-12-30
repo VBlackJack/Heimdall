@@ -534,7 +534,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Solution** :
 1. Laisser la palette ThemeForge être injectée par `ThemeForge.Theme.ThemeService` ; ne pas fusionner statiquement une palette ThemeForge dans `App.xaml`
-2. Garder `HeimdallThemeBridge.xaml` fusionné après la palette active, et laisser `HeimdallThemeService.RefreshHeimdallBridge` le refusionner après chaque `ApplyTheme`
+2. Garder `HeimdallThemeBridge.xaml` fusionné après la palette active, et laisser `HeimdallThemeService.RefreshHeimdallBridge` le refusionner après chaque changement de thème ou de teinte d'accent
 3. Vérifier que tous les styles dépendants du thème dans `CommonControls.xaml` et `DialogCommonStyles.xaml` utilisent `DynamicResource` pour les propriétés de pinceau
 4. `BasedOn` doit toujours utiliser `StaticResource` (limitation WPF), mais le style référencé doit lui-même utiliser `DynamicResource` pour ses propriétés de pinceau
 5. Pour les convertisseurs qui résolvent des pinceaux via `TryFindResource`, les brancher au travers d'un `MultiBinding` qui ajoute `DataContext.ThemeRevision` (ElementName=`MainWindowRoot`) comme valeur de déclenchement finale, afin que WPF réexécute le convertisseur après chaque bascule
