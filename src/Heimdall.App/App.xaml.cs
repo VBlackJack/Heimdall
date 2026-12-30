@@ -768,7 +768,9 @@ public partial class App : System.Windows.Application
 
     /// <summary>
     /// Creates a borderless splash window with the splash image scaled to 600x448
-    /// (preserving the 2400x1792 aspect ratio). Centered on screen, topmost.
+    /// (preserving the aspect ratio). Centered on screen, topmost. The image is 1200x896:
+    /// one image pixel per screen pixel at 200% scaling, and a larger one only costs
+    /// decode time and memory at every start.
     /// </summary>
     private static Window CreateSplashWindow()
     {

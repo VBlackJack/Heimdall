@@ -12,6 +12,10 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-30: A splash image of the size it is shown at
+
+- Startup: the splash image is 1200x896 instead of 2400x1792, enough for a display at 200%. Decoded, the old one held 16 MB that stayed allocated after the splash closed. At rest, Heimdall uses about 11 MB less private memory, precompilation included (223 MB instead of 234 on the development machine, 200 sessions, no session open).
+
 ## 2026-12-30: Releases are precompiled
 
 - Startup: a release is published precompiled (ReadyToRun), so Heimdall and its libraries are no longer compiled from scratch at every start. On the development machine, with 200 sessions, the main window shows in 3.9 s instead of 4.8 (medians of 6 starts), and in 8.5 s instead of 10.9 on the first start from a new folder.
