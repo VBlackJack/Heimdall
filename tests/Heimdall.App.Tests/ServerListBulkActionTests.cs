@@ -154,6 +154,94 @@ public sealed class ServerListBulkActionTests : IDisposable
         Assert.Equal(["alpha", "beta", "gamma"], persistedIds);
     }
 
+    /// <summary>
+    /// A deletion is not reversible by the history, so an offer left over from an earlier move
+    /// would read as undoing the deletion.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TreeOrganizationUndo_IsWithdrawnByAPersistedDeletion(bool several)
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: true);
+        await LoadWithAnUndoableMoveAsync(fixture);
+
+        await DeleteOthersAsync(fixture, several);
+
+        Assert.Equal(several ? 1 : 2, (await fixture.ConfigManager.LoadServersAsync()).Count);
+        Assert.False(fixture.ViewModel.CanUndoTreeOrganization);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TreeOrganizationUndo_SurvivesADeclinedDeletion(bool several)
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: false);
+        await LoadWithAnUndoableMoveAsync(fixture);
+
+        await DeleteOthersAsync(fixture, several);
+
+        Assert.Equal(3, (await fixture.ConfigManager.LoadServersAsync()).Count);
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+    }
+
+    [Fact]
+    public async Task TreeOrganizationUndo_SurvivesAnAbortedDeletion()
+    {
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: true);
+        await LoadWithAnUndoableMoveAsync(fixture);
+        ServerItemViewModel gone = fixture.ServerById("beta");
+        await fixture.ConfigManager.MutateServersAsync(rows => rows.RemoveAll(row => row.Id == "beta"));
+
+        await fixture.ViewModel.DeleteServerCommand.ExecuteAsync(gone);
+
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+    }
+
+    [Fact]
+    public async Task DeleteServerAsync_WhenSaveFails_KeepsTheUndoOfTheChangeBeforeIt()
+    {
+        FailingSaveConfigManager configManager = new();
+        await using ServerListBulkFixture fixture = await ServerListBulkFixture.CreateAsync(confirmResult: true, configManager: configManager);
+        await fixture.LoadServersAsync(
+            fixture.ExpandGroups("ops", "lab"),
+            CreateServer("alpha", "Alpha", "ops"),
+            CreateServer("beta", "Beta", "lab"));
+        Assert.Equal(1, await fixture.ViewModel.MoveServersToGroupAsync([fixture.ServerById("alpha")], "lab"));
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+        configManager.FailOnSaveServers = true;
+
+        await Assert.ThrowsAsync<IOException>(
+            () => fixture.ViewModel.DeleteServerCommand.ExecuteAsync(fixture.ServerById("beta")));
+
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+    }
+
+    private static async Task LoadWithAnUndoableMoveAsync(ServerListBulkFixture fixture)
+    {
+        await fixture.LoadServersAsync(
+            fixture.ExpandGroups("ops", "lab"),
+            CreateServer("alpha", "Alpha", "ops"),
+            CreateServer("beta", "Beta", "lab"),
+            CreateServer("gamma", "Gamma", "lab"));
+        Assert.Equal(1, await fixture.ViewModel.MoveServersToGroupAsync([fixture.ServerById("alpha")], "lab"));
+        Assert.True(fixture.ViewModel.CanUndoTreeOrganization);
+    }
+
+    private static async Task DeleteOthersAsync(ServerListBulkFixture fixture, bool several)
+    {
+        if (!several)
+        {
+            await fixture.ViewModel.DeleteServerCommand.ExecuteAsync(fixture.ServerById("beta"));
+            return;
+        }
+
+        fixture.ViewModel.SelectSingle(fixture.ServerById("beta"));
+        fixture.ViewModel.ToggleSelection(fixture.ServerById("gamma"));
+        await fixture.ViewModel.DeleteSelectedCommand.ExecuteAsync(null);
+    }
+
     [Fact]
     public async Task MoveSelectedToGroupAsync_MovesAllSelectedAndPreservesSelection()
     {
