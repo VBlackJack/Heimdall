@@ -1698,6 +1698,71 @@ public partial class MainWindow
     }
 
     /// <summary>
+    /// Puts keyboard focus on the row of <paramref name="node"/>, or on the closed folder that
+    /// hides it, leaving the selection and the folders as they are.
+    /// </summary>
+    /// <remarks>
+    /// Used where the rows were rebuilt under the user: after a drop, so the arrow keys keep
+    /// working, and after Escape cleared the search. <see cref="RefocusSessionRow"/> is not used
+    /// there because realizing a hidden session opens every folder above it, and because focusing
+    /// a row would reduce a multi-selection to that row.
+    /// <para>
+    /// The priority is that of <see cref="RestoreTreeSelectionRow"/> on purpose. A rebuild that
+    /// brings a hidden selection back posts that restore while it runs, so before this call, and
+    /// selecting a row while the tree holds the focus moves the focus to it. Work of one priority
+    /// runs in the order posted, so the focus asked for here is applied last. At a higher priority
+    /// the restore would run afterwards and take the focus away.
+    /// </para>
+    /// </remarks>
+    /// <param name="node">The session or folder the focus belongs to.</param>
+    private void RefocusNearestVisibleRow(object node)
+    {
+        _ = Dispatcher.BeginInvoke(
+            DispatcherPriority.Background,
+            new Action(() =>
+            {
+                if (DataContext is not MainViewModel vm)
+                {
+                    return;
+                }
+
+                object? target = TreeInteractionState.ResolveVisibleFocusTarget(vm.ServerList.GroupedServers, node);
+                if (GetOrRealizeSessionTreeItem(target) is not { } container)
+                {
+                    return;
+                }
+
+                BringIntoViewWhenHidden(container);
+                FocusRowKeepingSelection(_treeState, container);
+            }));
+    }
+
+    /// <summary>
+    /// Focuses a row without letting the focus rewrite the selection.
+    /// </summary>
+    /// <remarks>
+    /// WPF selects whatever it focuses, and the selection sync then replaces the view model's
+    /// selection with that one row.
+    /// </remarks>
+    /// <param name="treeState">The transient TreeView interaction state.</param>
+    /// <param name="container">The row to focus.</param>
+    internal static void FocusRowKeepingSelection(TreeInteractionState treeState, TreeViewItem container)
+    {
+        ArgumentNullException.ThrowIfNull(treeState);
+        ArgumentNullException.ThrowIfNull(container);
+
+        treeState.SuppressSelectedItemSync = true;
+        try
+        {
+            container.Focus();
+        }
+        finally
+        {
+            treeState.SuppressSelectedItemSync = false;
+        }
+    }
+
+    /// <summary>
     /// Selects a folder's row and puts keyboard focus back on it after a rebuild replaced its
     /// container.
     /// </summary>
