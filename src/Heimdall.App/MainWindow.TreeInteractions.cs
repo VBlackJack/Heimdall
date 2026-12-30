@@ -949,6 +949,22 @@ public partial class MainWindow
             return;
         }
 
+        if (e.Key == Key.Escape && DataContext is MainViewModel escapeViewModel)
+        {
+            ServerListViewModel list = escapeViewModel.ServerList;
+            bool fromRenameEditor = IsInlineRenameEditorSource(e.OriginalSource as DependencyObject);
+            bool hasSearchText = !string.IsNullOrEmpty(list.SearchText);
+            TreeEscapeAction escape = ResolveTreeEscape(e.Key, modifiers, fromRenameEditor, e.IsRepeat, list.SelectionCount, hasSearchText);
+            TreeViewItem? focusedRow = FindAncestor<TreeViewItem>(Keyboard.FocusedElement as DependencyObject);
+            e.Handled = ApplyTreeEscape(_treeState, list, escape, focusedRow, RefocusNearestVisibleRow);
+            if (escape == TreeEscapeAction.ReduceSelection)
+            {
+                ShowTreeSelection(escapeViewModel, escapeViewModel.ServerList.SelectedServer);
+            }
+
+            return;
+        }
+
         // The cheap key test keeps the visual-tree walk below off every other keystroke.
         // Leaving the event unhandled lets it tunnel on to the rename editor, which
         // commits the pending edit in OnInlineRenameEditorPreviewKeyDown.
@@ -1759,6 +1775,139 @@ public partial class MainWindow
         finally
         {
             treeState.SuppressSelectedItemSync = false;
+        }
+    }
+
+    /// <summary>What an Escape press in the sessions tree does.</summary>
+    internal enum TreeEscapeAction
+    {
+        /// <summary>Nothing: the key is left to the shell.</summary>
+        None,
+
+        /// <summary>Reduce a multi-selection to one session.</summary>
+        ReduceSelection,
+
+        /// <summary>Clear the search text.</summary>
+        ClearSearch,
+    }
+
+    /// <summary>
+    /// Resolves what an Escape press in the sessions tree does, without reading global keyboard
+    /// state.
+    /// </summary>
+    /// <remarks>
+    /// The rename editor is excluded because this handler tunnels through before the editor's own
+    /// handler, whose Escape cancels the rename. A held key is ignored, so that it does not reduce
+    /// the selection and then clear the search in one press. With nothing to dismiss the key is
+    /// left unhandled. Leaving fullscreen does not depend on that: the window's preview handler
+    /// (<c>OnWindowPreviewKeyDown</c>) takes Escape in fullscreen before the tree receives it.
+    /// </remarks>
+    /// <param name="key">The key raised by the sessions tree.</param>
+    /// <param name="modifiers">The exact modifier combination for the gesture.</param>
+    /// <param name="isInlineRenameEditorSource">Whether the event originated inside the rename editor.</param>
+    /// <param name="isRepeat">Whether the key press comes from keyboard auto-repeat.</param>
+    /// <param name="selectionCount">How many sessions the view model reports as selected.</param>
+    /// <param name="hasSearchText">Whether the session search holds text.</param>
+    internal static TreeEscapeAction ResolveTreeEscape(
+        Key key,
+        ModifierKeys modifiers,
+        bool isInlineRenameEditorSource,
+        bool isRepeat,
+        int selectionCount,
+        bool hasSearchText)
+    {
+        if (key != Key.Escape || modifiers != ModifierKeys.None || isInlineRenameEditorSource || isRepeat)
+        {
+            return TreeEscapeAction.None;
+        }
+
+        if (selectionCount > 1)
+        {
+            return TreeEscapeAction.ReduceSelection;
+        }
+
+        return hasSearchText ? TreeEscapeAction.ClearSearch : TreeEscapeAction.None;
+    }
+
+    /// <summary>
+    /// The session that stays selected when Escape reduces a multi-selection.
+    /// </summary>
+    /// <param name="focusedNode">The data context of the row owning keyboard focus.</param>
+    /// <param name="primary">The view model's selected session.</param>
+    /// <param name="selected">The current multi-selection.</param>
+    internal static ServerItemViewModel? ResolveTreeEscapeSurvivor(
+        object? focusedNode,
+        ServerItemViewModel? primary,
+        IReadOnlyList<ServerItemViewModel> selected)
+    {
+        ArgumentNullException.ThrowIfNull(selected);
+
+        if (focusedNode is ServerItemViewModel focused && selected.Contains(focused))
+        {
+            return focused;
+        }
+
+        return primary ?? (selected.Count > 0 ? selected[0] : null);
+    }
+
+    /// <summary>
+    /// Applies a resolved Escape action.
+    /// </summary>
+    /// <param name="treeState">The transient TreeView interaction state.</param>
+    /// <param name="serverList">The list holding the selection and the search text.</param>
+    /// <param name="action">What the press resolved to.</param>
+    /// <param name="focusedRow">The row owning keyboard focus, if any.</param>
+    /// <param name="refocusRow">Puts focus back on a node's row once the rows are rebuilt.</param>
+    /// <returns>True when the press acted and must be consumed.</returns>
+    internal static bool ApplyTreeEscape(
+        TreeInteractionState treeState,
+        ServerListViewModel serverList,
+        TreeEscapeAction action,
+        TreeViewItem? focusedRow,
+        Action<object> refocusRow)
+    {
+        ArgumentNullException.ThrowIfNull(treeState);
+        ArgumentNullException.ThrowIfNull(serverList);
+        ArgumentNullException.ThrowIfNull(refocusRow);
+
+        object? focusedNode = focusedRow?.DataContext;
+        switch (action)
+        {
+            case TreeEscapeAction.ReduceSelection:
+                ServerItemViewModel? survivor = ResolveTreeEscapeSurvivor(
+                    focusedNode,
+                    serverList.SelectedServer,
+                    serverList.SelectedItems);
+                if (survivor is null)
+                {
+                    return false;
+                }
+
+                // On the survivor's own row WPF's selected flag has to follow; elsewhere only
+                // the view model changes, and focus stays where it is.
+                if (focusedRow is not null && ReferenceEquals(focusedNode, survivor))
+                {
+                    SelectRowProgrammatically(treeState, focusedRow, survivor, serverList.SelectSingle);
+                }
+                else
+                {
+                    serverList.SelectSingle(survivor);
+                }
+
+                return true;
+
+            case TreeEscapeAction.ClearSearch:
+                // An emptied search applies at once, without the typing debounce.
+                serverList.SearchText = "";
+                if (focusedNode is not null)
+                {
+                    refocusRow(focusedNode);
+                }
+
+                return true;
+
+            default:
+                return false;
         }
     }
 
