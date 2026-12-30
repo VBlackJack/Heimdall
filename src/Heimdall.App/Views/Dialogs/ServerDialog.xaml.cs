@@ -79,10 +79,22 @@ public partial class ServerDialog : Window
         vm.ApplyRdpDialogAdvancedDefault(settings.RdpDialogAdvancedDefault);
         vm.PropertyChanged += OnViewModelPropertyChanged;
 
-        // Set initial focus: edit mode → display name field, add mode → first protocol card
+        FocusCurrentStep(vm);
+    }
+
+    /// <summary>
+    /// Puts the keyboard where the user types next: the display name when the form is shown, the
+    /// first protocol card while the protocol is still to be chosen.
+    /// </summary>
+    /// <remarks>
+    /// Without it the step that replaces the one holding the focus has none, and what the user types
+    /// is lost. Deferred so that the newly visible element is laid out before it is focused.
+    /// </remarks>
+    private void FocusCurrentStep(ServerDialogViewModel vm)
+    {
         _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
         {
-            if (vm.IsEditMode)
+            if (vm.ShowFormFields)
                 DlgSrv_DisplayNameBox.Focus();
             else
                 ProtocolCard_Rdp?.Focus();
@@ -96,6 +108,19 @@ public partial class ServerDialog : Window
         if (e.PropertyName == nameof(ServerDialogViewModel.HasSshKeyPath) && !vm.HasSshKeyPath)
         {
             ClearSshKeyPassphraseInput();
+            return;
+        }
+
+        if (e.PropertyName == nameof(ServerDialogViewModel.IsProtocolSelected) && !vm.IsEditMode)
+        {
+            // Back and a second choice can be made from another tab, where the name box cannot
+            // take the focus.
+            if (vm.IsProtocolSelected)
+            {
+                MainTabControl.SelectedItem = DlgSrv_TabGeneral;
+            }
+
+            FocusCurrentStep(vm);
             return;
         }
 
