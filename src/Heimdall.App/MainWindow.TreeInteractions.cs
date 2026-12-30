@@ -2353,10 +2353,14 @@ public partial class MainWindow
         {
             if (TreeInteractionState.CanReorderOnto(payload.Servers, anchor))
             {
-                await vm.ServerList.ReorderServersAsync(
+                bool reordered = await vm.ServerList.ReorderServersAsync(
                     payload.Servers,
                     anchor,
                     placeAfter: insertion == DropInsertion.After);
+                if (reordered)
+                {
+                    RefocusNearestVisibleRow(payload.Source);
+                }
             }
 
             return;
@@ -2378,6 +2382,7 @@ public partial class MainWindow
         }
 
         vm.StatusText = FormatMovedToGroupStatus(vm.GetLocalizer(), payload.Servers, moved, targetDisplayName);
+        RefocusNearestVisibleRow(payload.Source);
     }
 
     /// <summary>
