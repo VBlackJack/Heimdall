@@ -818,6 +818,8 @@ Editions de build :
 | **Standard** | `-Variant Standard` | environ 177 Mo / 127 Mo | Nécessite Edge (préinstallé sur Windows 10/11) |
 | **Self-Contained** | `-Variant SelfContained` | environ 397 Mo / 288 Mo | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
 
+Une Release est publiée précompilée (ReadyToRun) : sans cela, les assemblies de l'application et celles des tiers sont recompilées à chaque démarrage. `Microsoft.Windows.SDK.NET.dll` en est exclue dans `Heimdall.App.csproj`, car elle ajouterait 29 Mo pour les seuls appels à Windows Hello.
+
 `Build.ps1 -Variant Both` (valeur par défaut) produit les deux variantes + les installeurs Inno Setup. `Build.ps1 -Mode Release -Publish` crée une release GitHub avec tous les artefacts. `Build.ps1 -DryRun` simule la release sans toucher à git/GitHub. Raccourcis batch : `Run.bat`, `Test.bat`, `Build.bat`, `Release.bat`.
 
 L'édition Self-Contained embarque ce que contient `runtimes/webview2/` (ignoré par git). On le remplit avec `scripts/Update-WebView2FixedRuntime.ps1 -CabPath <Microsoft.WebView2.FixedVersionRuntime.*.x64.cab>` : le script exige une signature Microsoft valide sur `msedgewebview2.exe` et écrit `heimdall-runtime.json` avec la FileVersion de l'exécutable et son horodatage issu du CAB. Une Release refuse un runtime sans ce manifeste ou vieux de plus de 60 jours, et refuse d'abandonner l'édition Self-Contained quand le runtime manque (`-Variant Standard` construit sans elle). Chaque édition est inscrite dans l'exécutable (métadonnée d'assembly `HeimdallEdition`) : une version Standard ne tourne donc jamais sur un dossier de runtime laissé par une installation Self-Contained précédente.

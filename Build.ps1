@@ -530,7 +530,12 @@ function Publish-Variant {
     # HeimdallEdition stamps the edition into the executable (AssemblyMetadata, read by
     # VariantDetector): the runtimes\webview2 folder alone cannot say which edition is
     # running, because a Standard install over a SelfContained one can leave it behind.
-    dotnet publish $AppProject -c $Mode -o $variantDir --nologo --verbosity quiet --self-contained true -r win-x64 -p:PublishSingleFile=false "-p:HeimdallEdition=$VariantName" @versionArgs
+    # A release is precompiled (ReadyToRun): the application's assemblies and the third-party
+    # ones are otherwise IL only, compiled again at every start. Set here and not in the
+    # project file, so that the locked-mode restore of CI does not change.
+    $readyToRunArgs = @()
+    if ($Mode -eq 'Release') { $readyToRunArgs = @('-p:PublishReadyToRun=true') }
+    dotnet publish $AppProject -c $Mode -o $variantDir --nologo --verbosity quiet --self-contained true -r win-x64 -p:PublishSingleFile=false "-p:HeimdallEdition=$VariantName" @versionArgs @readyToRunArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Publish FAILED." -ForegroundColor Red
         exit 1

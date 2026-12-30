@@ -12,6 +12,12 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-30: Releases are precompiled
+
+- Startup: a release is published precompiled (ReadyToRun), so Heimdall and its libraries are no longer compiled from scratch at every start. On the development machine, with 200 sessions, the main window shows in 3.9 s instead of 4.8 (medians of 6 starts), and in 8.5 s instead of 10.9 on the first start from a new folder.
+- The installed size grows by about 36 MB. The Windows API library, used for Windows Hello only, is left out: it would have added 29 MB more.
+- No change to a Debug build.
+
 ## 2026-12-30: Saving a setting no longer repaints the whole interface
 
 - Every saved setting applied the theme again to every window, even an unchanged one: switching the sidebar tab, or opening a category or a folder, held the interface for about 0.1 s, sometimes more than 0.2. The theme is now refreshed only when it changes.
