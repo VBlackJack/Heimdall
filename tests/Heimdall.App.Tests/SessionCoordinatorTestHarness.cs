@@ -876,10 +876,13 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         public TaskCompletionSource<ServerDialogViewModel?> ServerDialogShown { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>What the session dialog returns; the default is a cancelled dialog.</summary>
+        public ServerDialogResult? ServerDialogAnswer { get; set; }
+
         public Task<ServerDialogResult?> ShowServerDialogAsync(ServerDialogViewModel? editVm = null)
         {
             ServerDialogShown.TrySetResult(editVm);
-            return Task.FromResult<ServerDialogResult?>(null);
+            return Task.FromResult(ServerDialogAnswer);
         }
 
         public Task<GatewayDialogResult?> ShowGatewayDialogAsync(GatewayDialogViewModel? editVm = null)
