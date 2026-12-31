@@ -1955,7 +1955,8 @@ d'éviter toute fuite DNS split-horizon.
   l'analyse à 4 096 caractères par segment. Les messages WebView2
   `last-cmd-output:` OSC 133 propagent l'état de troncature vers
   `MaskedCopyDialogViewModel` et sont journalisés uniquement par leur longueur.
-  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet est
+  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet, ou arrêté
+  à la main puis dont l'export échoue ou est refusé par le masquage, est
   conservé par `LastCastRecordingStore` pour une action ultérieure "Exporter le
   dernier enregistrement" : un seul emplacement, en mémoire gérée uniquement
   (jusqu'à 32 Mio), jamais écrit sur disque. Les secrets saisis avec écho restent
