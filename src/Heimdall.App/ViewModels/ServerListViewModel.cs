@@ -1468,11 +1468,12 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             failureReport: ConnectFailureReport.FailedTabOnly);
 
     /// <summary>
-    /// Starts a connection for a scheduled task without going through
-    /// <see cref="ConnectCommand"/>, whose cancelable relay command cancels any
-    /// connection already in progress.
+    /// Starts a connection without going through <see cref="ConnectCommand"/>, whose
+    /// cancelable relay command cancels any connection already in progress: for every
+    /// caller that does not check <c>CanExecute</c> first (scheduled tasks, the palette,
+    /// Duplicate and Reopen closed tab).
     /// </summary>
-    internal Task<bool> ConnectScheduledAsync(ServerItemViewModel server)
+    internal Task<bool> ConnectAlongsideAsync(ServerItemViewModel server)
     {
         ArgumentNullException.ThrowIfNull(server);
         return ConnectCoreAsync(server, CancellationToken.None);

@@ -617,7 +617,9 @@ exceed the number of tokens written in the file.
 they come from the session selected in the tree. They may stand in a token, in a
 nested list and in the tokens of a switch (`whenTrue` and `whenFalse`). When a
 recipe uses either and no session is selected, the tool says so and does not
-run: select a session, then open the tool again. The host goes through the
+run: select a session, then open the tool again. A tool saved in the session
+tree gives its host but no port, so a recipe that uses `{Port}` does not run
+against it. The host goes through the
 strictest host name validation and the port must be a valid port number.
 
 #### Translations
@@ -1060,10 +1062,12 @@ The header shows the current file name, followed by `(modified)` while the
 editor holds changes that are not on disk. Save writes to the current file;
 Save As always asks for a new one. Ctrl+S inside the editor does the same thing
 as the Save button. Closing the tab, or replacing the document, asks what to do
-with unsaved work.
+with unsaved work; discarding it on close also removes its draft.
 
 Every change the editor reports is also written as a draft under the
-application's data directory, keyed by a hash of the document path. A draft is
+application's data directory, keyed by a hash of the document path; each unsaved
+diagram open at the same time has its own draft. A diagram handed over by another
+tool opens in its own tab and offers no earlier draft. A draft is
 removed as soon as the document reaches its real file, so a draft that is still
 there on open means the previous run did not finish, and the editor offers it
 back. The state itself lives in `DiagramDocumentState`, which answers what a

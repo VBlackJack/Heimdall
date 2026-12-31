@@ -357,12 +357,16 @@ public sealed class SplitService : ISplitService
     /// switched off, or forbidden by policy, is refused before any pane is built, and the status
     /// text names the reason.
     /// </summary>
+    /// <param name="inheritedContext">
+    /// What the tool inherits from the tree selection; used when the payload carries no argument.
+    /// </param>
     /// <returns>True when the pane was added; false when nothing was split, for whatever reason.</returns>
     public bool SplitSessionWithTool(
         SessionTabViewModel session,
         string paletteToolPayload,
         SplitOrientation orientation,
-        string? paneId = null)
+        string? paneId = null,
+        ToolContext? inheritedContext = null)
     {
         if (RefuseWhilePendingCompanion(session))
         {
@@ -398,7 +402,7 @@ public sealed class SplitService : ISplitService
         var title = RecipeToolText.TabTitle(descriptor, _localizer.GetString);
         ToolContext? context = !string.IsNullOrEmpty(argument)
             ? new ToolContext(Argument: argument)
-            : null;
+            : inheritedContext;
 
         var newPane = new SessionPaneModel
         {
@@ -406,6 +410,7 @@ public sealed class SplitService : ISplitService
             ConnectionType = connectionType,
             Title = title,
             Status = _localizer["StatusReady"],
+            OpenedForSessionHost = !string.IsNullOrWhiteSpace(context?.TargetHost),
         };
 
         newPane.UseTitleWording(() => RecipeToolText.TabTitle(descriptor, _localizer.GetString));
