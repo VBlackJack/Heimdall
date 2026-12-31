@@ -33,6 +33,9 @@ public static partial class DnsSecurityEvaluationEngine
     private const string IconWarn = "\u26A0";
     private const string IconFail = "\u2717";
 
+    /// <summary>The answer that stands for a resolver tool that could not be run.</summary>
+    public const string ToolUnavailableAnswer = "command not found";
+
     /// <summary>
     /// Common DKIM selectors probed when no explicit selector is known.
     /// </summary>
@@ -293,7 +296,7 @@ public static partial class DnsSecurityEvaluationEngine
     private static bool CouldNotAsk(string? raw) =>
         raw is not null &&
         (raw.Contains("unknown query type", StringComparison.OrdinalIgnoreCase) ||
-         raw.Contains("command not found", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains(ToolUnavailableAnswer, StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("nslookup: not found", StringComparison.OrdinalIgnoreCase));
 
     // ── Evaluators ───────────────────────────────────────────────────
