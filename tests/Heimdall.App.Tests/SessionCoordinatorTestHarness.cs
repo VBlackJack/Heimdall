@@ -281,7 +281,9 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             ISessionWindowService? sessionWindows = null,
             Heimdall.App.Services.WorkspaceLockService? workspaceLock = null,
             IPostConnectStepResolver? postConnectStepResolver = null,
-            IToolAvailability? toolAvailability = null)
+            IToolAvailability? toolAvailability = null,
+            IWindowsHelloService? windowsHello = null,
+            IPostConnectSequenceRunner? postConnectRunner = null)
         {
             string rootPath = Path.Combine(
                 Path.GetTempPath(),
@@ -345,7 +347,8 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
                 new PuttySessionImporter(new FakePuttySessionRegistrySource(), configManager),
                 new Heimdall.App.Services.Import.KnownHostsImporter(configManager, hostKeyStore),
                 profileLookup: profileLookup,
-                sharedCredentials: sharedCredentialsFactory?.Invoke(rootPath, localizer));
+                sharedCredentials: sharedCredentialsFactory?.Invoke(rootPath, localizer),
+                windowsHelloService: windowsHello);
             // A real trusted-host-keys view model rather than null!: the shell's own load
             // sequence runs LoadFromSettings, which refreshes it, so the null stood between this
             // harness and every assertion about what loading the shell does.
@@ -386,7 +389,7 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
                 embeddedSessionManager,
                 new HeimdallThemeService(configManager),
                 sessionRestore ?? new RecordingSessionRestoreCoordinator(),
-                new FakePostConnectSequenceRunner(),
+                postConnectRunner ?? new FakePostConnectSequenceRunner(),
                 postConnectStepResolver ?? new FakePostConnectStepResolver(),
                 toolRegistry,
                 splitService,

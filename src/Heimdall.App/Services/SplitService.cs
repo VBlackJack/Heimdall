@@ -86,6 +86,20 @@ public sealed class SplitService : ISplitService
     /// </summary>
     internal Func<SessionTabViewModel, bool>? IsSessionConnecting { get; set; }
 
+    /// <summary>
+    /// The Windows Hello gate, wired by the session coordinator to the one a tab connect passes.
+    /// Returns false to refuse the connection.
+    /// </summary>
+    internal Func<AppSettings, CancellationToken, Task<bool>>? EnsureWindowsHello { get; set; }
+
+    // Panes whose user-requested reconnect is waiting on the gate: a second click must not ask again.
+    private readonly HashSet<SessionPaneModel> _panesAwaitingGate = [];
+
+    // Fails closed: with the requirement on and no gate to ask, nothing connects.
+    private async Task<bool> PassesWindowsHelloAsync(AppSettings settings, CancellationToken ct)
+        => !settings.RequireWindowsHelloOnConnect
+            || (EnsureWindowsHello is { } gate && await gate(settings, ct));
+
     public SplitService(
         IConfigManager configManager,
         LocalizationManager localizer,
@@ -209,6 +223,23 @@ public sealed class SplitService : ISplitService
             var serverDto = await _profileLookup.FindAsync(serverId);
             var settings = await _configManager.LoadSettingsAsync();
             ct.ThrowIfCancellationRequested();
+
+            // Asked before anything is inserted, so a refusal leaves the tab as it was. The answer
+            // takes the time the user takes: the target may be gone when it comes.
+            if (serverDto is not null)
+            {
+                if (!await PassesWindowsHelloAsync(settings, ct))
+                {
+                    return;
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (SplitTreeHelper.FindPane(session.RootContent, targetPane.PaneId) is null
+                    || SplitTreeHelper.CountLeaves(session.RootContent) >= MaxPanesPerTab)
+                {
+                    return;
+                }
+            }
 
             // A split pane is a connection like a tab, so it counts against the same threshold.
             // Only opening a tab used to, and splitting every tab once hosted twice the setting.
@@ -748,6 +779,13 @@ public sealed class SplitService : ISplitService
             return;
         }
 
+        // A reconnect the user asked for passes the gate before the teardown, so a refusal leaves
+        // the pane as it was. An automatic one passes it below and fails the pane instead.
+        if (backgroundPrompts is null && !await PassesGateBeforeTeardownAsync(session, pane, ct))
+        {
+            return;
+        }
+
         // Save old connection state for cleanup before reconnecting. Reconnects
         // target the same server id, so deferring this until after ConnectAsync
         // can reset the freshly established state machine entry.
@@ -797,6 +835,13 @@ public sealed class SplitService : ISplitService
             }
 
             settings = _profileLookup.EffectiveSettingsFor(serverDto, settings);
+
+            if (backgroundPrompts is not null && !await PassesWindowsHelloAsync(settings, ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                MarkPaneReconnectFailed(pane, "WarnWindowsHelloFailed", detail: null);
+                return;
+            }
 
             var effectiveConnectionType = ResolvePaneConnectionType(
                 pane.ConnectionType,
@@ -940,6 +985,41 @@ public sealed class SplitService : ISplitService
             // The connect has resolved its size by now, or never will: a hint left behind would be
             // picked up by an unrelated later connect of this pane.
             SizeHints?.Forget(oldServerId);
+        }
+    }
+
+    /// <summary>
+    /// Runs the Windows Hello gate for a user-requested pane reconnect. False when it is refused,
+    /// already being asked, or the pane changed while it was.
+    /// </summary>
+    private async Task<bool> PassesGateBeforeTeardownAsync(
+        SessionTabViewModel session,
+        SessionPaneModel pane,
+        CancellationToken ct)
+    {
+        if (!_panesAwaitingGate.Add(pane))
+        {
+            return false;
+        }
+
+        try
+        {
+            AppSettings settings = await _configManager.LoadSettingsAsync();
+            object? hostBefore = pane.HostControl;
+            return await PassesWindowsHelloAsync(settings, ct)
+                && !ct.IsCancellationRequested
+                && ReferenceEquals(pane.HostControl, hostBefore)
+                && SplitTreeHelper.FindPane(session.RootContent, pane.PaneId) is not null;
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Error($"ReconnectPane gate failed: {SshDialogFailureText.LogDetail(ex)}");
+            SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
+            return false;
+        }
+        finally
+        {
+            _panesAwaitingGate.Remove(pane);
         }
     }
 
