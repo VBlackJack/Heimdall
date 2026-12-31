@@ -1204,7 +1204,11 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
         });
 
         RunDisposeStep("ReleaseEmbeddedWindow", ReleaseEmbeddedWindow);
-        RunDisposeStep("FormsHost cleanup", () => FormsHost.Child = null);
+        RunDisposeStep("FormsHost cleanup", () =>
+        {
+            FormsHost.Child = null;
+            ClosedFormsHost.Release(FormsHost);
+        });
         RunDisposeStep("host panel", () => _hostPanel?.Dispose());
 
         // End the ICA session, then release its process object. The launcher is only released:

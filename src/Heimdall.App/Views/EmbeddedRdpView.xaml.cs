@@ -844,9 +844,23 @@ public partial class EmbeddedRdpView
     private void CompleteDispose(DisconnectReason reason)
     {
         TearDownRdpHost(reason);
+        ReleaseFormsHost(reason);
         _autofillCts?.Dispose();
         _autofillCts = null;
         Core.Logging.FileLogger.Info($"EmbeddedRDP Dispose completed reason={reason}");
+    }
+
+    /// <summary>Lets go of the hosted window's WPF side, once the teardown has emptied it.</summary>
+    private void ReleaseFormsHost(DisconnectReason reason)
+    {
+        try
+        {
+            ClosedFormsHost.Release(FormsHost);
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"EmbeddedRDP forms host release failed reason={reason} {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
     }
 
     /// <summary>Detaches from the host and runs the canonical COM teardown order.</summary>
