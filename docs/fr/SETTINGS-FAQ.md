@@ -142,9 +142,9 @@ politique cryptographique SSH, l'agent SSH, la vérification SSHFP et l'import d
 transcription des sessions ; le partage TFTP ; et la recherche de mises à jour. Lisez-les avant
 d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et
 "et N autres" ne compte qu'eux. Un export retire d'une adresse de synchronisation
-Git en `://` le nom d'utilisateur et le jeton écrits dedans, sauf qu'une adresse `ssh://` garde son
+Git en `://` qui ne porte qu'un seul `@` le nom d'utilisateur et le jeton écrits dedans, sauf qu'une adresse `ssh://` garde son
 nom d'utilisateur et ne perd que son mot de passe. Une adresse sans `@`, ou de la forme
-`utilisateur@hote:chemin`, voyage telle que saisie. Toute autre adresse portant un `@`, et une
+`utilisateur@hôte:chemin` sans second `@` avant le premier `/` du chemin, voyage telle que saisie. Toute autre adresse portant un `@`, et une
 adresse en `://` qui ne se lit pas comme une URL, est laissée entièrement hors du fichier.
 
 ## Verrouiller Heimdall lui-même
