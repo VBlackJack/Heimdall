@@ -388,10 +388,9 @@ public sealed class ConnectionStateMachine
 
         if (newState == ConnectionState.Disconnected)
         {
+            // The tunnel fields stay: a session that ended on its own still holds its reference,
+            // and the close or reconnect of its pane is what takes and releases it.
             data.ErrorMessage = null;
-            data.TunnelLocalPort = null;
-            data.TunnelProcessId = null;
-            data.TunnelLeaseId = null;
             data.ConnectedAtUtc = null;
         }
 

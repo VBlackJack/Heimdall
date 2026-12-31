@@ -1977,8 +1977,15 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         {
             foreach (var pane in Heimdall.Core.Models.SplitTreeHelper.EnumerateLeaves(tab.RootContent))
             {
+                // An ended or failed session keeps its reference recorded until its pane closes,
+                // but nothing runs through the tunnel for it any more. A session that ended has
+                // left another state behind; one not started yet has not.
                 if (!string.IsNullOrWhiteSpace(pane.ServerId)
-                    && _connectionSm.GetStateData(pane.ServerId)?.TunnelLocalPort == localPort)
+                    && _connectionSm.GetStateData(pane.ServerId) is { } state
+                    && state.TunnelLocalPort == localPort
+                    && state.CurrentState != ConnectionState.Error
+                    && !(state.CurrentState == ConnectionState.Disconnected
+                        && state.PreviousState != ConnectionState.Disconnected))
                 {
                     count++;
                 }
