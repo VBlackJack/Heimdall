@@ -38,14 +38,15 @@ public sealed class EmbeddedSftpSudoDeleteLabeledConfirmTests
     [Fact]
     public async Task EscalationQuestion_UsesTheLabeledOverloadOnceWithTheTwoAnswers()
     {
-        FiveArgConfirmDialogService dialog = new() { Answer = false };
+        FiveArgConfirmDialogService dialog = ConsentsToDeleteOnly();
         LocalizationManager localizer = await CreateLocalizerAsync();
 
         await DeleteRefusedEntryAsync(dialog, localizer, "denied");
 
-        // The deletion itself is asked with the plain overload; the escalation never is.
-        Assert.DoesNotContain(localizer["SftpConfirmSudoDeleteTitle"], dialog.PlainTitles);
-        LabeledConfirmCall call = Assert.Single(dialog.LabeledCalls);
+        // Neither the deletion nor the escalation is asked with the plain overload.
+        Assert.Empty(dialog.PlainTitles);
+        Assert.Equal(2, dialog.LabeledCalls.Count);
+        LabeledConfirmCall call = Assert.Single(dialog.LabeledCalls, IsEscalation);
         Assert.Equal("danger", call.Severity);
         Assert.Equal(localizer["SftpConfirmSudoDeleteTitle"], call.Title);
         Assert.Equal(localizer["SftpConfirmSudoDeleteAccept"], call.ConfirmLabel);
@@ -57,12 +58,12 @@ public sealed class EmbeddedSftpSudoDeleteLabeledConfirmTests
     [Fact]
     public async Task EscalationQuestion_ShowsARefusedNameWithoutALineBreakOrABidiOverride()
     {
-        FiveArgConfirmDialogService dialog = new() { Answer = false };
+        FiveArgConfirmDialogService dialog = ConsentsToDeleteOnly();
         LocalizationManager localizer = await CreateLocalizerAsync();
 
         EmbeddedSftpViewModel viewModel = await DeleteRefusedEntryAsync(dialog, localizer, ForgedName);
 
-        string shown = Assert.Single(dialog.LabeledCalls).Message;
+        string shown = Assert.Single(dialog.LabeledCalls, IsEscalation).Message;
         Assert.DoesNotContain('\n', shown);
         Assert.DoesNotContain(RightToLeftOverride, shown);
         Assert.Equal(
@@ -75,18 +76,23 @@ public sealed class EmbeddedSftpSudoDeleteLabeledConfirmTests
     [Fact]
     public async Task FirstDeleteQuestion_ShowsAForgedNameWithoutLineBreakBidiOrRawQuote()
     {
-        FiveArgConfirmDialogService dialog = new() { Answer = false, PlainAnswer = false };
+        FiveArgConfirmDialogService dialog = new() { Answer = false };
         LocalizationManager localizer = await CreateLocalizerAsync();
         string name = "a\nb" + RightToLeftOverride + "c\"d";
 
         await DeleteRefusedEntryAsync(dialog, localizer, name);
 
-        string shown = Assert.Single(dialog.PlainMessages);
+        string shown = Assert.Single(dialog.LabeledCalls).Message;
         Assert.DoesNotContain('\n', shown);
         Assert.DoesNotContain(RightToLeftOverride, shown);
         Assert.Equal(localizer.Format("SftpConfirmDelete", ExecutionTrustDescriber.Visible(name)), shown);
         Assert.DoesNotContain("c\"d", shown, StringComparison.Ordinal);
     }
+
+    private static bool IsEscalation(LabeledConfirmCall call) => call.Severity == "danger";
+
+    private static FiveArgConfirmDialogService ConsentsToDeleteOnly()
+        => new() { AnswerFor = call => !IsEscalation(call) };
 
     private static async Task<EmbeddedSftpViewModel> DeleteRefusedEntryAsync(
         FiveArgConfirmDialogService dialog,

@@ -302,6 +302,7 @@ remote machine on the other.
   modification time the server listed for it; a folder, or a file whose listed time is unknown or in
   the future, gets the time of the download. On an FTP server without MLSD that time is only as
   precise as the server's listing (to the minute or the day).
+- The confirmation of a remote deletion offers **Delete** and **Cancel**, and **Enter** cancels it.
 - **Delete** on a remote folder asks first, and says that the folder is deleted on the server with
   everything inside it, including entries Heimdall does not show, such as hidden files and names it
   cannot show. It cannot be undone. Over FTP, a link that the server lists as a link is removed

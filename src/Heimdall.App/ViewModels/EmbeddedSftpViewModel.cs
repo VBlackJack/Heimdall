@@ -3298,10 +3298,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             ? LF("SftpConfirmDelete", ExecutionTrustDescriber.Visible(entries[0].Name))
             : LF("SftpConfirmDeleteMultiple", entries.Count.ToString(CultureInfo.InvariantCulture));
 
+        // Labeled so that Enter cancels: Delete then Enter used to erase the whole selection.
         bool confirmed = await _dialogService.ShowConfirmAsync(
             L10n("SftpConfirmDeleteTitle"),
             message,
-            "warning");
+            "warning",
+            L10n("BtnDelete"),
+            L10n("BtnCancel"));
 
         if (!confirmed)
         {

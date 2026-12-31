@@ -327,6 +327,7 @@ machine d'un côté, la machine distante de l'autre.
   pour lui ; un dossier, ou un fichier dont la date listée est inconnue ou dans le futur, reçoit
   l'heure du téléchargement. Sur un serveur FTP sans MLSD, cette date n'est précise qu'autant que la
   liste du serveur (à la minute ou au jour).
+- La confirmation d'une suppression distante propose **Supprimer** et **Annuler**, et **Entrée** l'annule.
 - **Supprimer** sur un dossier distant demande d'abord confirmation, et dit que le dossier est
   supprimé sur le serveur avec tout ce qu'il contient, y compris les entrées que Heimdall
   n'affiche pas, comme les fichiers cachés et les noms qu'il ne peut pas afficher. Cette action
