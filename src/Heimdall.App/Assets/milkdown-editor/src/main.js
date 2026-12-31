@@ -1,12 +1,27 @@
 import { Crepe } from '@milkdown/crepe';
 import '@milkdown/crepe/theme/common/style.css';
-import { editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { linkTooltipAPI } from '@milkdown/kit/component/link-tooltip';
+import { commandsCtx, editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
 import { uploadConfig } from '@milkdown/kit/plugin/upload';
-import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
+import {
+  createCodeBlockCommand,
+  insertHrCommand,
+  insertImageCommand,
+  toggleEmphasisCommand,
+  toggleInlineCodeCommand,
+  toggleStrongCommand,
+  wrapInBlockquoteCommand,
+  wrapInBulletListCommand,
+  wrapInHeadingCommand,
+  wrapInOrderedListCommand,
+} from '@milkdown/kit/preset/commonmark';
+import { insertTableCommand, toggleStrikethroughCommand } from '@milkdown/kit/preset/gfm';
+import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils';
 
 import { createChangeNotifier } from './change-notifier.js';
+import { createFormatActions, listItemsToTasks } from './format-actions.js';
 import {
   IMAGE_REJECTED_MESSAGE_TYPE,
   MAX_INLINE_IMAGE_BYTES,
@@ -282,60 +297,83 @@ function wrapSelection(prefix, suffix) {
   editorView.focus();
 }
 
-function insertAtLineStart(prefix) {
-  if (!editorView) {
-    return;
+function callCommand(command, payload) {
+  editor.editor.action((ctx) => ctx.get(commandsCtx).call(command.key, payload));
+}
+
+const formatActions = createFormatActions({
+  commands: {
+    createCodeBlock: createCodeBlockCommand,
+    insertHr: insertHrCommand,
+    insertImage: insertImageCommand,
+    insertTable: insertTableCommand,
+    toggleEmphasis: toggleEmphasisCommand,
+    toggleInlineCode: toggleInlineCodeCommand,
+    toggleStrikethrough: toggleStrikethroughCommand,
+    toggleStrong: toggleStrongCommand,
+    wrapInBlockquote: wrapInBlockquoteCommand,
+    wrapInBulletList: wrapInBulletListCommand,
+    wrapInHeading: wrapInHeadingCommand,
+    wrapInOrderedList: wrapInOrderedListCommand,
+  },
+  call: callCommand,
+});
+
+function makeTaskList() {
+  formatActions.bulletList();
+  editorView.dispatch(listItemsToTasks(editorView.state));
+}
+
+// Opens the link input on the selection, as the selection toolbar does. With nothing
+// selected, the word for a link is inserted first and becomes the link text.
+function addLink() {
+  if (editorView.state.selection.empty) {
+    const { from } = editorView.state.selection;
+    const tr = editorView.state.tr.insertText(menuLabels.link, from);
+    editorView.dispatch(tr.setSelection(TextSelection.create(tr.doc, from, from + menuLabels.link.length)));
   }
 
-  const { state } = editorView;
-  const { from, to } = state.selection;
-  const selected = state.doc.textBetween(from, to);
-
-  if (selected) {
-    const lines = selected.split('\n').map((line) => prefix + line);
-    const tr = state.tr.insertText(lines.join('\n'), from, to);
-    editorView.dispatch(tr.scrollIntoView());
-  } else {
-    const tr = state.tr.insertText(prefix, from, to);
-    editorView.dispatch(tr.scrollIntoView());
-  }
-
-  editorView.focus();
+  const { from, to } = editorView.state.selection;
+  editor.editor.action((ctx) => ctx.get(linkTooltipAPI.key).addLink(from, to));
 }
 
 function getMenuItems() {
-  return [
-    { label: menuLabels.bold, action: () => wrapSelection('**', '**') },
-    { label: menuLabels.italic, action: () => wrapSelection('*', '*') },
-    { label: menuLabels.strikethrough, action: () => wrapSelection('~~', '~~') },
-    { label: menuLabels.inlineCode, action: () => wrapSelection('`', '`') },
-    { separator: true },
-    { label: menuLabels.codeBlock, action: () => wrapSelection('```\n', '\n```') },
-    { label: menuLabels.blockquote, action: () => insertAtLineStart('> ') },
-    { separator: true },
-    { label: menuLabels.link, action: () => {
-      const { state } = editorView;
-      const { from, to } = state.selection;
-      const selected = state.doc.textBetween(from, to);
-      if (selected) {
-        wrapSelection('[', '](url)');
-      } else {
-        insertText('[text](url)');
+  const entry = (name, action) => ({
+    label: menuLabels[name],
+    action: () => {
+      if (!editorView) {
+        return;
       }
-    }},
-    { label: menuLabels.image, action: () => insertText('![alt](url)') },
-    { label: menuLabels.noteLink, action: () => wrapSelection('[[', ']]') },
+
+      editorView.focus();
+      action();
+    },
+  });
+  const format = (name) => entry(name, formatActions[name]);
+
+  return [
+    format('bold'),
+    format('italic'),
+    format('strikethrough'),
+    format('inlineCode'),
     { separator: true },
-    { label: menuLabels.heading1, action: () => insertAtLineStart('# ') },
-    { label: menuLabels.heading2, action: () => insertAtLineStart('## ') },
-    { label: menuLabels.heading3, action: () => insertAtLineStart('### ') },
+    format('codeBlock'),
+    format('blockquote'),
     { separator: true },
-    { label: menuLabels.bulletList, action: () => insertAtLineStart('- ') },
-    { label: menuLabels.numberedList, action: () => insertAtLineStart('1. ') },
-    { label: menuLabels.taskList, action: () => insertAtLineStart('- [ ] ') },
+    entry('link', addLink),
+    format('image'),
+    entry('noteLink', () => wrapSelection('[[', ']]')),
     { separator: true },
-    { label: menuLabels.table, action: () => insertText('| H1 | H2 | H3 |\n|---|---|---|\n| a | b | c |\n') },
-    { label: menuLabels.horizontalRule, action: () => insertText('\n---\n') },
+    format('heading1'),
+    format('heading2'),
+    format('heading3'),
+    { separator: true },
+    format('bulletList'),
+    format('numberedList'),
+    entry('taskList', makeTaskList),
+    { separator: true },
+    format('table'),
+    format('horizontalRule'),
   ];
 }
 
