@@ -45,7 +45,7 @@ public class SessionTreeViewItemAutomationPeer : TreeViewItemAutomationPeer, ISe
         owner.DataContextChanged += OnOwnerDataContextChanged;
         owner.Unloaded += OnOwnerUnloaded;
         owner.Loaded += OnOwnerLoaded;
-        Observe(owner.DataContext);
+        ObserveWhileLoaded(owner, owner.DataContext);
     }
 
     /// <summary>The bound item this row currently displays; null once recycled away from one.</summary>
@@ -85,7 +85,18 @@ public class SessionTreeViewItemAutomationPeer : TreeViewItemAutomationPeer, ISe
     /// answering for the item the row displayed when it was first realized.
     /// </remarks>
     private void OnOwnerDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
-        => Observe(e.NewValue);
+        => ObserveWhileLoaded((FrameworkElement)sender, e.NewValue);
+
+    /// <summary>
+    /// Listens to the item of a loaded row only; <c>Loaded</c> starts it for the others.
+    /// </summary>
+    /// <remarks>
+    /// A row discarded while its <c>Loaded</c> is still pending raises neither <c>Loaded</c> nor
+    /// <c>Unloaded</c>, so a subscription taken before that event was never dropped and the item
+    /// kept the row, with its visual subtree, for as long as the inventory lived.
+    /// </remarks>
+    private void ObserveWhileLoaded(FrameworkElement row, object? item)
+        => Observe(row.IsLoaded ? item : null);
 
     /// <summary>
     /// Drops the subscription when the row leaves the screen, and takes it back when it returns.
