@@ -32,6 +32,7 @@ using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security.Vault;
 using Heimdall.Core.SessionDiagnostics;
+using Heimdall.Ssh;
 using Heimdall.Terminal;
 using AppDialogs = Heimdall.App.Views.Dialogs;
 using AppDialogViewModels = Heimdall.App.ViewModels.Dialogs;
@@ -3530,6 +3531,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         try
         {
+            // Read now: a view disposed while the question below is open has no session left.
+            SshShellSession? shell = sshView.ActiveSshSession;
+            if (shell is null)
+            {
+                return;
+            }
+
             var profileId = sshView.OwningPane?.ProfileLookupServerId ?? tab.ProfileLookupServerId;
             var companionView = SplitTreeHelper.EnumerateLeaves(tab.RootContent)
                 .Where(p => string.Equals(p.ConnectionType, "SFTP", StringComparison.OrdinalIgnoreCase)
@@ -3574,8 +3582,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             Heimdall.Sftp.IRemoteBrowser? browser = companionView?.ActiveBrowser;
             ISessionResult? transientSession = null;
             using var uploadCts = new CancellationTokenSource();
-            void OnViewUnloaded(object? _, System.Windows.RoutedEventArgs __) => uploadCts.Cancel();
-            sshView.Unloaded += OnViewUnloaded;
+            Action<SshSessionDisconnectInfo> onSessionEnded = CancelWhenSessionEnds(uploadCts, shell);
+            int uploaded = 0;
             try
             {
                 CancellationToken uploadCt = uploadCts.Token;
@@ -3594,8 +3602,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
                     InvokeOnUi(() => _main.StatusText = _localizer["TerminalDropUploadConnecting"]);
                     var connectResult = await _main.ServerList.ConnectionService
-                        .ConnectSftpAsync(sftpProfile, settings, sshView.ActiveSshSession?.ResolvedHostKeyVerifier, uploadCt)
+                        .ConnectSftpAsync(sftpProfile, settings, shell.ResolvedHostKeyVerifier, uploadCt)
                         .ConfigureAwait(true);
+                    uploadCt.ThrowIfCancellationRequested();
 
                     if (!connectResult.Success || connectResult.Session is not SftpSessionBundle bundle)
                     {
@@ -3609,7 +3618,6 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     browser = bundle.Browser;
                 }
 
-                int uploaded = 0;
                 foreach (string localPath in localPaths)
                 {
                     uploadCt.ThrowIfCancellationRequested();
@@ -3659,11 +3667,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
             catch (OperationCanceledException)
             {
-                // Tab closed mid-upload; transient session is cleaned up in finally.
+                InvokeOnUi(() => _main.StatusText = _localizer.Format(
+                    "TerminalDropUploadCancelled",
+                    uploaded,
+                    localPaths.Count));
             }
             finally
             {
-                sshView.Unloaded -= OnViewUnloaded;
+                shell.Disconnected -= onSessionEnded;
                 SafeDisposeSessionResult(transientSession);
             }
         }
@@ -3674,6 +3685,31 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             string failureKey = DropUploadFailureKey(ex);
             InvokeOnUi(() => _main.StatusText = _localizer[failureKey]);
         }
+    }
+
+    /// <summary>
+    /// Cancels <paramref name="source"/> when <paramref name="session"/> ends, whether the server
+    /// dropped it or its view was disposed. Switching, moving or merging tabs does neither.
+    /// </summary>
+    /// <returns>The handler to remove from <see cref="SshShellSession.Disconnected"/>.</returns>
+    internal static Action<SshSessionDisconnectInfo> CancelWhenSessionEnds(
+        CancellationTokenSource source,
+        SshShellSession session)
+    {
+        void OnEnded(SshSessionDisconnectInfo info)
+        {
+            try
+            {
+                source.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The upload finished while the end of the session was being announced.
+            }
+        }
+
+        session.Disconnected += OnEnded;
+        return OnEnded;
     }
 
     /// <summary>Locale key of the fixed sentence for a drag-drop upload that failed with this exception.</summary>

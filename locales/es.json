@@ -7338,6 +7338,7 @@
   "TerminalDropUploadFailedPermission": "Error al subir: permiso denegado.",
   "TerminalDropUploadFailedConnection": "Error al subir: se perdi\u00f3 la conexi\u00f3n.",
   "TerminalDropUploadFailedOther": "Error al subir.",
+  "TerminalDropUploadCancelled": "Carga cancelada: la sesi\u00f3n del terminal finaliz\u00f3. Archivos enviados: {0} de {1}.",
   "TerminalDropUploadNoProfile": "No se pueden subir los archivos: no se encontr\u00f3 un perfil SSH para esta sesi\u00f3n.",
   "TerminalDropUploadOverwriteTitle": "\u00bfSobrescribir archivo remoto?",
   "TerminalDropUploadOverwriteMessage": "El archivo remoto {0} ya existe. \u00bfDeseas sobrescribirlo?",

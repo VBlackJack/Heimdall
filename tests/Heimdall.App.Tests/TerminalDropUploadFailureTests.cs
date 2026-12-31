@@ -16,8 +16,10 @@
 
 using System.IO;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Heimdall.App.ViewModels.Session;
+using Heimdall.Ssh;
 using Renci.SshNet.Common;
 
 namespace Heimdall.App.Tests;
@@ -97,6 +99,43 @@ public class TerminalDropUploadFailureTests
         string handler = method[method.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal)..];
 
         Assert.DoesNotContain("ex.Message", handler, StringComparison.Ordinal);
+    }
+
+    // Switching tab unloads the terminal view while the session lives on: only the end of the
+    // terminal may cancel an upload, and a cancelled one says how far it got.
+    [Fact]
+    public void TheUpload_IsCancelledByTheEndOfTheSession_NotByTheViewLeavingTheScreen()
+    {
+        string method = Flatten(SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "ViewModels", "Session", "SessionCoordinator.cs"),
+            "private async Task UploadDroppedFilesToTerminalAsync("));
+
+        Assert.DoesNotContain(".Unloaded", method, StringComparison.Ordinal);
+        SourceStatements.AssertStatementChain(
+            method,
+            "try",
+            "Action<SshSessionDisconnectInfo>onSessionEnded=CancelWhenSessionEnds(uploadCts,shell);");
+        SourceStatements.AssertStatementChain(
+            method,
+            "try",
+            "catch(OperationCanceledException)",
+            "InvokeOnUi(()=>_main.StatusText=_localizer.Format(");
+    }
+
+    // The view disposes its session with Disconnect, and a server drop announces the same way.
+    [Fact]
+    public void TheEndOfTheShellSession_CancelsTheUpload()
+    {
+        using SshShellSession session = new();
+        using CancellationTokenSource source = new();
+        SessionCoordinator.CancelWhenSessionEnds(source, session);
+        Assert.False(source.IsCancellationRequested);
+
+        typeof(SshShellSession)
+            .GetMethod("NotifyDisconnected", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(session, [SshSessionDisconnectInfo.Clean()]);
+
+        Assert.True(source.IsCancellationRequested);
     }
 
     private static string Flatten(string text) => Regex.Replace(text, @"\s+", string.Empty);
