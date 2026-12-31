@@ -602,11 +602,13 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         var toolId = pipeIndex >= 0 ? payload[..pipeIndex] : payload;
         var argument = pipeIndex >= 0 ? payload[(pipeIndex + 1)..] : null;
 
-        var context = !string.IsNullOrEmpty(argument) ? new ToolContext(Argument: argument) : null;
+        ToolDescriptor? descriptor = _toolRegistry.GetById(toolId);
+        ToolContext? context = !string.IsNullOrEmpty(argument)
+            ? new ToolContext(Argument: argument)
+            : RecipeContextOf(descriptor);
 
         // The item's name is a tool label (plain, or with the typed argument), never a name the
         // user gave: the tab is worded again from the descriptor after a language switch.
-        ToolDescriptor? descriptor = _toolRegistry.GetById(toolId);
         Func<string>? titleWording = descriptor is null
             ? null
             : () => !string.IsNullOrEmpty(argument) && descriptor.LabelWithArgKey is not null
@@ -614,6 +616,15 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
                 : RecipeToolText.TabTitle(descriptor, _localizer.GetString);
         await _main.OpenToolTabAsync(toolId, item.DisplayName, context, titleWording: titleWording);
     }
+
+    /// <summary>
+    /// The session selected in the tree, for a recipe tool: its host and port are what a recipe
+    /// runs against, whichever route opens it. Null for any other tool.
+    /// </summary>
+    private ToolContext? RecipeContextOf(ToolDescriptor? descriptor)
+        => descriptor is { IsRecipe: true }
+            ? ToolsTabPopulationService.CreateInheritedToolContext(descriptor, _main)
+            : null;
 
     /// <summary>
     /// Launches an external tool from a palette item whose Id starts with
@@ -643,14 +654,14 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         SplitOrientation orientation,
         string? paneId = null)
     {
-        if (!_main.Split.SplitSessionWithTool(session, paletteToolPayload, orientation, paneId))
+        var pipeIndex = paletteToolPayload.IndexOf('|');
+        var toolId = pipeIndex >= 0 ? paletteToolPayload[..pipeIndex] : paletteToolPayload;
+        ToolContext? inherited = RecipeContextOf(_toolRegistry.GetById(toolId));
+        if (!_main.Split.SplitSessionWithTool(session, paletteToolPayload, orientation, paneId, inherited))
         {
             return;
         }
 
-        // Parse tool ID for recent tracking
-        var pipeIndex = paletteToolPayload.IndexOf('|');
-        var toolId = pipeIndex >= 0 ? paletteToolPayload[..pipeIndex] : paletteToolPayload;
         _main.TrackRecentTool(toolId.ToUpperInvariant());
     }
 
