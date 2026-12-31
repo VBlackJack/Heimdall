@@ -91,6 +91,7 @@
                     AutomationProperties.Name="{loc:Translate VaultDisableCloseRestoreLaterBtn}"
                     TabIndex="5" Margin="0,0,8,0"
                     Visibility="{Binding IsRetryPending, Converter={StaticResource BoolToVisibilityConverter}}"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InvertBoolConverter}, FallbackValue=True}"
                     Style="{DynamicResource SecondaryButtonStyle}" Click="OnCloseRestoreLaterClick"/>
             <Button x:Name="RetryBtn" Content="{loc:Translate VaultDisableRetryBtn}"
                     AutomationProperties.Name="{loc:Translate VaultDisableRetryBtn}"

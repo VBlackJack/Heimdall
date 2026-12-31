@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -79,6 +80,65 @@ public sealed class VaultBusyDialogCloseTests
                     () => viewModel.DisableCommand.Execute(Password.ToCharArray()));
             },
             () => work.SetResult());
+    }
+
+    [StaFact]
+    public void DisableDialog_OffersNoCloseWhileARetryRuns()
+    {
+        TaskCompletionSource retry = new();
+        WpfTestHost.Invoke(() =>
+        {
+            VaultDisableDialogViewModel viewModel = new(
+                (_, _) => Task.FromException(new VaultDisableIncompleteException(new IOException())),
+                () => retry.Task,
+                WpfTestHost.Localizer);
+            VaultDisableDialog dialog = new()
+            {
+                DataContext = viewModel,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10_000,
+                Top = -10_000,
+                ShowActivated = false,
+            };
+
+            bool closeLaterEnabled = true;
+            bool openAfterClick = false;
+            bool openAfterFailedRetry = false;
+            Exception? failure = null;
+            dialog.Loaded += (_, _) => dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, async () =>
+            {
+                Button closeLater = (Button)dialog.FindName("CloseRestoreLaterBtn");
+                try
+                {
+                    await viewModel.DisableCommand.ExecuteAsync(Password.ToCharArray()).WaitAsync(CloseTimeout);
+                    Task running = viewModel.RetryRestoreCommand.ExecuteAsync(null);
+                    dialog.UpdateLayout();
+
+                    closeLaterEnabled = closeLater.IsEnabled;
+                    closeLater.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    openAfterClick = dialog.IsVisible;
+
+                    retry.SetException(new VaultDisableIncompleteException(new IOException()));
+                    await running.WaitAsync(CloseTimeout);
+                    dialog.Close();
+                    openAfterFailedRetry = dialog.IsVisible;
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+
+                // The way out while a retry is pending.
+                closeLater.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            });
+
+            dialog.ShowDialog();
+
+            Assert.Null(failure);
+            Assert.True(openAfterClick, "The dialog closed while the retry was running.");
+            Assert.False(closeLaterEnabled, "Close and restore later is offered while the retry runs.");
+            Assert.True(openAfterFailedRetry, "The close box passed the retry guard after a failed retry.");
+        });
     }
 
     private static void AssertStaysOpenUntilTheWorkEnds(

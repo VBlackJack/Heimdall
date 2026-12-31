@@ -128,6 +128,11 @@ public partial class VaultDisableDialog : Window
 
     private void OnCloseRestoreLaterClick(object sender, RoutedEventArgs e)
     {
+        if (IsWorkRunning)
+        {
+            return;
+        }
+
         _closeAllowed = true;
         PasswordBox.Clear();
         DialogResult = false;
