@@ -294,8 +294,14 @@ public partial class ServerDialog : Window
     /// by the view-model's rules, not by what is on screen: a box on another tab still counts.
     /// </summary>
     private HashSet<string> FindUnreadableNumbers(ServerDialogViewModel vm)
-    {
-        (System.Windows.Controls.TextBox Box, string Field, bool Counts)[] numberBoxes =
+        => NumberBoxes(vm)
+            .Where(entry => entry.Counts && HoldsUnreadableText(entry.Box))
+            .Select(entry => entry.Field)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private (System.Windows.Controls.TextBox Box, string Field, bool Counts)[] NumberBoxes(
+        ServerDialogViewModel vm)
+        =>
         [
             (DlgSrv_EndpointPortBox, nameof(vm.EndpointPort), vm.RequiresNetworkEndpoint),
             (DlgSrv_LocalPortBox, nameof(vm.LocalPort), vm.CanEditTunnelPort),
@@ -307,13 +313,26 @@ public partial class ServerDialog : Window
             (DlgSrv_RdpResizeDelayBox, nameof(vm.RdpResizeEnableDelayMs), vm.ShowRdpResizeEnableDelay),
         ];
 
-        // A range error comes from the view-model and is reported by Validate; anything else is
-        // text that never reached it.
-        return numberBoxes
-            .Where(entry => entry.Counts && System.Windows.Controls.Validation.GetErrors(entry.Box)
-                .Any(error => error.RuleInError is not System.Windows.Controls.NotifyDataErrorValidationRule))
-            .Select(entry => entry.Field)
-            .ToHashSet(StringComparer.Ordinal);
+    // A range error comes from the view-model and is reported by Validate; anything else is
+    // text that never reached it.
+    private static bool HoldsUnreadableText(System.Windows.Controls.TextBox box)
+        => System.Windows.Controls.Validation.GetErrors(box)
+            .Any(error => error.RuleInError is not System.Windows.Controls.NotifyDataErrorValidationRule);
+
+    private void OnAnyTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (DataContext is not ServerDialogViewModel vm || vm.UnreadableNumbers.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((System.Windows.Controls.TextBox box, string field, _) in NumberBoxes(vm))
+        {
+            if (ReferenceEquals(box, e.OriginalSource) && !HoldsUnreadableText(box))
+            {
+                vm.ForgetUnreadableNumber(field);
+            }
+        }
     }
 
     private void FocusFirstInvalidField(ServerDialogViewModel vm)
@@ -423,6 +442,14 @@ public partial class ServerDialog : Window
                 new Action(() =>
                 {
                     SelectEnclosingTabItems(target);
+
+                    // The list is capped in height: the faulty row can be out of view.
+                    if (ReferenceEquals(target, DlgSrv_PostConnectStepsList)
+                        && vm.SelectedPostConnectStep is { } step)
+                    {
+                        DlgSrv_PostConnectStepsList.ScrollIntoView(step);
+                    }
+
                     target.Focus();
                 }));
         }

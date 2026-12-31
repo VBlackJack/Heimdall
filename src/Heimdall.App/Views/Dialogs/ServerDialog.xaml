@@ -11,6 +11,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:sys="clr-namespace:System;assembly=System.Runtime"
         d:DataContext="{d:DesignInstance Type=vm:ServerDialogViewModel}"
+        TextBoxBase.TextChanged="OnAnyTextChanged"
         mc:Ignorable="d"
         Title="{Binding DialogTitle}"
         Width="650"

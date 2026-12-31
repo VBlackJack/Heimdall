@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -97,6 +98,140 @@ public sealed class ServerDialogUnreadableNumberTests
         AssertSaveRefused(viewModel, FindStepDelayBox, text, "PostConnectDelayError");
 
         Assert.Equal("PostConnectDelayError", viewModel.FirstInvalidField);
+    }
+
+    [StaFact]
+    public void ARefusedStepDelay_MarksItsRow_AndBringsItIntoView()
+    {
+        ServerDialogViewModel viewModel = SshProfile();
+        for (int index = 0; index < 12; index++)
+        {
+            viewModel.PostConnectSteps.Add(new PostConnectStepItemViewModel { Input = "uptime" });
+        }
+
+        PostConnectStepItemViewModel faulty = viewModel.PostConnectSteps[^1];
+        faulty.DelayMsText = "15x";
+
+        WithShownDialog(viewModel, dialog =>
+        {
+            ClickSave(dialog);
+            dialog.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+            ListView steps = (ListView)dialog.FindName("DlgSrv_PostConnectStepsList");
+            ListViewItem? row = steps.ItemContainerGenerator.ContainerFromItem(faulty) as ListViewItem;
+            Assert.True(row is not null, "The faulty step is not scrolled into view.");
+            Rect bounds = row.TransformToAncestor(steps).TransformBounds(new Rect(row.RenderSize));
+            Assert.True(
+                bounds.Bottom > 0 && bounds.Top < steps.ActualHeight,
+                "The faulty step is outside the visible part of the list.");
+            TextBox box = Assert.Single(Descendants<TextBox>(row), candidate => candidate.Text == "15x");
+            Assert.True(Validation.GetHasError(box), "The faulty delay box carries no error mark.");
+
+            box.Text = "200";
+
+            Assert.False(Validation.GetHasError(box), "The corrected delay box still carries the mark.");
+        });
+    }
+
+    [StaTheory]
+    [InlineData("DlgSrv_EndpointPortBox", "2222", nameof(ServerDialogViewModel.EndpointPortError))]
+    [InlineData("DlgSrv_LocalPortBox", "50000", nameof(ServerDialogViewModel.LocalPortError))]
+    public void TheError_GoesAway_WhenTheStoredNumberIsTypedBack(string boxName, string stored, string errorProperty)
+    {
+        ServerDialogViewModel viewModel = TunnelledSshProfile();
+
+        WithShownDialog(viewModel, dialog =>
+        {
+            TextBox box = (TextBox)dialog.FindName(boxName);
+            box.Text = stored + "a";
+            ClickSave(dialog);
+            Assert.NotNull(viewModel.ValidationError);
+
+            box.Text = stored;
+
+            Assert.Null(typeof(ServerDialogViewModel).GetProperty(errorProperty)!.GetValue(viewModel));
+            Assert.Null(viewModel.ValidationError);
+        });
+    }
+
+    [StaFact]
+    public void TheError_Stays_WhenTheNewNumberIsOutOfRange()
+    {
+        ServerDialogViewModel viewModel = TunnelledSshProfile();
+
+        WithShownDialog(viewModel, dialog =>
+        {
+            TextBox box = (TextBox)dialog.FindName("DlgSrv_EndpointPortBox");
+            box.Text = "2222a";
+            ClickSave(dialog);
+
+            box.Text = "99999";
+
+            Assert.False(string.IsNullOrEmpty(viewModel.EndpointPortError));
+        });
+    }
+
+    private static ServerDialogViewModel SshProfile() => new()
+    {
+        IsEditMode = true,
+        IsProtocolSelected = true,
+        ConnectionType = "SSH",
+        DisplayName = "host",
+        RemoteServer = "host.example",
+        SshUsername = "ops",
+        SshPort = 2222,
+    };
+
+    private static ServerDialogViewModel TunnelledSshProfile()
+    {
+        ServerDialogViewModel viewModel = SshProfile();
+        viewModel.DirectConnection = false;
+        viewModel.SelectedGatewayId = "gw-1";
+        viewModel.UseAutomaticTunnelPort = false;
+        viewModel.LocalPort = 50000;
+        return viewModel;
+    }
+
+    private static void ClickSave(ServerDialog dialog)
+        => ((Button)dialog.FindName("DlgSrv_SaveBtn")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    private static void WithShownDialog(ServerDialogViewModel viewModel, Action<ServerDialog> act)
+    {
+        WpfTestHost.Invoke(() =>
+        {
+            WpfTestHost.ResetLocale();
+            ServerDialog dialog = new(WpfTestHost.Localizer)
+            {
+                DataContext = viewModel,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10_000,
+                Top = -10_000,
+                ShowActivated = false,
+            };
+
+            Exception? failure = null;
+            dialog.Loaded += (_, _) => dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                try
+                {
+                    act(dialog);
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+
+                viewModel.IsDirty = false;
+                dialog.Close();
+            });
+
+            dialog.ShowDialog();
+
+            if (failure is not null)
+            {
+                ExceptionDispatchInfo.Throw(failure);
+            }
+        });
     }
 
     // The row only exists once its tab has been shown; Save is then pressed from another tab.

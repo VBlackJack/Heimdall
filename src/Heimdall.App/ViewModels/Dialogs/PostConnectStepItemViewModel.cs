@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Collections;
+using System.ComponentModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Heimdall.App.Localization;
@@ -21,10 +23,12 @@ using Heimdall.Core.Models;
 
 namespace Heimdall.App.ViewModels.Dialogs;
 
-public sealed partial class PostConnectStepItemViewModel : ObservableObject, IAccessibleItemViewModel
+public sealed partial class PostConnectStepItemViewModel : ObservableObject, IAccessibleItemViewModel, INotifyDataErrorInfo
 {
     private const string RowNameKey = "A11yPostConnectStepRow";
     private const string EmptyStepKey = "A11yPostConnectStepEmpty";
+    private const string UnreadableDelayKey = "ValidationSettingsWholeNumber";
+    private const string DelayCaptionKey = "ServerDialogPostConnectDelay";
 
     [ObservableProperty]
     private string _id = Guid.NewGuid().ToString();
@@ -62,6 +66,7 @@ public sealed partial class PostConnectStepItemViewModel : ObservableObject, IAc
             }
 
             _typedDelayMs = value;
+            RaiseDelayErrorsChanged();
             OnPropertyChanged();
         }
     }
@@ -75,8 +80,31 @@ public sealed partial class PostConnectStepItemViewModel : ObservableObject, IAc
     partial void OnDelayMsChanged(int value)
     {
         _typedDelayMs = null;
+        RaiseDelayErrorsChanged();
         OnPropertyChanged(nameof(DelayMsText));
     }
+
+    // Marks the delay box of this row, which is bound to text and so cannot fail to convert.
+    /// <inheritdoc />
+    public event EventHandler<DataErrorsChangedEventArgs>? ErrorsChanged;
+
+    /// <inheritdoc />
+    public bool HasErrors => HasUnreadableDelay;
+
+    /// <inheritdoc />
+    public IEnumerable GetErrors(string? propertyName)
+        => propertyName == nameof(DelayMsText) && HasUnreadableDelay
+            ? new[]
+            {
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    LocalizationSource.Instance[UnreadableDelayKey],
+                    LocalizationSource.Instance[DelayCaptionKey]),
+            }
+            : Array.Empty<string>();
+
+    private void RaiseDelayErrorsChanged()
+        => ErrorsChanged?.Invoke(this, new DataErrorsChangedEventArgs(nameof(DelayMsText)));
 
     [ObservableProperty]
     private PostConnectFailurePolicy _onFailure = PostConnectFailurePolicy.Continue;

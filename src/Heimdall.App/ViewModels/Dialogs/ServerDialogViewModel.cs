@@ -2818,6 +2818,58 @@ public partial class ServerDialogViewModel : ObservableValidator
             : null;
     }
 
+    /// <summary>
+    /// Drops the message of a number box that can be read again. Typing the stored number back
+    /// raises no property change, so only the view can tell. The field's own rules still apply.
+    /// </summary>
+    internal void ForgetUnreadableNumber(string field)
+    {
+        if (!UnreadableNumbers.Contains(field))
+        {
+            return;
+        }
+
+        UnreadableNumbers = UnreadableNumbers
+            .Where(name => !string.Equals(name, field, StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+
+        switch (field)
+        {
+            case nameof(EndpointPort):
+                EndpointPortError = RequiresNetworkEndpoint ? GetEndpointPortError() : null;
+                break;
+            case nameof(LocalPort):
+                LocalPortError = UsesLocalTunnelPort ? GetLocalizedFieldError(nameof(LocalPort)) : null;
+                break;
+            case nameof(SocksProxyPort):
+                SocksProxyPortError = null;
+                break;
+            case nameof(RemoteBindPort):
+                RemoteBindPortError = null;
+                break;
+            case nameof(RemoteLocalPort):
+                RemoteLocalPortError = null;
+                break;
+            case nameof(RdpFixedWidth):
+                RdpFixedWidthError = ShowRdpFixedResolutionFields
+                    ? GetLocalizedFieldError(nameof(RdpFixedWidth))
+                    : null;
+                break;
+            case nameof(RdpFixedHeight):
+                RdpFixedHeightError = ShowRdpFixedResolutionFields
+                    ? GetLocalizedFieldError(nameof(RdpFixedHeight))
+                    : null;
+                break;
+            case nameof(RdpResizeEnableDelayMs):
+                RdpResizeEnableDelayMsError = ShowRdpResizeEnableDelay
+                    ? GetLocalizedFieldError(nameof(RdpResizeEnableDelayMs))
+                    : null;
+                break;
+        }
+
+        RefreshValidationSummary();
+    }
+
     private void ApplyUnreadableNumbers()
     {
         SocksProxyPortError = UnreadableNumbers.Contains(nameof(SocksProxyPort)) ? L("ValidationPortRange") : null;
