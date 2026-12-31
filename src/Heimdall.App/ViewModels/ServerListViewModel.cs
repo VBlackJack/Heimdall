@@ -1815,15 +1815,28 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// Keeps or drops the shared passwords a connection used, from how it ended. One reading for
     /// the single connect and the batch, so the two cannot drift apart.
     /// </summary>
-    internal static Task SettleSharedCredentialsAsync(
+    internal static async Task SettleSharedCredentialsAsync(
         SharedCredentialApplier.SharedCredentialPlan plan,
-        BulkConnectOutcome outcome) =>
-        plan.SettleAsync(
-            outcome.Status == BulkConnectOutcomeStatus.Success,
-            outcome.Authenticated,
-            outcome.Failure?.Code,
-            outcome.Failure?.Stage == SessionFailureStage.SshGateway,
-            outcome.FallbackFrom);
+        BulkConnectOutcome outcome)
+    {
+        bool succeeded = outcome.Status == BulkConnectOutcomeStatus.Success;
+        try
+        {
+            await plan.SettleAsync(
+                succeeded,
+                outcome.Authenticated,
+                outcome.Failure?.Code,
+                outcome.Failure?.Stage == SessionFailureStage.SshGateway,
+                outcome.FallbackFrom);
+        }
+        catch (Exception ex) when (succeeded && ex is not OperationCanceledException)
+        {
+            // The session is open: what fails here (a vault locked meanwhile, a store that
+            // cannot be written) is not a failure of the connection, nor of the rest of a batch.
+            Core.Logging.FileLogger.Warn(
+                $"Shared session bookkeeping after a connection failed: {ex.GetType().Name}");
+        }
+    }
 
     internal async Task<bool> EnforceCredentialGuardAsync(
         ServerProfileDto server,

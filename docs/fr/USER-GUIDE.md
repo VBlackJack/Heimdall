@@ -483,10 +483,10 @@ les arrête aussi. Un terminal qui n'a que son propre panneau SFTP à côté de 
 habituelle, n'est pas un volet scindé au sens d'ici : il se comporte comme un onglet normal, et une
 authentification refusée n'arrête pas ses tentatives avant leur terme.
 
-Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv`, les
-commandes post-connexion ou la redirection distante ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
-l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur
-**Reconnecter** et la question vous est posée, comme à toute connexion. Un profil que vous avez déjà
+Les tentatives automatiques s'arrêtent aussi, y compris dans un onglet normal, pour un profil dont
+la commande de démarrage, les variables `SetEnv`, les commandes post-connexion ou la redirection
+distante ne sont pas encore approuvées : l'onglet dit alors ce qui attend votre confirmation.
+Cliquez sur **Reconnecter** et la question vous est posée, comme à toute connexion. Un profil que vous avez déjà
 approuvé se reconnecte tout seul, et l'ouverture de vos sessions enregistrées au lancement pose
 toujours la question.
 

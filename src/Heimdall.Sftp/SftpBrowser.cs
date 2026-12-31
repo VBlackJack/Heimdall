@@ -1447,7 +1447,11 @@ public sealed class SftpBrowser
                     ISftpFile entry = GetEntryWithoutFollowingTarget(client, path, remembered).Entry;
                     if (GetRemoteEntryKind(entry) != copiedKind)
                     {
-                        return CopiedEntryRemoval.Refused;
+                        // A copied file that is now a link or a folder was kept for that change,
+                        // not because the server would not remove it.
+                        return asCopied is not null
+                            ? CopiedEntryRemoval.Changed
+                            : CopiedEntryRemoval.Refused;
                     }
 
                     if (asCopied is not null && !IsStillAsCopied(client, entry, asCopied))

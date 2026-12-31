@@ -64,6 +64,25 @@ public sealed class SharedSessionPasswordConnectTests : IDisposable
         Assert.Equal(SessionPassword, CredentialProtector.Unprotect(fixture.Handler.Dispatched[1].Server.SshPasswordEncrypted));
     }
 
+    // The workspace can lock while the connection runs: sealing the password to remember it then
+    // fails, after the session has opened.
+    [Fact]
+    public async Task Connect_TheRememberedPasswordCannotBeSealedAfterSuccess_IsStillAConnection()
+    {
+        int seals = 0;
+        await using SharedSessionConnectTests.Fixture fixture = await SharedSessionConnectTests.Fixture.CreateAsync(
+            rememberSharedPasswords: true,
+            seal: password => ++seals > 2
+                ? throw new Heimdall.Core.Security.Vault.VaultLockedException()
+                : CredentialProtector.Protect(password));
+        AnswerBoth(fixture, remember: true);
+        fixture.Handler.Answer = SignedIn;
+        ServerItemViewModel row = (await fixture.ViewModel.FindSharedServerItemAsync(fixture.Shared.Profile.Id))!;
+
+        Assert.True(await fixture.ViewModel.ConnectAlongsideAndReportAsync(row));
+        Assert.Equal(3, seals);
+    }
+
     [Fact]
     public async Task Connect_NotRemembered_IsAskedAgain()
     {

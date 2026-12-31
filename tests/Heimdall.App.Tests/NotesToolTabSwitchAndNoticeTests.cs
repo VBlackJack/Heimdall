@@ -83,6 +83,25 @@ public sealed class NotesToolTabSwitchAndNoticeTests : IDisposable
     }
 
     [Fact]
+    public void ATabComingOnScreen_IsToldByItsViewToFollowOtherSaves()
+    {
+        NotesToolViewTestHost.RunOnStaDispatcher(async () =>
+        {
+            var storage = new NotesStorageService(_root);
+            NotesToolViewModel shown = await OpenDailyAsync(storage);
+            NotesToolViewModel other = await OpenDailyAsync(storage);
+            NotesToolView view = NotesToolViewTestHost.BuildBareView(shown);
+
+            Invoke(view, "OnViewIsVisibleChanged", view,
+                new DependencyPropertyChangedEventArgs(UIElement.IsVisibleProperty, false, true));
+            await EditAndSaveAsync(other, "written in the other tab");
+            await WaitUntilAsync(() => shown.CurrentMarkdown == "written in the other tab");
+
+            Assert.Equal("written in the other tab", shown.CurrentMarkdown);
+        });
+    }
+
+    [Fact]
     public async Task AConflictFoundWhileOpeningAnotherNote_NamesTheNoteInConflict()
     {
         var storage = new NotesStorageService(_root);

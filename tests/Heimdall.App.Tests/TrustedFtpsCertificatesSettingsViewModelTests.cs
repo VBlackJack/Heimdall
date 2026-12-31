@@ -95,6 +95,29 @@ public sealed class TrustedFtpsCertificatesSettingsViewModelTests : IDisposable
         Assert.Contains("could not be saved", vm.StatusMessage, StringComparison.Ordinal);
     }
 
+    // Another server trusted during the failing write rebuilds the rows without the pin.
+    [Fact]
+    public async Task AFailedSave_AfterTheRowsWereRebuilt_ShowsThePinAgain()
+    {
+        ConfigManager configManager = await ConfigWithAsync("ftp.example.test:21");
+        FtpsCertificateStore store = await LoadStoreAsync(configManager);
+        IConfigManager failing = AfterMergeConfig.Create(configManager, () =>
+        {
+            store.Trust("other.example.test", 990, Entry("SHA256:BB"));
+            return Task.FromException(new IOException("not written"));
+        });
+        var dialog = ConfirmRecorder.Create(answer: true, out _);
+        TrustedFtpsCertificatesSettingsViewModel vm = await CreateAsync(store, failing, dialog);
+        vm.Refresh();
+
+        await vm.ForgetCommand.ExecuteAsync(vm.Rows.Single());
+
+        Assert.Equal(
+            ["ftp.example.test:21", "other.example.test:990"],
+            vm.Rows.Select(row => row.Endpoint));
+        Assert.Contains("could not be saved", vm.StatusMessage, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task APinTakenWhileThePanelIsOpen_AppearsWithoutARefresh()
     {

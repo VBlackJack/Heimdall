@@ -137,6 +137,8 @@ public sealed partial class TrustedFtpsCertificatesSettingsViewModel : Observabl
         catch (Exception ex)
         {
             FileLogger.Warn("FTPS certificate revocation was not saved", ex);
+            // The rows may have been rebuilt during the write, while the pin was out of the store.
+            RebuildRows();
             StatusMessage = _localizer.Format("ToastTrustedWebCertificateSaveFailed", ex.Message);
         }
     }

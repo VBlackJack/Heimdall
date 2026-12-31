@@ -56,6 +56,37 @@ public class NotesStorageServiceTests : IDisposable
         Assert.Equal("# Test\n\nContent", content);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConflictingSave_BesideAnOlderSecondNoteThatCannotBeRead_KeepsTheTextInTheNextOne(bool synchronous)
+    {
+        _service.EnsureInitialized();
+        var path = Path.Combine(_testDir, "note.md");
+        var older = Path.Combine(_testDir, "note-conflict.md");
+        File.WriteAllText(path, "written elsewhere");
+        File.WriteAllText(older, "an older second note");
+        var guard = new NoteWriteGuard("as last read", "conflict");
+        string written;
+
+        using (new FileStream(older, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            if (synchronous)
+            {
+                Assert.True(_service.SaveNote(path, "typed here", guard, out written));
+            }
+            else
+            {
+                written = await _service.SaveNoteAsync(path, "typed here", guard);
+            }
+        }
+
+        Assert.Equal(Path.Combine(_testDir, "note-conflict-2.md"), written);
+        Assert.Equal("typed here", File.ReadAllText(written));
+        Assert.Equal("written elsewhere", File.ReadAllText(path));
+        Assert.Equal("an older second note", File.ReadAllText(older));
+    }
+
     [Fact]
     public async Task LoadNote_NonExistent_ReturnsEmpty()
     {

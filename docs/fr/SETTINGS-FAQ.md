@@ -45,9 +45,10 @@ la liste des sections la reprend :
   garde sa police, ses couleurs et sa façon de copier le texte.
 - **S'applique aux connexions ouvertes après l'enregistrement** (les valeurs par défaut SSH et RDP,
   et Sécurité de la connexion) : une connexion déjà ouverte garde ce avec quoi elle a été ouverte.
-- **Enregistré aussitôt, sans passer par Enregistrer** (PIN d'application, Mot de passe maître,
-  clés d'hôtes de confiance, certificats RDP de confiance, certificats web et FTPS de confiance) :
-  ils s'écrivent sur-le-champ, et Annuler les modifications ne peut pas les reprendre.
+- **Enregistré aussitôt, sans passer par Enregistrer** (Arborescence des sessions, PIN d'application,
+  Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et
+  FTPS de confiance) : ils s'écrivent sur-le-champ, et Annuler les modifications ne peut pas les
+  reprendre.
 
 Le jeton d'accès de la synchronisation Git est écrit quand vous quittez son champ : cliquer
 ailleurs, appuyer sur Ctrl+S, passer à un autre onglet ou fermer Heimdall l'écrivent. Il n'est pas

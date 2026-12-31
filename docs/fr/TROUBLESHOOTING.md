@@ -1143,7 +1143,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 
 **Symptôme** : Enregistrer ne se clique pas, Ctrl+S ne fait rien, ou appuyer sur Enregistrer affiche un bandeau rouge au lieu de "Paramètres enregistrés".
 
-**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et FTPS de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
+**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (Arborescence des sessions, PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et FTPS de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
 
 **Solution** :
 
