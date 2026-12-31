@@ -538,6 +538,9 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         /// </summary>
         public ServerProfileDto? LastServer { get; private set; }
 
+        /// <summary>How many connection attempts reached the handler.</summary>
+        public int ConnectCount { get; private set; }
+
         /// <summary>The settings instance the last connection attempt was handed, kept by reference.</summary>
         public AppSettings? LastSettings { get; private set; }
 
@@ -550,6 +553,7 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             CancellationToken ct,
             RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile)
         {
+            ConnectCount++;
             LastServer = server;
             LastSettings = settings;
             LastRdpModeOverride = rdpModeOverride;

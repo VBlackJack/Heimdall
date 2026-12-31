@@ -1940,7 +1940,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 await _main.ServerList.RestoreServerAsync(
                     serverId,
                     CancellationToken.None,
-                    tab.RdpModeOverride);
+                    tab.RdpModeOverride,
+                    replacesClosedTab: true,
+                    allowCredentialPrompt: true);
             }
             finally
             {
@@ -1993,7 +1995,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 reconnectChain.CancellationSource.Token,
                 reconnectChain.SourceTab.RdpModeOverride,
                 ReportFor(reconnectChain),
-                backgroundPrompts);
+                backgroundPrompts,
+                replacesClosedTab: true);
         }
         catch (OperationCanceledException) when (reconnectChain.CancellationSource.IsCancellationRequested)
         {

@@ -1353,12 +1353,22 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// agent confirmation or a host key decision is refused and noted here, and the attempt is
     /// reported as stopped on that question. Null keeps every dialog.
     /// </param>
+    /// <param name="replacesClosedTab">
+    /// Set by a reconnect, which has already closed the tab it replaces: it connects even while
+    /// another connection of the same profile is under way.
+    /// </param>
+    /// <param name="allowCredentialPrompt">
+    /// Set by the reconnect the user clicked, which may ask for a password like any connection
+    /// asked for. A vault failure stays on the status line either way.
+    /// </param>
     internal async Task<bool> RestoreServerAsync(
         string originalServerId,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
-        BackgroundPromptRecorder? backgroundPrompts = null)
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        bool replacesClosedTab = false,
+        bool allowCredentialPrompt = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(originalServerId);
 
@@ -1379,9 +1389,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             server,
             cancellationToken,
             rdpModeOverride,
-            allowCredentialPrompt: false,
+            allowCredentialPrompt,
             failureReport,
-            backgroundPrompts);
+            backgroundPrompts,
+            replacesClosedTab,
+            quietVaultReport: true);
     }
 
     /// <summary>
@@ -1472,16 +1484,27 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// its own, where a modal would arrive unbidden - and, on a restore of several
     /// sessions, arrive several times.
     /// </param>
+    /// <param name="replacesClosedTab">
+    /// Whether this is a reconnect, which the double-click guard must not drop: its tab is
+    /// already closed.
+    /// </param>
+    /// <param name="quietVaultReport">
+    /// Whether a vault failure is said on the status line only, whatever else may be asked.
+    /// </param>
     private async Task<bool> ConnectCoreAsync(
         ServerItemViewModel server,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         bool allowCredentialPrompt = true,
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
-        BackgroundPromptRecorder? backgroundPrompts = null)
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        bool replacesClosedTab = false,
+        bool quietVaultReport = false)
     {
-        // Prevent duplicate connections from rapid double-clicks
-        if (!_connectingServerIds.Add(server.Id))
+        // Prevent duplicate connections from rapid double-clicks. A reconnect goes on without
+        // the guard when another connection of the profile holds it: each has its own session.
+        bool holdsGuard = _connectingServerIds.Add(server.Id);
+        if (!holdsGuard && !replacesClosedTab)
         {
             return false;
         }
@@ -1547,16 +1570,15 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             // Resolve credentials from external provider if configured and server
             // has no stored password. The retrieved password is DPAPI-encrypted into
             // the DTO so all downstream code (ConnectionService, EmbeddedRdpView) works
-            // without modification. A connection that may not ask the user anything - a restore
-            // reconnecting on its own - may not show the vault's failure either: one modal per
-            // restored session arrived unbidden. It goes on without the password, as before.
+            // without modification. A restore or a reconnect may not show the vault's failure as a
+            // dialog: one modal per restored session arrived unbidden. It goes on without the password, as before.
             // What it says still reaches the status line, so the cause is on screen.
             string? quietVaultFailure = null;
             _ = await TryResolveExternalCredentialsAsync(
                 serverDto,
                 settings,
                 cancellationToken,
-                skipOnFailure: !allowCredentialPrompt || failureReport != ConnectFailureReport.Dialog,
+                skipOnFailure: quietVaultReport || failureReport != ConnectFailureReport.Dialog,
                 reportQuietly: message =>
                 {
                     quietVaultFailure = message;
@@ -1694,7 +1716,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         finally
         {
-            _connectingServerIds.Remove(server.Id);
+            if (holdsGuard)
+            {
+                _connectingServerIds.Remove(server.Id);
+            }
         }
     }
 

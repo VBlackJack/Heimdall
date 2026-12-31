@@ -1,0 +1,116 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Net;
+using System.Net.Sockets;
+using Heimdall.App.Services;
+using Heimdall.App.Services.SharedSessions;
+using Heimdall.App.ViewModels;
+using Heimdall.App.ViewModels.Session;
+using Heimdall.App.Views;
+using Heimdall.Core.Codecs;
+using Heimdall.Core.Configuration;
+using Heimdall.Core.Models;
+
+namespace Heimdall.App.Tests;
+
+/// <summary>
+/// The server list as the shell wires it: reconnects from a tab, reloads of the tree while
+/// sessions are open, and the tree's own edits.
+/// </summary>
+public sealed partial class SessionCoordinatorPreMountTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reconnect_TwoTabsOfOneProfileAtOnce_ConnectsBoth(bool automatic)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SFTP");
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel first = AddTabOf(harness, server, "source-1");
+        SessionTabViewModel second = AddTabOf(harness, server, "source-2");
+        ControlledProtocolHandler handler = harness.GetHandler("SFTP");
+
+        RaiseReconnect(harness, first, automatic);
+        RaiseReconnect(harness, second, automatic);
+
+        await WaitUntilAsync(() => handler.ConnectCount == 2);
+        handler.Result.SetResult(new ConnectionResult(false, "recorded", null));
+    }
+
+    [Fact]
+    public async Task Reconnect_BesideAConnectionStillDialing_LeavesItsDoubleClickGuardInPlace()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SFTP");
+        await harness.PersistServerAsync(server);
+        ServerItemViewModel row = Row(harness, server.Id);
+        ControlledProtocolHandler handler = harness.GetHandler("SFTP");
+        Task<bool> dialing = harness.Main.ServerList.ConnectScheduledAsync(row);
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        TaskCompletionSource<ConnectionResult> dialingResult = handler.Result;
+        handler.Reset();
+        handler.Result.SetResult(new ConnectionResult(false, "reconnect", null));
+
+        await harness.Main.ServerList.RestoreServerAsync(
+            server.Id, CancellationToken.None, replacesClosedTab: true);
+
+        Assert.Equal(2, handler.ConnectCount);
+        Assert.False(await harness.Main.ServerList.ConnectScheduledAsync(row));
+        Assert.Equal(2, handler.ConnectCount);
+        dialingResult.SetResult(new ConnectionResult(false, "first", null));
+        await dialing.WaitAsync(TestTimeout);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Reconnect_OnlyTheOneTheUserClicked_MayAskForACredential(bool automatic, bool mayAsk)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SFTP");
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel source = AddTabOf(harness, server, "source-1");
+        ControlledProtocolHandler handler = harness.GetHandler("SFTP");
+
+        RaiseReconnect(harness, source, automatic);
+
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        Assert.Equal(mayAsk, handler.LastServer!.AllowCredentialPrompt);
+        handler.Result.SetResult(new ConnectionResult(false, "recorded", null));
+    }
+
+    private static SessionTabViewModel AddTabOf(TestHarness harness, ServerProfileDto server, string sessionId)
+    {
+        SessionTabViewModel tab = harness.Main.Connection.AddSession(sessionId, server.DisplayName, "SFTP");
+        tab.OriginalServerId = server.Id;
+        return tab;
+    }
+
+    private static void RaiseReconnect(TestHarness harness, SessionTabViewModel tab, bool automatic)
+    {
+        Action<SessionTabViewModel, string, string> callback = Assert.IsType<Action<SessionTabViewModel, string, string>>(
+            harness.EmbeddedSessionManager.ReconnectRequestedCallback);
+        EmbeddedSessionManager.ForwardReconnectRequest(
+            tab,
+            automatic ? ReconnectRequestContext.Automatic(1, 1) : ReconnectRequestContext.Manual,
+            callback);
+    }
+
+    private static ServerItemViewModel Row(TestHarness harness, string id) =>
+        Assert.Single(harness.Main.ServerList.Servers, row => string.Equals(row.Id, id, StringComparison.Ordinal));
+}

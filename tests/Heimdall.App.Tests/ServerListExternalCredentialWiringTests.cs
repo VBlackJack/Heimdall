@@ -509,6 +509,24 @@ public sealed class ServerListExternalCredentialWiringTests : IDisposable
     }
 
     [Fact]
+    public async Task TabReconnect_AllowedToAskForAPassword_StillShowsNoModalForTheVault()
+    {
+        // The click may ask for a password; that permission must not bring the vault's dialog back.
+        var provider = new StubCredentialProvider { Result = null };
+        await using var fixture = await Fixture.CreateAsync(new FakeCredentialProviderFactory(provider));
+        await fixture.SeedAsync(CreateSshServer(passwordEncrypted: null));
+        var statuses = new List<string>();
+        fixture.ViewModel.StatusMessageRequested += statuses.Add;
+
+        await fixture.ViewModel.RestoreServerAsync(
+            "srv-ssh", CancellationToken.None, replacesClosedTab: true, allowCredentialPrompt: true);
+
+        Assert.Equal(1, provider.CallCount);
+        Assert.Equal(0, fixture.Dialog.WarningCount);
+        Assert.Equal(fixture.Localizer.Format("WarnCredentialProviderNoResult", "SSH Box"), statuses.Last());
+    }
+
+    [Fact]
     public async Task TabReconnect_ConnectionFailsAfterTheVault_TheVaultCauseIsSaidAfterTheFailure()
     {
         // In the app the failed session writes its own status ("Connection refused") as it is
