@@ -129,6 +129,40 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(nameof(ConnectionState.Connected), Row(harness, shared.DirectProfile.Id).ConnectionState);
     }
 
+    [Fact]
+    public async Task EditTool_CancellingTheHostQuestion_ChangesNothing()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto tool = harness.CreateServer("TOOL:PING");
+        await harness.PersistServerAsync(tool);
+        Queue<string?> answers = new(["Renamed", null]);
+        harness.DialogService.InputAnswer = answers.Dequeue;
+
+        await harness.Main.ServerList.EditServerByIdAsync(tool.Id, CancellationToken.None);
+
+        Assert.Empty(answers);
+        ServerProfileDto persisted = Assert.Single(await harness.Main.ConfigManager.LoadServersAsync());
+        Assert.Equal(tool.RemoteServer, persisted.RemoteServer);
+        Assert.Equal(tool.DisplayName, persisted.DisplayName);
+        Assert.Equal(tool.RemoteServer, Row(harness, tool.Id).RemoteServer);
+    }
+
+    [Fact]
+    public async Task EditTool_AnEmptyHostConfirmed_ClearsIt()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto tool = harness.CreateServer("TOOL:PING");
+        await harness.PersistServerAsync(tool);
+        Queue<string?> answers = new(["Renamed", string.Empty]);
+        harness.DialogService.InputAnswer = answers.Dequeue;
+
+        await harness.Main.ServerList.EditServerByIdAsync(tool.Id, CancellationToken.None);
+
+        ServerProfileDto persisted = Assert.Single(await harness.Main.ConfigManager.LoadServersAsync());
+        Assert.Equal(string.Empty, persisted.RemoteServer);
+        Assert.Equal("Renamed", persisted.DisplayName);
+    }
+
     private static SessionTabViewModel AddTabOf(TestHarness harness, ServerProfileDto server, string sessionId)
     {
         SessionTabViewModel tab = harness.Main.Connection.AddSession(sessionId, server.DisplayName, "SFTP");

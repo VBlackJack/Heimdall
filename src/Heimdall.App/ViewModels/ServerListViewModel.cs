@@ -2610,8 +2610,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _localizer["AddToolDialogHost"],
                 serverDto.RemoteServer ?? "");
 
+            // Null is a cancel; an empty answer confirmed with OK still clears the host.
+            if (newHost is null) return;
+
             string updatedName = newName.Trim();
-            string updatedHost = newHost?.Trim() ?? "";
+            string updatedHost = newHost.Trim();
             bool updated = await _configManager.MutateServersAsync(inventory =>
             {
                 ServerProfileDto? persisted = inventory.FirstOrDefault(
