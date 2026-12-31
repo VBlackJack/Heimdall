@@ -589,7 +589,8 @@ next to `ServerProfileDto` and `ConfigManager`.
 The resolution chain is:
 
 1. `SessionCoordinator.OnSessionReady` starts the post-connect sequence for SSH
-   embedded tabs only.
+   embedded tabs, and `SplitService.SshPaneReconnected` starts it again after
+   the Reconnect of an SSH pane.
 2. `PostConnectSequenceRunner` inspects each step.
 3. Literal step (`CommandLibraryId == null`) executes `Input` exactly as in
    batch 57.

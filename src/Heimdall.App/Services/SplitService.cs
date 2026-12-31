@@ -92,6 +92,12 @@ public sealed class SplitService : ISplitService
     /// </summary>
     internal Func<AppSettings, CancellationToken, Task<bool>>? EnsureWindowsHello { get; set; }
 
+    /// <summary>
+    /// Raised when an SSH pane has reconnected: tab, profile id, display name, session, and
+    /// whether the application reconnected it on its own.
+    /// </summary>
+    internal Action<SessionTabViewModel, string, string, SshSessionResult, bool>? SshPaneReconnected { get; set; }
+
     // Panes whose user-requested reconnect is waiting on the gate: a second click must not ask again.
     private readonly HashSet<SessionPaneModel> _panesAwaitingGate = [];
 
@@ -959,6 +965,16 @@ public sealed class SplitService : ISplitService
             pane.ServerId = paneScopedServerDto.Id;
             pane.ConnectionType = effectiveConnectionType;
             pane.Status = SessionStatusTokens.Connected;
+
+            if (result.Session is SshSessionResult sshSession)
+            {
+                SshPaneReconnected?.Invoke(
+                    session,
+                    serverId,
+                    paneScopedServerDto.DisplayName,
+                    sshSession,
+                    backgroundPrompts is not null);
+            }
 
             // No LayoutMemory.Record here - reconnect targets the same server,
             // and the pair was already recorded when the split was first created.
