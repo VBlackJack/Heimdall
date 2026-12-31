@@ -60,7 +60,7 @@ public sealed partial class SessionCoordinatorPreMountTests
         await harness.PersistServerAsync(server);
         ServerItemViewModel row = Row(harness, server.Id);
         ControlledProtocolHandler handler = harness.GetHandler("SFTP");
-        Task<bool> dialing = harness.Main.ServerList.ConnectScheduledAsync(row);
+        Task<bool> dialing = harness.Main.ServerList.ConnectAlongsideAsync(row);
         await handler.Started.Task.WaitAsync(TestTimeout);
         TaskCompletionSource<ConnectionResult> dialingResult = handler.Result;
         handler.Reset();
@@ -70,7 +70,7 @@ public sealed partial class SessionCoordinatorPreMountTests
             server.Id, CancellationToken.None, replacesClosedTab: true);
 
         Assert.Equal(2, handler.ConnectCount);
-        Assert.False(await harness.Main.ServerList.ConnectScheduledAsync(row));
+        Assert.False(await harness.Main.ServerList.ConnectAlongsideAsync(row));
         Assert.Equal(2, handler.ConnectCount);
         dialingResult.SetResult(new ConnectionResult(false, "first", null));
         await dialing.WaitAsync(TestTimeout);
