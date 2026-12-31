@@ -710,6 +710,36 @@
                             <DockPanel.Style>
                                 <Style TargetType="DockPanel">
                                     <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ImageNotice}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DockPanel.Style>
+                            <Button x:Name="BtnDismissImageNotice"
+                                    DockPanel.Dock="Right"
+                                    Content="&#xE711;"
+                                    FontFamily="{StaticResource FontFamilyIcons}"
+                                    FontSize="{StaticResource FontSizeCaption}"
+                                    Command="{Binding DismissImageNoticeCommand}"
+                                    Style="{DynamicResource ToolCloseHelpButtonStyle}"
+                                    VerticalAlignment="Top"
+                                    AutomationProperties.Name="{loc:Translate BtnDismiss}"
+                                    AutomationProperties.AutomationId="NotesTool.DismissImageNotice"
+                                    TabIndex="18"/>
+                            <TextBlock x:Name="ImageNoticeText"
+                                       Text="{Binding ImageNotice, NotifyOnTargetUpdated=True}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Foreground="{DynamicResource ErrorTextBrush}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Assertive"
+                                       behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,8,0,0">
+                            <DockPanel.Style>
+                                <Style TargetType="DockPanel">
+                                    <Style.Triggers>
                                         <DataTrigger Binding="{Binding ConflictNotice}" Value="">
                                             <Setter Property="Visibility" Value="Collapsed"/>
                                         </DataTrigger>

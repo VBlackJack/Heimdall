@@ -947,8 +947,8 @@ L'outil Notes (n° 34) offre une expérience d'édition Markdown local-first ins
 - **Sélection** : `MilkdownEditorControl.IsAvailable` vérifie la présence de l'asset `index.html` ; `IsHostInitialized` vérifie que l'hôte WebView2 a bien été créé ; l'initialisation de WebView2 est différée à l'événement `Loaded` via un rendu de main au dispatcher `WaitUntilLoadedAsync()`. Repli sur AvalonEdit si `!IsHostInitialized` après `InitializeAsync()`.
 
 **Pont C# <-> JS** (`MilkdownEditorControl`) :
-- JS → C# : `ready`, `change { markdown, dirty }`, `open-link { payload }`
-- C# → JS : `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`
+- JS → C# : `ready`, `change { markdown, dirty }`, `open-link { payload }`, `image-rejected { reason, limitBytes }`
+- C# → JS : `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`, `flush`
 - Synchronisation du contenu via l'événement `ContentChanged` (anti-rebond de 200 ms côté JS)
 - Thème : palette Dracula en mode sombre via les jetons CSS Crepe `--crepe-*` (l'ancien `@milkdown/theme-nord` a été retiré). La coloration AvalonEdit utilise des couleurs Dracula assorties
 

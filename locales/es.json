@@ -5487,7 +5487,7 @@
   "ToolNotesStatusMoved": "Movido: {0}",
   "ToolNotesConflictSuffix": "copia en conflicto",
   "ToolNotesConflictTitle": "Nota conservada por duplicado",
-  "ToolNotesConflictNotice": "Esta nota se ha modificado o eliminado en otro lugar desde que se abri\u00f3 aqu\u00ed. Su texto se ha guardado en una segunda nota: {0}. La otra versi\u00f3n no se ha sobrescrito.",
+  "ToolNotesConflictNotice": "La nota {1} se ha modificado o eliminado en otro lugar desde que se abri\u00f3 aqu\u00ed. Su texto se ha guardado en una segunda nota: {0}. La otra versi\u00f3n no se ha sobrescrito.",
   "ToolNotesNewFolder": "Nueva carpeta",
   "ToolNotesNewFolderPrompt": "Introduce el nombre de la carpeta:",
   "ToolNotesMarkdownHelpBtn": "Markdown",

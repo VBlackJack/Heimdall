@@ -160,9 +160,28 @@ public partial class NotesToolView : UserControl, IToolView
 
     private async void OnViewIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (e.NewValue is true && _initializeStarted && !_disposed)
+        _vm.IsOnScreen = e.NewValue is true;
+        if (!_initializeStarted || _disposed)
         {
-            await _vm.ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+            return;
+        }
+
+        try
+        {
+            if (_vm.IsOnScreen)
+            {
+                await _vm.ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+            }
+            else
+            {
+                // Another tab may hold the same note: it must find these edits on disk now, not
+                // after the debounce and the autosave delay.
+                await FlushPendingChangesAsync().ConfigureAwait(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _vm.ReportFailure(ex);
         }
     }
 
@@ -335,7 +354,9 @@ public partial class NotesToolView : UserControl, IToolView
         string message = reason == "size"
             ? string.Format(L("ToolNotesStatusImageTooLarge"), limitBytes / BytesPerMegabyte)
             : L("ToolNotesStatusImageUnsupported");
-        _vm.SetStatus(message, isError: true);
+
+        // Not the status line: the autosave of an accepted image would write over it at once.
+        _vm.ImageNotice = message;
     }
 
     private async void OnMilkdownLinkClicked(string noteReference)
@@ -456,7 +477,9 @@ public partial class NotesToolView : UserControl, IToolView
         string markdown = _useMilkdown
             ? await GetMilkdownContentAsync().ConfigureAwait(true)
             : Editor.Text ?? string.Empty;
-        if (!string.Equals(_vm.CurrentNotePath, notePath, StringComparison.Ordinal))
+
+        // The tab may have been closed during the wait: its view model is disposed then.
+        if (_disposed || !string.Equals(_vm.CurrentNotePath, notePath, StringComparison.Ordinal))
         {
             return;
         }

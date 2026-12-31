@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+using System.Buffers;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 
@@ -161,6 +163,19 @@ public sealed class NotesStorageService : INotesStorageService
     private const string FallbackConflictSuffix = "conflict";
     private const string EscapableBracket = "[";
     private const string EscapedBracket = "\\[";
+    private const string DataUrlScheme = "data:";
+    private const string Base64Marker = ";base64,";
+
+    /// <summary>How far after "data:" the base64 marker is looked for: a media type and its parameters.</summary>
+    private const int MaxDataUrlHeaderLength = 128;
+
+    private static readonly SearchValues<char> Base64Characters =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
+
+    /// <summary>A line made of Markdown images only, each with its optional quoted caption.</summary>
+    private static readonly Regex ImageOnlyLine = new(
+        """^(?:!\[(?:\\.|[^\]\\])*\]\((?:<[^>]*>|[^\s)]*)(?:\s+(?:"(?:\\.|[^"\\])*"|'[^']*'))?\s*\)\s*)+$""",
+        RegexOptions.NonBacktracking);
 
     private sealed record NoteLookupCandidate(
         string FilePath,
@@ -218,6 +233,8 @@ public sealed class NotesStorageService : INotesStorageService
 
     public string NotesRootPath => _notesRootPath;
 
+    public event EventHandler<string>? NoteSaved;
+
     public void EnsureInitialized() => Directory.CreateDirectory(_notesRootPath);
 
     public Task<IReadOnlyList<NoteListItem>> ListNotesAsync(
@@ -237,7 +254,9 @@ public sealed class NotesStorageService : INotesStorageService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var content = File.ReadAllText(filePath, Utf8NoBom);
+                // A pasted image is stored in the note as a data: URL: megabytes of base64 that
+                // would match almost any short word and stand for the summary.
+                var content = RemoveDataUrlPayloads(File.ReadAllText(filePath, Utf8NoBom));
                 var title = ExtractTitle(filePath, content);
                 var relativePath = GetRelativePath(filePath);
 
@@ -461,10 +480,10 @@ public sealed class NotesStorageService : INotesStorageService
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ValidatePathWithinRoot(filePath);
 
+        var targetPath = filePath;
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var targetPath = filePath;
             if (guard?.ExpectedContent is not null)
             {
                 var onDisk = await ReadForGuardAsync(filePath, cancellationToken).ConfigureAwait(false);
@@ -479,12 +498,14 @@ public sealed class NotesStorageService : INotesStorageService
 
             await _fileWriter.WriteAsync(targetPath, content ?? string.Empty, cancellationToken)
                 .ConfigureAwait(false);
-            return targetPath;
         }
         finally
         {
             _writeLock.Release();
         }
+
+        NoteSaved?.Invoke(this, targetPath);
+        return targetPath;
     }
 
     /// <summary>
@@ -531,12 +552,14 @@ public sealed class NotesStorageService : INotesStorageService
             }
 
             _fileWriter.Write(writtenPath, content ?? string.Empty);
-            return true;
         }
         finally
         {
             _writeLock.Release();
         }
+
+        NoteSaved?.Invoke(this, writtenPath);
+        return true;
     }
 
     public async Task DeleteNoteAsync(string filePath, CancellationToken cancellationToken = default)
@@ -741,7 +764,32 @@ public sealed class NotesStorageService : INotesStorageService
 
         var directory = Path.GetDirectoryName(filePath) ?? _notesRootPath;
         var baseName = Path.GetFileNameWithoutExtension(filePath);
-        return GetUniquePath(Path.Combine(directory, $"{baseName}-{suffix}.md"));
+        var preferred = Path.Combine(directory, $"{baseName}-{suffix}.md");
+        return FindSecondNoteHolding(preferred, content, guard.PendingContent) ?? GetUniquePath(preferred);
+    }
+
+    /// <summary>
+    /// The second note that a write by the same writer already made, among the names
+    /// <see cref="GetUniquePath"/> gives, or null. A tab closed while its conflicting save is
+    /// still completing would otherwise write the same text to two of them.
+    /// </summary>
+    private static string? FindSecondNoteHolding(string preferred, string content, string? pendingContent)
+    {
+        var directory = Path.GetDirectoryName(preferred)!;
+        var name = Path.GetFileNameWithoutExtension(preferred);
+        var candidate = preferred;
+        for (var index = 2; File.Exists(candidate); index++)
+        {
+            var onDisk = ReadForGuard(candidate);
+            if (onDisk is not null && (IsSameText(onDisk, content) || IsSameText(onDisk, pendingContent)))
+            {
+                return candidate;
+            }
+
+            candidate = Path.Combine(directory, $"{name}-{index}{Path.GetExtension(preferred)}");
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -908,6 +956,36 @@ public sealed class NotesStorageService : INotesStorageService
                 .Contains(search, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The text without the base64 payload of its data: URLs, for searching and summarizing.
+    /// The file is not touched.
+    /// </summary>
+    internal static string RemoveDataUrlPayloads(string content)
+    {
+        StringBuilder? kept = null;
+        var copied = 0;
+        var from = 0;
+        int start;
+        while ((start = content.IndexOf(DataUrlScheme, from, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            from = start + DataUrlScheme.Length;
+            var header = content.AsSpan(from, Math.Min(MaxDataUrlHeaderLength, content.Length - from));
+            var marker = header.IndexOf(Base64Marker, StringComparison.OrdinalIgnoreCase);
+            if (marker < 0 || header[..marker].ContainsAny(' ', '\r', '\n'))
+            {
+                continue;
+            }
+
+            var payload = from + marker + Base64Marker.Length;
+            var length = content.AsSpan(payload).IndexOfAnyExcept(Base64Characters);
+            from = length < 0 ? content.Length : payload + length;
+            (kept ??= new StringBuilder()).Append(content, copied, payload - copied);
+            copied = from;
+        }
+
+        return kept is null ? content : kept.Append(content, copied, content.Length - copied).ToString();
+    }
+
     private static string ExtractTitle(string filePath, string content)
     {
         foreach (var rawLine in content.Split('\n'))
@@ -975,7 +1053,8 @@ public sealed class NotesStorageService : INotesStorageService
             if (string.IsNullOrWhiteSpace(line)
                 || line.StartsWith("#", StringComparison.Ordinal)
                 || line.StartsWith(">", StringComparison.Ordinal)
-                || line.StartsWith("```", StringComparison.Ordinal))
+                || line.StartsWith("```", StringComparison.Ordinal)
+                || ImageOnlyLine.IsMatch(line))
             {
                 continue;
             }
