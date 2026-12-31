@@ -98,11 +98,13 @@ public sealed class PingService : IPingService
 
     /// <summary>
     /// The text of a reconnect that failed: a locale key for what only Heimdall can word, else the
-    /// connector's own sentence, which is already in the user's language.
+    /// exception's message. The connector localizes its refusals (host key, trust, agent, preflight,
+    /// parent gateway); a raw transport or sign-in error of the last hop is shown as the library
+    /// words it.
     /// </summary>
     internal static string DescribeReconnectFailure(Exception ex, BackgroundPromptRecorder recorder)
     {
-        if (recorder.AnyNeeded)
+        if (recorder.AnyNeeded || CutWhileSigning(ex, recorder))
         {
             return GatewayNeedsApprovalKey;
         }
@@ -122,7 +124,7 @@ public sealed class PingService : IPingService
     /// </summary>
     internal static bool NeedsUser(Exception ex, BackgroundPromptRecorder recorder)
     {
-        if (recorder.AnyNeeded)
+        if (recorder.AnyNeeded || CutWhileSigning(ex, recorder))
         {
             return true;
         }
@@ -139,8 +141,16 @@ public sealed class PingService : IPingService
             code = (cause as GatewayFailureCodeException)?.Code;
         }
 
+        // The last hop is dialled by the connector, which rethrows most of its failures unclassified.
+        code ??= FailureClassifier.Classify(ex).Code;
+
         return !TunnelReconnectPolicy.ShouldRetry(ex, code);
     }
+
+    // The time limit fired while the agent had not answered: it may still be asking its user,
+    // and a new attempt would ask it to sign again.
+    private static bool CutWhileSigning(Exception ex, BackgroundPromptRecorder recorder)
+        => ex is OperationCanceledException && recorder.AgentSignaturePending;
 
     private SshGatewayDto? _gateway;
     private SshClient? _sshClient;

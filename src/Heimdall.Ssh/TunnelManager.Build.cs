@@ -477,6 +477,7 @@ public sealed partial class TunnelManager
             DisableAgentAuthentication = nextGateway.DisableAgentAuthentication,
             ConfirmAgentSign = nextGateway.ConfirmAgentSign,
             OnBeforeAgentSign = nextGateway.OnBeforeAgentSign,
+            OnAgentSigned = nextGateway.OnAgentSigned,
             UseLegacyPasswordAsKeyPassphrase = nextGateway.UseLegacyPasswordAsKeyPassphrase,
             LegacyCredentialName = nextGateway.LegacyCredentialName,
             ProfileId = nextGateway.ProfileId,

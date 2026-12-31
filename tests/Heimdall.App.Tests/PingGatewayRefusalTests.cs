@@ -15,6 +15,8 @@
  */
 
 using System.IO;
+using System.Net.Sockets;
+using System.Reflection;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
@@ -24,6 +26,11 @@ using Heimdall.Core.Security;
 using Heimdall.Core.Security.Vault;
 using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
+using Heimdall.Ssh.Agents;
+using Renci.SshNet;
+using Renci.SshNet.Common;
+using Renci.SshNet.Security;
+using DisconnectReason = Renci.SshNet.Messages.Transport.DisconnectReason;
 
 namespace Heimdall.App.Tests;
 
@@ -108,6 +115,166 @@ public sealed class PingGatewayRefusalTests
     [Fact]
     public void ReconnectTimeLimit_IsRetried()
         => Assert.False(PingService.NeedsUser(new OperationCanceledException(), new BackgroundPromptRecorder()));
+
+    [Fact]
+    public void LastHopTooManyAuthFailures_IsNotRetried()
+    {
+        var refusal = new SshConnectionException(
+            "The connection was closed by the server: Too many authentication failures (ProtocolError).",
+            DisconnectReason.ProtocolError);
+
+        Assert.True(PingService.NeedsUser(refusal, new BackgroundPromptRecorder()));
+    }
+
+    [Fact]
+    public void LastHopSocketFailure_IsRetried()
+        => Assert.False(PingService.NeedsUser(
+            new SocketException((int)SocketError.ConnectionRefused), new BackgroundPromptRecorder()));
+
+    [Fact]
+    public void TimeLimitWithASignaturePending_WaitsForTheUser_AndSaysWhy()
+    {
+        var recorder = new BackgroundPromptRecorder { AgentSignaturePending = true };
+
+        Assert.True(PingService.NeedsUser(new OperationCanceledException(), recorder));
+        Assert.Equal(
+            "ToolPingGatewayNeedsApproval",
+            PingService.DescribeReconnectFailure(new OperationCanceledException(), recorder));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AgentSignatureCutByTheTimeLimit_IsNotAskedAgain(bool namedKey)
+    {
+        var recorder = new BackgroundPromptRecorder();
+        HostAlgorithm algorithm = AgentAlgorithm(recorder, new ScriptedAgentKey(), namedKey);
+        using var limit = new CancellationTokenSource();
+        limit.Cancel();
+        SshAgentSignCancellation.Current = limit.Token;
+        try
+        {
+            Exception? cut = Record.Exception(() => algorithm.Sign([1, 2, 3]));
+
+            Assert.IsAssignableFrom<OperationCanceledException>(cut);
+            Assert.True(PingService.NeedsUser(cut!, recorder));
+        }
+        finally
+        {
+            SshAgentSignCancellation.Current = CancellationToken.None;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnsweredAgentSignature_LeavesTheTimeLimitRetried(bool namedKey)
+    {
+        var recorder = new BackgroundPromptRecorder();
+        HostAlgorithm algorithm = AgentAlgorithm(recorder, new ScriptedAgentKey(), namedKey);
+
+        algorithm.Sign([1, 2, 3]);
+
+        Assert.False(PingService.NeedsUser(new OperationCanceledException(), recorder));
+    }
+
+    [Fact]
+    public void ForegroundConnect_RecordsNoSignature()
+    {
+        Action<ISshAgentKey> notify = _ => { };
+
+        Assert.Same(notify, ToolGatewayConnector.BuildBeforeAgentSign(notify, null));
+        Assert.Null(ToolGatewayConnector.BuildAgentSigned(null));
+    }
+
+    [Fact]
+    public async Task TargetBehindAParent_KeepsTheSignedNotification()
+    {
+        Action<ISshAgentKey> signed = _ => { };
+        HostKeyTrustService trust = new(new HostKeyStore());
+        trust.TrustForSession("parent.invalid", 22, "synthetic", "ssh-ed25519");
+        trust.TrustForSession("target.invalid", 22, "synthetic", "ssh-ed25519");
+        SshConnectionParams[] chain =
+        [
+            new() { Host = "parent.invalid", Port = 22, Username = "audit", Password = "synthetic" },
+            new() { Host = "target.invalid", Port = 22, Username = "audit", Password = "synthetic", OnAgentSigned = signed }
+        ];
+        SshConnectionParams? dialled = null;
+        LocalizationManager localizer = await LocalizerAsync("en");
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => ToolGatewayConnector.ConnectCoreAsync(
+            chain, trust, localizer, keepAliveSeconds: 30, CancellationToken.None,
+            openParents: (_, _, _, _, _) => Task.FromResult(
+                new ToolGatewayConnector.ParentRoute(Loopback, 2222, new MemoryStream())),
+            createClient: (parameters, _) =>
+            {
+                dialled = parameters;
+                throw new NotSupportedException("captured");
+            }));
+
+        Assert.Same(signed, dialled!.OnAgentSigned);
+    }
+
+    [Fact]
+    public void HopsDialledThroughAForward_KeepTheSignedNotification()
+    {
+        Action<ISshAgentKey> signed = _ => { };
+        SshConnectionParams hop = new() { Host = "hop.invalid", Port = 22, Username = "audit", OnAgentSigned = signed };
+
+        var tunnelHop = (SshConnectionParams)typeof(TunnelManager)
+            .GetMethod("CreateLoopbackHopParams", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, [hop, 2222])!;
+
+        Assert.Same(signed, tunnelHop.OnAgentSigned);
+        Assert.Same(signed, SshGatewayDiagnosticSession.BuildLoopbackHopParams(hop, 2222).OnAgentSigned);
+    }
+
+    private static HostAlgorithm AgentAlgorithm(
+        BackgroundPromptRecorder recorder, ISshAgentKey key, bool namedKey)
+    {
+        SshConnectionParams parameters = new()
+        {
+            Host = "gw.example.com",
+            Port = 22,
+            Username = "audit",
+            AgentKeyFingerprint = namedKey ? SshAgentKeyFingerprints.Compute(key.PublicKeyBlob) : null,
+            OnBeforeAgentSign = ToolGatewayConnector.BuildBeforeAgentSign(_ => { }, recorder),
+            OnAgentSigned = ToolGatewayConnector.BuildAgentSigned(recorder)
+        };
+        ConnectionInfo info = SshConnectionFactory.Create(
+            parameters, new SshAgentRegistry([new ScriptedAgent(key)]));
+        PrivateKeyAuthenticationMethod method =
+            Assert.Single(info.AuthenticationMethods.OfType<PrivateKeyAuthenticationMethod>());
+        return method.KeyFiles.First().HostKeyAlgorithms.First();
+    }
+
+    private sealed class ScriptedAgent(ISshAgentKey key) : ISshAgent
+    {
+        public string Name => "scripted";
+
+        public bool IsAvailable() => true;
+
+        public IReadOnlyList<ISshAgentKey> GetIdentities() => [key];
+    }
+
+    // Answers at once, unless the connect was cancelled: then it is still waiting for its user.
+    private sealed class ScriptedAgentKey : ICancellableSshAgentKey
+    {
+        public string Comment => "test-key";
+
+        public string KeyType => "ssh-ed25519";
+
+        public byte[] PublicKeyBlob { get; } = [0, 0, 0, 11, .. "ssh-ed25519"u8];
+
+        public byte[] Sign(byte[] data, SshAgentSignFlags flags) => [1, 2, 3];
+
+        public byte[] Sign(
+            byte[] data, SshAgentSignFlags flags, int timeoutMilliseconds, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return [1, 2, 3];
+        }
+    }
 
     [Fact]
     public void WordedFailure_IsNotReplacedByTheEnglishCause()

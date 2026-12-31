@@ -69,9 +69,10 @@ internal static class ToolGatewayConnector
             List<SshGatewayDto> gateways = GatewayChainResolver.ResolveChainDtos(gateway.Id, settings.SshGateways);
             List<SshConnectionParams> chain = GatewayChainResolver.ToConnectionParams(
                 gateways, CredentialProtector.Unprotect, settings.SshAgentPreference, settings.SshCryptoPolicy);
-            Action<ISshAgentKey> beforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(
-                localizer,
-                reportStatus: null);
+            Action<ISshAgentKey> beforeAgentSign = BuildBeforeAgentSign(
+                SshAgentSignConfirmHelper.BuildBeforeSignNotification(localizer, reportStatus: null),
+                backgroundPrompts);
+            Action<ISshAgentKey>? agentSigned = BuildAgentSigned(backgroundPrompts);
             chain = chain.Select(hop => new SshConnectionParams
             {
                 Host = hop.Host,
@@ -89,6 +90,7 @@ internal static class ToolGatewayConnector
                 SshAgentPreference = hop.SshAgentPreference,
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = beforeAgentSign,
+                OnAgentSigned = agentSigned,
                 ConfirmAgentSign = BuildAgentConfirm(settings, hop, localizer, backgroundPrompts, ct),
                 AgentForwarding = hop.AgentForwarding,
                 Compression = hop.Compression,
@@ -124,6 +126,24 @@ internal static class ToolGatewayConnector
             ? SshAgentSignConfirmHelper.BuildConfirmCallback(
                 settings, hop.HostKeyVerificationHost, hop.HostKeyVerificationPort, localizer, ct)
             : BackgroundPrompts.AgentConfirm(settings, backgroundPrompts);
+
+    /// <summary>
+    /// The notification before an agent signature; a background connection also records that one
+    /// was asked for, so a time limit that cuts it is not mistaken for a silent gateway.
+    /// </summary>
+    internal static Action<ISshAgentKey> BuildBeforeAgentSign(
+        Action<ISshAgentKey> notify, BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null
+            ? notify
+            : key =>
+            {
+                backgroundPrompts.AgentSignaturePending = true;
+                notify(key);
+            };
+
+    /// <summary>Clears that record once the signature has come back.</summary>
+    internal static Action<ISshAgentKey>? BuildAgentSigned(BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null ? null : _ => backgroundPrompts.AgentSignaturePending = false;
 
     internal sealed record ParentRoute(string Host, int Port, IDisposable Lifetime);
     internal delegate Task<ParentRoute> OpenParentRoute(
@@ -197,6 +217,7 @@ internal static class ToolGatewayConnector
                     SshAgentPreference = target.SshAgentPreference,
                     AgentKeyFingerprint = target.AgentKeyFingerprint,
                     OnBeforeAgentSign = target.OnBeforeAgentSign,
+                    OnAgentSigned = target.OnAgentSigned,
                     ConfirmAgentSign = target.ConfirmAgentSign,
                     UseLegacyPasswordAsKeyPassphrase = target.UseLegacyPasswordAsKeyPassphrase,
                     LegacyCredentialName = target.LegacyCredentialName,
