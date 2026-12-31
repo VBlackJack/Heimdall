@@ -107,6 +107,104 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(0, harness.DialogService.ConfirmCallCount);
     }
 
+    // The progress and its Cancel button belong to the tab: a pane that has no steps leaves them to
+    // the pane whose commands are still being sent.
+    [Fact]
+    public async Task PaneWithoutSteps_LeavesTheRunningSequenceOfAnotherPaneShown()
+    {
+        HeldPostConnectRunner runner = new();
+        using TestHarness harness = TestHarness.Create(postConnectRunner: runner);
+        ServerProfileDto stepped = ServerWithOneStep(harness, approved: true);
+        ServerProfileDto plain = harness.CreateServer("SSH");
+        plain.Id = "plain-ssh";
+        await harness.PersistServerAsync(stepped);
+        await harness.PersistServerAsync(plain);
+        SessionTabViewModel tab = harness.Main.Connection.AddSession("steps-shared", "Demo", "SSH");
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        ssh.Result.SetResult(SshConnected());
+        await SplitWithAsync(harness, tab, stepped);
+        await WaitUntilAsync(() => runner.Runs.Count == 1 && tab.IsPostConnectRunning);
+        ssh.Reset();
+        ssh.Result.SetResult(SshConnected());
+
+        await SplitWithAsync(harness, tab, plain);
+        await Task.Delay(300);
+
+        Assert.True(tab.IsPostConnectRunning);
+        Assert.True(tab.CancelPostConnectCommand.CanExecute(null));
+    }
+
+    // Two panes of one tab running their steps: the indicator stays until the last one ends.
+    [Fact]
+    public async Task TwoPaneSequences_KeepTheIndicatorUntilTheLastOneEnds()
+    {
+        (TestHarness harness, SessionTabViewModel tab, HeldPostConnectRunner runner) = await StartTwoSequencesAsync();
+        using TestHarness owned = harness;
+
+        runner.Runs[1].End.SetResult();
+        await Task.Delay(300);
+
+        Assert.True(tab.IsPostConnectRunning);
+        runner.Runs[0].End.SetResult();
+        await WaitUntilAsync(() => !tab.IsPostConnectRunning);
+    }
+
+    [Fact]
+    public async Task CancelPostConnect_StopsEveryRunningSequenceOfTheTab()
+    {
+        (TestHarness harness, SessionTabViewModel tab, HeldPostConnectRunner runner) = await StartTwoSequencesAsync();
+        using TestHarness owned = harness;
+
+        tab.CancelPostConnectCommand.Execute(null);
+
+        Assert.True(runner.Runs[0].Token.IsCancellationRequested);
+        Assert.True(runner.Runs[1].Token.IsCancellationRequested);
+    }
+
+    private static async Task<(TestHarness, SessionTabViewModel, HeldPostConnectRunner)> StartTwoSequencesAsync()
+    {
+        HeldPostConnectRunner runner = new();
+        TestHarness harness = TestHarness.Create(postConnectRunner: runner);
+        ServerProfileDto server = ServerWithOneStep(harness, approved: true);
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel tab = harness.Main.Connection.AddSession("steps-twice", "Demo", "SSH");
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        ssh.Result.SetResult(SshConnected());
+        await SplitWithAsync(harness, tab, server);
+        await WaitUntilAsync(() => runner.Runs.Count == 1);
+        ssh.Reset();
+        ssh.Result.SetResult(SshConnected());
+        await SplitWithAsync(harness, tab, server);
+        await WaitUntilAsync(() => runner.Runs.Count == 2);
+        return (harness, tab, runner);
+    }
+
+    private static ConnectionResult SshConnected()
+        => new(true, null, new SshSessionResult(new SshShellSession()));
+
+    private static Task SplitWithAsync(TestHarness harness, SessionTabViewModel tab, ServerProfileDto server)
+        => harness.Main.Split.SplitSessionWithServerAsync(tab, server.Id, SplitOrientation.Vertical)
+            .WaitAsync(TestTimeout);
+
+    /// <summary>A runner whose sequences last until the test ends them or they are cancelled.</summary>
+    private sealed class HeldPostConnectRunner : IPostConnectSequenceRunner
+    {
+        public List<(CancellationToken Token, TaskCompletionSource End)> Runs { get; } = [];
+
+        public async Task<PostConnectRunResult> RunAsync(
+            IReadOnlyList<PostConnectStep> steps,
+            Action<string> writeCallback,
+            IProgress<PostConnectRunProgress>? progress,
+            CancellationToken ct,
+            IPostConnectStepResolver? resolver = null)
+        {
+            TaskCompletionSource end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Runs.Add((ct, end));
+            await end.Task.WaitAsync(ct);
+            return new PostConnectRunResult();
+        }
+    }
+
     private sealed class RecordingPostConnectRunner : IPostConnectSequenceRunner
     {
         public int Calls { get; private set; }

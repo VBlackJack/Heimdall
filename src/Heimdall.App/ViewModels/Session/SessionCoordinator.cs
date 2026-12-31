@@ -2990,6 +2990,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     {
         // Log lines name the session by its profile's short id, never by its display name or host.
         string logTag = LogIdentity.Session(serverId);
+
+        // Set once this run shows its progress: only then has it anything to take away again.
+        Action? cancelRun = null;
         try
         {
             var server = await _main.ServerList.ProfileLookup.FindAsync(serverId).ConfigureAwait(false);
@@ -3042,11 +3045,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 return;
             }
 
+            cancelRun = userCancelCts.Cancel;
+            InvokeOnUi(() => tab.BeginPostConnectRun(cancelRun));
             SetPostConnectStateOnUiThread(
                 tab,
                 $"0/{server.PostConnectSteps.Count}",
                 _localizer["PostConnectProgressStarting"],
-                userCancelCts.Cancel);
+                cancelRun);
 
             FileLogger.Info($"Post-connect: starting {runnableSteps} command(s) for {logTag}.");
             var result = await _postConnectSequenceRunner.RunAsync(
@@ -3070,7 +3075,16 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
         finally
         {
-            ClearPostConnectStateOnUiThread(tab);
+            if (cancelRun is not null)
+            {
+                InvokeOnUi(() =>
+                {
+                    if (tab.EndPostConnectRun(cancelRun))
+                    {
+                        ClearPostConnectStateOnUiThread(tab);
+                    }
+                });
+            }
         }
     }
 

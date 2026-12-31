@@ -592,7 +592,7 @@ La chaîne de résolution est la suivante :
 
 1. `SessionCoordinator.OnSessionReady` démarre la séquence post-connexion pour les
    onglets SSH embarqués, et `SplitService.SshPaneConnected` la démarre pour un volet
-   SSH, à son ouverture par un partage avec un serveur et après sa reconnexion.
+   SSH, à son ouverture par une division avec un serveur et après sa reconnexion.
 2. `PostConnectSequenceRunner` inspecte chaque étape.
 3. Une étape littérale (`CommandLibraryId == null`) exécute `Input` exactement
    comme au lot 57.
