@@ -249,6 +249,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // reconnect leave the size of the terminal they replace in it, the size relay reads it.
         _main.Split.SizeHints = _sizeHints;
         _main.Split.EnsureWindowsHello = (settings, ct) => _main.ServerList.EnsureWindowsHelloAsync(settings, ct);
+        _main.Split.DeferReconnectWhileLocked = (tab, pane) =>
+            DeferPaneReconnectWhileLocked(tab, pane, automatic: false, seedAttempt: 0, maxAttempts: 0);
         _main.Split.SshPaneConnected = (tab, serverId, displayName, sshSession, automatic) =>
             RunPostConnectSequenceAsync(
                     tab,
@@ -1603,17 +1605,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         int seedAttempt = 0,
         int maxAttempts = 0)
     {
-        if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
+        if (DeferPaneReconnectWhileLocked(
+                tab, pane, automatic: backgroundPrompts is not null, seedAttempt, maxAttempts))
         {
-            if (!_deferredPaneReconnects.Any(d =>
-                    ReferenceEquals(d.Tab, tab)
-                    && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
-            {
-                _deferredPaneReconnects.Add(
-                    (tab, pane.PaneId, backgroundPrompts is not null, seedAttempt, maxAttempts));
-                FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
-            }
-
             return;
         }
 
@@ -1625,6 +1619,32 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         RunAutomaticPaneReconnectAsync(tab, pane, backgroundPrompts, seedAttempt, maxAttempts)
             .SafeFireAndForget();
+    }
+
+    /// <summary>
+    /// Keeps a pane reconnect for the unlock when the workspace is locked. True when it was kept.
+    /// </summary>
+    private bool DeferPaneReconnectWhileLocked(
+        SessionTabViewModel tab,
+        SessionPaneModel pane,
+        bool automatic,
+        int seedAttempt,
+        int maxAttempts)
+    {
+        if (!VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
+        {
+            return false;
+        }
+
+        if (!_deferredPaneReconnects.Any(d =>
+                ReferenceEquals(d.Tab, tab)
+                && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
+        {
+            _deferredPaneReconnects.Add((tab, pane.PaneId, automatic, seedAttempt, maxAttempts));
+            FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -1673,6 +1693,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// False for an SSH failure that another unattended attempt cannot clear: a host key or
     /// certificate warning, a refused sign-in or a configuration refusal. A revoked key asks no
     /// question, so no recorder shows it, and a rejected password sent again can lock the account.
+    /// A refused or cancelled Windows Hello verification ends the series too: another attempt would
+    /// only open the prompt again.
     /// Only the causes <see cref="SshReconnectPolicy"/> calls transient are tried again.
     /// </summary>
     private static bool AllowsAnotherAttempt(SessionDiagnostic? failure)
@@ -1680,6 +1702,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (failure is null)
         {
             return true;
+        }
+
+        if (string.Equals(failure.MessageKey, SplitService.WindowsHelloRefusedKey, StringComparison.Ordinal))
+        {
+            return false;
         }
 
         bool sshStage = failure.Stage is SessionFailureStage.SshGateway
@@ -1823,7 +1850,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             candidate => string.Equals(candidate.Id, lookupId, StringComparison.Ordinal));
         if (server is not null)
         {
-            _main.ServerList.ConnectAlongsideAsync(server).SafeFireAndForget();
+            _main.ServerList.ConnectAlongsideAndReportAsync(server).SafeFireAndForget();
         }
     }
 
@@ -1842,7 +1869,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             .ToList();
         if (servers.Count == 1)
         {
-            _main.ServerList.ConnectAlongsideAsync(servers[0]).SafeFireAndForget();
+            _main.ServerList.ConnectAlongsideAndReportAsync(servers[0]).SafeFireAndForget();
         }
         else if (servers.Count > 1)
         {
@@ -3727,6 +3754,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     var connectResult = await _main.ServerList.ConnectionService
                         .ConnectSftpAsync(sftpProfile, settings, shell.ResolvedHostKeyVerifier, uploadCt)
                         .ConfigureAwait(true);
+                    // This id is used once: a warning left under it would stay until exit.
+                    _ = _main.ServerList.ConnectionService.TakeConnectWarning(sftpProfile.Id);
                     // Owned before the check: the session can end while this connect completes.
                     transientSession = connectResult.Session;
                     uploadCt.ThrowIfCancellationRequested();

@@ -393,7 +393,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         }
         else
         {
-            _main.ServerList.ConnectAlongsideAsync(server).SafeFireAndForget();
+            _main.ServerList.ConnectAlongsideAndReportAsync(server).SafeFireAndForget();
         }
     }
 
@@ -426,7 +426,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         }
         else
         {
-            _main.ServerList.ConnectAlongsideAsync(server).SafeFireAndForget();
+            _main.ServerList.ConnectAlongsideAndReportAsync(server).SafeFireAndForget();
         }
     }
 
@@ -485,7 +485,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
         }
         else
         {
-            _main.ServerList.ConnectAlongsideAsync(server).SafeFireAndForget();
+            _main.ServerList.ConnectAlongsideAndReportAsync(server).SafeFireAndForget();
         }
     }
 

@@ -1532,6 +1532,24 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         return ConnectCoreAsync(server, CancellationToken.None);
     }
 
+    /// <summary>
+    /// <see cref="ConnectAlongsideAsync"/> for a connection the user asked for and that no caller
+    /// awaits: what fails before the pipeline starts (an inventory or settings file that cannot be
+    /// read) is shown, as <see cref="ConnectCommand"/> shows it.
+    /// </summary>
+    internal async Task<bool> ConnectAlongsideAndReportAsync(ServerItemViewModel server)
+    {
+        try
+        {
+            return await ConnectAlongsideAsync(server);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Error($"ConnectAlongside failed: {SshDialogFailureText.LogDetail(ex)}");
+            return ShowConnectionError(_localizer["ErrorConnectionTitle"], _localizer["ErrorConnectionFailed"]);
+        }
+    }
+
     /// <param name="allowCredentialPrompt">
     /// Whether this connection may put a credential question to the user. True for a
     /// connection someone just asked for; false when the application is reconnecting on
