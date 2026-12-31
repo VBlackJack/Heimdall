@@ -466,9 +466,7 @@ public sealed class NotesStorageService : INotesStorageService
             var targetPath = filePath;
             if (guard?.ExpectedContent is not null)
             {
-                var onDisk = File.Exists(filePath)
-                    ? await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false)
-                    : null;
+                var onDisk = await ReadForGuardAsync(filePath, cancellationToken).ConfigureAwait(false);
                 targetPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
             }
 
@@ -521,7 +519,7 @@ public sealed class NotesStorageService : INotesStorageService
         {
             if (guard?.ExpectedContent is not null)
             {
-                var onDisk = File.Exists(filePath) ? File.ReadAllText(filePath, Utf8NoBom) : null;
+                var onDisk = ReadForGuard(filePath);
                 writtenPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
             }
 
@@ -663,6 +661,60 @@ public sealed class NotesStorageService : INotesStorageService
                 $"Path '{filePath}' is outside the notes directory.");
         }
     }
+
+    /// <summary>
+    /// The text a guarded save compares with, or null when the file is gone. A file another
+    /// program holds for a moment is waited for as long as the publish step would.
+    /// </summary>
+    private static string? ReadForGuard(string filePath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(filePath))
+                {
+                    return null;
+                }
+
+                using var reader = OpenForGuard(filePath);
+                return reader.ReadToEnd();
+            }
+            catch (Exception ex) when (NoteFileWriter.IsTransient(ex)
+                                       && attempt < NoteFileWriter.RetryDelays.Count)
+            {
+                Thread.Sleep(NoteFileWriter.RetryDelays[attempt]);
+            }
+        }
+    }
+
+    /// <inheritdoc cref="ReadForGuard"/>
+    private static async Task<string?> ReadForGuardAsync(string filePath, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(filePath))
+                {
+                    return null;
+                }
+
+                using var reader = OpenForGuard(filePath);
+                return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (NoteFileWriter.IsTransient(ex)
+                                       && attempt < NoteFileWriter.RetryDelays.Count)
+            {
+                await Task.Delay(NoteFileWriter.RetryDelays[attempt], cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Shares everything, so a program that holds the note open does not block the read.</summary>
+    private static StreamReader OpenForGuard(string filePath) =>
+        new(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+            Utf8NoBom);
 
     /// <summary>
     /// The path a guarded save writes: the note itself when the file holds what the writer

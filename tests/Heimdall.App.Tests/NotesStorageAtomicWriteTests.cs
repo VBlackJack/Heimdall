@@ -29,6 +29,7 @@ namespace Heimdall.App.Tests;
 public sealed class NotesStorageAtomicWriteTests : IDisposable
 {
     private const int ConcurrentCreations = 8;
+    private static readonly TimeSpan ExclusiveHold = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan SyncWait = TimeSpan.FromSeconds(2);
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
@@ -202,6 +203,81 @@ public sealed class NotesStorageAtomicWriteTests : IDisposable
         Assert.Equal("third", await File.ReadAllTextAsync(path));
         AssertNoTempFiles();
     }
+
+    [Theory]
+    [InlineData(FileShare.ReadWrite | FileShare.Delete)]
+    [InlineData(FileShare.ReadWrite)]
+    public async Task GuardedSave_WhileAReaderHoldsTheFile_Succeeds(FileShare share)
+    {
+        string path = Path.Combine(_root, "guarded-held.md");
+        await _service.SaveNoteAsync(path, "first");
+
+        using (var reader = new FileStream(path, FileMode.Open, FileAccess.Read, share))
+        {
+            Assert.Equal(path, await _service.SaveNoteAsync(path, "second", Guard("first")));
+            Assert.True(_service.SaveNote(path, "third", Guard("second"), out string written));
+            Assert.Equal(path, written);
+        }
+
+        Assert.Equal("third", await File.ReadAllTextAsync(path));
+        AssertNoTempFiles();
+    }
+
+    [Fact]
+    public async Task GuardedSave_WhileAnotherProgramHoldsAWriteHandle_Succeeds()
+    {
+        string path = Path.Combine(_root, "guarded-writer.md");
+        await _service.SaveNoteAsync(path, "first");
+
+        using (var writer = new FileStream(
+                   path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        {
+            Assert.Equal(path, await _service.SaveNoteAsync(path, "second", Guard("first")));
+            Assert.True(_service.SaveNote(path, "third", Guard("second"), out string written));
+            Assert.Equal(path, written);
+        }
+
+        Assert.Equal("third", await File.ReadAllTextAsync(path));
+        AssertNoTempFiles();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GuardedSave_WhileTheFileIsHeldExclusivelyForAMoment_Succeeds(bool synchronous)
+    {
+        string path = Path.Combine(_root, "guarded-exclusive.md");
+        await _service.SaveNoteAsync(path, "first");
+        var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        var release = new Thread(() =>
+        {
+            Thread.Sleep(ExclusiveHold);
+            holder.Dispose();
+        });
+        release.Start();
+
+        try
+        {
+            if (synchronous)
+            {
+                Assert.True(_service.SaveNote(path, "second", Guard("first"), out string written));
+                Assert.Equal(path, written);
+            }
+            else
+            {
+                Assert.Equal(path, await _service.SaveNoteAsync(path, "second", Guard("first")));
+            }
+        }
+        finally
+        {
+            release.Join();
+        }
+
+        Assert.Equal("second", await File.ReadAllTextAsync(path));
+        AssertNoTempFiles();
+    }
+
+    private static NoteWriteGuard Guard(string expected) => new(expected, "conflict", PendingContent: null);
 
     [Fact]
     public async Task StagedFile_IsHiddenAndTemporaryWhileStaged_AndThePublishedNoteIsNeither()
