@@ -421,6 +421,50 @@ public sealed class SharedSessionReloadTests : IDisposable
     }
 
     [Fact]
+    public async Task Watcher_SetDebounce_DoesNotWaitForTheWatchesBeingUpdated()
+    {
+        // The interface thread applies the debounce while another thread works on the watches,
+        // which on an unreachable share lasts as long as the network call does.
+        using var clock = new BlockingTimeProvider();
+        var watcher = Track(new SharedSessionSourceWatcher(_ => Task.CompletedTask, clock, watchFileSystem: false));
+        Task update = Task.Run(() => watcher.Update(
+            new Dictionary<string, string> { [SourceId] = SourcePath },
+            TimeSpan.FromSeconds(1)));
+        Assert.True(clock.Entered.Wait(TimeSpan.FromSeconds(15)));
+
+        Task apply = Task.Run(() => watcher.SetDebounce(TimeSpan.FromSeconds(5)));
+        bool returned = await Task.WhenAny(apply, Task.Delay(TimeSpan.FromSeconds(5))) == apply;
+
+        clock.Release.Set();
+        await update.WaitAsync(TimeSpan.FromSeconds(15));
+        await apply.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.True(returned, "SetDebounce waited for the update of the watches.");
+        Assert.Equal(TimeSpan.FromSeconds(5), watcher.Debounce);
+    }
+
+    /// <summary>A clock that holds the thread creating a timer, and so whatever it holds.</summary>
+    private sealed class BlockingTimeProvider : TimeProvider, IDisposable
+    {
+        public ManualResetEventSlim Entered { get; } = new();
+
+        public ManualResetEventSlim Release { get; } = new();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Entered.Set();
+            Release.Wait(TimeSpan.FromSeconds(30));
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+
+        public void Dispose()
+        {
+            Entered.Dispose();
+            Release.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Watcher_DetectsAnAtomicSave_AndAnInPlaceWrite()
     {
         WriteSource(TwoSessions);
