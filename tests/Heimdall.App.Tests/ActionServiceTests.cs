@@ -109,7 +109,7 @@ public sealed class ActionServiceTests
             })
             .ToList();
 
-    private sealed class RecordingActionRepository : IActionRepository
+    internal sealed class RecordingActionRepository : IActionRepository
     {
         public List<ActionModel> AddedActions { get; } = [];
 
