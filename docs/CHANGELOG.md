@@ -12,6 +12,10 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+- Session tree: Page Down, End and the arrow keys no longer get stuck on an open folder. With the last folder open, Page Down and End reach its last session. Down enters a folder that holds more sessions than the tree can show at once. From such a folder, Page Up goes up instead of down into it, and in a subfolder Up goes to the row above instead of the parent folder. These were two known limits of v2026.123001. Not fixed here: Shift and Page Down pressed twice in a row still jumps near the top of the tree.
+
 ## 2026-12-30: The session tree: safer deletion, keyboard and hover
 
 - Deletion: the confirmation for a session, a multiple selection or a folder names its buttons, **Delete** (**Remove** for a tool) and **Cancel**, and Enter cancels. Before, Yes was the default button, so Delete then Enter deleted.

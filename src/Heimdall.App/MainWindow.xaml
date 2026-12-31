@@ -1192,6 +1192,13 @@
                                                                           ContentSource="Header"
                                                                           HorizontalAlignment="Stretch"/>
                                                     </Border>
+                                                    <!-- An empty part laid over the row: WPF reads the row's rectangle from it. Without it,
+                                                         WPF takes the whole item, children included, because the expander's ZIndex puts it
+                                                         last and defeats the fallback: Down, Page Down and End then get stuck on an open
+                                                         folder. Keep it empty and unsized, and do not wrap the row in it: WPF places the
+                                                         children of a folder not shown yet from the part's desired height, and a jump of
+                                                         the scroll bar can then land on other rows. -->
+                                                    <FrameworkElement x:Name="PART_Header" Grid.Row="0" Grid.Column="1"/>
                                                     <Grid x:Name="ChildrenHost"
                                                           Grid.Row="1"
                                                           Grid.Column="1"
