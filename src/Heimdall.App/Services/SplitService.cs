@@ -94,10 +94,10 @@ public sealed class SplitService : ISplitService
     internal Func<AppSettings, CancellationToken, Task<bool>>? EnsureWindowsHello { get; set; }
 
     /// <summary>
-    /// Raised when an SSH pane has reconnected: tab, profile id, display name, session, and
-    /// whether the application reconnected it on its own.
+    /// Raised when an SSH pane has connected or reconnected: tab, profile id, display name,
+    /// session, and whether the application reconnected it on its own.
     /// </summary>
-    internal Action<SessionTabViewModel, string, string, SshSessionResult, bool>? SshPaneReconnected { get; set; }
+    internal Action<SessionTabViewModel, string, string, SshSessionResult, bool>? SshPaneConnected { get; set; }
 
     // Panes whose user-requested reconnect is waiting on the gate: a second click must not ask again.
     private readonly HashSet<SessionPaneModel> _panesAwaitingGate = [];
@@ -359,6 +359,13 @@ public sealed class SplitService : ISplitService
 
             newPane.HostControl = hostControl;
             newPane.Status = SessionStatusTokens.Connected;
+
+            // The pane gets its post-connect steps now, as a tab does and as its Reconnect will.
+            // The user opened it, so unapproved steps are asked for.
+            if (result.Session is SshSessionResult sshSession)
+            {
+                SshPaneConnected?.Invoke(session, serverDto.Id, serverDto.DisplayName, sshSession, false);
+            }
 
             LayoutMemory.Record(
                 targetPane.OriginalServerId, serverDto.Id,
@@ -980,7 +987,7 @@ public sealed class SplitService : ISplitService
 
             if (result.Session is SshSessionResult sshSession)
             {
-                SshPaneReconnected?.Invoke(
+                SshPaneConnected?.Invoke(
                     session,
                     serverId,
                     paneScopedServerDto.DisplayName,

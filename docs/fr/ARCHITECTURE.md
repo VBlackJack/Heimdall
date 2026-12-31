@@ -591,8 +591,8 @@ reste dans Core, aux côtés de `ServerProfileDto` et `ConfigManager`.
 La chaîne de résolution est la suivante :
 
 1. `SessionCoordinator.OnSessionReady` démarre la séquence post-connexion pour les
-   onglets SSH embarqués, et `SplitService.SshPaneReconnected` la relance après la
-   reconnexion d'un volet SSH.
+   onglets SSH embarqués, et `SplitService.SshPaneConnected` la démarre pour un volet
+   SSH, à son ouverture par un partage avec un serveur et après sa reconnexion.
 2. `PostConnectSequenceRunner` inspecte chaque étape.
 3. Une étape littérale (`CommandLibraryId == null`) exécute `Input` exactement
    comme au lot 57.

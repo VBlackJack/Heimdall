@@ -61,6 +61,30 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(1, runner.Calls);
     }
 
+    // The pane gets its steps when it is opened, so it is under the same account before and after
+    // a reconnect. The user opened it: unapproved steps are asked for.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SplitWithAnSshServer_RunsThePostConnectStepsOnTheFirstOpen(bool approved)
+    {
+        RecordingPostConnectRunner runner = new();
+        using TestHarness harness = TestHarness.Create(postConnectRunner: runner);
+        ServerProfileDto server = ServerWithOneStep(harness, approved);
+        await harness.PersistServerAsync(server);
+        SessionTabViewModel tab = harness.Main.Connection.AddSession("steps-split", "Demo", "SSH");
+        harness.GetHandler("SSH").Result.SetResult(
+            new ConnectionResult(true, null, new SshSessionResult(new SshShellSession())));
+        harness.DialogService.ConfirmResult = true;
+
+        await harness.Main.Split.SplitSessionWithServerAsync(tab, server.Id, SplitOrientation.Vertical)
+            .WaitAsync(TestTimeout);
+
+        await runner.Ran.Task.WaitAsync(TestTimeout);
+        Assert.Equal(1, runner.Calls);
+        Assert.Equal(approved ? 0 : 1, harness.DialogService.ConfirmCallCount);
+    }
+
     // An automatic reconnect never asks: unapproved steps are skipped, and the user is told.
     [Fact]
     public async Task AutomaticPaneReconnect_WithUnapprovedSteps_AsksNothingAndRunsNothing()
