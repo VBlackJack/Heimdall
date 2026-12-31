@@ -211,8 +211,9 @@ public static class KnowledgeBaseManager
 
         foreach (var scanned in snapshot.Hosts)
         {
-            hosts.TryGetValue(scanned.IpAddress, out var existing);
-            hosts[scanned.IpAddress] = MergeHost(existing, scanned, scanTime, source);
+            var key = StorageKey(scanned.IpAddress, snapshot.NetworkKey);
+            hosts.TryGetValue(key, out var existing);
+            hosts[key] = MergeHost(existing, scanned, scanTime, source);
         }
 
         return kb with { Hosts = hosts };
@@ -320,10 +321,15 @@ public static class KnowledgeBaseManager
         host.Hostname is not null && IsFresh(host.Hostname.ObservedAt, ttl.DnsHours);
 
     /// <summary>
-    /// Looks up a host by IP address.
+    /// Looks up a host by IP address on the network it was seen on.
     /// </summary>
-    public static KnownHost? Lookup(NetworkKnowledgeBase kb, string ip) =>
-        kb.Hosts.TryGetValue(ip, out var host) ? host : null;
+    public static KnownHost? Lookup(NetworkKnowledgeBase kb, string ip, string? networkKey = null) =>
+        kb.Hosts.TryGetValue(StorageKey(ip, networkKey), out var host) ? host : null;
+
+    // Entries without a network key, older files included, stay under the bare address: a scan
+    // that knows its network never reads them.
+    private static string StorageKey(string ip, string? networkKey) =>
+        networkKey is null ? ip : $"{networkKey}|{ip}";
 
     /// <summary>
     /// Returns the number of known hosts.

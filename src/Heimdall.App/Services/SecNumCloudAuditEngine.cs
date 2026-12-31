@@ -16,6 +16,7 @@
 
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -23,6 +24,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Discovery;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
@@ -142,6 +144,7 @@ public sealed class SecNumCloudAuditEngine
 
     private const int DefaultTimeoutMs = 5_000;
     private const int SshTimeoutMs = 8_000;
+    private const int SnmpTimeoutMs = 2_000;
 
     /// <summary>The HTTP Basic credential ACC-01 tries on each web port.</summary>
     private const string DefaultHttpUser = "admin";
@@ -349,7 +352,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseAccess"));
             var chapter = BuildAccessChapter();
-            await RunAccessChecksAsync(chapter, reachedHosts, snapshot, ct).ConfigureAwait(false);
+            await RunAccessChecksAsync(chapter, reachedHosts, hosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -1362,6 +1365,7 @@ public sealed class SecNumCloudAuditEngine
     private async Task RunAccessChecksAsync(
         AuditChapter chapter,
         List<HostScanResult> hosts,
+        List<HostScanResult> listedHosts,
         NetworkScanSnapshot? snapshot,
         CancellationToken ct)
     {
@@ -1404,7 +1408,8 @@ public sealed class SecNumCloudAuditEngine
         var acc03 = chapter.Checks[2];
         try
         {
-            await CheckSnmpCommunityAsync(acc03, hosts, ct).ConfigureAwait(false);
+            // Every listed target: an SNMP-only device has no open TCP port and counts as not reached.
+            await CheckSnmpCommunityAsync(acc03, listedHosts, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -1654,40 +1659,82 @@ public sealed class SecNumCloudAuditEngine
     }
 
     /// <summary>
+    /// Sends the default communities to one target by UDP. Answered is false when no datagram came
+    /// back, a target whose name does not resolve included: nothing was tested there.
+    /// </summary>
+    private static async Task<(bool Answered, List<string> Accepted)> QueryDefaultCommunitiesAsync(
+        string target, CancellationToken ct)
+    {
+        if (!IPAddress.TryParse(target, out var address))
+        {
+            try
+            {
+                var resolved = await Dns.GetHostAddressesAsync(target, ct).ConfigureAwait(false);
+                address = resolved.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
+                    ?? resolved.FirstOrDefault();
+            }
+            catch (Exception ex) when (ex is SocketException or ArgumentException)
+            {
+                address = null;
+            }
+        }
+
+        if (address is null)
+        {
+            return (false, []);
+        }
+
+        // A socket error of one target (no route, for one) must not end the check for all of them.
+        async Task<CredCheckResult?> QueryAsync(string community)
+        {
+            try
+            {
+                return await UdpProbeEngine
+                    .QuerySnmpCommunityAsync(address, DefaultPorts.Snmp, community, SnmpTimeoutMs, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (SocketException ex)
+            {
+                FileLogger.Debug($"SNMP query failed: {ex.SocketErrorCode}");
+                return null;
+            }
+        }
+
+        var results = await Task.WhenAll(DefaultSnmpCommunities.Select(QueryAsync)).ConfigureAwait(false);
+
+        var accepted = DefaultSnmpCommunities
+            .Where((_, index) => results[index] == CredCheckResult.Accepted)
+            .ToList();
+        var answered = accepted.Count > 0 || results.Contains(CredCheckResult.Rejected);
+        return (answered, accepted);
+    }
+
+    /// <summary>
     /// Tests SNMP services for default community strings (public, private, community).
     /// </summary>
     private async Task CheckSnmpCommunityAsync(
         AuditCheck check, List<HostScanResult> hosts, CancellationToken ct)
     {
+        var answers = new (bool Answered, List<string> Accepted)[hosts.Count];
+
+        // SNMP agents listen on UDP, so no TCP port list says which host runs one: all are asked.
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, hosts.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrency, CancellationToken = ct },
+            async (index, token) =>
+                answers[index] = await QueryDefaultCommunitiesAsync(hosts[index].IpAddress, token)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+
         var vulnerableCount = 0;
         var checkedCount = 0;
 
-        foreach (var host in hosts)
+        for (var i = 0; i < hosts.Count; i++)
         {
-            var snmpServices = host.Services.Where(s => s.IsOpen && s.Port == 161).ToList();
-            // Also check hosts that may have responded to SNMP during discovery
-            var hasSnmpPort = snmpServices.Count > 0;
-            var hasSnmpInfo = host.SnmpInfo is not null;
+            var host = hosts[i];
+            var (answered, foundCommunities) = answers[i];
+            if (!answered) continue;
 
-            if (!hasSnmpPort && !hasSnmpInfo) continue;
-
-            ct.ThrowIfCancellationRequested();
             checkedCount++;
-            var foundCommunities = new List<string>();
-
-            foreach (var community in DefaultSnmpCommunities)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                var result = await UdpProbeEngine.QuerySnmpAsync(
-                    host.IpAddress, community, DefaultTimeoutMs, ct).ConfigureAwait(false);
-
-                if (result is not null)
-                {
-                    foundCommunities.Add(community);
-                }
-            }
-
             if (foundCommunities.Count > 0)
             {
                 vulnerableCount++;

@@ -15,9 +15,13 @@
  */
 
 using System.Globalization;
+using Heimdall.Core.Network;
 using Heimdall.Core.Security;
 
 namespace Heimdall.App.Services;
+
+/// <summary>The gateway lacks a command the port probe needs, so no port was tested.</summary>
+public sealed class TunnelProbeToolMissingException : Exception;
 
 /// <summary>
 /// Builds the shell commands the network tools send through an SSH tunnel to probe a TCP port.
@@ -36,6 +40,10 @@ internal static class TunnelProbeCommands
     private const string BannerScript = "cat < /dev/tcp/\"$1\"/\"$2\"";
     private const string ConnectSuffix = "2>/dev/null && echo OPEN || echo CLOSED";
     private const string BannerSuffix = "2>/dev/null | head -c";
+    private const int TimeoutExitStatus = 124;
+    private const int BusyBoxTimeoutExitStatus = 143;
+    private const int CannotExecuteExitStatus = 126;
+    private const int CommandNotFoundExitStatus = 127;
 
     /// <summary>True when the host is a hostname or an IPv4 address and the port is in range.</summary>
     internal static bool IsProbeTargetValid(string? host, int port)
@@ -45,6 +53,21 @@ internal static class TunnelProbeCommands
     internal static string BuildConnectCommand(string host, int port)
         => $"timeout {ProbeTimeoutSeconds} bash -c {InputValidator.EscapeShellArg(ConnectScript)} {ScriptPlaceholderName} "
            + $"{BuildArguments(host, port)} {ConnectSuffix}";
+
+    /// <summary>Builds the same probe without a suffix: its exit status is read, not its output.</summary>
+    internal static string BuildFirewallProbeCommand(string host, int port)
+        => $"timeout {ProbeTimeoutSeconds} bash -c {InputValidator.EscapeShellArg(ConnectScript)} {ScriptPlaceholderName} "
+           + BuildArguments(host, port);
+
+    /// <summary>Reads the exit status of the command <see cref="BuildFirewallProbeCommand"/> builds.</summary>
+    /// <exception cref="TunnelProbeToolMissingException">The probe never ran on the gateway.</exception>
+    internal static ProbeStatus ReadFirewallProbeStatus(int? exitStatus) => exitStatus switch
+    {
+        0 => ProbeStatus.Open,
+        TimeoutExitStatus or BusyBoxTimeoutExitStatus => ProbeStatus.Timeout,
+        CannotExecuteExitStatus or CommandNotFoundExitStatus => throw new TunnelProbeToolMissingException(),
+        _ => ProbeStatus.Closed,
+    };
 
     /// <summary>Builds the command that prints up to <paramref name="maxBytes"/> bytes the service sends on connect.</summary>
     internal static string BuildBannerCommand(string host, int port, int maxBytes)

@@ -1031,7 +1031,7 @@ public static class SshConnectionFactory
                     connectionParams.Username,
                     SshAgentAlgorithmSource.BuildSources(
                         [chosenAgentKey],
-                        onSigned: null,
+                        onSigned: connectionParams.OnAgentSigned,
                         onBeforeSign: connectionParams.OnBeforeAgentSign,
                         confirmSign: connectionParams.ConfirmAgentSign,
                         targetHost: connectionParams.HostKeyVerificationHost,
@@ -1049,7 +1049,8 @@ public static class SshConnectionFactory
                     connectionParams.OnBeforeAgentSign,
                     connectionParams.ConfirmAgentSign,
                     declineLedger,
-                    recorder);
+                    recorder,
+                    connectionParams.OnAgentSigned);
             if (agentMethod is not null)
             {
                 methods.Add(agentMethod);
@@ -1494,7 +1495,8 @@ public static class SshConnectionFactory
         Action<ISshAgentKey>? onBeforeSign = null,
         Func<ISshAgentKey, bool>? confirmSign = null,
         SshAgentDeclineLedger? declineLedger = null,
-        SshAuthenticationRecorder? recorder = null)
+        SshAuthenticationRecorder? recorder = null,
+        Action<ISshAgentKey>? onAgentSigned = null)
     {
         ArgumentNullException.ThrowIfNull(agentRegistry);
         declineLedger ??= new SshAgentDeclineLedger();
@@ -1526,6 +1528,7 @@ public static class SshConnectionFactory
                         targetPort,
                         SshAgentKeyFingerprints.Compute(signedKey.PublicKeyBlob))
                     : null;
+                onSigned += onAgentSigned;
 
                 // Algorithm-major order: a refused key costs one attempt per pass, not
                 // three in a row, so a server that counts attempts reaches the later keys.

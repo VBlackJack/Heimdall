@@ -214,21 +214,16 @@ public sealed class FirewallTesterService : IFirewallTesterService
 
         var stopwatch = Stopwatch.StartNew();
 
+        int? exitStatus;
         try
         {
-            var result = await Task.Run(() =>
+            exitStatus = await Task.Run(() =>
             {
-                using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildConnectCommand(host, port));
+                using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildFirewallProbeCommand(host, port));
                 command.CommandTimeout = TimeSpan.FromSeconds(5);
                 command.Execute();
-                return command.Result?.Trim();
+                return command.ExitStatus;
             }, ct).ConfigureAwait(false);
-
-            stopwatch.Stop();
-            var status = string.Equals(result, "OPEN", StringComparison.OrdinalIgnoreCase)
-                ? ProbeStatus.Open
-                : ProbeStatus.Closed;
-            return new FwProbeResult(host, port, status, stopwatch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -239,5 +234,9 @@ public sealed class FirewallTesterService : IFirewallTesterService
             stopwatch.Stop();
             return new FwProbeResult(host, port, ProbeStatus.Timeout, stopwatch.ElapsedMilliseconds);
         }
+
+        stopwatch.Stop();
+        return new FwProbeResult(
+            host, port, TunnelProbeCommands.ReadFirewallProbeStatus(exitStatus), stopwatch.ElapsedMilliseconds);
     }
 }

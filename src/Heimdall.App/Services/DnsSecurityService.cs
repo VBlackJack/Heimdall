@@ -43,6 +43,8 @@ public sealed class DnsSecurityService : IDnsSecurityService
     /// <summary>Executable that resolves DNS records locally.</summary>
     internal const string NslookupExecutableName = "nslookup.exe";
 
+    private const int CannotExecuteExitStatus = 126;
+    private const int CommandNotFoundExitStatus = 127;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
     private static readonly FrozenSet<string> AllowedRecordTypes =
         FrozenSet.ToFrozenSet(
@@ -238,7 +240,7 @@ public sealed class DnsSecurityService : IDnsSecurityService
         }
     }
 
-    private static async Task<string> QueryDnsLocalAsync(string type, string domain, CancellationToken ct)
+    internal static async Task<string> QueryDnsLocalAsync(string type, string domain, CancellationToken ct)
     {
         var psi = CreateNslookupStartInfo(domain, type);
 
@@ -254,6 +256,13 @@ public sealed class DnsSecurityService : IDnsSecurityService
 
             var output = await outputTask.ConfigureAwait(false);
             var error = await errorTask.ConfigureAwait(false);
+            // nslookup.exe says on stderr that it cannot ask for a DNSSEC type, and still writes
+            // its server lines on stdout: both are needed to tell that from "no record".
+            if (type is "DNSKEY" or "RRSIG")
+            {
+                return $"{output}\n{error}";
+            }
+
             return string.IsNullOrWhiteSpace(output) ? error : output;
         }
         finally
@@ -315,7 +324,8 @@ public sealed class DnsSecurityService : IDnsSecurityService
 
                 using var nslookupCommand = client.CreateCommand(CreateNslookupTunnelCommand(type, domain));
                 nslookupCommand.CommandTimeout = CommandTimeout;
-                return nslookupCommand.Execute()?.Trim() ?? string.Empty;
+                var answer = nslookupCommand.Execute()?.Trim() ?? string.Empty;
+                return ReadTunnelAnswer(digCommand.ExitStatus, nslookupCommand.ExitStatus, answer);
             }
             finally
             {
@@ -329,6 +339,18 @@ public sealed class DnsSecurityService : IDnsSecurityService
                 }
             }
         }, ct).ConfigureAwait(false);
+    }
+
+    internal static string ReadTunnelAnswer(int? digExitStatus, int? nslookupExitStatus, string nslookupOutput)
+    {
+        if (nslookupExitStatus is not (CannotExecuteExitStatus or CommandNotFoundExitStatus))
+        {
+            return nslookupOutput;
+        }
+
+        // dig asked and found nothing: a missing fallback changes nothing. Otherwise nothing was
+        // asked, whatever language the shell says it in.
+        return digExitStatus == 0 ? string.Empty : DnsSecurityEvaluationEngine.ToolUnavailableAnswer;
     }
 
     internal static string CreateDigTunnelCommand(string recordType, string domain)
