@@ -40,6 +40,10 @@ public sealed class DnsRecordShapeTests
     [Theory]
     [InlineData("unknown query type: DNSKEY\r\nName:    example.com\r\nAddresses:  192.0.2.10")]
     [InlineData("bash: nslookup: command not found")]
+    [InlineData("nslookup: invalid query type \"DNSKEY\"")]
+    [InlineData("BusyBox v1.31.1 multi-call binary.\n\nUsage: nslookup [HOST] [SERVER]")]
+    [InlineData("nslookup: unrecognized option: type=DNSKEY")]
+    [InlineData("nslookup: invalid option -- 't'")]
     public void Dnssec_ToolThatCannotAsk_IsNotTested_NeitherPassNorMissing(string answer)
     {
         DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer);

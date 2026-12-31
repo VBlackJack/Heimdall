@@ -297,6 +297,11 @@ public static partial class DnsSecurityEvaluationEngine
         raw is not null &&
         (raw.Contains("unknown query type", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains(ToolUnavailableAnswer, StringComparison.OrdinalIgnoreCase) ||
+         // BusyBox: the type is refused, or older builds reject the option or print their usage.
+         raw.Contains("invalid query type", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("Usage: nslookup", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("nslookup: invalid option", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("nslookup: unrecognized option", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("nslookup: not found", StringComparison.OrdinalIgnoreCase));
 
     // ── Evaluators ───────────────────────────────────────────────────
