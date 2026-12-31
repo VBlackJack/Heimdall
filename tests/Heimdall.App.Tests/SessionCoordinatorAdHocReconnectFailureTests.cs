@@ -83,13 +83,20 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Single(harness.Main.Connection.ActiveSessions);
     }
 
-    // The tab is there while the attempt runs, and closing it cancels the connect.
-    [Fact]
-    public async Task Reconnect_OfAQuickConnectTab_KeepsATabDuringTheAttempt_AndClosingItCancels()
+    // The tab is there while the attempt runs, and closing it cancels the connect. The cancelled
+    // attempt ends after the tab has left the strip, as with the real handlers: nothing comes back.
+    // What it ends with does not matter, a handler can fail on a resource the cancel took away.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reconnect_OfAQuickConnectTab_KeepsATabDuringTheAttempt_AndClosingItCancels(
+        bool failsOtherwise)
     {
         using TestHarness harness = TestHarness.Create();
         (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
         ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        TaskCompletionSource<Exception> ending = new();
+        ssh.LateCancellation = ending;
 
         harness.Main.Session.ReconnectSession(source);
         CancellationToken attempt = await ssh.Started.Task.WaitAsync(TestTimeout);
@@ -101,8 +108,39 @@ public sealed partial class SessionCoordinatorPreMountTests
         await harness.Main.Connection.CloseSessionAsync(pending, DisconnectReason.TabClose, confirm: false);
 
         Assert.True(attempt.IsCancellationRequested);
-        await Task.Delay(200);
         Assert.Empty(harness.Main.Connection.ActiveSessions);
+        string statusAfterClose = harness.Main.StatusText;
+        ending.SetResult(failsOtherwise ? new System.IO.IOException() : new OperationCanceledException(attempt));
+        await Task.Delay(200);
+
+        Assert.Empty(harness.Main.Connection.ActiveSessions);
+        Assert.Equal(statusAfterClose, harness.Main.StatusText);
+    }
+
+    // Reconnect chosen on a tab that is still connecting replaces the attempt: one tab remains.
+    [Fact]
+    public async Task Reconnect_OfAConnectingQuickConnectTab_LeavesOneTab()
+    {
+        using TestHarness harness = TestHarness.Create();
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        TaskCompletionSource<Exception> ending = new();
+        ssh.LateCancellation = ending;
+
+        harness.Main.Session.ReconnectSession(source);
+        CancellationToken first = await ssh.Started.Task.WaitAsync(TestTimeout);
+        SessionTabViewModel pending = Assert.Single(harness.Main.Connection.ActiveSessions);
+        ssh.Reset();
+        ssh.LateCancellation = null;
+
+        harness.Main.Session.ReconnectSession(pending);
+        await ssh.Started.Task.WaitAsync(TestTimeout);
+        SessionTabViewModel replacement = Assert.Single(harness.Main.Connection.ActiveSessions);
+        ending.SetResult(new OperationCanceledException(first));
+        await Task.Delay(200);
+
+        Assert.Same(replacement, Assert.Single(harness.Main.Connection.ActiveSessions));
+        Assert.False(replacement.HasFailureDetails);
     }
 
     // Between and during attempts it is one tab, which does not leave the strip.

@@ -2264,10 +2264,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SessionTabViewModel? pendingTab = null;
         SessionTabViewModel? failedTab;
         AppSettings settings;
+
+        // Taken once: closing the tab forgets its source before cancelling it, so a later lookup
+        // answers None.
+        CancellationToken tabToken = CancellationToken.None;
         try
         {
             settings = await _configManager.LoadSettingsAsync();
             pendingTab = await PrepareAdHocReconnectTabAsync(tab, snapshot, runtimeProfile, settings);
+            tabToken = _main.Split.GetSessionToken(pendingTab);
 
             failedTab = await ConnectAdHocProfileAsync(
                 snapshot,
@@ -2277,10 +2282,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 seedAttempt,
                 pendingTab);
         }
-        catch (OperationCanceledException)
-            when (pendingTab is not null && _main.Split.GetSessionToken(pendingTab).IsCancellationRequested)
+        catch (Exception) when (tabToken.IsCancellationRequested)
         {
-            // The user closed the tab while it was connecting.
+            // The user closed the tab while it was connecting: however the attempt ended, there is
+            // nothing to show for it.
             return;
         }
         catch (Exception ex)

@@ -536,6 +536,12 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         }
 
         /// <summary>
+        /// When set, the next attempt behaves like the real handlers on a cancel: it does not end
+        /// inside the call that cancelled it, but later, with the exception the test gives here.
+        /// </summary>
+        public TaskCompletionSource<Exception>? LateCancellation { get; set; }
+
+        /// <summary>
         /// The profile instance the last connection attempt was handed, kept by reference so tests
         /// can observe what the coordinator actually built rather than a copy of it.
         /// </summary>
@@ -557,7 +563,24 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             LastSettings = settings;
             LastRdpModeOverride = rdpModeOverride;
             Started.TrySetResult(ct);
-            return Result.Task.WaitAsync(ct);
+            return LateCancellation is { } late
+                ? EndLateOnCancelAsync(Result.Task.WaitAsync(ct), late.Task, ct)
+                : Result.Task.WaitAsync(ct);
+        }
+
+        private static async Task<ConnectionResult> EndLateOnCancelAsync(
+            Task<ConnectionResult> attempt,
+            Task<Exception> ending,
+            CancellationToken ct)
+        {
+            try
+            {
+                return await attempt;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw await ending;
+            }
         }
     }
 
