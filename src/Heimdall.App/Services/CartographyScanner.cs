@@ -215,6 +215,8 @@ public sealed class CartographyScanner : ICartographyScanner
         var probedPorts = probedPortList.ToHashSet();
 
         HashSet<string> aliveHosts;
+        // Addresses that gave a sign of life. The others are probed, but listed only if something is found.
+        var answeredHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (profile.SkipPing)
         {
@@ -236,6 +238,8 @@ public sealed class CartographyScanner : ICartographyScanner
             {
                 aliveHosts.Add(ip);
             }
+
+            answeredHosts.UnionWith(aliveHosts);
 
             if (aliveHosts.Count == 0)
             {
@@ -313,7 +317,11 @@ public sealed class CartographyScanner : ICartographyScanner
                 openServices,
                 roles.FirstOrDefault(),
                 roles);
-            hosts.Add(hostResult);
+            var listed = ShouldListTunnelHost(answeredHosts.Contains(ip), hostResult);
+            if (listed)
+            {
+                hosts.Add(hostResult);
+            }
 
             completed++;
             Report(onProgress, new CartographyScanProgress
@@ -329,7 +337,7 @@ public sealed class CartographyScanner : ICartographyScanner
                 IsIndeterminate = false,
                 Completed = completed,
                 Total = targetsInOrder.Count,
-                CompletedHost = hostResult,
+                CompletedHost = listed ? hostResult : null,
             });
         }
 
@@ -347,6 +355,9 @@ public sealed class CartographyScanner : ICartographyScanner
             orderedHosts,
             vlans);
     }
+
+    internal static bool ShouldListTunnelHost(bool answered, HostScanResult host)
+        => answered || host.HasMeaningfulData;
 
     /// <summary>
     /// Runs a batch ping sweep on the remote gateway.

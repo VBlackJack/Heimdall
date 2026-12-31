@@ -38,6 +38,8 @@ public static class TunnelOutputParser
     public const int MaxHostnameLength = 253;
 
     private const string PointerMarker = "domain name pointer";
+    private const string IncompleteArpFlags = "0x0";
+    private const string IncompleteArpMarker = "incomplete";
     private const char ReverseDnsSeparator = '|';
 
     /// <summary>
@@ -85,7 +87,7 @@ public static class TunnelOutputParser
         foreach (var line in Lines(output))
         {
             var parts = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 1 && subnetIps.Contains(parts[0]))
+            if (parts.Length >= 1 && subnetIps.Contains(parts[0]) && !IsUnresolvedArpEntry(parts))
             {
                 discovered.Add(parts[0]);
             }
@@ -93,6 +95,12 @@ public static class TunnelOutputParser
 
         return discovered;
     }
+
+    // An address that was asked for and never answered stays in the table, without a hardware
+    // address: flags 0x0 in /proc/net/arp, "(incomplete)" or "<incomplete>" in arp -n.
+    private static bool IsUnresolvedArpEntry(string[] parts) =>
+        (parts.Length > 2 && parts[2] == IncompleteArpFlags) ||
+        parts.Any(part => part.Trim('(', ')', '<', '>', '\r') == IncompleteArpMarker);
 
     /// <summary>
     /// The host names of <c>address|host output</c> lines, for the addresses that were asked about.
