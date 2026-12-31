@@ -72,6 +72,38 @@ public class SessionTreeView : TreeView
         set => SetValue(SelectionHostProperty, value);
     }
 
+    /// <summary>
+    /// Whether session rows show their second line, the one that says why a search found them.
+    /// </summary>
+    /// <remarks>
+    /// Set on the tree and inherited by its rows, so that a new row knows its height the first time
+    /// it is measured. A binding that looks for the tree among the row's ancestors is answered only
+    /// after the layout: the row was laid out with the line, then without it, and since the panel
+    /// estimates the rows it has not shown from the ones it has, each correction moved the list and
+    /// brought in other new rows. With folders of very unequal sizes that never ended, and the
+    /// window froze.
+    /// </remarks>
+    public static readonly DependencyProperty ShowsSearchContextProperty =
+        DependencyProperty.RegisterAttached(
+            "ShowsSearchContext",
+            typeof(bool),
+            typeof(SessionTreeView),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+
+    /// <summary>Reads <see cref="ShowsSearchContextProperty"/>.</summary>
+    public static bool GetShowsSearchContext(DependencyObject element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return (bool)element.GetValue(ShowsSearchContextProperty);
+    }
+
+    /// <summary>Sets <see cref="ShowsSearchContextProperty"/>.</summary>
+    public static void SetShowsSearchContext(DependencyObject element, bool value)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        element.SetValue(ShowsSearchContextProperty, value);
+    }
+
     protected override DependencyObject GetContainerForItemOverride() => new SessionTreeViewItem();
 
     protected override bool IsItemItsOwnContainerOverride(object item) => item is SessionTreeViewItem;
