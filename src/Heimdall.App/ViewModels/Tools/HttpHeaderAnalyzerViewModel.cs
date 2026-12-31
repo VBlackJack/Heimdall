@@ -191,6 +191,13 @@ public sealed partial class HttpHeaderAnalyzerViewModel : ObservableObject, IDis
             ShowError = true;
             ErrorText = L("ToolHttpHeadersErrorTimeout");
         }
+        catch (HttpHeaderFetchException ex)
+        {
+            _lastErrorKey = ex.MessageKey;
+            _lastErrorArgs = ex.MessageArgs;
+            ShowError = true;
+            ErrorText = string.Format(L(ex.MessageKey), ex.MessageArgs);
+        }
         catch (Exception ex)
         {
             _lastErrorKey = "ToolHttpHeadersErrorConnection";
