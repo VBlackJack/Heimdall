@@ -6158,6 +6158,7 @@
   "ToolFwA11yCell": "{0} puerto {1}: {2}",
   "ToolFwEmptyState": "Introduce destinos y puertos para probar las reglas del cortafuegos",
   "ToolFwErrorNoHosts": "Introduce al menos un host de destino.",
+  "ToolFwErrorProbeToolMissing": "La puerta de enlace no tiene bash o timeout, por lo que no se prob\u00f3 ning\u00fan puerto.",
   "ToolFwErrorNoPorts": "Introduce al menos un puerto.",
   "ToolFwTestHostsPlaceholder": "Un host por l\u00ednea\n192.168.1.1\nservidor.local",
   "ToolFwColHost": "Host",

@@ -180,6 +180,15 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
                 UpdateCountsAndSummary();
             }
         }
+        catch (TunnelProbeToolMissingException)
+        {
+            lock (_lock)
+            {
+                MarkFinished(run);
+            }
+
+            SetError(() => L("ToolFwErrorProbeToolMissing"));
+        }
         catch (Exception ex)
         {
             lock (_lock)
