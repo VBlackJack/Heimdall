@@ -301,6 +301,28 @@ public sealed class NotesToolSaveRaceTests
     private static string BetaPath(FakeNotesStorage storage)
         => storage.Paths.First(path => path.EndsWith("beta.md", StringComparison.OrdinalIgnoreCase));
 
+    [Fact]
+    public async Task ATabComingBackWhileAnotherNoteOpens_DoesNotPutTheOldTextUnderIt()
+    {
+        FakeNotesStorage storage = CreateStorage();
+        NotesToolViewModel vm = await CreateViewModelAsync(storage);
+        string alpha = AlphaPath(storage);
+        string beta = BetaPath(storage);
+        await vm.ReloadAsync(alpha);
+        TaskCompletionSource gate = storage.MutationGate = NewGate();
+
+        // A move that fails holds the mutation gate and leaves the open note where it was.
+        Task move = vm.MoveNoteToFolderAsync(alpha, Path.Combine(storage.NotesRootPath, "archive"));
+        Task reload = vm.ReloadIfChangedOnDiskAsync();
+        await vm.OpenNoteCommand.ExecuteAsync(beta);
+        gate.SetException(new IOException("held"));
+        await Assert.ThrowsAsync<IOException>(() => move.WaitAsync(WaitLimit));
+        await reload.WaitAsync(WaitLimit);
+
+        Assert.Equal(beta, vm.CurrentNotePath);
+        Assert.Equal("# Beta\nbeta", vm.CurrentMarkdown);
+    }
+
     private static FakeNotesStorage CreateStorage()
         => new(
             Path.Combine(Path.GetTempPath(), $"heimdall-notes-fake-{Guid.NewGuid():N}"),

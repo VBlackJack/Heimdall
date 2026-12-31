@@ -58,6 +58,9 @@ internal sealed class NoteFileWriter
         TimeSpan.FromMilliseconds(450),
     ];
 
+    /// <summary>The same waits, for a read of a note that another program holds.</summary>
+    internal static IReadOnlyList<TimeSpan> RetryDelays => PublishRetryDelays;
+
     private readonly Action<string>? _afterStaging;
 
     public NoteFileWriter()
@@ -220,7 +223,7 @@ internal sealed class NoteFileWriter
     private static void UnmarkStaged(string tempPath)
         => File.SetAttributes(tempPath, FileAttributes.Normal);
 
-    private static bool IsTransient(Exception exception) =>
+    internal static bool IsTransient(Exception exception) =>
         exception is IOException or UnauthorizedAccessException;
 
     private static string CreateTempPath(string targetPath)

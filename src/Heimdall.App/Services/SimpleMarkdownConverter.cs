@@ -282,8 +282,7 @@ public static partial class SimpleMarkdownConverter
 
             if (indent > baseIndent)
             {
-                var nestedOrdered = OrderedItemRegex().IsMatch(line);
-                index = AppendList(lines, index, builder, nestedOrdered);
+                index = AppendIndentedContent(lines, index, builder);
                 continue;
             }
 
@@ -334,6 +333,29 @@ public static partial class SimpleMarkdownConverter
 
         builder.AppendLine(ordered ? "</ol>" : "</ul>");
         return index;
+    }
+
+    /// <summary>
+    /// Appends what is indented under an open list item: a nested list, a fenced code block, or
+    /// otherwise a continuation line of the item. Always consumes at least one line.
+    /// </summary>
+    private static int AppendIndentedContent(IReadOnlyList<string> lines, int index, StringBuilder builder)
+    {
+        var line = lines[index];
+        var ordered = OrderedItemRegex().IsMatch(line);
+        if (ordered || TaskItemRegex().IsMatch(line) || BulletItemRegex().IsMatch(line))
+        {
+            return AppendList(lines, index, builder, ordered);
+        }
+
+        var fence = FenceRegex().Match(line);
+        if (fence.Success)
+        {
+            return AppendCodeBlock(lines, index, fence.Groups["lang"].Value, builder);
+        }
+
+        builder.Append("<br />").Append(ConvertInline(line.Trim()));
+        return index + 1;
     }
 
     private static int GetIndentLevel(string line)
