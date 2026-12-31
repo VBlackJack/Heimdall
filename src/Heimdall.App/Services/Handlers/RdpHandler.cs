@@ -73,6 +73,13 @@ internal sealed class RdpHandler : IProtocolHandler
     /// </summary>
     internal static readonly TimeSpan StaleRdpArtifactMaxAge = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// Log reason shared by both in-flight refusals, so the log does not reveal whether the
+    /// account or the password differed.
+    /// </summary>
+    private const string EarlierLaunchInFlightLogReason =
+        "an earlier launch to this host is still in flight";
+
     public RdpHandler(
         ITunnelService tunnelService,
         ConnectionStateMachine connectionSm,
@@ -356,28 +363,44 @@ internal sealed class RdpHandler : IProtocolHandler
                         RdpSessionDiagnosticFactory.FromCredentialWriteFailure(credentialError));
                 }
 
-                if (credentialOutcome == Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightForAnotherAccount)
+                switch (credentialOutcome)
                 {
-                    // The entry an earlier launch of this process staged for another account is
-                    // still waiting to be read. Launching now would open this session as that
-                    // account, so the user retries once the earlier launch has consumed it.
-                    Core.Logging.FileLogger.Warn(
-                        $"RDP launch for {profileTag} refused: an earlier launch for another account is still in flight");
-                    return new ConnectionResult(
-                        false,
-                        _localizer["RdpErrorLaunchInFlightForAnotherAccount"],
-                        null);
-                }
+                    case Heimdall.Rdp.DomainCredentialWriteOutcome.Written:
+                        credentialCleanupTarget = credentialTarget;
+                        credentialOwnershipMarker = ownershipMarker;
+                        break;
 
-                if (credentialOutcome == Heimdall.Rdp.DomainCredentialWriteOutcome.Written)
-                {
-                    credentialCleanupTarget = credentialTarget;
-                    credentialOwnershipMarker = ownershipMarker;
-                }
-                else
-                {
-                    warning = _localizer["RdpExistingWindowsCredentialNotice"];
-                    rdpPassword = null;
+                    case Heimdall.Rdp.DomainCredentialWriteOutcome.ExistingEntryKept:
+                        warning = _localizer["RdpExistingWindowsCredentialNotice"];
+                        rdpPassword = null;
+                        break;
+
+                    case Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightForAnotherAccount:
+                        // The entry an earlier launch of this process staged for another account
+                        // is still waiting to be read. Launching now would open this session as
+                        // that account, so the user retries once the earlier launch has consumed it.
+                        Core.Logging.FileLogger.Warn(
+                            $"RDP launch for {profileTag} refused: {EarlierLaunchInFlightLogReason}");
+                        return new ConnectionResult(
+                            false,
+                            _localizer["RdpErrorLaunchInFlightForAnotherAccount"],
+                            null);
+
+                    case Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword:
+                        Core.Logging.FileLogger.Warn(
+                            $"RDP launch for {profileTag} refused: {EarlierLaunchInFlightLogReason}");
+                        return new ConnectionResult(
+                            false,
+                            _localizer["RdpErrorLaunchInFlightWithAnotherPassword"],
+                            null);
+
+                    default:
+                        Core.Logging.FileLogger.Warn(
+                            $"RDP launch for {profileTag} refused: unknown credential staging outcome");
+                        return new ConnectionResult(
+                            false,
+                            _localizer["RdpErrorStoreCredentials"],
+                            null);
                 }
             }
 

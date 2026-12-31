@@ -699,8 +699,14 @@ Quand un lancement de ce même processus vers le même hôte est encore dans sa 
 lancement vivant et a déposé l'entrée pour un autre compte, ou pour un compte que l'entrée ne
 nomme pas lisiblement, un second lancement externe est refusé avec un message au lieu de
 laisser cette entrée en place : mstsc l'aurait lue et ouvert la session sous le premier
-compte. Un second lancement pour le même compte (comparé sans tenir compte de la casse)
-conserve l'entrée et se poursuit, comme avant.
+compte. Il en va de même pour le même compte (comparé sans tenir compte de la casse) avec un
+autre mot de passe : l'entrée nomme l'hôte sans son port, donc deux machines derrière une même
+adresse la partagent, et la seconde aurait reçu le mot de passe de la première. Windows ne laisse
+aucune application relire ce mot de passe : Heimdall garde donc en mémoire une empreinte à clé de
+ce qu'il a déposé, avec une clé créée à chaque démarrage, jusqu'à la disparition de l'entrée.
+Cette empreinte n'est jamais journalisée ni enregistrée. Un second lancement avec le même compte
+et le même mot de passe conserve l'entrée et se poursuit, comme avant. Un lancement qui ne dépose
+aucun mot de passe n'est pas comparé.
 
 Windows ne conserve qu'**une seule** empreinte de serveur RDP par nom d'hôte.
 Derrière un même nom il y a pourtant souvent plusieurs machines - un pool de

@@ -453,7 +453,7 @@ Changing the interface language also translates what an open tool already shows 
 - Plink fallback sessions enforce pinned `-hostkey` fingerprints from the shared trust store and refuse to launch when Heimdall cannot resolve a pinned/probed fingerprint safely
 - Credential broker autofill requires an RDP host-title match before injecting a password into an external client's prompt; inside Heimdall, the prompt of an embedded session is matched by the window that owns it, so two sessions prompting at once each fill their own
 - Known security limitations and threat model notes are tracked in [docs/SECURITY.md](SECURITY.md)
-- Session-scoped CredMan entries with deterministic cleanup: released after the cleanup delay, flushed when Heimdall exits, and swept at startup and before every external launch when an earlier process left one behind. A second external launch to the same host with another account is refused while the first one's entry is live
+- Session-scoped CredMan entries with deterministic cleanup: released after the cleanup delay, flushed when Heimdall exits, and swept at startup and before every external launch when an earlier process left one behind. A second external launch to the same host with another account, or with the same account and another password, is refused while the first one's entry is live. The entry does not name the port, so this includes two machines behind one address
 
 ### Import and Migration
 - Migration from Heimdall v1 (DPAPI-encrypted credentials preserved)

@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2026-12-31: Two external Remote Desktop launches no longer mix their passwords
+
+### Connections, tabs and panes
+
+- External Remote Desktop: two machines behind one address, on two ports, with the same user name and two passwords, no longer mix their passwords. Launched one right after the other, the second machine could be sent the password of the first, and refuse the sign-in. The second launch is now refused with a message asking you to retry in a few seconds. With Connect all, that session is counted among the failures, without the reason. Two launches with the same password are unaffected.
+- The troubleshooting guide explains the two messages that refuse such a launch, and what to do.
+
 ## 2026-12-31: The tree no longer freezes, probes off by default, and a full review
 
 ### Session tree

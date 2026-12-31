@@ -89,6 +89,7 @@ Index de tous les problèmes rencontrés pendant le développement et de leurs s
 72. [SSH - "Le certificat d'hôte présenté par le serveur est invalide, expiré ou ne correspond pas au nom d'hôte"](#ssh-host-certificate-refused)
 73. [SSH - "L'agent SSH n'a pas répondu à temps à la demande de signature"](#ssh-agent-sign-timeout)
 74. [SSH - OpenSSH refuse une clé privée générée par une ancienne version de Heimdall](#ssh-old-private-key-refused)
+75. [RDP externe - "Un lancement vers cet hôte ... est encore en cours"](#rdp-external-launch-in-flight)
 
 ---
 
@@ -1457,3 +1458,20 @@ Un certificat encore valide qui ne porte qu'un motif correspondant (`*.example.c
 ```
 
 Un éditeur de texte ne convient que s'il ajoute un saut de ligne Unix (LF) : OpenSSH refuse aussi le fichier avec un saut de ligne Windows (CRLF). Vous pouvez aussi faire tourner la clé.
+
+---
+
+<a id="rdp-external-launch-in-flight"></a>
+## 75. RDP externe - "Un lancement vers cet hôte ... est encore en cours"
+
+**Symptôme** : une session en mode Externe (mstsc.exe) ne s'ouvre pas, et Heimdall indique "Un lancement vers cet hôte avec le même compte mais un autre mot de passe est encore en cours. Réessayez dans quelques secondes." ou "Un lancement vers cet hôte avec un autre compte est encore en cours. Réessayez dans quelques secondes."
+
+**Cause racine** : une autre session externe vers la même adresse vient d'être lancée. Windows garde un seul mot de passe par adresse, sans le port : deux machines derrière une même adresse le partagent. Heimdall refuse le second lancement tant que le premier mot de passe n'est pas retiré, au lieu d'envoyer ce mot de passe à la seconde machine. Rien ne redémarre tout seul. Par défaut, cela prend 10 secondes après le premier lancement.
+
+**Solution** :
+
+1. Attendez une dizaine de secondes, puis reconnectez-vous.
+2. Avec **Tout connecter**, la session refusée est seulement comptée parmi les échecs : reconnectez-la seule.
+3. Si vous ouvrez souvent les deux ensemble, utilisez le mode Intégré pour l'une d'elles, ou donnez à chaque machine son propre nom (deux noms DNS pour la même adresse). Si le certificat de la machine ne porte pas ce nom, mstsc.exe peut afficher un avertissement, ou refuser la connexion quand l'authentification serveur stricte est activée.
+
+Le délai se trouve dans `Paramètres > RDP > Comportement`, dans la section repliée **Timeouts avancés** : **Délai de nettoyage du fichier .rdp et des identifiants (mode externe)**. Un délai plus court laisse moins de temps à mstsc.exe pour lire le mot de passe.

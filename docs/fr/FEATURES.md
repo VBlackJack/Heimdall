@@ -453,7 +453,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
 - Les sessions de repli Plink imposent des empreintes `-hostkey` épinglées issues du magasin de confiance partagé et refusent de se lancer quand Heimdall ne peut pas résoudre une empreinte épinglée ou sondée en toute sécurité
 - Le remplissage automatique via le broker d'identifiants exige une correspondance du titre de l'hôte RDP avant d'injecter un mot de passe dans l'invite d'un client externe ; dans Heimdall, l'invite d'une session embarquée est reconnue par la fenêtre qui la possède, donc deux sessions qui invitent en même temps remplissent chacune la leur
 - Les limitations de sécurité connues et les notes de modèle de menace sont suivies dans [docs/fr/SECURITY.md](SECURITY.md)
-- Entrées CredMan circonscrites à la session, avec nettoyage déterministe : supprimées après le délai de nettoyage, vidées à la fermeture de Heimdall, et balayées au démarrage et avant chaque lancement externe quand un processus précédent en a laissé une. Un second lancement externe vers le même hôte avec un autre compte est refusé tant que l'entrée du premier est vivante
+- Entrées CredMan circonscrites à la session, avec nettoyage déterministe : supprimées après le délai de nettoyage, vidées à la fermeture de Heimdall, et balayées au démarrage et avant chaque lancement externe quand un processus précédent en a laissé une. Un second lancement externe vers le même hôte avec un autre compte, ou avec le même compte et un autre mot de passe, est refusé tant que l'entrée du premier est vivante. L'entrée ne porte pas le port : cela comprend donc deux machines derrière une même adresse
 
 ### Import et migration
 - Migration depuis Heimdall v1 (identifiants chiffrés DPAPI préservés)

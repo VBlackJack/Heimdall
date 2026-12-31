@@ -628,8 +628,13 @@ Windows does not provide conditional credential deletion against changes by unre
 When a launch of this same process to the same host is still within its live window and staged
 the entry for another account, or for an account the entry does not name readably, a second
 external launch is refused with a message instead of leaving that entry in place: mstsc would
-have read it and signed in as the first account. A second launch for the same account
-(compared without case) keeps the entry and proceeds, as before.
+have read it and signed in as the first account. The same applies to the same account (compared
+without case) with another password: the entry names the host without its port, so two machines
+behind one address share it, and the second would have received the password of the first. Windows
+does not let an application read that password back, so Heimdall keeps in memory a keyed hash of
+what it staged, with a key made at each start, until the entry is gone. The hash is never logged or
+stored. A second launch with the same account and the same password keeps the entry and proceeds,
+as before. A launch that stages no password is not compared.
 
 Windows keeps exactly **one** RDP server thumbprint per host name. Behind a
 single name there is often more than one machine - a pool of domain

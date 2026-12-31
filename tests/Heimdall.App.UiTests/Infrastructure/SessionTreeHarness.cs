@@ -20,6 +20,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Threading;
 using System.Xml.Linq;
@@ -39,6 +40,7 @@ internal sealed class SessionTreeHarness
     private const int FourFolderServerCount = 8;
     private const double TreeHeight = 240;
     private const string RowStyleKey = "ShippedSessionRowStyle";
+    private const int MaxKeyboardRecoveries = 3;
 
     /// <summary>
     /// Four root folders of eight sessions, the third one closed: 28 rows, more than two pages.
@@ -160,18 +162,25 @@ internal sealed class SessionTreeHarness
         TreeViewItem row = RowOf(item);
         Keyboard.Focus(row);
         PumpDispatcher();
-        Assert.True(row.IsKeyboardFocused, "the row must take the keyboard focus");
+        int recoveries = RecoverKeyboardFromAnotherProcess();
+        Assert.True(
+            row.IsKeyboardFocused,
+            $"the row must take the keyboard focus; the focus is on {Describe(FocusedItem())}, "
+                + $"the keyboard was taken back {recoveries} time(s), "
+                + $"and the window {(HasKeyboard() ? "has" : "does not have")} it now");
         return row;
     }
 
     public void AssertStartingRow(TreeViewItem row)
     {
+        RecoverKeyboardFromAnotherProcess();
         Assert.True(row.IsKeyboardFocused, "the starting row must have the keyboard focus");
         Assert.False(row.IsSelected, "the starting row must not carry the native selection flag");
     }
 
     public void Press(Key key)
     {
+        RecoverKeyboardFromAnotherProcess();
         PresentationSource source = PresentationSource.FromVisual(Window)
             ?? throw new InvalidOperationException("The window has no presentation source.");
         KeyEventArgs down = new(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
@@ -180,6 +189,7 @@ internal sealed class SessionTreeHarness
         };
         InputManager.Current.ProcessInput(down);
         PumpDispatcher();
+        RecoverKeyboardFromAnotherProcess();
     }
 
     public void AssertFocused(object expected)
@@ -188,6 +198,29 @@ internal sealed class SessionTreeHarness
         Assert.True(
             ReferenceEquals(expected, actual),
             $"focus expected on {Describe(expected)}, was on {Describe(actual)}");
+    }
+
+    private bool HasKeyboard() => WindowNative.GetFocus() == new WindowInteropHelper(Window).Handle;
+
+    /// <summary>
+    /// Takes the keyboard back when another process took it, as a test process showing a window on
+    /// the same desktop does: this thread then sees no focused window at all. A focus on another
+    /// window of this thread is left for the test to judge.
+    /// </summary>
+    /// <returns>How many times the keyboard was taken back.</returns>
+    private int RecoverKeyboardFromAnotherProcess()
+    {
+        int recoveries = 0;
+        while (recoveries < MaxKeyboardRecoveries && WindowNative.GetFocus() == IntPtr.Zero)
+        {
+            // WPF restores the element focused at the loss or, if the focus had already left every
+            // row, the last focused row: a drop at that very instant goes unseen in that run.
+            WindowNative.SetFocus(new WindowInteropHelper(Window).Handle);
+            PumpDispatcher();
+            recoveries++;
+        }
+
+        return recoveries;
     }
 
     private void OnSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
