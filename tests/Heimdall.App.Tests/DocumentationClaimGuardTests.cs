@@ -33,6 +33,16 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("docs/fr/TROUBLESHOOTING.md", "user:password@host")]
     [InlineData("docs/TROUBLESHOOTING.md", "QuickConnectOverlay.xaml.cs")]
     [InlineData("docs/fr/TROUBLESHOOTING.md", "QuickConnectOverlay.xaml.cs")]
+    [InlineData("docs/TROUBLESHOOTING.md", "CitrixStoreBrowsePath")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "CitrixStoreBrowsePath")]
+    [InlineData("docs/TROUBLESHOOTING.md", "cdn.jsdelivr.net")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "cdn.jsdelivr.net")]
+    [InlineData("docs/TROUBLESHOOTING.md", "Settings > X11 Server Path")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "Settings > X11 Server Path")]
+    [InlineData("docs/TROUBLESHOOTING.md", "not yet implemented")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "non encore impl\u00e9ment\u00e9e")]
+    [InlineData("docs/TROUBLESHOOTING.md", "default: 500ms")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "par d\u00e9faut : 500 ms")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);

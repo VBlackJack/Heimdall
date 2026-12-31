@@ -514,14 +514,14 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : la connexion Citrix échoue immédiatement avec une erreur indiquant que `storebrowse.exe` est introuvable.
 
-**Cause racine** : Citrix Workspace App n'est pas installé, ou l'est dans un emplacement non standard. Le chemin de détection par défaut est `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\storebrowse.exe`.
+**Cause racine** : Citrix Workspace App n'est pas installé, ou l'est dans un emplacement non standard. Heimdall cherche `storebrowse.exe` dans `%ProgramFiles(x86)%\Citrix\ICA Client\AuthManager` et `%ProgramFiles(x86)%\Citrix\ICA Client` (et les mêmes dossiers sous `%ProgramFiles%`), puis `SelfService.exe`, puis parcourt le `PATH`.
 
 **Solution** :
 1. Vérifier que Citrix Workspace App est installé (téléchargement chez Citrix)
-2. En cas d'installation dans un emplacement personnalisé, renseigner `CitrixStoreBrowsePath` dans Settings > Paths avec le chemin complet de `storebrowse.exe`
+2. Si `storebrowse.exe` est installé ailleurs, ajouter son dossier au `PATH` ; aucun réglage ne remplace son emplacement. Le réglage `Chemin de SelfService.exe (optionnel)` sous `Paramètres > Avancé > Outils et intégrations` ne sert qu'au lancement depuis le cache Citrix local
 3. Vérifier que la version de Citrix Workspace App est à jour - les versions anciennes peuvent ne pas fournir la CLI `storebrowse.exe`
 
-**Fichiers** : `ConnectionService.Citrix.cs`
+**Fichiers** : `Services/Handlers/CitrixHandler.cs`
 
 ---
 
@@ -584,13 +584,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : redimensionner la fenêtre de l'application provoque une brève déconnexion/reconnexion de la session RDP embarquée, avec un scintillement visible ou un écran noir momentané.
 
-**Cause racine** : l'appel à `UpdateResolution()` déclenche une reconnexion RDP lorsque le delta de résolution dépasse le seuil. Si le délai d'anti-rebond est trop court ou le seuil de delta trop bas, un redimensionnement rapide de la fenêtre entraîne des reconnexions répétées.
+**Cause racine** : quand la résolution dynamique est active, Heimdall envoie la nouvelle taille à la session une fois que la fenêtre a cessé de changer pendant 1 seconde, et seulement si la largeur ou la hauteur a varié d'au moins 50 px. Quand le serveur ne peut pas appliquer le changement à chaud, la session se reconnecte.
 
 **Solution** :
-1. Augmenter l'intervalle d'anti-rebond du redimensionnement (par défaut : 500 ms). Une valeur de 800 à 1000 ms réduit les reconnexions pendant un redimensionnement actif
-2. Augmenter le seuil minimal de delta de résolution - les petites variations (moins de 50 px dans l'une ou l'autre dimension) doivent être totalement ignorées
-3. Vérifier que `_allowResolutionUpdates` reste soumis au délai de stabilisation après connexion (`RdpResizeEnableDelayMs`, 10000 ms par défaut)
-4. Si le problème persiste, vérifier qu'`OnResizeTimerTick` compare bien avec la DERNIÈRE RÉSOLUTION APPLIQUÉE, et non avec la dernière demandée
+1. Il n'y a rien à régler : l'attente de 1 seconde et le seuil de 50 px sont fixes
+2. Pour qu'une session ne suive pas la taille de la fenêtre, décocher `Autoriser la résolution dynamique` dans la boîte de dialogue de la session
+3. Juste après une connexion, les redimensionnements sont retenus pendant `RdpResizeEnableDelayMs` (10000 ms par défaut), le temps que la session se stabilise
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
 
@@ -601,12 +600,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : l'onglet VNC affiche l'erreur "noVNC Library Unavailable" au lieu du bureau distant.
 
-**Cause racine** : la bibliothèque JavaScript noVNC est chargée depuis un CDN (`cdn.jsdelivr.net`). Dans un environnement hors ligne ou à réseau restreint, l'import échoue.
+**Cause racine** : la bibliothèque JavaScript noVNC est livrée avec Heimdall (`Assets/vnc/`, importée par `Assets/vnc.html`), aucun accès à Internet n'est donc nécessaire. L'erreur signifie que ces fichiers n'ont pas pu être chargés, par exemple après une copie incomplète ou un fichier retiré par un autre programme.
 
 **Solution** :
-1. Vérifier que la machine dispose d'une connectivité Internet
-2. Pour les environnements isolés, télécharger noVNC depuis `https://github.com/novnc/noVNC/releases` et placer les fichiers dans `Assets/vnc/`. Modifier `vnc.html` pour importer depuis le chemin local au lieu du CDN
-3. L'application affiche un message d'erreur explicite avec des instructions lorsque le CDN est injoignable
+1. Vérifier que `Assets\vnc\core\rfb.js` existe dans le dossier d'installation de Heimdall
+2. Si des fichiers manquent, réinstaller Heimdall ou extraire de nouveau le zip
+3. Le panneau d'erreur affiche la raison remontée par l'import
 
 **Fichiers** : `Assets/vnc.html`, `Views/EmbeddedVncView.xaml.cs`
 
@@ -635,7 +634,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Installer VcXsrv depuis `https://sourceforge.net/projects/vcxsrv/` ou Xming
 2. Heimdall détecte et démarre automatiquement le serveur X lorsque la redirection X11 est activée
-3. Si le démarrage automatique échoue, définir manuellement le chemin du serveur X dans Settings > X11 Server Path
+3. Si le démarrage automatique échoue, définir manuellement le chemin du serveur X dans `Paramètres > SSH & SFTP > SFTP et X11 > Chemin du serveur X11`
 4. Vérifier que la variable d'environnement `DISPLAY` est définie (Heimdall positionne `localhost:0.0` automatiquement)
 5. Quand aucun serveur X n'est disponible au moment de la connexion, le texte d'état de la session le dit et la session est lancée sans redirection ; corriger le serveur, puis se reconnecter
 
@@ -653,7 +652,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Vérifier que le port cible est correct (par défaut : 23)
 2. Tester avec un client Telnet standard pour confirmer que le serveur fonctionne
-3. Certains équipements anciens peuvent exiger une négociation de type de terminal spécifique, non encore implémentée
+3. Quand un serveur demande le type de terminal, Heimdall répond `xterm-256color` ; aucun réglage ne permet d'annoncer un autre type
 
 **Fichiers** : `Terminal/TelnetSession.cs`
 
