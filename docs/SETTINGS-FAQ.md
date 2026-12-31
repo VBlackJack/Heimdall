@@ -87,7 +87,7 @@ Reset defaults loads. Language, theme and accent are marked too, and Reset is th
 their default back, since Reset defaults keeps them. The resolution presets are marked as a whole
 list. Three things carry no marker: the credential provider unlock secret (a secret), the list of
 external tools (your own entries, which a reset would delete), and anything saved immediately
-(PIN, master password, Windows Hello, trust lists).
+(PIN, master password, Windows Hello, Session tree, trust lists).
 
 **Find modified settings**, beside the search box, searches for that badge: the count is the
 number of settings you changed from their default, and Enter walks through them. It is not a

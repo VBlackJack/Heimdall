@@ -100,7 +100,7 @@ défaut, puisque Valeurs par défaut les garde. Les résolutions prédéfinies s
 liste entière. Trois choses n'ont pas de marque : le secret de déverrouillage du fournisseur
 d'identifiants (un secret), la liste des outils externes (vos propres entrées, qu'une
 réinitialisation supprimerait) et tout ce qui est enregistré aussitôt (PIN, mot de passe maître,
-Windows Hello, listes d'approbation).
+Windows Hello, Arborescence des sessions, listes d'approbation).
 
 **Trouver les paramètres modifiés**, à côté du champ de recherche, recherche ce badge : le compte
 est le nombre de réglages que vous avez changés par rapport à leur valeur par défaut, et Entrée
