@@ -781,7 +781,14 @@ public sealed class JsonSyncService : SyncServiceBase
 
             // Import in order: categories, templates, actions, batches
             // (respecting dependencies)
-            ImportSession session = new(ScanActionFiles(Path.Combine(rootFolderPath, ActionsFolderName)));
+            // The deletes made here: the files of these entries are still in the folder until
+            // the export that follows removes them.
+            IReadOnlyDictionary<Guid, DateTime> deletedHere = _tombstoneRepository is null
+                ? new Dictionary<Guid, DateTime>()
+                : await _tombstoneRepository.GetAllAsync();
+            ImportSession session = new(
+                ScanActionFiles(Path.Combine(rootFolderPath, ActionsFolderName), deletedHere),
+                deletedHere);
             _importSession = session;
 
             await RunImportPipelineAsync(rootFolderPath, result, cancellationToken);
@@ -942,6 +949,11 @@ public sealed class JsonSyncService : SyncServiceBase
                     continue;
                 }
 
+                if (_importSession?.IsDeletedHere(model.Id, model.ModifiedAt) == true)
+                {
+                    continue;
+                }
+
                 DateTime? remoteModifiedAt = model.ModifiedAt;
                 if (remoteModifiedAt.HasValue)
                 {
@@ -1098,9 +1110,9 @@ public sealed class JsonSyncService : SyncServiceBase
 
                     session.PendingTemplateUpdates[model.Id] = existing;
                 }
-                else
+                else if (!session.IsDeletedHere(model.Id, null) || session.ActionFiles.UserTemplateIds.Contains(model.Id))
                 {
-                    // Create new
+                    // Create new, unless deleted here and no action left to import uses it
                     var template = new CommandTemplate
                     {
                         Id = Guid.NewGuid().ToString(),
@@ -1171,6 +1183,12 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model.IsUserCreated == false)
                 {
                     shippedIgnored++;
+                    continue;
+                }
+
+                // On the date the file declares, not the clamped one.
+                if (session.IsDeletedHere(model.Id, model.UpdatedAt))
+                {
                     continue;
                 }
 
@@ -1385,6 +1403,11 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model.IsUserCreated == false)
                 {
                     shippedIgnored++;
+                    continue;
+                }
+
+                if (_importSession?.IsDeletedHere(model.Id, model.UpdatedAt) == true)
+                {
                     continue;
                 }
 
@@ -1880,7 +1903,7 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>
     /// Reads which templates the action files of the folder use, shipped and user ones apart.
     /// </summary>
-    private static ActionFileScan ScanActionFiles(string actionsPath)
+    private static ActionFileScan ScanActionFiles(string actionsPath, IReadOnlyDictionary<Guid, DateTime> deletedHere)
     {
         ActionFileScan scan = new();
         if (!Directory.Exists(actionsPath))
@@ -1893,6 +1916,12 @@ public sealed class JsonSyncService : SyncServiceBase
             if (!TryReadFileIdentity(filePath, out SyncFileIdentity identity))
             {
                 scan.HasUnreadableFile = true;
+                continue;
+            }
+
+            // An action deleted here will not be imported, so it uses no template.
+            if (IsDeleted(deletedHere, identity.Id, identity.UpdatedAt))
+            {
                 continue;
             }
 
@@ -1910,6 +1939,14 @@ public sealed class JsonSyncService : SyncServiceBase
 
         return scan;
     }
+
+    /// <summary>
+    /// True when <paramref name="deleted"/> holds a delete no older than
+    /// <paramref name="changedAt"/>; an entry without a date counts as older.
+    /// </summary>
+    private static bool IsDeleted(IReadOnlyDictionary<Guid, DateTime> deleted, Guid publicId, DateTime? changedAt)
+        => deleted.TryGetValue(publicId, out DateTime deletedAt)
+            && deletedAt >= (changedAt?.ToUniversalTime() ?? DateTime.MinValue);
 
     private static void AddShippedFilesIgnoredWarning(SyncImportResult result, int count, string entityType)
     {
@@ -2077,10 +2114,17 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>The state of one import across its passes.</summary>
     private sealed class ImportSession
     {
-        public ImportSession(ActionFileScan actionFiles)
+        private readonly IReadOnlyDictionary<Guid, DateTime> _deletedHere;
+
+        public ImportSession(ActionFileScan actionFiles, IReadOnlyDictionary<Guid, DateTime> deletedHere)
         {
             ActionFiles = actionFiles;
+            _deletedHere = deletedHere;
         }
+
+        /// <summary>True when this database deleted the entry no earlier than its file changed.</summary>
+        public bool IsDeletedHere(Guid publicId, DateTime? fileChangedAt)
+            => IsDeleted(_deletedHere, publicId, fileChangedAt);
 
         public ActionFileScan ActionFiles { get; }
 
