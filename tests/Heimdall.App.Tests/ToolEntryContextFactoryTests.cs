@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Configuration;
 
@@ -62,6 +64,41 @@ public sealed class ToolEntryContextFactoryTests
 
         Assert.Equal(RemoteOs.Auto, ToolEntryContextFactory.ForConnectedEntry(profile, null).RemoteOs);
         Assert.Equal(RemoteOs.Auto, ToolEntryContextFactory.ForTreeEntry(ServerItemViewModel.FromDto(profile)).RemoteOs);
+    }
+
+    // The picker saves a tool entry with no port: the profile default is the RDP one, which
+    // would replace each tool's own default.
+    [Fact]
+    public void ASavedToolEntry_CarriesNoPort()
+    {
+        var saved = new ServerProfileDto
+        {
+            Id = "tool-2",
+            DisplayName = "TLS audit on srv-01",
+            ConnectionType = "TOOL:TLSAUDIT",
+            RemoteServer = "srv-01"
+        };
+
+        Assert.Null(ToolEntryContextFactory.ForTreeEntry(ServerItemViewModel.FromDto(saved)).TargetPort);
+        Assert.Null(ToolEntryContextFactory.ForConnectedEntry(saved, null).TargetPort);
+    }
+
+    // The notes context is built in the window, so its port expression is read: the generic
+    // remote port is the RDP one and is wrong for every other protocol.
+    [Fact]
+    public void TheNotesContext_CarriesTheEffectivePort()
+    {
+        string logic = ViewSource.HandlerBody(
+            ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
+                ViewSource.RepoRoot(), "src", "Heimdall.App", "MainWindow.xaml.cs"))),
+            "void IContextMenuCallbacks.OpenNotesForServer(");
+
+        string fromContext = SourceStatements.AssertStatementChain(
+            logic, "var context = new Core.Models.ToolContext(");
+        string[] arguments = fromContext.Split(';')[0].Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal(
+            "TargetPort: server.EffectivePort > 0 ? server.EffectivePort : null,",
+            Assert.Single(arguments, argument => argument.StartsWith("TargetPort:", StringComparison.Ordinal)));
     }
 
     private static ServerProfileDto Profile() => new()
