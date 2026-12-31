@@ -91,9 +91,14 @@ public partial class ServerListViewModel
         FolderRenamePlan plan = new(oldPath, result.NewPath);
         // Over the stable tree, not the visible folders: a filter leaves sub-folders out of
         // SubFolders, and the colours and the folder index below are both read from FullPath.
-        StableFolderNode renamed = EnumerateStableFolders(_stableTreeRoot)
-            .First(node => ReferenceEquals(node.ViewModel, folder));
-        RewriteFolderSubtree(renamed, plan, isRenamedRoot: true);
+        // Absent when the tree was rebuilt while the rename was being saved (a shared source
+        // refresh, a reload): the folder ViewModel passed in is then no longer on screen.
+        StableFolderNode? renamed = EnumerateStableFolders(_stableTreeRoot)
+            .FirstOrDefault(node => ReferenceEquals(node.ViewModel, folder));
+        if (renamed is not null)
+        {
+            RewriteFolderSubtree(renamed, plan, isRenamedRoot: true);
+        }
 
         _expandedNodes.Clear();
         foreach (string expandedPath in result.Settings.TreeExpandedNodes)
@@ -103,7 +108,16 @@ public partial class ServerListViewModel
 
         RefreshLookupCollections(result.Settings);
         RefreshFolderColors();
-        ResortStableTreeProjection();
+        if (renamed is not null)
+        {
+            ResortStableTreeProjection();
+        }
+        else
+        {
+            // The rows and settings already hold the new paths, so a rebuild files them right.
+            RebuildStableTreeProjection();
+        }
+
         ApplyFilter();
     }
 

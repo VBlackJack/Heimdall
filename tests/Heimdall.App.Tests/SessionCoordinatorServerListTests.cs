@@ -186,6 +186,25 @@ public sealed partial class SessionCoordinatorPreMountTests
     }
 
     [Fact]
+    public async Task InlineFolderRename_AfterTheTreeWasReloaded_ShowsTheFolderAtItsNewPath()
+    {
+        using TestHarness harness = TestHarness.Create();
+        await harness.PersistServerAsync(CreateFolderServer(harness, "shown", "Old/A"));
+        List<ServerProfileDto> oldServers = await harness.Main.ConfigManager.LoadServersAsync();
+        AppSettings oldSettings = await harness.Main.ConfigManager.LoadSettingsAsync();
+        FolderViewModel folder = FindFolder(harness.Main, "Old");
+        FolderRenameResult renamed = await new FolderRenameService(harness.Main.ConfigManager)
+            .RenameAsync("Old", "New");
+        harness.Main.ServerList.LoadServers(oldServers, oldSettings);
+
+        harness.Main.ServerList.ApplyInlineFolderRename(folder, "Old", renamed);
+
+        FolderViewModel reloaded = FindFolder(harness.Main, "New");
+        Assert.Equal("New/A", Assert.Single(reloaded.SubFolders).FullPath);
+        Assert.DoesNotContain(harness.Main.ServerList.GroupedServers, root => root.FullPath == "Old");
+    }
+
+    [Fact]
     public async Task RecipeContext_ForAnSshSession_TakesTheSshPort()
     {
         using TestHarness harness = TestHarness.Create();
