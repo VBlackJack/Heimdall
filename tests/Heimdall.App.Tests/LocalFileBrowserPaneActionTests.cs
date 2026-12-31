@@ -114,6 +114,48 @@ public sealed class LocalFileBrowserPaneActionTests
         Assert.DoesNotContain("b.txt", error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ALinkInsideAPastedFolder_IsSaidAfterThePaste()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder linked = new();
+        string tree = Directory.CreateDirectory(Path.Combine(source.Path, "proj")).FullName;
+        File.WriteAllText(Path.Combine(tree, "a.txt"), "a");
+        string junction = Path.Combine(tree, "current");
+        CreateJunction(junction, linked.Path);
+
+        try
+        {
+            await pane.ViewModel.PasteFilesAsync([tree]);
+        }
+        finally
+        {
+            Directory.Delete(junction);
+        }
+
+        Assert.True(File.Exists(Path.Combine(pane.Folder, "proj", "a.txt")));
+        Assert.StartsWith("1 link ", pane.ViewModel.StatusText, StringComparison.Ordinal);
+        Assert.True(pane.ViewModel.IsErrorStatus);
+    }
+
+    private static void CreateJunction(string link, string target)
+    {
+        ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (string argument in new[] { "/c", "mklink", "/J", link, target })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+    }
+
     private sealed class Dialogs : LabeledConfirmDialogServiceBase, IDialogService
     {
         public string? Input { get; set; }

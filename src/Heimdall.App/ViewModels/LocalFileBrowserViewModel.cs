@@ -650,6 +650,26 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
 
         await Refresh();
+
+        // Said after the refresh, which writes the item count over the status line.
+        ReportSkippedLinks(plan.SkippedLinks.Count);
+    }
+
+    private void ReportSkippedLinks(int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        FileLogger.Warn($"[LocalFileBrowser] paste left out {count} link(s) found inside the pasted folders");
+        StatusText = _localizer?.FormatCount(
+                count,
+                "FileBrowserPasteSkippedLinksOne",
+                "FileBrowserPasteSkippedLinks",
+                count)
+            ?? string.Format(L10n("FileBrowserPasteSkippedLinks"), count);
+        IsErrorStatus = true;
     }
 
     /// <summary>
@@ -787,6 +807,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<string> refusedSelfTargets = [];
         List<string> refusedLinks = [];
         List<(string SourceName, string Message)> errors = [];
+        List<string> skippedLinks = [];
 
         foreach (string sourcePath in sourcePaths)
         {
@@ -829,6 +850,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                     Path.GetFileName(sourcePath),
                     isDirectory,
                     IsReparsePoint: false);
+                List<string> rootSkippedLinks = [];
                 IReadOnlyList<LocalPasteOp> rootOperations = LocalPasteTreePlanner.Plan(
                     [root],
                     targetDirectory,
@@ -843,8 +865,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                                 (childAttributes & FileAttributes.Directory) != 0,
                                 (childAttributes & FileAttributes.ReparsePoint) != 0);
                         })
-                        .ToList());
+                        .ToList(),
+                    rootSkippedLinks);
                 roots.Add((sourcePath, rootOperations));
+                skippedLinks.AddRange(rootSkippedLinks);
             }
             catch (Exception ex)
             {
@@ -852,7 +876,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
         }
 
-        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors);
+        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks);
     }
 
     /// <summary>

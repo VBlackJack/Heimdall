@@ -2039,6 +2039,8 @@
   "FileBrowserPasteStopped": "Le collage s'est arr\u00eat\u00e9 l\u00e0 : le disque est plein, ou un lecteur ou un emplacement r\u00e9seau n'est plus accessible.",
   "FileBrowserPasteRefusedSelfTarget": "Impossible de coller {0} dans lui-m\u00eame ou dans son propre sous-dossier.",
   "FileBrowserPasteRefusedLinks": "Impossible de coller {0} : les liens et les jonctions ne sont pas copi\u00e9s \u00e0 travers. Collez plut\u00f4t ce vers quoi ils pointent.",
+  "FileBrowserPasteSkippedLinksOne": "{0} lien ou jonction dans les dossiers coll\u00e9s n'a pas \u00e9t\u00e9 copi\u00e9.",
+  "FileBrowserPasteSkippedLinks": "{0} liens ou jonctions dans les dossiers coll\u00e9s n'ont pas \u00e9t\u00e9 copi\u00e9s.",
   "FileBrowserPropertiesTitle": "Propri\u00e9t\u00e9s",
   "FileBrowserPropertiesName": "Nom",
   "FileBrowserPropertiesPath": "Chemin",

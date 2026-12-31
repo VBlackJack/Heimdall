@@ -88,7 +88,21 @@ public static class LocalPasteTreePlanner
         IReadOnlyList<LocalPasteEntry> roots,
         string targetDirectory,
         Func<string, IReadOnlyList<LocalPasteEntry>> enumerateChildren)
+        => Plan(roots, targetDirectory, enumerateChildren, new List<string>());
+
+    /// <summary>Builds the plan and reports the child links it leaves out of it.</summary>
+    /// <param name="roots">The pasted top-level entries, processed in their supplied order.</param>
+    /// <param name="targetDirectory">The directory into which the roots will be pasted.</param>
+    /// <param name="enumerateChildren">Returns the immediate children of a source directory.</param>
+    /// <param name="skippedLinks">Receives the source path of every child reparse point left out.</param>
+    /// <returns>The complete ordered paste plan.</returns>
+    public static IReadOnlyList<LocalPasteOp> Plan(
+        IReadOnlyList<LocalPasteEntry> roots,
+        string targetDirectory,
+        Func<string, IReadOnlyList<LocalPasteEntry>> enumerateChildren,
+        ICollection<string> skippedLinks)
     {
+        ArgumentNullException.ThrowIfNull(skippedLinks);
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetDirectory);
         ArgumentNullException.ThrowIfNull(enumerateChildren);
@@ -97,7 +111,7 @@ public static class LocalPasteTreePlanner
 
         foreach (LocalPasteEntry root in roots)
         {
-            AppendEntry(root, targetDirectory, enumerateChildren, depth: 0, isRoot: true, operations);
+            AppendEntry(root, targetDirectory, enumerateChildren, depth: 0, isRoot: true, operations, skippedLinks);
         }
 
         return operations;
@@ -109,13 +123,15 @@ public static class LocalPasteTreePlanner
         Func<string, IReadOnlyList<LocalPasteEntry>> enumerateChildren,
         int depth,
         bool isRoot,
-        List<LocalPasteOp> operations)
+        List<LocalPasteOp> operations,
+        ICollection<string> skippedLinks)
     {
         // A child reparse point is skipped whatever it is: a junction would be traversed and
         // copied by value, and a file link was copied by value too. The root is classified by the
         // caller before planning, which refuses a link there rather than copying through it.
         if (!isRoot && entry.IsReparsePoint)
         {
+            skippedLinks.Add(entry.FullPath);
             return;
         }
 
@@ -137,7 +153,7 @@ public static class LocalPasteTreePlanner
 
         foreach (LocalPasteEntry child in enumerateChildren(entry.FullPath))
         {
-            AppendEntry(child, targetPath, enumerateChildren, depth + 1, isRoot: false, operations);
+            AppendEntry(child, targetPath, enumerateChildren, depth + 1, isRoot: false, operations, skippedLinks);
         }
     }
 }

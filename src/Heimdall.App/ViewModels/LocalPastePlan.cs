@@ -23,8 +23,10 @@ namespace Heimdall.App.ViewModels;
 /// <param name="RefusedSelfTargets">Roots that are the destination or contain it.</param>
 /// <param name="RefusedLinks">Roots that are reparse points, which are never copied through.</param>
 /// <param name="Errors">Roots whose walk failed, with the message to show.</param>
+/// <param name="SkippedLinks">Links found inside the accepted roots, which are left out of the copy.</param>
 internal sealed record LocalPastePlan(
     List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> Roots,
     List<string> RefusedSelfTargets,
     List<string> RefusedLinks,
-    List<(string SourceName, string Message)> Errors);
+    List<(string SourceName, string Message)> Errors,
+    List<string> SkippedLinks);
