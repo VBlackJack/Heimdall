@@ -134,7 +134,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - **Paste from Explorer**: upload files/folders from the Windows clipboard (CF_HDROP) into the current directory; Ctrl+V pastes whichever was copied last, the remote entries or the Explorer files
 - SFTP/FTP file operations journaled (download / upload / mkdir / delete / rename / copy / chmod)
 - Chmod dialog with the setuid, setgid and sticky bits (four octal digits), path bookmarks kept per server and shared by the panes open on it, filename filter
-- Upload conflicts are inventoried before the first byte: a destination that cannot be listed refuses the batch, and names compare case-insensitively unless the server lists two names that differ only by case
+- Upload conflicts are inventoried before the first byte: a destination that cannot be listed refuses the batch (a folder the account may not list is first listed as root, under the sudo fallback setting), and names compare case-insensitively unless the server lists two names that differ only by case
 - A right-click selects the row under the pointer before its menu opens; the browser shortcuts stay quiet while a text box has focus or the inline editor is open
 
 ### FTP Browser
@@ -145,7 +145,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - The FTPS certificate is prompted for on first use and pinned; a changed certificate is refused without a prompt until the stored one is forgotten under `Settings > Security > FTPS certificates`, and a pin the system validated is refused when its revocation status can no longer be checked; a certificate trusted for one session is not listed there and is dropped by restarting Heimdall
 - Host and port validation matches SSH/SFTP handlers
 - Directory listing parsing is delegated to FluentFTP across server variants
-- Files and folders can be renamed and moved. A rename onto a name already in use is refused, a move takes a free name instead, and a folder cannot be moved into itself. A delete removes a link the server lists as such without touching its target, and a cut to an SFTP server removes from the source only what was copied
+- Files and folders can be renamed and moved. A rename onto a name already in use is refused, a move takes a free name instead, and a folder cannot be moved into itself. A delete removes a link the server lists as such without touching its target, and a cut to an SFTP server removes from the source only what was copied: from an SFTP source, a file that arrives or changes (size or modification time) during the copy stays, with its folder, and the pane says so
 - A name FTP cannot carry unchanged (a space at the end, `%`, `;`, `|`, `..`, a backslash and, on a server that does not announce UTF8, an accent or any other character outside ASCII) is refused with an explanation, instead of being sent as another name. A folder download or a paste to another server can still stop at such a name, and keeps what was already copied
 
 ### Citrix

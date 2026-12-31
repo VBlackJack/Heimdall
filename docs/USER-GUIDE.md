@@ -302,6 +302,7 @@ remote machine on the other.
   modification time the server listed for it; a folder, or a file whose listed time is unknown or in
   the future, gets the time of the download. On an FTP server without MLSD that time is only as
   precise as the server's listing (to the minute or the day).
+- The confirmation of a remote deletion offers **Delete** and **Cancel**, and **Enter** cancels it.
 - **Delete** on a remote folder asks first, and says that the folder is deleted on the server with
   everything inside it, including entries Heimdall does not show, such as hidden files and names it
   cannot show. It cannot be undone. Over FTP, a link that the server lists as a link is removed
@@ -319,7 +320,7 @@ remote machine on the other.
 - **Warnings in the status bar.** When an operation finishes but leaves something out or keeps something back (for example names Heimdall refused and skipped during a paste, a transfer or a delete), the status bar shows the message with a warning icon and in the warning color, so it does not read as a success. Browsing to another folder or refreshing does not remove it; the next operation you start replaces it.
 - **Drag remote entries onto a folder row** to move them into that folder on the same server. A
   name already in use there is given a new name; nothing is replaced.
-- **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste remote entries, on the same server or to another SFTP server. An FTP server accepts only a cut from itself. **Ctrl+V** pastes what you copied last: the remote entries, or the files you copied in Explorer since. In the right-click menu, **Paste** always takes the remote entries and **Paste from Explorer** the Windows files. When you cut from an FTP server to an SFTP server, only what was copied is removed from the source: hidden files the listing does not show, and files added meanwhile, stay in their folder, and the pane asks you to check it.
+- **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste remote entries, on the same server or to another SFTP server. An FTP server accepts only a cut from itself. **Ctrl+V** pastes what you copied last: the remote entries, or the files you copied in Explorer since. In the right-click menu, **Paste** always takes the remote entries and **Paste from Explorer** the Windows files. When you cut from an FTP server to an SFTP server, only what was copied is removed from the source: hidden files the listing does not show, and files added meanwhile, stay in their folder, and the pane asks you to check it. A cut from an SFTP server likewise keeps a file that arrives, or whose size or modification time changes, during the copy.
 - **One transfer runs at a time.** A batch started while another one runs waits in the
   **Transfer queue** below the list. Each batch there can be stopped with **Cancel this
   transfer**; one that failed or was cancelled stays listed with its reason and runs again with

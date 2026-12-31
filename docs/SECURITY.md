@@ -2247,13 +2247,14 @@ entry is kept either way, because a failed reload never turns an unconfirmed out
 and never authorises deleting the source.
 
 Once every node is published and nothing was left out, the source of the cut is
-removed. An SFTP source is deleted as a whole, including a file added to it
-during the copy. An FTP source loses only the files that were copied, then each
-copied folder that is empty: a hidden file the listing did not show, or a file
-added during the copy, stays with its folder, and the pane says that the source
-folder could not be removed. An SFTP folder whose removal ran over the
-ten-minute limit is reported the same way, because part of it may already be
-gone.
+removed. An SFTP or FTP source loses only the files that were copied, then each
+copied folder that is empty: a file added during the copy, or a hidden file an
+FTP listing did not show, stays with its folder, and the pane says that the
+source folder could not be removed. SFTP also keeps a file whose size or
+modification second changed during the copy; FTP does not compare. A folder
+removal cut short (cancel, lost session, time-out) stops the paste with its own
+warning, because part of the source may already be gone, and leaves the entry in
+the clipboard.
 
 Atomicity is per node, not transactional across a tree. A paste interrupted partway can leave a
 partial tree on the destination. This is deliberate: recursively cleaning up a directory the paste

@@ -605,7 +605,7 @@ public sealed class EmbeddedSftpRootActivityViewModelTests
         }
     }
 
-    /// <summary>Answers the input prompt with a fixed text, the first question with yes, and the root question as set.</summary>
+    /// <summary>Answers the input prompt with a fixed text, the delete question with yes, and the root question as set.</summary>
     private sealed class ScriptedDialog : IDialogService
     {
         public string? Input { get; set; }
@@ -621,7 +621,7 @@ public sealed class EmbeddedSftpRootActivityViewModelTests
             string severity,
             string confirmLabel,
             string declineLabel)
-            => Task.FromResult(EscalationAnswer);
+            => Task.FromResult(severity == "warning" || EscalationAnswer);
 
         public Task<bool?> ShowSaveDiscardCancelAsync(string title, string message)
             => throw new NotSupportedException();

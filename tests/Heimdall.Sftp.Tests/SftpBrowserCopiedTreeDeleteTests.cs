@@ -1,0 +1,101 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+namespace Heimdall.Sftp.Tests;
+
+/// <summary>Removing a copied tree deletes the copied entries only, without following or recursing.</summary>
+public sealed class SftpBrowserCopiedTreeDeleteTests
+{
+    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public async Task ARefusedFile_KeepsItsFolder_AndTheOtherCopiesAreStillRemoved()
+    {
+        using ScriptedSftpTree server = Tree();
+        server.Refused.Add("/src/proj/a.txt");
+
+        RemoteCopiedTreeNotRemovedException failure = await Assert.ThrowsAsync<RemoteCopiedTreeNotRemovedException>(
+            () => server.Browser.DeleteCopiedTreeAsync(
+                    ["/src/proj/a.txt", "/src/proj/sub/b.txt"],
+                    ["/src/proj", "/src/proj/sub"])
+                .WaitAsync(Backstop));
+
+        // The file, and the folder that still holds it.
+        Assert.Equal(2, failure.RefusedCount);
+        Assert.True(server.Exists("/src/proj/a.txt"));
+        Assert.False(server.Exists("/src/proj/sub"));
+        Assert.Empty(server.Commands);
+    }
+
+    [Fact]
+    public async Task AFolderThatBecameALink_IsNeitherFollowedNorRemoved()
+    {
+        using ScriptedSftpTree server = Tree();
+        server.AddLink("/src/proj/sub");
+
+        await Assert.ThrowsAsync<RemoteCopiedTreeNotRemovedException>(
+            () => server.Browser.DeleteCopiedTreeAsync([], ["/src/proj/sub"]).WaitAsync(Backstop));
+
+        Assert.True(server.Exists("/src/proj/sub"));
+        Assert.Empty(server.Commands);
+    }
+
+    [Fact]
+    public async Task AFileAlreadyGone_CountsAsRemoved()
+    {
+        using ScriptedSftpTree server = Tree();
+
+        await server.Browser.DeleteCopiedTreeAsync(["/src/proj/gone.txt", "/src/proj/a.txt"], [])
+            .WaitAsync(Backstop);
+
+        Assert.False(server.Exists("/src/proj/a.txt"));
+    }
+
+    [Fact]
+    public async Task ATimeWithinTheListedSecond_IsUnchanged()
+    {
+        using ScriptedSftpTree server = Tree();
+
+        await server.Browser.DeleteUnchangedCopiedTreeAsync(
+                [new CopiedSourceFile("/src/proj/a.txt", 3, DateTime.UnixEpoch.AddMilliseconds(500))],
+                [])
+            .WaitAsync(Backstop);
+
+        Assert.False(server.Exists("/src/proj/a.txt"));
+    }
+
+    [Fact]
+    public async Task AProtectedRoot_StopsEverythingBeforeTheFirstRemoval()
+    {
+        using ScriptedSftpTree server = Tree();
+
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => server.Browser.DeleteCopiedTreeAsync(["/src/proj/a.txt"], ["/"]).WaitAsync(Backstop));
+
+        Assert.True(server.Exists("/src/proj/a.txt"));
+    }
+
+    private static ScriptedSftpTree Tree()
+    {
+        ScriptedSftpTree server = new();
+        server.AddDirectory("/src");
+        server.AddDirectory("/src/proj");
+        server.AddFile("/src/proj/a.txt", 3);
+        server.AddDirectory("/src/proj/sub");
+        server.AddFile("/src/proj/sub/b.txt", 3);
+        return server;
+    }
+}

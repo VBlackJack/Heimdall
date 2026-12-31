@@ -327,6 +327,7 @@ machine d'un côté, la machine distante de l'autre.
   pour lui ; un dossier, ou un fichier dont la date listée est inconnue ou dans le futur, reçoit
   l'heure du téléchargement. Sur un serveur FTP sans MLSD, cette date n'est précise qu'autant que la
   liste du serveur (à la minute ou au jour).
+- La confirmation d'une suppression distante propose **Supprimer** et **Annuler**, et **Entrée** l'annule.
 - **Supprimer** sur un dossier distant demande d'abord confirmation, et dit que le dossier est
   supprimé sur le serveur avec tout ce qu'il contient, y compris les entrées que Heimdall
   n'affiche pas, comme les fichiers cachés et les noms qu'il ne peut pas afficher. Cette action
@@ -347,7 +348,7 @@ machine d'un côté, la machine distante de l'autre.
 - **Avertissements dans la barre d'état.** Quand une opération se termine mais laisse de côté ou garde quelque chose (par exemple des noms que Heimdall a refusés et ignorés pendant un collage, un transfert ou une suppression), la barre d'état affiche le message avec une icône d'avertissement et dans la couleur d'avertissement, pour qu'il ne passe pas pour un succès. Changer de dossier ou actualiser ne le retire pas ; la prochaine opération que vous lancez le remplace.
 - **Glissez des éléments distants sur la ligne d'un dossier** pour les y déplacer, sur le même
   serveur. Un nom déjà pris reçoit un nouveau nom ; rien n'est remplacé.
-- **Ctrl+C**, **Ctrl+X** et **Ctrl+V** copient, coupent et collent des éléments distants, sur le même serveur ou vers un autre serveur SFTP. Un serveur FTP n'accepte que ce qui a été coupé sur lui-même. **Ctrl+V** colle ce que vous avez copié en dernier : les éléments distants, ou les fichiers copiés depuis dans l'Explorateur. Dans le menu du clic droit, **Coller** prend toujours les éléments distants et **Coller depuis l'Explorateur** les fichiers Windows. Quand vous coupez depuis un serveur FTP vers un serveur SFTP, seul ce qui a été copié est retiré de la source : les fichiers cachés que la liste ne montre pas, et les fichiers ajoutés entre-temps, restent dans leur dossier, et le volet vous demande de le vérifier.
+- **Ctrl+C**, **Ctrl+X** et **Ctrl+V** copient, coupent et collent des éléments distants, sur le même serveur ou vers un autre serveur SFTP. Un serveur FTP n'accepte que ce qui a été coupé sur lui-même. **Ctrl+V** colle ce que vous avez copié en dernier : les éléments distants, ou les fichiers copiés depuis dans l'Explorateur. Dans le menu du clic droit, **Coller** prend toujours les éléments distants et **Coller depuis l'Explorateur** les fichiers Windows. Quand vous coupez depuis un serveur FTP vers un serveur SFTP, seul ce qui a été copié est retiré de la source : les fichiers cachés que la liste ne montre pas, et les fichiers ajoutés entre-temps, restent dans leur dossier, et le volet vous demande de le vérifier. Un couper depuis un serveur SFTP garde de même un fichier qui arrive, ou dont la taille ou la date de modification change, pendant la copie.
 - **Un seul transfert à la fois.** Un lot lancé pendant qu'un autre tourne attend dans la **File
   d'attente des transferts** sous la liste. Chaque lot peut y être arrêté avec **Annuler ce
   transfert** ; un lot en échec ou annulé reste listé avec sa raison et repart avec **Réessayer**,

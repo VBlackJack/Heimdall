@@ -972,7 +972,8 @@ public sealed class EmbeddedSftpSudoConsentTests
 
             if (targetMethod.Name == nameof(IDialogService.ShowConfirmAsync))
             {
-                if (args.Length >= 5)
+                // The delete question carries "warning", every root question "danger".
+                if (args.Length >= 5 && (string)args[2]! != "warning")
                 {
                     Questions.Add(new LabeledQuestion(
                         (string)args[0]!,
@@ -984,7 +985,7 @@ public sealed class EmbeddedSftpSudoConsentTests
                     return Task.FromResult(Answer);
                 }
 
-                // The plain confirmation of a delete: the user did ask for the deletion.
+                // The confirmation of a delete: the user did ask for the deletion.
                 return Task.FromResult(true);
             }
 

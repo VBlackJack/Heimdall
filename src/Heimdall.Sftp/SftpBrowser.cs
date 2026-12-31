@@ -32,7 +32,7 @@ namespace Heimdall.Sftp;
 /// </remarks>
 public sealed class SftpBrowser
     : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals,
-        IRemoteDeleteScopeCapability
+        IRemoteDeleteScopeCapability, IRemoteCopiedTreeDeleter, IRemoteCopiedTreeDeleteCapability
 {
     /// <inheritdoc/>
     /// <remarks>
@@ -1322,6 +1322,151 @@ public sealed class SftpBrowser
         {
             _clientLock.Release();
         }
+    }
+
+    /// <inheritdoc/>
+    IRemoteCopiedTreeDeleter? IRemoteCopiedTreeDeleteCapability.CopiedTreeDeleter => this;
+
+    /// <inheritdoc/>
+    bool IRemoteCopiedTreeDeleter.ComparesWithCopy => true;
+
+    /// <inheritdoc/>
+    public Task DeleteCopiedTreeAsync(
+        IReadOnlyList<string> filePaths,
+        IReadOnlyList<string> directoryPaths,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filePaths);
+        ArgumentNullException.ThrowIfNull(directoryPaths);
+
+        return RemoveCopiedAsync(
+            filePaths.Select(static path => (path, (CopiedSourceFile?)null)).ToList(),
+            directoryPaths,
+            ct);
+    }
+
+    /// <inheritdoc/>
+    public Task DeleteUnchangedCopiedTreeAsync(
+        IReadOnlyList<CopiedSourceFile> files,
+        IReadOnlyList<string> directoryPaths,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(directoryPaths);
+
+        return RemoveCopiedAsync(
+            files.Select(static file => (file.Path, (CopiedSourceFile?)file)).ToList(),
+            directoryPaths,
+            ct);
+    }
+
+    /// <summary>
+    /// Removes each copied file, then each copied directory, deepest first. Nothing is followed and
+    /// nothing recurses: a directory that still holds something is refused by the server and stays.
+    /// </summary>
+    private async Task RemoveCopiedAsync(
+        IReadOnlyList<(string Path, CopiedSourceFile? AsCopied)> files,
+        IReadOnlyList<string> directoryPaths,
+        CancellationToken ct)
+    {
+        List<string> directories = directoryPaths
+            .OrderByDescending(static path => path.Count(static c => c == '/'))
+            .ToList();
+
+        // Every path is checked before the first removal.
+        foreach (string path in files.Select(static file => file.Path).Concat(directories))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            SftpPathGuard.ThrowIfProtectedRoot(path, "delete");
+        }
+
+        RememberedListings<ISftpFile> remembered = new();
+        int refused = 0;
+
+        foreach ((string path, CopiedSourceFile? asCopied) in files)
+        {
+            if (!await TryRemoveCopiedEntryAsync(path, RemoteEntryKind.File, asCopied, remembered, ct)
+                .ConfigureAwait(false))
+            {
+                refused++;
+            }
+        }
+
+        foreach (string directory in directories)
+        {
+            if (!await TryRemoveCopiedEntryAsync(directory, RemoteEntryKind.Directory, null, remembered, ct)
+                .ConfigureAwait(false))
+            {
+                refused++;
+            }
+        }
+
+        if (refused > 0)
+        {
+            throw new RemoteCopiedTreeNotRemovedException(refused);
+        }
+    }
+
+    /// <summary>
+    /// Removes one copied entry through its listed entry; false when it stays. An entry that is
+    /// already gone counts as removed.
+    /// </summary>
+    private async Task<bool> TryRemoveCopiedEntryAsync(
+        string path,
+        RemoteEntryKind copiedKind,
+        CopiedSourceFile? asCopied,
+        RememberedListings<ISftpFile> remembered,
+        CancellationToken ct)
+    {
+        await _clientLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            SftpClient client = GetConnectedClient();
+            return await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    ISftpFile entry = GetEntryWithoutFollowingTarget(client, path, remembered).Entry;
+                    if (GetRemoteEntryKind(entry) != copiedKind
+                        || (asCopied is not null && !IsAsCopied(entry, asCopied)))
+                    {
+                        return false;
+                    }
+
+                    // ISftpFile.Delete acts on the listed entry's own path: SftpClient's deletions
+                    // resolve links first, and on a directory it is a plain, non-recursive rmdir.
+                    entry.Delete();
+                    return true;
+                }
+                catch (Renci.SshNet.Common.SftpPathNotFoundException)
+                {
+                    return true;
+                }
+                catch (Renci.SshNet.Common.SshException ex) when (ex is not (
+                    Renci.SshNet.Common.SshConnectionException
+                    or Renci.SshNet.Common.SshOperationTimeoutException))
+                {
+                    return false;
+                }
+            }, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _clientLock.Release();
+        }
+    }
+
+    // SFTP carries whole seconds, while another listing may carry a finer time, and the root
+    // listing carries local time where the server listing carries UTC.
+    private static bool IsAsCopied(ISftpFile entry, CopiedSourceFile copied)
+    {
+        DateTime copiedUtc = copied.LastModified.Kind == DateTimeKind.Local
+            ? copied.LastModified.ToUniversalTime()
+            : copied.LastModified;
+        return entry.Attributes.Size == copied.Size
+            && entry.LastWriteTimeUtc.Ticks / TimeSpan.TicksPerSecond
+                == copiedUtc.Ticks / TimeSpan.TicksPerSecond;
     }
 
     /// <summary>

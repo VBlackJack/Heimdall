@@ -134,7 +134,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - **Coller depuis l'Explorateur** : téléverse les fichiers/dossiers présents dans le presse-papiers Windows (CF_HDROP) vers le répertoire courant ; Ctrl+V colle ce qui a été copié en dernier, les éléments distants ou les fichiers de l'Explorateur
 - Opérations de fichiers SFTP/FTP journalisées (download / upload / mkdir / delete / rename / copy / chmod)
 - Boîte de dialogue chmod avec les bits setuid, setgid et sticky (quatre chiffres octaux), favoris de chemins conservés par serveur et partagés par les volets ouverts dessus, filtre sur le nom de fichier
-- Les conflits de téléversement sont inventoriés avant le premier octet : une destination qui ne peut pas être listée refuse le lot, et les noms se comparent sans tenir compte de la casse sauf si le serveur liste deux noms qui n'en diffèrent que par elle
+- Les conflits de téléversement sont inventoriés avant le premier octet : une destination qui ne peut pas être listée refuse le lot (un dossier que le compte ne peut pas lister est d'abord listé en root, selon le réglage du repli sudo), et les noms se comparent sans tenir compte de la casse sauf si le serveur liste deux noms qui n'en diffèrent que par elle
 - Un clic droit sélectionne la ligne sous le pointeur avant l'ouverture de son menu ; les raccourcis du navigateur restent muets quand une zone de texte a le focus ou que l'éditeur intégré est ouvert
 
 ### Navigateur FTP
@@ -145,7 +145,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - Le certificat FTPS est demandé à la première utilisation puis épinglé ; un certificat qui a changé est refusé sans invite tant que celui enregistré n'est pas oublié dans `Paramètres > Sécurité > Certificats FTPS`, et une épingle validée par le système est refusée quand son statut de révocation ne peut plus être vérifié ; un certificat approuvé pour une seule session n'y figure pas et s'oublie en redémarrant Heimdall
 - La validation de l'hôte et du port est identique à celle des gestionnaires SSH/SFTP
 - L'analyse des listages de répertoires est déléguée à FluentFTP pour couvrir les variantes de serveurs
-- Les fichiers et les dossiers peuvent être renommés et déplacés. Un renommage vers un nom déjà pris est refusé, un déplacement prend un nom libre, et un dossier ne peut pas être déplacé dans lui-même. Une suppression retire un lien que le serveur liste comme tel sans toucher à sa cible, et un couper vers un serveur SFTP ne retire de la source que ce qui a été copié
+- Les fichiers et les dossiers peuvent être renommés et déplacés. Un renommage vers un nom déjà pris est refusé, un déplacement prend un nom libre, et un dossier ne peut pas être déplacé dans lui-même. Une suppression retire un lien que le serveur liste comme tel sans toucher à sa cible, et un couper vers un serveur SFTP ne retire de la source que ce qui a été copié : depuis une source SFTP, un fichier qui arrive ou change (taille ou date de modification) pendant la copie reste, avec son dossier, et le volet le signale
 - Un nom que FTP ne peut pas transmettre tel quel (une espace à la fin, `%`, `;`, `|`, `..`, une barre oblique inverse et, sur un serveur qui n'annonce pas UTF8, un accent ou tout autre caractère hors ASCII) est refusé avec une explication, au lieu d'être envoyé sous un autre nom. Un téléchargement de dossier ou un collage vers un autre serveur peut encore s'arrêter sur un tel nom, et garde ce qui est déjà copié
 
 ### Citrix
