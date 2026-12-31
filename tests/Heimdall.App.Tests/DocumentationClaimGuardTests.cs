@@ -68,6 +68,11 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("docs/fr/FEATURES.md", "Settings -> Import")]
     [InlineData("docs/SETTINGS-FAQ.md", "Windows opens the file with")]
     [InlineData("docs/fr/SETTINGS-FAQ.md", "Windows ouvre le fichier avec")]
+    [InlineData("docs/ARCHITECTURE.md", "SelfServicePlugin\\")]
+    [InlineData("docs/fr/ARCHITECTURE.md", "SelfServicePlugin\\")]
+    [InlineData("docs/ARCHITECTURE.md", "~436 MB")]
+    [InlineData("docs/fr/ARCHITECTURE.md", "436 Mo")]
+    [InlineData("src/Heimdall.Ssh/Pageant/SecurityAttributesFactory.cs", "blocking same-session")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);

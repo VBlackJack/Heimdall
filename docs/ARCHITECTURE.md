@@ -262,7 +262,7 @@ Remote `authorized_keys` management (`SshAuthorizedKeysService`, `SshFleetAuthor
 **Problem**: Citrix published applications and desktops require StoreFront authentication and ICA file generation before launching a session.
 
 **Solution**: `CitrixHandler.cs` uses the `storebrowse.exe` CLI from Citrix Workspace App:
-1. Auto-detects `storebrowse.exe` in `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\`
+1. Auto-detects `storebrowse.exe` in `Citrix\ICA Client\AuthManager`, then in `Citrix\ICA Client` (under both Program Files folders); failing that, it takes an installed `SelfService.exe`, then searches `PATH`
 2. Authenticates against StoreFront to enumerate published resources
 3. Generates ICA file for the selected resource
 4. `EmbeddedCitrixView` hosts the session in a tab, following the same lifecycle as RDP sessions
@@ -804,7 +804,7 @@ Per-profile settings that mirror a global `AppSettings` value resolve in a fixed
 
 WebView2 is required for embedded SSH terminals (xterm.js) and VNC sessions (noVNC). `WebView2Helper` centralizes runtime detection:
 
-1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition, ~436 MB)
+1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition)
 2. **System Evergreen Runtime** via Edge or standalone installer (Standard edition)
 3. **Unavailable** - shows localized error message, no crash
 

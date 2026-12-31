@@ -24,8 +24,9 @@ namespace Heimdall.Ssh.Pageant;
 /// <summary>
 /// Builds a self-only Win32 SECURITY_ATTRIBUTES descriptor and owns the
 /// native allocations until disposed. Used by Pageant IPC to restrict the
-/// shared file mapping DACL to the current user, blocking same-session
-/// userland snooping. Windows-only by construction (uses WindowsIdentity).
+/// shared file mapping DACL to the current user. That keeps other accounts
+/// out, not other programs of the same account.
+/// Windows-only by construction (uses WindowsIdentity).
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class SecurityAttributesScope : IDisposable
