@@ -780,7 +780,7 @@ public sealed class NotesStorageService : INotesStorageService
         var candidate = preferred;
         for (var index = 2; File.Exists(candidate); index++)
         {
-            var onDisk = ReadForGuard(candidate);
+            var onDisk = ReadCandidate(candidate);
             if (onDisk is not null && (IsSameText(onDisk, content) || IsSameText(onDisk, pendingContent)))
             {
                 return candidate;
@@ -790,6 +790,25 @@ public sealed class NotesStorageService : INotesStorageService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The text of an older second note, or null when it cannot be read. Such a note is passed
+    /// over and the save goes on to a free name: it must not fail for a file it would not write.
+    /// Read once, since the only thing lost by not waiting is reusing that note.
+    /// </summary>
+    private static string? ReadCandidate(string filePath)
+    {
+        try
+        {
+            using var reader = OpenForGuard(filePath);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (NoteFileWriter.IsTransient(ex))
+        {
+            FileLogger.Warn($"An older second note could not be read: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return null;
+        }
     }
 
     /// <summary>

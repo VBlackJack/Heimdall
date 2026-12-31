@@ -5056,8 +5056,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 }
                 catch (System.Security.Cryptography.CryptographicException ex)
                 {
-                    // A tampered or foreign blob must not abort the unlock: keep the ciphertext
-                    // withheld so a save writes it back unchanged.
+                    // A tampered or foreign blob must not abort the unlock: keep it withheld, so
+                    // a save leaves the stored value alone.
                     CredentialProviderUnlockSecret = "";
                     _unlockSecretWithheld = true;
                     FileLogger.Warn("[Settings] Stored unlock secret could not be decrypted; keeping it withheld", ex);

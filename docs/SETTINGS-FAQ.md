@@ -40,9 +40,9 @@ glyph's name, and the legend under the list of sections repeats it:
   its colours and the way it copies text.
 - **Applies to connections opened after Save** (the SSH and RDP defaults, and Connection
   security): a connection already open keeps what it was opened with.
-- **Saved immediately, not by Save** (Application PIN, Master password, trusted host keys, trusted
-  RDP certificates, trusted web and FTPS certificates): these write on the spot, so Undo changes
-  cannot take them back.
+- **Saved immediately, not by Save** (Session tree, Application PIN, Master password,
+  trusted host keys, trusted RDP certificates, trusted web and FTPS certificates): these write on
+  the spot, so Undo changes cannot take them back.
 
 The Git sync access token is written when you leave its field: clicking elsewhere, pressing
 Ctrl+S, switching to another tab or closing Heimdall all write it. It is not written on each
