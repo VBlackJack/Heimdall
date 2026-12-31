@@ -245,6 +245,30 @@ public sealed class DnsSecurityCheckerViewModelTests
         vm.Dispose();
     }
 
+    // A lookup that was not made or got no answer says nothing about what the zone holds.
+    [Theory]
+    [InlineData("** server can't find example.com: SERVFAIL")]
+    [InlineData("unknown query type: DNSKEY")]
+    public async Task CheckCommand_DnssecNotChecked_CardDoesNotClaimThatNoRecordExists(string answer)
+    {
+        var localizer = await CreateLocalizerAsync("en");
+        var service = new FakeDnsSecurityService
+        {
+            Results = [DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer)],
+        };
+        var vm = new DnsSecurityCheckerViewModel(service);
+        vm.Initialize(localizer);
+        vm.Input = "example.com";
+
+        vm.CheckCommand.Execute(null);
+        await WaitUntilAsync(() => !vm.IsBusy && vm.HasResults);
+
+        DnsCheckDisplayItem card = Assert.Single(vm.CheckResults);
+        Assert.NotEqual(localizer["ToolDnsSecNoRecord"], card.Value);
+        Assert.False(card.HasValue);
+        Assert.True(card.HasDetail);
+    }
+
     private static async Task<LocalizationManager> CreateLocalizerAsync(string locale)
     {
         var manager = new LocalizationManager();

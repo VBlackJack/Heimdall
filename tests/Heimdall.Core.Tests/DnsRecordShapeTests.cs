@@ -78,7 +78,7 @@ public sealed class DnsRecordShapeTests
         Assert.Equal("mail.example.com", result.DetailArgs[0]);
     }
 
-    // Through a gateway, dig +short prints nothing on SERVFAIL, so nslookup answers for it.
+    // The words both tools use when the resolver did not answer.
     [Theory]
     [InlineData("Server:\t\t127.0.0.53\nAddress:\t127.0.0.53#53\n\n** server can't find example.com: SERVFAIL")]
     [InlineData("Server:\t\t10.0.0.53\nAddress:\t10.0.0.53#53\n\n** server can't find example.com: REFUSED")]
@@ -90,6 +90,17 @@ public sealed class DnsRecordShapeTests
 
         Assert.Equal(DnsCheckStatus.Warn, result.Status);
         Assert.Equal("ToolDnsSecDnssecNoAnswer", result.DetailKey);
+    }
+
+    // The DNSKEY answer decides: the RRSIG fallback failing alone does not undo it.
+    [Fact]
+    public void Dnssec_DnskeyAnsweredAndRrsigRefused_IsReportedAsMissing()
+    {
+        DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(
+            "*** Can't find example.com: No answer",
+            "*** resolver.example.net can't find example.com: REFUSED");
+
+        Assert.Equal("ToolDnsSecDnssecMissing", result.DetailKey);
     }
 
     [Fact]

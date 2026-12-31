@@ -22,7 +22,7 @@ namespace Heimdall.Core.Security;
 
 /// <summary>
 /// Pure, I/O-free evaluator for the six DNS security controls (SPF, DKIM, DMARC,
-/// CAA, DNSSEC, MX). Parses raw <c>dig +short</c> or <c>nslookup</c> output and
+/// CAA, DNSSEC, MX). Parses raw <c>dig</c> or <c>nslookup</c> output and
 /// classifies each domain's posture. Locale-neutral: localization keys travel on
 /// <see cref="DnsCheckResult.DetailKey"/>; only <see cref="BuildReport"/> consumes
 /// a <see cref="Func{T, TResult}"/> localizer to emit the clipboard text.
@@ -35,6 +35,12 @@ public static partial class DnsSecurityEvaluationEngine
 
     /// <summary>The answer that stands for a resolver tool that could not be run.</summary>
     public const string ToolUnavailableAnswer = "command not found";
+
+    /// <summary>Detail key of a DNSSEC check that the DNS tool could not make.</summary>
+    public const string DnssecNotTestedDetailKey = "ToolDnsSecDnssecNotTested";
+
+    /// <summary>Detail key of a DNSSEC check that got no answer from the DNS server.</summary>
+    public const string DnssecNoAnswerDetailKey = "ToolDnsSecDnssecNoAnswer";
 
     /// <summary>
     /// Common DKIM selectors probed when no explicit selector is known.
@@ -626,17 +632,19 @@ public static partial class DnsSecurityEvaluationEngine
                 DnsCheckKind.Dnssec,
                 DnsCheckStatus.Warn,
                 string.Empty,
-                "ToolDnsSecDnssecNotTested",
+                DnssecNotTestedDetailKey,
                 Array.Empty<string>());
         }
 
-        if (GotNoAnswer(dnskeyRaw) || GotNoAnswer(rrsigRaw))
+        // The DNSKEY answer decides: a validating resolver fails that query too when the
+        // signatures are broken, while the RRSIG fallback alone may simply be refused.
+        if (GotNoAnswer(dnskeyRaw))
         {
             return new DnsCheckResult(
                 DnsCheckKind.Dnssec,
                 DnsCheckStatus.Warn,
                 string.Empty,
-                "ToolDnsSecDnssecNoAnswer",
+                DnssecNoAnswerDetailKey,
                 Array.Empty<string>());
         }
 
