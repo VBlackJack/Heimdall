@@ -32,7 +32,7 @@ namespace Heimdall.App.UiTests.Infrastructure;
 
 /// <summary>
 /// The whole session tree of the main window - both row templates, the container style and the
-/// scrolling settings, read from MainWindow.xaml - shown in a window of a chosen size.
+/// scrolling settings, read from MainWindow.xaml - given a chosen height and shown in a window.
 /// </summary>
 /// <remarks>
 /// <see cref="SessionTreeHarness"/> takes only the container style and puts its own text in the
@@ -43,6 +43,16 @@ internal sealed class ShippedSessionTree
 {
     private const double SidebarWidth = 300;
     private const double WindowWidth = 1200;
+
+    /// <summary>Small enough for any desktop to give it, so every machine shows the same window.</summary>
+    private const double WindowHeight = 600;
+
+    /// <summary>
+    /// Lines per notch of the wheel: the Windows default. Not read from the machine, which reports
+    /// -1 when it scrolls one screen at a time.
+    /// </summary>
+    private const int LinesPerNotch = 3;
+
     private const string TreeName = "SessionTreeView";
     private const string EventHandlerPattern = "^On[A-Z]\\w+$";
     private const string ShippedPanelPattern = "<services:VirtualizingTreePanel[^>]*/>";
@@ -59,12 +69,14 @@ internal sealed class ShippedSessionTree
     private ShippedSessionTree(IReadOnlyList<FolderViewModel> folders, double height, bool searching, bool compact)
     {
         LayoutRecordingPanel.Reset();
+        LayoutRecordingPanel.ForgetSpentBudget();
         _source = new TreeSource(folders) { ShowSearchContext = searching };
         Window = (Window)XamlReader.Parse(WindowMarkup());
         Window.Width = WindowWidth;
-        Window.Height = height;
+        Window.Height = WindowHeight;
         Window.DataContext = new WindowSource(_source);
         Tree = (SessionTreeView)((Grid)Window.Content).Children[0];
+        Tree.Height = height;
         LayoutRecordingPanel.BudgetSpent = () => Tree.Dispatcher.BeginInvoke(
             DispatcherPriority.Send,
             () => Tree.SetCurrentValue(ItemsControl.ItemsSourceProperty, null));
@@ -73,11 +85,19 @@ internal sealed class ShippedSessionTree
             SessionTreeDensity.Apply(Tree.Resources, Application.Current.TryFindResource, compact: true);
         }
 
-        Window.Show();
-        Tree.UpdateLayout();
-        Viewer = FindVisualChild<ScrollViewer>(Tree)
-            ?? throw new InvalidOperationException("The session tree has no scroll viewer.");
-        Settle();
+        try
+        {
+            Window.Show();
+            Tree.UpdateLayout();
+            Viewer = FindVisualChild<ScrollViewer>(Tree)
+                ?? throw new InvalidOperationException("The session tree has no scroll viewer.");
+            Settle();
+        }
+        catch
+        {
+            Close();
+            throw;
+        }
     }
 
     public SessionTreeView Tree { get; }
@@ -93,7 +113,10 @@ internal sealed class ShippedSessionTree
         set => _source.ShowSearchContext = value;
     }
 
-    /// <summary>Runs a test on the application thread and closes its window afterwards.</summary>
+    /// <summary>
+    /// Runs a test on the application thread and closes its window afterwards. The test fails if
+    /// any layout of the tree, the first one included, spent the measure budget.
+    /// </summary>
     public static Task RunAsync(
         IReadOnlyList<FolderViewModel> folders,
         double height,
@@ -105,12 +128,13 @@ internal sealed class ShippedSessionTree
             ShippedSessionTree tree = new(folders, height, searching, compact);
             try
             {
+                AssertBudgetKept();
                 test(tree);
+                AssertBudgetKept();
             }
             finally
             {
-                LayoutRecordingPanel.BudgetSpent = null;
-                tree.Window.Close();
+                tree.Close();
             }
         }).Task;
 
@@ -160,13 +184,24 @@ internal sealed class ShippedSessionTree
     {
         for (int notch = 0; notch < notches; notch++)
         {
-            for (int line = 0; line < SystemParameters.WheelScrollLines; line++)
+            for (int line = 0; line < LinesPerNotch; line++)
             {
                 Viewer.LineDown();
             }
 
             Tree.UpdateLayout();
         }
+    }
+
+    private static void AssertBudgetKept() =>
+        Assert.False(
+            LayoutRecordingPanel.BudgetWasSpent,
+            $"a layout of the tree did not come to rest in {LayoutRecordingPanel.MeasureBudget} panel measures");
+
+    private void Close()
+    {
+        LayoutRecordingPanel.BudgetSpent = null;
+        Window.Close();
     }
 
     private static string WindowMarkup()

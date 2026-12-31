@@ -27,9 +27,9 @@ namespace Heimdall.App.UiTests;
 [Collection(DesktopUiCollection.Name)]
 public sealed class SessionTreeLayoutSettlesTests
 {
-    private const double SmallWindowHeight = 600;
-    private const double TallWindowHeight = 1280;
-    private const double TallerWindowHeight = 1408;
+    private const double SmallTreeHeight = 600;
+    private const double TallTreeHeight = 1280;
+    private const double TallerTreeHeight = 1408;
 
     /// <summary>
     /// Sessions per subfolder; a negative count is a closed subfolder. Found by a random search and
@@ -46,7 +46,7 @@ public sealed class SessionTreeLayoutSettlesTests
     private const int WheelNotches = 5;
 
     /// <summary>
-    /// Panel measures a taller window may cost. It costs 25 when every row keeps its height. With
+    /// Panel measures a taller tree may cost. It costs 25 when every row keeps its height. With
     /// rows that shrink once laid out it took 56,692, and another inventory was still going after
     /// 900,000.
     /// </summary>
@@ -60,7 +60,7 @@ public sealed class SessionTreeLayoutSettlesTests
     public Task NewSessionRow_KeepsTheHeightOfItsFirstLayout(bool searching, bool compact) =>
         ShippedSessionTree.RunAsync(
             ShippedSessionTree.TopFolderWithSubfolders(5, 40),
-            SmallWindowHeight,
+            SmallTreeHeight,
             searching,
             compact,
             _ =>
@@ -78,22 +78,30 @@ public sealed class SessionTreeLayoutSettlesTests
                     "new rows changed height once laid out: " + string.Join("; ", changes));
             });
 
-    [Fact]
-    public Task TallerWindow_AfterAJumpAndTheWheel_ComesToRest() =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TallerWindow_AfterAJumpAndTheWheel_ComesToRest(bool searching) =>
         ShippedSessionTree.RunAsync(
             ShippedSessionTree.TopFolderWithSubfolders(UnequalFolders),
-            TallWindowHeight,
-            searching: false,
+            TallTreeHeight,
+            searching,
             compact: false,
             tree =>
             {
                 tree.JumpTo(JumpOffset);
                 tree.WheelDown(WheelNotches);
+                double viewport = tree.Viewer.ViewportHeight;
                 LayoutRecordingPanel.Reset();
 
-                tree.Window.Height = TallerWindowHeight;
+                // The tree is what grows: Windows caps the height of a window at about that of the
+                // desktop, so on a short one a taller window is not taller at all.
+                tree.Tree.Height = TallerTreeHeight;
                 ShippedSessionTree.Settle();
 
+                Assert.True(
+                    tree.Viewer.ViewportHeight > viewport,
+                    $"the viewport did not grow: {viewport}, then {tree.Viewer.ViewportHeight}");
                 Assert.InRange(LayoutRecordingPanel.Measures, 1, ResizeMeasureLimit);
             });
 
@@ -101,7 +109,7 @@ public sealed class SessionTreeLayoutSettlesTests
     public Task Search_GivesTheRowsShownTheirSecondLine_AndTakesItBack() =>
         ShippedSessionTree.RunAsync(
             ShippedSessionTree.TopFolderWithSubfolders(5),
-            SmallWindowHeight,
+            SmallTreeHeight,
             searching: false,
             compact: false,
             tree =>

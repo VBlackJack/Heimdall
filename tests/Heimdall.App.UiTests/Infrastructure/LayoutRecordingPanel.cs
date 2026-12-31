@@ -46,6 +46,13 @@ public class LayoutRecordingPanel : VirtualizingStackPanel
     /// </summary>
     public static Action? BudgetSpent { get; set; }
 
+    /// <summary>
+    /// Whether the budget has run out since the last <see cref="ForgetSpentBudget"/>.
+    /// <see cref="Reset"/> leaves it alone: a test that starts counting again must not erase that an
+    /// earlier layout never came to rest and that the tree was emptied for it.
+    /// </summary>
+    public static bool BudgetWasSpent { get; private set; }
+
     /// <summary>The successive heights each session row was given, in order, without repeats.</summary>
     public static IReadOnlyCollection<IReadOnlyList<double>> SessionRowHeights => RowHeights.Values;
 
@@ -56,6 +63,9 @@ public class LayoutRecordingPanel : VirtualizingStackPanel
         RowHeights.Clear();
     }
 
+    /// <summary>Clears <see cref="BudgetWasSpent"/>, for a new tree.</summary>
+    public static void ForgetSpentBudget() => BudgetWasSpent = false;
+
     protected override Size MeasureOverride(Size constraint)
     {
         Measures++;
@@ -63,6 +73,7 @@ public class LayoutRecordingPanel : VirtualizingStackPanel
         {
             if (Measures == MeasureBudget + 1)
             {
+                BudgetWasSpent = true;
                 BudgetSpent?.Invoke();
             }
 
