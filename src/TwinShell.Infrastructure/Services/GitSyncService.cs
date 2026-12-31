@@ -862,6 +862,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             RaiseStatusChanged(L(MessageKeys.GitSyncStaging), SyncPhase.Staging, 40);
 
             bool hasChanges = false;
+            bool hasUnsentCommits = false;
 
             await Task.Run(() =>
             {
@@ -873,10 +874,13 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 // Check if there are changes to commit
                 var status = repo.RetrieveStatus();
                 hasChanges = status.IsDirty;
+
+                // A push that failed after its commit leaves a clean tree with commits to send.
+                hasUnsentCommits = !hasChanges && HasUnsentCommits(repo, ConfiguredBranch);
             }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (!hasChanges)
+            if (!hasChanges && !hasUnsentCommits)
             {
                 RaiseStatusChanged(L(MessageKeys.GitSyncNoChanges), SyncPhase.Completed, 100);
                 _logger.LogInformation("No changes to push - repository is up to date");
@@ -890,42 +894,68 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 return noChangesResult;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            RaiseStatusChanged(L(MessageKeys.GitSyncCommitting), SyncPhase.Committing, 60);
-
-            await Task.Run(() =>
+            if (hasChanges)
             {
-                using var repo = new Repository(localPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                RaiseStatusChanged(L(MessageKeys.GitSyncCommitting), SyncPhase.Committing, 60);
 
-                var signature = GetSignature();
-                var message = commitMessage ?? $"TwinShell sync: {DateTime.Now:yyyy-MM-dd HH:mm:ss}";
+                await Task.Run(() =>
+                {
+                    using var repo = new Repository(localPath);
 
-                repo.Commit(message, signature, signature);
-            }, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+                    var signature = GetSignature();
+                    var message = commitMessage ?? $"TwinShell sync: {DateTime.Now:yyyy-MM-dd HH:mm:ss}";
+
+                    repo.Commit(message, signature, signature);
+                }, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
 
             // Push to remote with retry logic
             cancellationToken.ThrowIfCancellationRequested();
             RaiseStatusChanged(L(MessageKeys.GitSyncPushing), SyncPhase.Pushing, 80);
 
-            await ExecuteWithRetryAsync(async () =>
+            PushOutcome outcome = await ExecuteWithRetryAsync(async () =>
             {
-                await Task.Run(() =>
+                PushOutcome attempt = await Task.Run(() =>
                 {
                     using var repo = new Repository(localPath);
 
                     var remote = repo.Network.Remotes["origin"];
                     var pushRefSpec = $"refs/heads/{ConfiguredBranch}";
 
+                    // A server that refuses the branch (protection, hook) does not make Push
+                    // throw: it only says so through this callback.
+                    string? refusal = null;
                     repo.Network.Push(remote, pushRefSpec, new PushOptions
                     {
                         CredentialsProvider = GetCredentialsHandler(),
-                        OnPushTransferProgress = (_, _, _) => !cancellationToken.IsCancellationRequested
+                        OnPushTransferProgress = (_, _, _) => !cancellationToken.IsCancellationRequested,
+                        OnPushStatusError = error => refusal = error.Message
                     });
+
+                    return new PushOutcome(refusal, !HasUnsentCommits(repo, ConfiguredBranch));
                 }, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
-                return true;
+                return attempt;
             }, "push", cancellationToken);
+
+            if (outcome.Refusal is not null || !outcome.Received)
+            {
+                RaiseStatusChanged(L(MessageKeys.GitSyncPushRejected), SyncPhase.Failed);
+                _logger.LogWarning("Push not accepted by the server");
+                GitOperationResult refusedResult = GitOperationResult.Fail(
+                    L(MessageKeys.GitSyncResultPushRefused),
+                    GitSyncErrorCode.PushRejected,
+                    outcome.Refusal is null
+                        ? LF(MessageKeys.GitSyncResultPushUnconfirmedDetails, ConfiguredBranch)
+                        : LF(
+                            MessageKeys.GitSyncResultPushRefusedDetails,
+                            ConfiguredBranch,
+                            GitUrlSanitizer.RedactCredentials(outcome.Refusal)!));
+                await LogSyncOperationAsync(refusedResult, SyncOperationType.Push, startedAt);
+                return refusedResult;
+            }
 
             RaiseStatusChanged(LF(MessageKeys.GitSyncPushSuccess, exportResult.TotalExported), SyncPhase.Completed, 100);
             _logger.LogInformation("Successfully pushed {ItemCount} items to remote", exportResult.TotalExported);
@@ -1196,6 +1226,26 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         }
 
         return status;
+    }
+
+    /// <summary>What one push attempt ended with: the server's refusal, and whether it took.</summary>
+    private sealed record PushOutcome(string? Refusal, bool Received);
+
+    /// <summary>
+    /// True when the checked out branch holds commits the remote one is not known to have,
+    /// or the remote one does not exist yet.
+    /// </summary>
+    private static bool HasUnsentCommits(Repository repo, string branch)
+    {
+        Commit? head = repo.Head.Tip;
+        if (head is null)
+        {
+            return false;
+        }
+
+        Commit? remoteTip = repo.Branches["origin/" + branch]?.Tip;
+        return remoteTip is null
+            || repo.ObjectDatabase.CalculateHistoryDivergence(head, remoteTip).AheadBy != 0;
     }
 
     /// <summary>
