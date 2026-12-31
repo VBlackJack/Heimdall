@@ -134,6 +134,7 @@ public class TerminalDropUploadFailureTests
         SourceStatements.AssertStatementChain(
             method,
             "try",
+            "try",
             "if(browserisnull)",
             "transientSession=connectResult.Session;uploadCt.ThrowIfCancellationRequested();");
     }
