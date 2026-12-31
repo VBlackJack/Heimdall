@@ -421,7 +421,10 @@ public sealed class ServerItemViewModelLocalizationTests
     }
 
     /// <summary>
-    /// The dot, its tooltip and the spoken name have to take the same branch.
+    /// With a reachability verdict, the dot, its tooltip and the spoken name take the same branch.
+    /// Without one (HealthState.Initial, the usual case with the probes off), the tooltip and the
+    /// name give the connection state, while the dot stays an empty ring unless the session state
+    /// colours it (see StatusDescribesConnectionState in ServerItemViewModel).
     /// </summary>
     /// <remarks>
     /// They render it differently on purpose - the tooltip carries the longer explanation, the
