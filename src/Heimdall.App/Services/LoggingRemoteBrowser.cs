@@ -369,6 +369,9 @@ public sealed class LoggingRemoteBrowser
         }
 
         /// <inheritdoc />
+        public bool ComparesWithCopy => _inner.ComparesWithCopy;
+
+        /// <inheritdoc />
         public Task DeleteCopiedTreeAsync(
             IReadOnlyList<string> filePaths,
             IReadOnlyList<string> directoryPaths,
@@ -376,8 +379,7 @@ public sealed class LoggingRemoteBrowser
             => RunRemovalAsync(
                 () => _inner.DeleteCopiedTreeAsync(filePaths, directoryPaths, ct),
                 filePaths.FirstOrDefault(),
-                directoryPaths,
-                ct);
+                directoryPaths);
 
         /// <inheritdoc />
         public Task DeleteUnchangedCopiedTreeAsync(
@@ -387,14 +389,12 @@ public sealed class LoggingRemoteBrowser
             => RunRemovalAsync(
                 () => _inner.DeleteUnchangedCopiedTreeAsync(files, directoryPaths, ct),
                 files.FirstOrDefault()?.Path,
-                directoryPaths,
-                ct);
+                directoryPaths);
 
         private Task RunRemovalAsync(
             Func<Task> removal,
             string? firstFilePath,
-            IReadOnlyList<string> directoryPaths,
-            CancellationToken ct)
+            IReadOnlyList<string> directoryPaths)
         {
             // The shortest directory path is the root of a copied tree; a single file has none.
             string root = directoryPaths.MinBy(static path => path.Length)

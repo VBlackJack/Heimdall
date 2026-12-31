@@ -59,7 +59,7 @@ public sealed class SftpUploadSudoFallbackTests
     }
 
     [Fact]
-    public async Task APlannedSubfolderMissingFromItsListedParent_IsNotListed()
+    public async Task APlannedSubfolderMissingFromItsListedParent_NeverAsksForRoot()
     {
         using SftpTestKit.ScratchFolder scratch = new();
         string folder = Path.Combine(scratch.Path, "proj");
@@ -71,6 +71,7 @@ public sealed class SftpUploadSudoFallbackTests
 
         await harness.ViewModel.UploadEntriesAsync([folder], "/remote").WaitAsync(Patience);
 
+        Assert.Contains("/remote/proj", harness.Browser.Listings);
         Assert.Empty(harness.Dialog.Questions);
         Assert.Equal("/remote/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
     }

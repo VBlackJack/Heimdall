@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Net;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Localization;
@@ -164,6 +165,58 @@ public sealed class SftpCrossPasteCutTests
         Assert.Equal(localizer.Format("SftpCutSourceRemovalInterrupted", "proj"), viewModel.StatusText);
     }
 
+    [Fact]
+    public async Task Cut_OfASingleFtpFile_SendsNoListingToTheSource()
+    {
+        using ScriptedFtpServer server = new(new ScriptedFtpOptions());
+        server.AddFile("/src/a.log");
+        using FtpBrowser ftp = new();
+        await ftp.ConnectAsync(IPAddress.Loopback.ToString(), server.Port, "operator", "secret", passiveMode: true, useSsl: false)
+            .WaitAsync(Backstop);
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        LoggingRemoteBrowser source = new(
+            new DownloadingBrowser(ftp, () => { }), new DiscardingLog(), () => true, "FTP", "host.invalid");
+        (EmbeddedSftpViewModel viewModel, _) = RefusedNamesCrossPasteTests.Arrange(
+            new NoClobberTargetBrowser(), source, SftpClipboardMode.Cut, localizer,
+            RefusedNamesCrossPasteTests.SourceEndpoint, SftpTestKit.File("/src/a.log", 3));
+        int before = server.Commands.Count;
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.False(server.Exists("/src/a.log"));
+        Assert.DoesNotContain(
+            server.Commands.Skip(before),
+            command => command.StartsWith("LIST", StringComparison.Ordinal)
+                || command.StartsWith("MLSD", StringComparison.Ordinal));
+        Assert.Equal(localizer["SftpStatusPasteComplete"], viewModel.StatusText);
+    }
+
+    [Fact]
+    public async Task Cut_OfAFolderWithAReorderingName_ShowsTheCharacterInBothMessages()
+    {
+        const string name = "pro\u202Ej";
+        using ScriptedSftpTree server = new();
+        server.AddDirectory("/src");
+        server.AddDirectory("/src/" + name);
+        server.AddFile("/src/" + name + "/a.log", 3);
+        server.AddFile("/src/" + name + "/b.log", 3);
+        (EmbeddedSftpViewModel viewModel, _, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.Directory("/src/" + name));
+        string? progress = null;
+        server.Removed = _ =>
+        {
+            progress ??= viewModel.TransferStatusText;
+            viewModel.CancelTransferCommand.Execute(null);
+        };
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        string visible = ExecutionTrustDescriber.Visible(name);
+        Assert.DoesNotContain('\u202E', visible);
+        Assert.Equal(localizer.Format("SftpStatusRemovingCutSource", visible), progress);
+        Assert.Equal(localizer.Format("SftpCutSourceRemovalInterrupted", visible), viewModel.StatusText);
+    }
+
     private static ScriptedSftpTree Project()
     {
         ScriptedSftpTree server = new();
@@ -206,9 +259,9 @@ public sealed class SftpCrossPasteCutTests
     }
 
     /// <summary>
-    /// The real SFTP browser with downloads answered here, since the scripted session moves no bytes.
+    /// A real SFTP or FTP browser with downloads answered here, since the scripted SFTP session moves no bytes.
     /// </summary>
-    private sealed class DownloadingBrowser(SftpBrowser inner, Action onFirstDownload)
+    private sealed class DownloadingBrowser(IRemoteBrowser inner, Action onFirstDownload)
         : IRemoteBrowser, IRemoteCopiedTreeDeleteCapability
     {
         private bool _downloaded;

@@ -1328,6 +1328,9 @@ public sealed class SftpBrowser
     IRemoteCopiedTreeDeleter? IRemoteCopiedTreeDeleteCapability.CopiedTreeDeleter => this;
 
     /// <inheritdoc/>
+    bool IRemoteCopiedTreeDeleter.ComparesWithCopy => true;
+
+    /// <inheritdoc/>
     public Task DeleteCopiedTreeAsync(
         IReadOnlyList<string> filePaths,
         IReadOnlyList<string> directoryPaths,

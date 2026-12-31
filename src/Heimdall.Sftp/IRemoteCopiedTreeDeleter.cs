@@ -49,6 +49,12 @@ public interface IRemoteCopiedTreeDeleter
         CancellationToken ct = default);
 
     /// <summary>
+    /// Whether <see cref="DeleteUnchangedCopiedTreeAsync"/> compares each file with its copy, so
+    /// that its size and time are worth reading.
+    /// </summary>
+    bool ComparesWithCopy => false;
+
+    /// <summary>
     /// Like <see cref="DeleteCopiedTreeAsync"/>, and also keeps a file that is no longer as it was
     /// copied. A transport that does not compare removes by path alone.
     /// </summary>

@@ -416,7 +416,9 @@ public sealed partial class EmbeddedSftpViewModel
                     // Removing a folder is one request per entry and can last: say what is going on.
                     if (entry.IsDirectory)
                     {
-                        TransferStatusText = LF("SftpStatusRemovingCutSource", entry.Name);
+                        TransferStatusText = LF(
+                            "SftpStatusRemovingCutSource",
+                            ExecutionTrustDescriber.Visible(entry.Name));
                     }
 
                     switch (await DeleteCrossEndpointSourceAsync(sourceBrowser, entry, plan, ct)
@@ -523,7 +525,9 @@ public sealed partial class EmbeddedSftpViewModel
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ShowOperationWarning(
-                    WithRefusedNames(LF("SftpCutSourceRemovalInterrupted", ex.FolderName), refusedTotal)))
+                    WithRefusedNames(
+                        LF("SftpCutSourceRemovalInterrupted", ExecutionTrustDescriber.Visible(ex.FolderName)),
+                        refusedTotal)))
                 .ConfigureAwait(false);
         }
         catch (SourceSessionUnavailableException)
@@ -759,7 +763,7 @@ public sealed partial class EmbeddedSftpViewModel
         SftpFileInfo file,
         CancellationToken ct)
     {
-        if ((sourceBrowser as IRemoteCopiedTreeDeleteCapability)?.CopiedTreeDeleter is null)
+        if ((sourceBrowser as IRemoteCopiedTreeDeleteCapability)?.CopiedTreeDeleter?.ComparesWithCopy != true)
         {
             return file;
         }
