@@ -107,11 +107,15 @@ public partial class VaultDisableDialog : Window
 
     private bool IsRetryPending => DataContext is VaultDisableDialogViewModel { IsRetryPending: true };
 
+    // Closing does not stop the work: the dialog stays until it can show how the work ended. A
+    // completed operation closes the dialog while IsBusy is still set.
+    private bool IsWorkRunning => DataContext is VaultDisableDialogViewModel { IsBusy: true, IsCompleted: false };
+
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
         // Cancel and Escape do not dismiss the dialog while a retry is pending: the way out is the
         // explicit action below.
-        if (IsRetryPending)
+        if (IsRetryPending || IsWorkRunning)
         {
             return;
         }
@@ -132,7 +136,7 @@ public partial class VaultDisableDialog : Window
     /// <inheritdoc />
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (IsRetryPending && !_closeAllowed)
+        if (IsWorkRunning || (IsRetryPending && !_closeAllowed))
         {
             e.Cancel = true;
             return;

@@ -110,8 +110,29 @@ public partial class VaultChangePasswordDialog : Window
         vm.ChangeCommand.Execute(input); // ViewModel owns and zeroes the buffers.
     }
 
+    // Closing does not stop the work: the dialog stays until it can show how the work ended. A
+    // completed operation closes the dialog while IsBusy is still set.
+    private bool IsWorkRunning => DataContext is VaultChangePasswordDialogViewModel { IsBusy: true, IsCompleted: false };
+
+    /// <inheritdoc />
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (IsWorkRunning)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
+        if (IsWorkRunning)
+        {
+            return;
+        }
+
         ClearBoxes();
         DialogResult = false;
     }

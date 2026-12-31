@@ -85,7 +85,8 @@
             <Button x:Name="CancelBtn" Content="{loc:Translate BtnCancel}"
                     AutomationProperties.Name="{loc:Translate BtnCancel}"
                     IsCancel="True" TabIndex="2" MinWidth="80" Margin="0,0,8,0"
-                    Style="{DynamicResource SecondaryButtonStyle}" Click="OnCancelClick"/>
+                    Style="{DynamicResource SecondaryButtonStyle}" Click="OnCancelClick"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InvertBoolConverter}, FallbackValue=True}"/>
             <Button x:Name="CloseRestoreLaterBtn" Content="{loc:Translate VaultDisableCloseRestoreLaterBtn}"
                     AutomationProperties.Name="{loc:Translate VaultDisableCloseRestoreLaterBtn}"
                     TabIndex="5" Margin="0,0,8,0"
