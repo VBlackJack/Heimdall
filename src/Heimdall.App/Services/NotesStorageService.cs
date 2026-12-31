@@ -169,6 +169,7 @@ public sealed class NotesStorageService : INotesStorageService
         string RelativePathWithoutExtension);
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private const char ByteOrderMark = '\uFEFF';
 
     /// <summary>How long the synchronous save waits for a write already in progress.</summary>
     private static readonly TimeSpan SyncSaveLockWait = TimeSpan.FromSeconds(2);
@@ -725,9 +726,9 @@ public sealed class NotesStorageService : INotesStorageService
     private string ResolveWriteTarget(string filePath, string? onDisk, string content, NoteWriteGuard guard)
     {
         if (onDisk is not null
-            && (string.Equals(onDisk, guard.ExpectedContent, StringComparison.Ordinal)
-                || string.Equals(onDisk, content, StringComparison.Ordinal)
-                || string.Equals(onDisk, guard.PendingContent, StringComparison.Ordinal)))
+            && (IsSameText(onDisk, guard.ExpectedContent)
+                || IsSameText(onDisk, content)
+                || IsSameText(onDisk, guard.PendingContent)))
         {
             return filePath;
         }
@@ -741,6 +742,32 @@ public sealed class NotesStorageService : INotesStorageService
         var directory = Path.GetDirectoryName(filePath) ?? _notesRootPath;
         var baseName = Path.GetFileNameWithoutExtension(filePath);
         return GetUniquePath(Path.Combine(directory, $"{baseName}-{suffix}.md"));
+    }
+
+    /// <summary>
+    /// True when the file holds <paramref name="text"/>, as it is or as it reads back once
+    /// written: a leading byte order mark is stripped and an unpaired surrogate replaced, so the
+    /// writer's own text would otherwise look like someone else's.
+    /// </summary>
+    private static bool IsSameText(string onDisk, string? text)
+    {
+        if (text is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(onDisk, text, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var readBack = Utf8NoBom.GetString(Utf8NoBom.GetBytes(text));
+        if (readBack.StartsWith(ByteOrderMark))
+        {
+            readBack = readBack[1..];
+        }
+
+        return string.Equals(onDisk, readBack, StringComparison.Ordinal);
     }
 
     /// <summary>

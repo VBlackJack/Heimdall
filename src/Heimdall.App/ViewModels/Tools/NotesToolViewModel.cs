@@ -66,6 +66,9 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
     /// <summary>The text of the asynchronous save in flight, which may already be on disk.</summary>
     private string? _pendingWrite;
+
+    /// <summary>The second note the conflict notice names, or null when no notice shows.</summary>
+    private string? _conflictCopyPath;
     private IReadOnlyList<NoteListItem> _allNotes = Array.Empty<NoteListItem>();
     private CancellationTokenSource? _refreshCts;
     private ToolContext? _context;
@@ -387,6 +390,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             {
                 _mutationInFlight = null;
             }
+
+            RenameInConflictNotice(filePath, newPath);
 
             if (adoptsMovedNote)
             {
@@ -729,7 +734,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     /// </summary>
     private void AdoptConflictCopy(string originalPath, string copyPath, string content)
     {
-        ConflictNotice = string.Format(L("ToolNotesConflictNotice"), _storage.GetRelativePath(copyPath));
+        ShowConflictNotice(copyPath);
 
         if (!string.Equals(CurrentNotePath, originalPath, StringComparison.Ordinal))
         {
@@ -742,8 +747,27 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         UpdateSelectionMetadata();
     }
 
+    private void ShowConflictNotice(string copyPath)
+    {
+        _conflictCopyPath = copyPath;
+        ConflictNotice = string.Format(L("ToolNotesConflictNotice"), _storage.GetRelativePath(copyPath));
+    }
+
+    /// <summary>Keeps the notice naming the second note after it was renamed or moved.</summary>
+    private void RenameInConflictNotice(string oldPath, string newPath)
+    {
+        if (string.Equals(_conflictCopyPath, oldPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowConflictNotice(newPath);
+        }
+    }
+
     [RelayCommand]
-    private void DismissConflictNotice() => ConflictNotice = string.Empty;
+    private void DismissConflictNotice()
+    {
+        _conflictCopyPath = null;
+        ConflictNotice = string.Empty;
+    }
 
     /// <summary>
     /// Shows what the file of a clean open note holds now, for a tab coming back on screen: the
@@ -751,7 +775,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     /// </summary>
     internal async Task ReloadIfChangedOnDiskAsync()
     {
-        if (_disposed || IsDirty || CurrentNotePath is not { } path)
+        if (_disposed || IsDirty || CurrentNotePath is null)
         {
             return;
         }
@@ -759,6 +783,12 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         await _noteMutationGate.WaitAsync().ConfigureAwait(true);
         try
         {
+            // Read after the wait: another note may have been opened meanwhile.
+            if (_disposed || IsDirty || CurrentNotePath is not { } path)
+            {
+                return;
+            }
+
             long revision = Interlocked.Read(ref _documentRevision);
             string content = await _storage.LoadNoteAsync(path).ConfigureAwait(true);
 
@@ -838,6 +868,11 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                     _mutationInFlight = null;
                 }
 
+                if (string.Equals(_conflictCopyPath, deletedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    DismissConflictNotice();
+                }
+
                 // Edits typed during the delete would otherwise recreate the file.
                 CurrentNotePath = null;
                 IsDirty = false;
@@ -897,6 +932,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 CurrentNotePath = newPath;
                 long revision = Interlocked.Read(ref _documentRevision);
                 RewriteHistoryPath(oldPath, newPath);
+                RenameInConflictNotice(oldPath, newPath);
 
                 // Unknown until the file is read back just below.
                 _diskContent = null;

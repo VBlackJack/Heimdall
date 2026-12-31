@@ -148,6 +148,66 @@ public sealed class NotesToolConflictTests : IDisposable
         Assert.Single(Directory.GetFiles(_root, "*.md", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData(0xFEFF)]
+    [InlineData(0xD800)]
+    public async Task ATextTheFileDoesNotGiveBackUnchanged_IsNotTakenForSomeoneElses(int firstCharacter)
+    {
+        (NotesToolViewModel first, _) = await OpenDailyInTwoTabsAsync();
+        string daily = first.CurrentNotePath!;
+        string pasted = (char)firstCharacter + "pasted";
+
+        await EditAndSaveAsync(first, pasted);
+        await EditAndSaveAsync(first, pasted + " then typed");
+        Assert.True(first.TryApplyEditorMarkdown(pasted + " then typed again"));
+        Assert.True(first.TrySaveSynchronously());
+
+        Assert.Equal(daily, first.CurrentNotePath);
+        Assert.Single(Directory.GetFiles(_root, "*.md", SearchOption.AllDirectories));
+        Assert.Equal(string.Empty, first.ConflictNotice);
+    }
+
+    [Fact]
+    public async Task RenamingTheSecondNote_RenamesItInTheNotice()
+    {
+        NotesToolViewModel vm = await OpenWithAConflictCopyAsync();
+
+        await vm.RenameCurrentNoteCommand.ExecuteAsync("Kept");
+
+        Assert.Contains("Kept.md", vm.ConflictNotice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MovingTheSecondNoteWhileAnotherNoteIsOpen_UpdatesTheNotice()
+    {
+        NotesToolViewModel vm = await OpenWithAConflictCopyAsync();
+        string copy = vm.CurrentNotePath!;
+        await vm.NewNoteFromTemplateCommand.ExecuteAsync(nameof(NoteTemplateKind.Blank));
+
+        string? moved = await vm.MoveNoteToFolderAsync(copy, Path.Combine(_root, "archive"));
+
+        Assert.Contains("archive/" + Path.GetFileName(moved!), vm.ConflictNotice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DeletingTheSecondNote_ClearsTheNotice()
+    {
+        NotesToolViewModel vm = await OpenWithAConflictCopyAsync();
+
+        await vm.DeleteCurrentNoteCommand.ExecuteAsync(null);
+
+        Assert.Equal(string.Empty, vm.ConflictNotice);
+    }
+
+    private async Task<NotesToolViewModel> OpenWithAConflictCopyAsync()
+    {
+        (NotesToolViewModel first, NotesToolViewModel second) = await OpenDailyInTwoTabsAsync();
+        await EditAndSaveAsync(second, "written in the second tab");
+        await EditAndSaveAsync(first, "written in the first tab");
+        Assert.NotEqual(string.Empty, first.ConflictNotice);
+        return first;
+    }
+
     private async Task<(NotesToolViewModel First, NotesToolViewModel Second)> OpenDailyInTwoTabsAsync()
     {
         var storage = new NotesStorageService(_root);
