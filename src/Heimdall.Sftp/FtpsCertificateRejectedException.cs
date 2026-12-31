@@ -71,4 +71,10 @@ public sealed class FtpsCertificateRejectedException : Exception
     public FtpsCertificateRejectionReason Reason { get; }
 
     public bool IsMismatch => Reason == FtpsCertificateRejectionReason.Mismatch;
+
+    /// <summary>
+    /// Whether the certificate compared against was trusted for one session only. Such a pin is
+    /// held in memory, is listed nowhere and is dropped only when the application closes.
+    /// </summary>
+    public bool IsSessionPin { get; init; }
 }

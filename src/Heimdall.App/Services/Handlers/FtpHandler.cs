@@ -172,8 +172,12 @@ internal sealed class FtpHandler : IProtocolHandler
     {
         if (ex.IsMismatch && !string.IsNullOrWhiteSpace(ex.StoredFingerprint))
         {
-            var message = _localizer["ErrorFtpsCertificateMismatch"];
-            if (string.Equals(message, "ErrorFtpsCertificateMismatch", StringComparison.Ordinal))
+            // A session-only pin is not on the Settings page, so it needs its own way out.
+            var messageKey = ex.IsSessionPin
+                ? "ErrorFtpsSessionCertificateMismatch"
+                : "ErrorFtpsCertificateMismatch";
+            var message = _localizer[messageKey];
+            if (string.Equals(message, messageKey, StringComparison.Ordinal))
             {
                 message = "FTPS certificate mismatch. Stored fingerprint differs from server-presented fingerprint.";
             }
@@ -195,7 +199,9 @@ internal sealed class FtpHandler : IProtocolHandler
         if (ex.Reason == FtpsCertificateRejectionReason.PinnedCertificateInvalid)
         {
             return _localizer.Format(
-                "ErrorFtpsPinnedCertificateInvalid",
+                ex.IsSessionPin
+                    ? "ErrorFtpsSessionCertificateInvalid"
+                    : "ErrorFtpsPinnedCertificateInvalid",
                 ex.Host,
                 ex.Port.ToString(CultureInfo.InvariantCulture));
         }

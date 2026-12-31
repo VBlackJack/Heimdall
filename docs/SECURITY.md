@@ -486,7 +486,9 @@ to a host whose key no longer matches the stored one. Accepting the new key or
 trusting it for one session takes an explicit click. The FTPS certificate
 prompt is a first-use prompt only: a changed FTPS certificate is refused
 without a prompt, and trusting a replacement means removing the stored
-certificate first. Replacing a key never carries the previous
+certificate first, under `Settings > Security > FTPS certificates`. A certificate
+trusted for one session is held in memory and is not listed there: restarting
+Heimdall drops it. Replacing a key never carries the previous
 public key blob over: the entry holds the new fingerprint with the caller's
 blob or none, so the known_hosts export can never write back a key the user
 just decided against. Accepting a changed key stores the new key under the

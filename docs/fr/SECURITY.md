@@ -540,7 +540,9 @@ stockée. Accepter la nouvelle clé ou ne lui faire confiance que pour une
 session demande un clic explicite. L'invite de certificat FTPS n'est qu'une
 invite de première utilisation : un certificat FTPS qui a changé est refusé
 sans invite, et approuver un remplaçant passe par la suppression du
-certificat enregistré. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
+certificat enregistré, dans `Paramètres > Sécurité > Certificats FTPS`. Un
+certificat approuvé pour une session reste en mémoire et n'y figure pas :
+redémarrer Heimdall l'oublie. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
 l'entrée porte la nouvelle empreinte avec le blob de l'appelant ou aucun, si
 bien que l'export known_hosts ne peut jamais réécrire une clé que
 l'utilisateur vient de rejeter. Accepter une clé qui a changé enregistre la

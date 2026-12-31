@@ -1662,7 +1662,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         RecipeSettingsViewModel? recipes = null,
         IRecipeFileDialogs? recipeFileDialogs = null,
         IUiDispatcher? uiDispatcher = null,
-        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null,
+        TrustedFtpsCertificatesSettingsViewModel? trustedFtpsCertificates = null)
     {
         _toolPackUiDispatcher = uiDispatcher;
         _sftpSudoFallbackPolicy = sftpSudoFallbackPolicy ?? new SftpSudoFallbackPolicy();
@@ -1687,6 +1688,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         TrustedHostKeys = trustedHostKeys;
         TrustedRdpCertificates = trustedRdpCertificates;
         TrustedWebCertificates = trustedWebCertificates;
+        TrustedFtpsCertificates = trustedFtpsCertificates;
         AttachRecipes(recipes, recipeFileDialogs);
 
         // The banner and the tab badges are derived from the error set, so they have to follow it
@@ -1901,6 +1903,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     /// <summary>The web console certificates panel; null where no trust store was supplied (tests).</summary>
     public TrustedWebCertificatesSettingsViewModel? TrustedWebCertificates { get; }
+
+    /// <summary>The pinned FTPS certificates; null where the panel was not composed.</summary>
+    public TrustedFtpsCertificatesSettingsViewModel? TrustedFtpsCertificates { get; }
 
     internal Func<string?>? ImportFilePathProvider { get; set; }
 
@@ -2287,6 +2292,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             // command owns the failure, and the panel is not on screen when settings load.
             TrustedRdpCertificates.RefreshCommand.Execute(null);
             TrustedWebCertificates?.RefreshCommand.Execute(null);
+            TrustedFtpsCertificates?.RefreshCommand.Execute(null);
         }
         finally
         {
@@ -5123,6 +5129,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         TrustedHostKeys.Dispose();
         TrustedRdpCertificates.Dispose();
         TrustedWebCertificates?.Dispose();
+        TrustedFtpsCertificates?.Dispose();
         Recipes?.Dispose();
         GC.SuppressFinalize(this);
     }
