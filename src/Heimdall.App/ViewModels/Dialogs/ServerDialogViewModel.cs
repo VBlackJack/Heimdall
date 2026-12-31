@@ -750,6 +750,9 @@ public partial class ServerDialogViewModel : ObservableValidator
     [ObservableProperty]
     private string? _sshEnvironmentVariablesError;
 
+    [ObservableProperty]
+    private string? _postConnectDelayError;
+
     partial void OnSshProxyTypeSelectionChanged(string value)
     {
         if (!_isInitializing
@@ -2108,6 +2111,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(SshLocalForwardsError),
         nameof(SshStartupCommandError),
         nameof(SshEnvironmentVariablesError),
+        nameof(PostConnectDelayError),
         nameof(GeneralTabErrorCount),
         nameof(NetworkTabErrorCount),
         nameof(OptionsTabErrorCount),
@@ -2624,6 +2628,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         SshLocalForwardsError = null;
         SshStartupCommandError = null;
         SshEnvironmentVariablesError = null;
+        PostConnectDelayError = null;
         GeneralTabErrorCount = 0;
         NetworkTabErrorCount = 0;
         OptionsTabErrorCount = 0;
@@ -2637,7 +2642,7 @@ public partial class ServerDialogViewModel : ObservableValidator
             ?? LocalPortError ?? RdpGatewayError ?? SocksProxyPortError ?? RemoteBindPortError ?? RemoteLocalPortError
             ?? AudioModeError ?? ColorDepthError
             ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
-            ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
+            ?? SshStartupCommandError ?? SshEnvironmentVariablesError ?? PostConnectDelayError;
         GeneralTabErrorCount = (DisplayNameError is not null ? 1 : 0)
             + (RemoteServerError is not null ? 1 : 0)
             + (SshUsernameError is not null ? 1 : 0)
@@ -2657,7 +2662,8 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (SshProxyError is not null ? 1 : 0)
             + (SshLocalForwardsError is not null ? 1 : 0)
             + (SshStartupCommandError is not null ? 1 : 0)
-            + (SshEnvironmentVariablesError is not null ? 1 : 0);
+            + (SshEnvironmentVariablesError is not null ? 1 : 0)
+            + (PostConnectDelayError is not null ? 1 : 0);
     }
 
     [RelayCommand]
@@ -2740,6 +2746,7 @@ public partial class ServerDialogViewModel : ObservableValidator
                 : null;
         ValidateSshStartupCommand();
         ValidateSshEnvironmentVariables();
+        ValidatePostConnectDelays();
         ApplyUnreadableNumbers();
 
         // Tab error counts
@@ -2762,7 +2769,8 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (SshProxyError is not null ? 1 : 0)
             + (SshLocalForwardsError is not null ? 1 : 0)
             + (SshStartupCommandError is not null ? 1 : 0)
-            + (SshEnvironmentVariablesError is not null ? 1 : 0);
+            + (SshEnvironmentVariablesError is not null ? 1 : 0)
+            + (PostConnectDelayError is not null ? 1 : 0);
 
         // First invalid field for auto-focus. The order mirrors ValidationError below so the
         // summary line and the focused box always name the same error, and every name here needs
@@ -2788,6 +2796,7 @@ public partial class ServerDialogViewModel : ObservableValidator
             : SshLocalForwardsError is not null ? nameof(SshLocalForwardsText)
             : SshStartupCommandError is not null ? nameof(SshStartupCommand)
             : SshEnvironmentVariablesError is not null ? nameof(SshEnvironmentVariablesText)
+            : PostConnectDelayError is not null ? nameof(PostConnectDelayError)
             : null;
 
         // Aggregate summary
@@ -2795,7 +2804,18 @@ public partial class ServerDialogViewModel : ObservableValidator
             ?? LocalPortError ?? RdpGatewayError ?? SocksProxyPortError ?? RemoteBindPortError ?? RemoteLocalPortError
             ?? AudioModeError ?? ColorDepthError
             ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
-            ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
+            ?? SshStartupCommandError ?? SshEnvironmentVariablesError ?? PostConnectDelayError;
+    }
+
+    // The step rows exist for SSH only; their text stays on the row, on screen or not.
+    private void ValidatePostConnectDelays()
+    {
+        PostConnectDelayError = IsSshConnection && PostConnectSteps.Any(step => step.HasUnreadableDelay)
+            ? string.Format(
+                System.Globalization.CultureInfo.CurrentCulture,
+                L("ValidationSettingsWholeNumber"),
+                L("ServerDialogPostConnectDelay"))
+            : null;
     }
 
     private void ApplyUnreadableNumbers()

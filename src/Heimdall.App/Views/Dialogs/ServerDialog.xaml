@@ -2427,7 +2427,7 @@
                                                                                    Text="{loc:Translate ServerDialogPostConnectDelay}"/>
                                                                         <TextBox Width="72"
                                                                                  HorizontalAlignment="Left"
-                                                                                 Text="{Binding DelayMs, UpdateSourceTrigger=PropertyChanged}"
+                                                                                 Text="{Binding DelayMsText, UpdateSourceTrigger=PropertyChanged}"
                                                                                  Style="{StaticResource DialogFormTextBoxStyle}"
                                                                                  AutomationProperties.Name="{loc:Translate ServerDialogPostConnectDelay}"/>
                                                                     </StackPanel>
@@ -2515,6 +2515,9 @@
                                                            IsHitTestVisible="False"
                                                            Visibility="{Binding HasNoPostConnectSteps, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding PostConnectDelayError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding PostConnectDelayError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <Grid Margin="0,8,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>

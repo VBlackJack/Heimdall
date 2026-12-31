@@ -407,6 +407,11 @@ public partial class ServerDialog : Window
                 MainTabControl.SelectedItem = DlgSrv_TabOptions;
                 target = DlgSrv_SshEnvVarsBox;
                 break;
+            case nameof(ServerDialogViewModel.PostConnectDelayError):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                vm.SelectedPostConnectStep = vm.PostConnectSteps.FirstOrDefault(step => step.HasUnreadableDelay);
+                target = DlgSrv_PostConnectStepsList;
+                break;
         }
 
         vm.PropertyChanged += OnViewModelPropertyChanged;

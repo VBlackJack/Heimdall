@@ -17,6 +17,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Heimdall.App.UiTests.Infrastructure;
 using Heimdall.App.ViewModels.Dialogs;
@@ -76,9 +77,79 @@ public sealed class ServerDialogUnreadableNumberTests
             text,
             errorProperty);
 
+    [StaTheory]
+    [InlineData("")]
+    [InlineData("15x")]
+    public void Save_IsRefused_ForTheDelayBoxOfAPostConnectStep(string text)
+    {
+        ServerDialogViewModel viewModel = new()
+        {
+            IsEditMode = true,
+            IsProtocolSelected = true,
+            ConnectionType = "SSH",
+            DisplayName = "host",
+            RemoteServer = "host.example",
+            SshUsername = "ops",
+            SshPort = 2222,
+        };
+        viewModel.PostConnectSteps.Add(new PostConnectStepItemViewModel { Input = "uptime" });
+
+        AssertSaveRefused(viewModel, FindStepDelayBox, text, "PostConnectDelayError");
+
+        Assert.Equal("PostConnectDelayError", viewModel.FirstInvalidField);
+    }
+
+    // The row only exists once its tab has been shown; Save is then pressed from another tab.
+    private static TextBox FindStepDelayBox(ServerDialog dialog)
+    {
+        TabItem options = (TabItem)dialog.FindName("DlgSrv_TabOptions");
+        TabControl tabs = (TabControl)options.Parent;
+        object first = tabs.SelectedItem;
+        tabs.SelectedItem = options;
+        dialog.UpdateLayout();
+        ListView steps = (ListView)dialog.FindName("DlgSrv_PostConnectStepsList");
+        steps.BringIntoView();
+        dialog.UpdateLayout();
+        TextBox box = Assert.Single(
+            Descendants<TextBox>(steps),
+            candidate => candidate.Text == "150");
+        tabs.SelectedItem = first;
+        dialog.UpdateLayout();
+        return box;
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (T descendant in Descendants<T>(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
     private static void AssertSaveRefused(
         ServerDialogViewModel viewModel,
         string boxName,
+        string text,
+        string errorProperty)
+        => AssertSaveRefused(
+            viewModel,
+            dialog => (TextBox)dialog.FindName(boxName),
+            text,
+            errorProperty);
+
+    private static void AssertSaveRefused(
+        ServerDialogViewModel viewModel,
+        Func<ServerDialog, TextBox> findBox,
         string text,
         string errorProperty)
     {
@@ -99,7 +170,7 @@ public sealed class ServerDialogUnreadableNumberTests
             string? summary = null;
             dialog.Loaded += (_, _) => dialog.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
             {
-                TextBox box = (TextBox)dialog.FindName(boxName);
+                TextBox box = findBox(dialog);
                 box.Text = text;
                 Button save = (Button)dialog.FindName("DlgSrv_SaveBtn");
                 save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

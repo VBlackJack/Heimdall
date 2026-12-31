@@ -44,6 +44,40 @@ public sealed partial class PostConnectStepItemViewModel : ObservableObject, IAc
     [ObservableProperty]
     private int _delayMs = 150;
 
+    // What the delay box holds once typed in; null while it shows the stored delay.
+    private string? _typedDelayMs;
+
+    /// <summary>
+    /// The text of the delay box. Text that is not a whole number stays here and leaves
+    /// <see cref="DelayMs"/> as it was, so Save can refuse it.
+    /// </summary>
+    public string DelayMsText
+    {
+        get => _typedDelayMs ?? DelayMs.ToString(CultureInfo.InvariantCulture);
+        set
+        {
+            if (TryReadDelay(value, out int delay))
+            {
+                DelayMs = delay;
+            }
+
+            _typedDelayMs = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Whether the delay box holds text that was not stored.</summary>
+    public bool HasUnreadableDelay => _typedDelayMs is not null && !TryReadDelay(_typedDelayMs, out _);
+
+    private static bool TryReadDelay(string? text, out int delay)
+        => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out delay);
+
+    partial void OnDelayMsChanged(int value)
+    {
+        _typedDelayMs = null;
+        OnPropertyChanged(nameof(DelayMsText));
+    }
+
     [ObservableProperty]
     private PostConnectFailurePolicy _onFailure = PostConnectFailurePolicy.Continue;
 
