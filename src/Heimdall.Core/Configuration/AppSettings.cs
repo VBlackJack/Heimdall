@@ -738,12 +738,14 @@ public sealed class AppSettings
     // Session health monitor (background reachability probe of the inventory)
 
     /// <summary>
-    /// Off unless the user ticks it. It replaces the key "sessionHealthMonitorEnabled", which every
-    /// earlier settings file holds as true whether anyone chose it or not, so that key is not read.
-    /// It is not removed either: it stays in <see cref="ExtensionData"/> and is written back, so an
-    /// older version on the same file keeps an explicit "off".
+    /// Off unless the user ticks it. It replaces the key "sessionHealthMonitorEnabled". Earlier
+    /// versions saved that key as true by default even when nobody had chosen it, so a stored true
+    /// proves nothing and the key is not read. It is not removed either: it stays in
+    /// <see cref="ExtensionData"/> and is written back, so an older version on the same file keeps
+    /// an explicit "off".
     /// </summary>
     public bool SessionHealthProbesEnabled { get; set; }
+
     [SettingRange(15, 3600)]
     public int SessionHealthCheckIntervalSeconds { get; set; } = 60;
     [SettingRange(250, 30000)]

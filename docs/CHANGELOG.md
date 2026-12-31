@@ -22,6 +22,7 @@ All notable changes to Heimdall are documented in this file.
 - Renaming a folder while a filter is on also renames its hidden subfolders. Before, they stayed on the old path.
 - Saving the settings or reorganising the tree no longer marks open sessions as disconnected.
 - Cancel on the host question, while editing a saved tool, changes nothing. Before, it erased the host.
+- A session that was never probed says whether it is connected, in its tooltip and to a screen reader, instead of an unknown state.
 
 ### Connections, tabs and panes
 
@@ -104,6 +105,8 @@ All notable changes to Heimdall are documented in this file.
 
 ### Security, settings and import
 
+- Background reachability probes are off by default, and this update turns them off once on an existing install. Enable background reachability probes, in Settings > Advanced > Diagnostics, turns them on, and that choice is then kept. Test reachability still checks one session on request.
+- An administrator who wants the probes on for new users writes `sessionHealthProbesEnabled` in `config/settings.default.json`. The former key, `sessionHealthMonitorEnabled`, is ignored, also in a settings file exported by an earlier version.
 - Importing a JSON file with Replace keeps the saved secrets of a profile whose destination is unchanged, and clears them when it changed, the SSH gateway included; the summary says how many. Before, it erased them all. The key passphrase of an old file is no longer taken for a login password.
 - Settings no longer erase the stored unlock secret of the credential provider when it cannot be decrypted: it is kept as it is until a new one is typed, or until the vault is turned off.
 - Settings export: an ssh:// Git address keeps its user name, which it needs to connect, and loses only its password.
