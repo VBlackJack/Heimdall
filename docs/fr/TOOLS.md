@@ -660,7 +660,9 @@ peuvent figurer dans un élément, dans une liste imbriquée et dans les éléme
 d'un interrupteur (`whenTrue` et `whenFalse`).
 Quand une recette utilise l'un des deux et qu'aucune session n'est sélectionnée,
 l'outil le dit et ne s'exécute pas : sélectionnez une session, puis rouvrez
-l'outil. L'hôte passe par la validation de nom d'hôte la plus stricte et le port
+l'outil. Un outil enregistré dans l'arborescence des sessions donne son hôte
+mais aucun port : une recette qui utilise `{Port}` ne s'exécute pas sur lui.
+L'hôte passe par la validation de nom d'hôte la plus stricte et le port
 doit être un numéro de port valide.
 
 #### Traductions
@@ -1143,7 +1145,8 @@ L'en-tête affiche le nom du fichier courant, suivi de `(modifié)` tant que
 l'éditeur porte des modifications absentes du disque. Enregistrer écrit dans le
 fichier courant ; Enregistrer sous en demande toujours un nouveau. Ctrl+S dans
 l'éditeur fait la même chose que le bouton Enregistrer. Fermer l'onglet, ou
-remplacer le document, demande quoi faire du travail non enregistré.
+remplacer le document, demande quoi faire du travail non enregistré ; l'abandonner
+à la fermeture supprime aussi son brouillon.
 
 Chaque modification signalée par l'éditeur est aussi écrite comme brouillon sous
 le répertoire de données de l'application, indexée par une empreinte du chemin
