@@ -47,6 +47,11 @@ public sealed class ProfileImportResult
     /// </summary>
     public int PasswordsClearedCount { get; init; }
 
+    /// <summary>
+    /// How many saved Citrix launch commands a Replace removed because the destination changed.
+    /// </summary>
+    public int CitrixCommandsClearedCount { get; init; }
+
     public int GatewayCreatedCount { get; init; }
 
     public int GatewayMergedCount { get; init; }

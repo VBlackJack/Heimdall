@@ -2056,8 +2056,11 @@ secret is kept only if what it was given for is unchanged: a password, the
 protocol, host, port, account and transport, plus the SSH gateway route (folder
 defaults applied, gateway identifiers reconciled), and the RD Gateway for the RDP
 one; a key passphrase, the key file; a proxy password, the proxy; a Citrix launch
-command, the StoreFront and the application. Otherwise it is cleared, and the
-summary says how many were.
+command, the StoreFront and the application. A saved gateway identifier that named
+no gateway on this computer counts as a changed route. Otherwise it is cleared, and
+the summary says how many were, Citrix launch commands apart from passwords. A file
+in the old raw format, which keeps a key passphrase in the password field, keeps
+that meaning.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 

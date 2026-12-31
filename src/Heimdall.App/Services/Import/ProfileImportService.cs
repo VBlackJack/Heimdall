@@ -227,6 +227,7 @@ public sealed class ProfileImportService(
         if ((result.ImportedCount > 0 || result.ReplacedCount > 0)
             && result.GatewayOrphanCount == 0
             && result.PasswordsClearedCount == 0
+            && result.CitrixCommandsClearedCount == 0
             && sanitizationWarnings.Count == 0)
         {
             _dialogService.ShowInfo(_localizer["ImportDialogTitle"], fullSummary);
@@ -245,6 +246,7 @@ public sealed class ProfileImportService(
             RenamedCount = result.RenamedCount,
             SkippedCount = result.SkippedCount,
             PasswordsClearedCount = result.PasswordsClearedCount,
+            CitrixCommandsClearedCount = result.CitrixCommandsClearedCount,
             GatewayCreatedCount = result.GatewayCreatedCount,
             GatewayMergedCount = result.GatewayMergedCount,
             GatewayOrphanCount = result.GatewayOrphanCount,
@@ -463,8 +465,9 @@ public sealed class ProfileImportService(
 
             // After the gateway map: the identifier the file carried can end up naming another
             // gateway, and the route is part of what a saved password was given for.
-            int passwordsClearedCount = replacedProfiles.Sum(
-                pair => ReplacedProfileSecrets.CarryOver(pair.Value, pair.Key, settings.GroupDefaults));
+            List<ReplacedSecretsOutcome> outcomes = replacedProfiles
+                .Select(pair => ReplacedProfileSecrets.CarryOver(pair.Value, pair.Key, settings))
+                .ToList();
 
             return (
                 Result: new ProfileImportResult
@@ -474,7 +477,8 @@ public sealed class ProfileImportService(
                     ReplacedCount = replacedCount,
                     RenamedCount = renamedCount,
                     SkippedCount = skippedCount,
-                    PasswordsClearedCount = passwordsClearedCount,
+                    PasswordsClearedCount = outcomes.Sum(outcome => outcome.PasswordsCleared),
+                    CitrixCommandsClearedCount = outcomes.Sum(outcome => outcome.CitrixCommandsCleared),
                     GatewayCreatedCount = gatewayReconciliation.CreatedCount,
                     GatewayMergedCount = gatewayReconciliation.MergedCount,
                     GatewayOrphanCount = gatewayReconciliation.OrphanReferences.Count,
@@ -532,6 +536,14 @@ public sealed class ProfileImportService(
                 "ImportWarningPasswordsClearedOne",
                 "ImportWarningPasswordsCleared",
                 result.PasswordsClearedCount)];
+        if (result.CitrixCommandsClearedCount > 0)
+        {
+            passwordWarnings.Add(_localizer.FormatCount(
+                result.CitrixCommandsClearedCount,
+                "ImportWarningCitrixCommandsClearedOne",
+                "ImportWarningCitrixCommandsCleared",
+                result.CitrixCommandsClearedCount));
+        }
 
         if (result.GatewayCreatedCount == 0 &&
             result.GatewayMergedCount == 0 &&

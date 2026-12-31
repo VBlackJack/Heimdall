@@ -43,10 +43,10 @@ public sealed class ReplacedProfileSecretsTests
         Set(replaced, secret, Saved);
         ServerProfileDto replacement = Profile();
 
-        int cleared = ReplacedProfileSecrets.CarryOver(replaced, replacement, NoDefaults());
+        ReplacedSecretsOutcome outcome = ReplacedProfileSecrets.CarryOver(replaced, replacement, Settings());
 
         Assert.Equal(Saved, Get(replacement, secret));
-        Assert.Equal(0, cleared);
+        Assert.Equal(default, outcome);
     }
 
     [Theory]
@@ -112,10 +112,31 @@ public sealed class ReplacedProfileSecretsTests
         Assert.NotEqual(value, Get(replacement, field));
         Set(replacement, field, value);
 
-        int cleared = ReplacedProfileSecrets.CarryOver(replaced, replacement, NoDefaults());
+        ReplacedSecretsOutcome outcome = ReplacedProfileSecrets.CarryOver(replaced, replacement, Settings());
 
         Assert.True(string.IsNullOrEmpty((string?)Get(replacement, secret)));
-        Assert.Equal(1, cleared);
+        ReplacedSecretsOutcome expected = secret == nameof(ServerProfileDto.CitrixLaunchCommandLine)
+            ? new ReplacedSecretsOutcome(0, 1)
+            : new ReplacedSecretsOutcome(1, 0);
+        Assert.Equal(expected, outcome);
+    }
+
+    // An old raw inventory keeps the passphrase of a key in the password field and declares no
+    // passphrase field: declaring one here would turn that value into a login password.
+    [Fact]
+    public void CarryOver_LegacyPasswordFromTheFile_StaysAKeyPassphrase()
+    {
+        ServerProfileDto replaced = Profile();
+        replaced.SshKeyPassphraseEncrypted = Saved;
+        ServerProfileDto replacement = Profile();
+        replacement.SshPasswordEncrypted = "enc-file";
+        Assert.True(replacement.UsesLegacySshCredentialMapping);
+
+        ReplacedSecretsOutcome outcome = ReplacedProfileSecrets.CarryOver(replaced, replacement, Settings());
+
+        Assert.Equal("enc-file", replacement.SshPasswordEncrypted);
+        Assert.True(replacement.UsesLegacySshCredentialMapping);
+        Assert.Equal(default, outcome);
     }
 
     // The WinRM port is explicit so that changing the SSL switch alone does not move it.
@@ -130,7 +151,11 @@ public sealed class ReplacedProfileSecretsTests
         WinRmPort = 5999
     };
 
-    private static Dictionary<string, GroupDefaultsDto> NoDefaults() => [];
+    // The gateway the profile names exists, so an unchanged identifier is an unchanged route.
+    private static AppSettings Settings() => new()
+    {
+        SshGateways = [new SshGatewayDto { Id = "gw-1" }, new SshGatewayDto { Id = "gw-2" }]
+    };
 
     private static object? Get(ServerProfileDto profile, string property) =>
         typeof(ServerProfileDto).GetProperty(property)!.GetValue(profile);

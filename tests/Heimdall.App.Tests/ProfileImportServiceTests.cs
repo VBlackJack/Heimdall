@@ -1171,6 +1171,65 @@ public sealed class ProfileImportServiceTests
         Assert.False(server.UsesLegacySshCredentialMapping);
     }
 
+    // The saved route led nowhere on this computer, so the file alone decides which host it is.
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceThatDefinesAMissingGateway_ClearsThePassword()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        ServerProfileDto saved = SavedSshProfile();
+        saved.SshGatewayId = "gw";
+        await fixture.ConfigManager.SaveServersAsync([saved]);
+        ServerProfileDto edited = ExportedSshProfile();
+        edited.SshGatewayId = "gw";
+        string path = await fixture.WriteConfigDocumentAsync(
+            "replace.json",
+            new ProfileConfigDocument
+            {
+                Servers = [edited],
+                Gateways =
+                [
+                    new SshGatewayDto { Id = "gw", Name = "Other", Host = "other.example.com", Port = 22, User = "ops" }
+                ]
+            });
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Equal("gw", server.SshGatewayId);
+        Assert.Null(server.SshPasswordEncrypted);
+        Assert.Equal(7, result.PasswordsClearedCount);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceChangedCitrixApp_DoesNotCallTheCommandAPassword()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        ServerProfileDto saved = CitrixProfile("Payroll");
+        saved.CitrixLaunchCommandLine = "enc-launch";
+        await fixture.ConfigManager.SaveServersAsync([saved]);
+        string path = await fixture.WriteExportAsync("replace.json", [CitrixProfile("Accounting")]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.True(string.IsNullOrEmpty(server.CitrixLaunchCommandLine));
+        Assert.Equal(0, result.PasswordsClearedCount);
+        Assert.Empty(fixture.Dialog.InfoCalls);
+        (_, string message) = Assert.Single(fixture.Dialog.WarningCalls);
+        Assert.Contains("1 saved Citrix launch command was removed", message, StringComparison.Ordinal);
+    }
+
+    private static ServerProfileDto CitrixProfile(string appName) => new()
+    {
+        Id = "ctx-1",
+        DisplayName = "App",
+        ConnectionType = "Citrix",
+        CitrixStoreFrontUrl = "https://store.example.com",
+        CitrixAppName = appName
+    };
+
     private static ServerProfileDto ExportedSshProfile() => new()
     {
         Id = "ssh-1",
