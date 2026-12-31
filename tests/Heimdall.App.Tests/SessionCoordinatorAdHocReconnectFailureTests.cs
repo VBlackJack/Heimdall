@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Configuration;
 
@@ -80,6 +81,80 @@ public sealed partial class SessionCoordinatorPreMountTests
         await Task.Delay(200);
         Assert.Equal(2, scheduler.ScheduledCount);
         Assert.Single(harness.Main.Connection.ActiveSessions);
+    }
+
+    // The tab is there while the attempt runs, and closing it cancels the connect.
+    [Fact]
+    public async Task Reconnect_OfAQuickConnectTab_KeepsATabDuringTheAttempt_AndClosingItCancels()
+    {
+        using TestHarness harness = TestHarness.Create();
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+
+        harness.Main.Session.ReconnectSession(source);
+        CancellationToken attempt = await ssh.Started.Task.WaitAsync(TestTimeout);
+
+        SessionTabViewModel pending = Assert.Single(harness.Main.Connection.ActiveSessions);
+        Assert.True(pending.IsAdHoc);
+        Assert.False(attempt.IsCancellationRequested);
+
+        await harness.Main.Connection.CloseSessionAsync(pending, DisconnectReason.TabClose, confirm: false);
+
+        Assert.True(attempt.IsCancellationRequested);
+        await Task.Delay(200);
+        Assert.Empty(harness.Main.Connection.ActiveSessions);
+    }
+
+    // Between and during attempts it is one tab, which does not leave the strip.
+    [Fact]
+    public async Task AutoReconnect_OfAQuickConnectTab_KeepsTheSameTabForTheNextAttempt()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ManualReconnectDelayScheduler scheduler = new();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        ssh.Result.SetResult(Refused());
+
+        RaiseAutomaticReconnect(harness, source, attempt: 1, maxAttempts: 3);
+        ScheduledReconnectDelay next = await scheduler.TakeAsync();
+        SessionTabViewModel failed = Assert.Single(harness.Main.Connection.ActiveSessions);
+        ssh.Reset();
+        next.Release();
+        await ssh.Started.Task.WaitAsync(TestTimeout);
+
+        Assert.Same(failed, Assert.Single(harness.Main.Connection.ActiveSessions));
+        Assert.False(failed.HasFailureDetails);
+        ssh.Result.SetResult(Refused());
+        await WaitUntilAsync(() => failed.HasFailureDetails);
+    }
+
+    // The failed tab is the same object after a Reconnect pressed by hand: the waiting series
+    // must see that somebody else has had it.
+    [Fact]
+    public async Task AutoReconnect_OfAQuickConnectTab_ReconnectedByHandWhileWaiting_StopsThere()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ManualReconnectDelayScheduler scheduler = new();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        ssh.Result.SetResult(Refused());
+
+        RaiseAutomaticReconnect(harness, source, attempt: 1, maxAttempts: 3);
+        ScheduledReconnectDelay next = await scheduler.TakeAsync();
+        SessionTabViewModel failed = Assert.Single(harness.Main.Connection.ActiveSessions);
+        ssh.Reset();
+        ssh.Result.SetResult(Refused());
+        harness.Main.Session.ReconnectSession(failed);
+        await ssh.Started.Task.WaitAsync(TestTimeout);
+        await WaitUntilAsync(() => failed.HasFailureDetails);
+        ssh.Reset();
+
+        next.Release();
+        await Task.Delay(200);
+
+        Assert.False(ssh.Started.Task.IsCompleted);
     }
 
     [Fact]

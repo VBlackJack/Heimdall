@@ -426,7 +426,8 @@ the same screen as a shell, it is the first key you type. A connection that neve
 stops after the number of attempts you set, and the tab then shows **Reconnect**.
 
 A session opened with **Ctrl+K** keeps its tab when a reconnect fails, with the reason and a
-**Reconnect** button, and its automatic reconnect makes the same number of attempts.
+**Reconnect** button, and its automatic reconnect makes the same number of attempts. The tab stays
+while each attempt runs, and closing it cancels the attempt.
 
 In a split pane and in a **Ctrl+K** tab, the automatic attempts also end at once when the host key
 or the sign-in is refused, or the profile itself cannot connect. Trying again would not help, and a

@@ -472,6 +472,7 @@ l'onglet affiche alors **Reconnecter**.
 
 Une session ouverte avec **Ctrl+K** garde son onglet quand une reconnexion échoue, avec la raison
 et un bouton **Reconnecter**, et sa reconnexion automatique fait le même nombre de tentatives.
+L'onglet reste en place pendant chaque tentative, et le fermer annule la tentative.
 
 Dans un volet scindé et dans un onglet **Ctrl+K**, les tentatives automatiques s'arrêtent aussi
 tout de suite quand la clé d'hôte ou l'authentification est refusée, ou quand le profil lui-même ne

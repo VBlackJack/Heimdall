@@ -2261,19 +2261,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         int maxAttempts = 0)
     {
         BackgroundPromptRecorder? backgroundPrompts = automatic ? new BackgroundPromptRecorder() : null;
+        SessionTabViewModel? pendingTab = null;
         SessionTabViewModel? failedTab;
         AppSettings settings;
         try
         {
             settings = await _configManager.LoadSettingsAsync();
-
-            // Silent, aligned with the standard reconnect: the session being replaced is already
-            // dead, and a guard withholding it would strand the user between two tabs.
-            await _main.Connection.CloseSessionAsync(
-                tab,
-                DisconnectReason.ReconnectInitiated,
-                confirm: false,
-                CloseIntent.Silent);
+            pendingTab = await PrepareAdHocReconnectTabAsync(tab, snapshot, runtimeProfile, settings);
 
             failedTab = await ConnectAdHocProfileAsync(
                 snapshot,
@@ -2281,7 +2275,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 settings,
                 backgroundPrompts,
                 seedAttempt,
-                keepFailedTab: true);
+                pendingTab);
+        }
+        catch (OperationCanceledException)
+            when (pendingTab is not null && _main.Split.GetSessionToken(pendingTab).IsCancellationRequested)
+        {
+            // The user closed the tab while it was connecting.
+            return;
         }
         catch (Exception ex)
         {
@@ -2289,13 +2289,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             FileLogger.Warn($"Ad-hoc reconnect failed for {LogIdentity.Profile(snapshot.Id)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
             string key = ReconnectFailureKey(ex);
             _main.StatusText = _localizer[key];
-            if (!_main.Connection.AllOpenSessions.Contains(tab))
+            SessionDiagnostic failure = new(SessionFailureStage.GenericFailure, key);
+            if (pendingTab is not null && _main.Connection.AllOpenSessions.Contains(pendingTab))
             {
-                AddFailedAdHocTab(
-                    snapshot,
-                    runtimeProfile,
-                    SessionStatusTokens.Error,
-                    new SessionDiagnostic(SessionFailureStage.GenericFailure, key));
+                pendingTab.Status = SessionStatusTokens.Error;
+                pendingTab.FailureDetails = failure;
+            }
+            else if (!_main.Connection.AllOpenSessions.Contains(tab))
+            {
+                AddFailedAdHocTab(snapshot, runtimeProfile, SessionStatusTokens.Error, failure);
             }
 
             return;
@@ -2313,6 +2315,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
 
         int attempt = seedAttempt + 1;
+
+        // Every reconnect of the tab gives it a new session id: another one means somebody else
+        // took the tab while the delay ran.
+        string failedSessionId = failedTab.ServerId;
         try
         {
             await ReconnectDelayAsync(
@@ -2324,7 +2330,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return;
         }
 
-        if (_disposed || !_main.Connection.AllOpenSessions.Contains(failedTab))
+        if (_disposed
+            || !_main.Connection.AllOpenSessions.Contains(failedTab)
+            || !string.Equals(failedTab.ServerId, failedSessionId, StringComparison.Ordinal))
         {
             return;
         }
@@ -2348,17 +2356,46 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             maxAttempts: maxAttempts);
     }
 
+    /// <summary>
+    /// The tab a quick-connect reconnect runs in, shown as connecting for the whole attempt so it
+    /// can be seen and closed. A failed tab is taken again where it stands; a session that ended
+    /// is closed and replaced at once.
+    /// </summary>
+    private async Task<SessionTabViewModel> PrepareAdHocReconnectTabAsync(
+        SessionTabViewModel tab,
+        ServerProfileDto snapshot,
+        ServerProfileDto runtimeProfile,
+        AppSettings settings)
+    {
+        if (tab.HostControl is null && tab.HasFailureDetails
+            && _main.Connection.AllOpenSessions.Contains(tab))
+        {
+            // The state of the failed attempt goes before the key changes.
+            _main.Split.CleanupOrphanedPane(tab.ServerId);
+            tab.ServerId = runtimeProfile.Id;
+            tab.FailureDetails = null;
+            tab.Status = SessionStatusTokens.Connecting;
+            return tab;
+        }
+
+        // Silent, aligned with the standard reconnect: the session being replaced is already
+        // dead, and a guard withholding it would strand the user between two tabs.
+        await _main.Connection.CloseSessionAsync(
+            tab,
+            DisconnectReason.ReconnectInitiated,
+            confirm: false,
+            CloseIntent.Silent);
+
+        return AddAdHocTab(snapshot, runtimeProfile, settings.MaxEmbeddedSessions);
+    }
+
     private SessionTabViewModel AddFailedAdHocTab(
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
         string status,
         SessionDiagnostic failure)
     {
-        SessionTabViewModel failedTab = _main.Connection.AddSession(
-            runtimeProfile.Id,
-            runtimeProfile.DisplayName,
-            runtimeProfile.ConnectionType.ToUpperInvariant());
-        failedTab.MarkAsAdHoc(snapshot);
+        SessionTabViewModel failedTab = AddAdHocTab(snapshot, runtimeProfile, sessionThreshold: null);
         failedTab.Status = status;
         failedTab.FailureDetails = failure;
         return failedTab;
@@ -2380,6 +2417,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
     }
 
+    /// <param name="pendingTab">
+    /// The tab a reconnect already shows as connecting: it takes the outcome, and closing it
+    /// cancels the connect. Null for a duplicate, which opens a tab only when it succeeds.
+    /// </param>
     /// <returns>The tab left in place for a connection that failed, or null.</returns>
     private async Task<SessionTabViewModel?> ConnectAdHocProfileAsync(
         ServerProfileDto snapshot,
@@ -2387,7 +2428,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         AppSettings settings,
         BackgroundPromptRecorder? backgroundPrompts = null,
         int seedAttempt = 0,
-        bool keepFailedTab = false)
+        SessionTabViewModel? pendingTab = null)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
         if (backgroundPrompts is not null)
@@ -2395,27 +2436,33 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             BackgroundConnectGate.Set(runtimeProfile, backgroundPrompts);
         }
 
+        CancellationToken ct = pendingTab is null
+            ? CancellationToken.None
+            : _main.Split.GetSessionToken(pendingTab);
         ConnectionResult result = connectionType switch
         {
-            "RDP" => await _main.ServerList.ConnectionService.ConnectRdpAsync(runtimeProfile, settings),
-            "SFTP" => await _main.ServerList.ConnectionService.ConnectSftpAsync(runtimeProfile, settings),
-            "VNC" => await _main.ServerList.ConnectionService.ConnectVncAsync(runtimeProfile, settings),
-            "WEB" => await _main.ServerList.ConnectionService.ConnectWebAsync(runtimeProfile, settings),
-            "TELNET" => await _main.ServerList.ConnectionService.ConnectTelnetAsync(runtimeProfile, settings),
-            _ => await _main.ServerList.ConnectionService.ConnectSshAsync(runtimeProfile, settings),
+            "RDP" => await _main.ServerList.ConnectionService.ConnectRdpAsync(runtimeProfile, settings, ct),
+            "SFTP" => await _main.ServerList.ConnectionService.ConnectSftpAsync(runtimeProfile, settings, ct),
+            "VNC" => await _main.ServerList.ConnectionService.ConnectVncAsync(runtimeProfile, settings, ct),
+            "WEB" => await _main.ServerList.ConnectionService.ConnectWebAsync(runtimeProfile, settings, ct),
+            "TELNET" => await _main.ServerList.ConnectionService.ConnectTelnetAsync(runtimeProfile, settings, ct),
+            _ => await _main.ServerList.ConnectionService.ConnectSshAsync(runtimeProfile, settings, ct),
         };
 
         string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(runtimeProfile.Id);
 
+        // Closed while connecting: whatever came back has no tab to go to.
+        if (pendingTab is not null && !_main.Connection.AllOpenSessions.Contains(pendingTab))
+        {
+            SafeDisposeSessionResult(result.Session);
+            _main.Split.CleanupOrphanedPane(runtimeProfile.Id);
+            return null;
+        }
+
         if (result.Success && result.Session is not null)
         {
-            SessionTabViewModel tab = _main.Connection.AddSession(
-                runtimeProfile.Id,
-                runtimeProfile.DisplayName,
-                connectionType,
-                settings.MaxEmbeddedSessions);
-
-            tab.MarkAsAdHoc(snapshot);
+            SessionTabViewModel tab = pendingTab
+                ?? AddAdHocTab(snapshot, runtimeProfile, settings.MaxEmbeddedSessions);
             try
             {
                 // An automatic reconnect of a quick-connect terminal carries its attempt, so the
@@ -2457,11 +2504,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
 
         if (result.Success)
         {
-            SessionTabViewModel tab = _main.Connection.AddSession(
-                runtimeProfile.Id,
-                runtimeProfile.DisplayName,
-                connectionType);
-            tab.MarkAsAdHoc(snapshot);
+            SessionTabViewModel tab = pendingTab ?? AddAdHocTab(snapshot, runtimeProfile, sessionThreshold: null);
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
             _main.StatusText = _localizer["StatusLaunchedExternalClient"];
@@ -2471,6 +2514,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // A reconnect that failed leaves its tab in place with the reason and a Reconnect, which
         // is interactive: a quick-connect session has no inventory row to retry from, so a status
         // line alone would lose it.
+        string status = SessionStatusTokens.Error;
+        SessionDiagnostic failure;
         if (backgroundPrompts is not null
             && BackgroundPrompts.DescribeNeed(
                 backgroundPrompts,
@@ -2478,24 +2523,39 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 BackgroundPrompts.NameFor(runtimeProfile)) is { } needMessage)
         {
             _main.StatusText = needMessage;
-            return AddFailedAdHocTab(
-                snapshot,
-                runtimeProfile,
-                needMessage,
-                BackgroundPrompts.Diagnose(backgroundPrompts, needMessage));
+            status = needMessage;
+            failure = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
+        }
+        else
+        {
+            _main.StatusText = result.ErrorMessage ?? _localizer["ErrorConnectionFailed"];
+            failure = result.Failure ?? new SessionDiagnostic(
+                SessionFailureStage.GenericFailure,
+                "ErrorConnectionFailed",
+                Detail: result.ErrorMessage);
         }
 
-        _main.StatusText = result.ErrorMessage ?? _localizer["ErrorConnectionFailed"];
-        return keepFailedTab
-            ? AddFailedAdHocTab(
-                snapshot,
-                runtimeProfile,
-                SessionStatusTokens.Error,
-                result.Failure ?? new SessionDiagnostic(
-                    SessionFailureStage.GenericFailure,
-                    "ErrorConnectionFailed",
-                    Detail: result.ErrorMessage))
-            : null;
+        if (pendingTab is not null)
+        {
+            // The reason first: whoever sees the status finds it there.
+            pendingTab.FailureDetails = failure;
+            pendingTab.Status = status;
+        }
+
+        return pendingTab;
+    }
+
+    private SessionTabViewModel AddAdHocTab(
+        ServerProfileDto snapshot,
+        ServerProfileDto runtimeProfile,
+        int? sessionThreshold)
+    {
+        string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
+        SessionTabViewModel tab = sessionThreshold is { } threshold
+            ? _main.Connection.AddSession(runtimeProfile.Id, runtimeProfile.DisplayName, connectionType, threshold)
+            : _main.Connection.AddSession(runtimeProfile.Id, runtimeProfile.DisplayName, connectionType);
+        tab.MarkAsAdHoc(snapshot);
+        return tab;
     }
 
     /// <summary>
