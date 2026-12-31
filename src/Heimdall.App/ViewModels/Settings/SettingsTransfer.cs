@@ -135,9 +135,17 @@ internal static class SettingsTransfer
                 continue;
             }
 
-            exported[key] = key == nameof(AppSettings.CmdLibGitSyncUrl)
+            JsonNode? carried = key == nameof(AppSettings.CmdLibGitSyncUrl)
                 ? WithoutCredentials(value)
                 : value?.DeepClone();
+
+            // An address left behind is omitted, not nulled, so an import keeps the one it has.
+            if (carried is null && value is not null)
+            {
+                continue;
+            }
+
+            exported[key] = carried;
         }
 
         if (settings.RecipesPackMigrated)
@@ -230,15 +238,27 @@ internal static class SettingsTransfer
     /// The repository address with any "user:token@" taken out. The access token itself is held back
     /// from the file; a token typed into the address travelled with it in clear. An SSH address
     /// keeps its user name, without which it no longer connects, and loses the password only.
+    /// Null, leaving the address out, when a "://" address is not an absolute URI or has an "@" after
+    /// its authority: an unescaped "@", "/", "?" or "#" in a password leaves no sure place to cut.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
-        if (value is not JsonValue scalar
-            || scalar.GetValueKind() != JsonValueKind.String
-            || !Uri.TryCreate(scalar.GetValue<string>(), UriKind.Absolute, out Uri? uri)
-            || string.IsNullOrEmpty(uri.UserInfo))
+        if (value is not JsonValue scalar || scalar.GetValueKind() != JsonValueKind.String)
         {
             return value?.DeepClone();
+        }
+
+        string address = scalar.GetValue<string>();
+        bool parsed = Uri.TryCreate(address, UriKind.Absolute, out Uri? uri);
+        if (address.Contains(Uri.SchemeDelimiter, StringComparison.Ordinal)
+            && (!parsed || HasAtAfterAuthority(address)))
+        {
+            return null;
+        }
+
+        if (uri is null || string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return value.DeepClone();
         }
 
         if (uri.Scheme == Uri.UriSchemeSsh)
@@ -255,6 +275,14 @@ internal static class SettingsTransfer
 
         UriBuilder builder = new(uri) { UserName = string.Empty, Password = string.Empty };
         return JsonValue.Create(builder.Uri.ToString());
+    }
+
+    /// <summary>Whether a "://" address has an "@" past the first "/", "\", "?" or "#" after its scheme.</summary>
+    private static bool HasAtAfterAuthority(string address)
+    {
+        int start = address.IndexOf(Uri.SchemeDelimiter, StringComparison.Ordinal) + Uri.SchemeDelimiter.Length;
+        int end = address.AsSpan(start).IndexOfAny("/\\?#");
+        return end >= 0 && address.AsSpan(start + end).Contains('@');
     }
 
     /// <summary>

@@ -291,13 +291,37 @@ public sealed class SettingsTransferTests
     [InlineData("ssh://git:tok@host.example:2222/o/my%20r.git", "ssh://git@host.example:2222/o/my%20r.git")]
     [InlineData("ssh://:tok@host.example/r.git", "ssh://host.example/r.git")]
     [InlineData("git@host.example:o/r.git", "git@host.example:o/r.git")]
-    public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string exported)
+    [InlineData("https://host.example/o/a%40b.git", "https://host.example/o/a%40b.git")]
+    // Not an absolute URI: nothing says where the password ends, so the address stays behind.
+    [InlineData("https://user:p@ss@host.example/r.git", null)]
+    [InlineData("ssh://git:p@ss@host.example/r.git", null)]
+    [InlineData("https://user:pa/ss@host.example/r.git", null)]
+    [InlineData("https://user:pa#ss@host.example/r.git", null)]
+    [InlineData("https://user:pa?ss@host.example/r.git", null)]
+    [InlineData("https://user:pw@host.example:port/r.git", null)]
+    // Reads as host "user": the rest of the password is in the path, query or fragment.
+    [InlineData("https://user:12/34@host.example/r.git", null)]
+    [InlineData("https://user:12?34@host.example/r.git", null)]
+    [InlineData("https://user:12#34@host.example/r.git", null)]
+    [InlineData("ssh://git:12/34@host.example/r.git", null)]
+    [InlineData("https://domain\\user:pw@host.example/r.git", null)]
+    // The price of the rule: an unescaped "@" after the host leaves a harmless address behind too.
+    [InlineData("https://host.example/o/a@b.git", null)]
+    public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string? exported)
     {
         AppSettings settings = new() { CmdLibGitSyncUrl = typed };
 
         JsonObject file = SettingsTransfer.Export(settings, includeUserPaths: true, Profile, out _);
 
-        Assert.Equal(exported, file[SettingsTransfer.SettingsProperty]![nameof(AppSettings.CmdLibGitSyncUrl)]!.GetValue<string>());
+        JsonObject carried = file[SettingsTransfer.SettingsProperty]!.AsObject();
+        if (exported is null)
+        {
+            // Absent rather than null, so that an import keeps the address it already has.
+            Assert.False(carried.ContainsKey(nameof(AppSettings.CmdLibGitSyncUrl)));
+            return;
+        }
+
+        Assert.Equal(exported, carried[nameof(AppSettings.CmdLibGitSyncUrl)]!.GetValue<string>());
     }
 
     private static async Task<LocalizationManager> LoadLocalizerAsync(string locale)

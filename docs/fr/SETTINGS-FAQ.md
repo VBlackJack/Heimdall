@@ -143,7 +143,8 @@ transcription des sessions ; le partage TFTP ; et la recherche de mises à jour.
 d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et
 "et N autres" ne compte qu'eux. Un export retire de l'adresse de synchronisation Git tout nom
 d'utilisateur et jeton écrits dedans, sauf qu'une adresse `ssh://` garde son nom d'utilisateur et ne
-perd que son mot de passe.
+perd que son mot de passe. Une adresse en `://` qui ne se lit pas comme une URL, ou qui porte un
+`@` après le nom d'hôte, est laissée entièrement hors du fichier.
 
 ## Verrouiller Heimdall lui-même
 
