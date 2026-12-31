@@ -82,16 +82,19 @@ identifiants des clients SSH et RDP de bureau, celui-ci compris.
 ### DACL de la mémoire partagée Pageant
 
 `PageantClient.SendMessage` crée un file mapping nommé avec **deux couches de
-durcissement** contre l'espionnage userland au sein de la même session :
+durcissement** :
 
 1. **DACL self-only** via `SecurityAttributesScope.CreateSelfOnly` - le handle
    de mapping est créé avec un `SECURITY_ATTRIBUTES` explicite dont le SDDL est
-   `D:P(A;;FA;;;<currentUserSid>)`, refusant l'accès y compris aux autres
-   processus exécutés sous le **même** utilisateur Windows.
+   `D:P(A;;FA;;;<currentUserSid>)`. Il écarte les autres comptes. Il n'écarte
+   pas les autres programmes du même compte Windows : Windows vérifie le SID de
+   l'appelant, pas le processus, et Pageant lui-même lit le mapping grâce à ce
+   droit.
 2. **Nom de mapping cryptographiquement aléatoire** -
    `RandomNumberGenerator.GetHexString(16)` fournit 64 bits d'entropie dans le
    nom du mapping, ce qui met en échec l'énumération opportuniste par un
-   processus malveillant connaissant le PID de Heimdall.
+   processus malveillant connaissant le PID de Heimdall. Face à un programme du
+   même compte, devoir découvrir ce nom est le seul obstacle.
 
 La poignée de main IPC vérifie en outre que la fenêtre Pageant appartient à un
 processus dont le nom figure dans la liste blanche de confiance

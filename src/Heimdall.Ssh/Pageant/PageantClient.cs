@@ -214,10 +214,10 @@ public sealed class PageantClient : IPageantClient
             throw new PlatformNotSupportedException("Pageant IPC is only supported on Windows.");
         }
 
-        // Apply a self-only DACL to the file mapping so that no other process,
-        // even running under the same user, can OpenFileMapping by guessing the name.
-        // Pageant itself uses the calling user's token to read the mapping, so a
-        // current-user-only ACL is sufficient.
+        // Apply a self-only DACL to the file mapping: it keeps other accounts out. It does
+        // not keep out other processes of the same user, since Windows checks the caller's
+        // SID, not the process, and Pageant reads the mapping through that very right.
+        // Against those, having to learn the random mapping name is the only obstacle.
         using var securityScope = SecurityAttributesScope.CreateSelfOnly();
         using var fileMapping = NativeMethods.CreateFileMapping(
             NativeMethods.InvalidHandleValue,

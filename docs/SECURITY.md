@@ -75,16 +75,19 @@ including this one.
 ### Pageant shared-memory DACL
 
 `PageantClient.SendMessage` creates a named file mapping with **two layers of
-hardening** against same-session userland snooping:
+hardening**:
 
 1. **Self-only DACL** via `SecurityAttributesScope.CreateSelfOnly` - the
    mapping handle is created with an explicit `SECURITY_ATTRIBUTES` whose SDDL
-   is `D:P(A;;FA;;;<currentUserSid>)`, denying access even to other processes
-   running under the **same** Windows user.
+   is `D:P(A;;FA;;;<currentUserSid>)`. It keeps other accounts out. It does not
+   keep out other programs of the same Windows account: Windows checks the SID
+   of the caller, not the process, and Pageant itself reads the mapping through
+   that right.
 2. **Cryptographically random mapping name** - 
    `RandomNumberGenerator.GetHexString(16)` provides 64 bits of entropy in the
    mapping name, defeating opportunistic enumeration by a malicious process
-   that knows Heimdall's PID.
+   that knows Heimdall's PID. Against a program of the same account, having to
+   learn this name is the only obstacle.
 
 The IPC handshake additionally verifies that the Pageant window is owned by a
 process whose name is in the trusted whitelist

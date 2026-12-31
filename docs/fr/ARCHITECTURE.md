@@ -263,7 +263,7 @@ La gestion distante de `authorized_keys` (`SshAuthorizedKeysService`, `SshFleetA
 **Problème** : les applications et bureaux publiés Citrix exigent une authentification StoreFront et la génération d'un fichier ICA avant de lancer une session.
 
 **Solution** : `CitrixHandler.cs` utilise la ligne de commande `storebrowse.exe` fournie par Citrix Workspace App :
-1. Détection automatique de `storebrowse.exe` dans `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\`
+1. Détection automatique de `storebrowse.exe` dans `Citrix\ICA Client\AuthManager`, puis dans `Citrix\ICA Client` (sous les deux dossiers Program Files) ; à défaut, un `SelfService.exe` installé est retenu, puis la recherche se fait dans `PATH`
 2. Authentification auprès de StoreFront pour énumérer les ressources publiées
 3. Génération du fichier ICA de la ressource sélectionnée
 4. `EmbeddedCitrixView` héberge la session dans un onglet, en suivant le même cycle de vie que les sessions RDP
@@ -380,7 +380,7 @@ ISplitContent (marker interface)
 - `MergeExistingSession` - reparentage à chaud avec vérification `CanClose()` sur toutes les feuilles de l'arbre source (pas seulement le shim primaire) ; retour utilisateur lorsqu'un outil occupé bloque l'opération
 - `ClosePane` - nettoyage typé : déconnexion/libération de l'hôte → `HostControl=null` → retrait du panneau de l'arbre
 - `CloseAllPanes` - démontage centralisé de l'onglet : contrôle `CanClose()`, annulation, historique, libération des tunnels, remise à zéro de l'état, libération des ressources (appelé par `ConnectionViewModel.CloseSessionInternal`)
-- `ReconnectPaneAsync` - nettoyage différé de l'ancienne machine à états (libérée seulement après le succès de la nouvelle connexion) ; ne crée plus d'entrées LayoutMemory auto-référentielles
+- `ReconnectPaneAsync` - l'ancienne référence de tunnel et l'ancien état sont libérés avant le démarrage de la nouvelle connexion, car les deux utilisent le même identifiant de serveur ; ne crée plus d'entrées LayoutMemory auto-référentielles
 - `SwapSplitPanesAsync` - échange asynchrone en deux phases : détacher les contrôles hôtes → attendre l'arbre visuel → échanger le modèle → attendre de nouveau → restaurer (évite la course de reparentage WebView2/ActiveX)
 - `ToggleSplitOrientation` - mutation d'arbre sur place
 - `ConnectByProtocolAsync` - aiguillage unifié des 8 protocoles avec passage du CancellationToken à tous les gestionnaires `ConnectionService.Connect*Async`
@@ -412,7 +412,7 @@ ISplitContent (marker interface)
 - La barrière `CountLeaves >= 8` empêche une croissance non bornée de l'arbre
 - Anti double reconnexion via le contrôle `pane.HostControl is null` (la surimpression masque le bouton dès le début de la connexion)
 - Garde de sous-arbre nul dans `RemovePane` : promeut le frère au lieu d'assigner null aux enfants du conteneur
-- Nettoyage différé de la machine à états lors d'une reconnexion : l'ancien tunnel/état n'est libéré qu'après le succès ou l'échec définitif de la nouvelle connexion (évite la perte d'état en cas d'échec de reconnexion)
+- Nettoyage de la machine à états lors d'une reconnexion : l'ancienne référence de tunnel et l'ancien état sont libérés avant le démarrage de la nouvelle connexion, car les deux utilisent le même identifiant de serveur (une libération tardive réinitialiserait la nouvelle entrée d'état)
 - `OriginalServerId` défini à la création du panneau (et non après connexion), pour un nettoyage correct si le panneau est fermé pendant la connexion asynchrone
 - `MergeExistingSession` vérifie la présence de HostControl sur toutes les feuilles de l'arbre source (pas seulement le shim primaire), ce qui évite un refus de fusion erroné sur des onglets splittés dont le panneau primaire est déconnecté
 
@@ -809,16 +809,18 @@ Les réglages par profil qui reflètent une valeur globale d'`AppSettings` se r�
 
 WebView2 est requis pour les terminaux SSH embarqués (xterm.js) et les sessions VNC (noVNC). `WebView2Helper` centralise la détection du runtime :
 
-1. **Runtime Fixed Version embarqué** dans `runtimes/webview2/` (édition Self-Contained, environ 436 Mo)
+1. **Runtime Fixed Version embarqué** dans `runtimes/webview2/` (édition Self-Contained)
 2. **Runtime Evergreen système** via Edge ou l'installeur autonome (édition Standard)
 3. **Indisponible** - affiche un message d'erreur localisé, sans plantage
 
 Editions de build :
 
-| Edition | Option de build | Taille (zip / installeur) | WebView2 |
-|---------|-----------|----------------------|----------|
-| **Standard** | `-Variant Standard` | environ 177 Mo / 127 Mo | Nécessite Edge (préinstallé sur Windows 10/11) |
-| **Self-Contained** | `-Variant SelfContained` | environ 397 Mo / 288 Mo | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
+| Edition | Option de build | WebView2 |
+|---------|-----------|----------|
+| **Standard** | `-Variant Standard` | Nécessite Edge (préinstallé sur Windows 10/11) |
+| **Self-Contained** | `-Variant SelfContained` | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
+
+Les tailles de téléchargement figurent dans le [README](../../README.fr.md).
 
 Une Release est publiée précompilée (ReadyToRun) : sans cela, les assemblies de l'application et celles des tiers sont recompilées à chaque démarrage. `Microsoft.Windows.SDK.NET.dll` en est exclue dans `Heimdall.App.csproj`, car elle ajouterait 29 Mo pour les seuls appels à Windows Hello.
 

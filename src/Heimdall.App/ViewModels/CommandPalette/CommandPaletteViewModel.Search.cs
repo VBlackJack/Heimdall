@@ -538,6 +538,11 @@ public sealed partial class CommandPaletteViewModel
 
         string user = match.Groups[1].Value;
         string host = match.Groups[2].Value;
+
+        // Quick Connect takes no password, and the user part is sent to the server as the login
+        // name and shown in the row: "user:password" must not leave the search box.
+        if (user.Contains(':')) return null;
+
         int port = DefaultPorts.Ssh;
         if (match.Groups[3].Success)
         {

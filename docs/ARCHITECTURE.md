@@ -262,7 +262,7 @@ Remote `authorized_keys` management (`SshAuthorizedKeysService`, `SshFleetAuthor
 **Problem**: Citrix published applications and desktops require StoreFront authentication and ICA file generation before launching a session.
 
 **Solution**: `CitrixHandler.cs` uses the `storebrowse.exe` CLI from Citrix Workspace App:
-1. Auto-detects `storebrowse.exe` in `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\`
+1. Auto-detects `storebrowse.exe` in `Citrix\ICA Client\AuthManager`, then in `Citrix\ICA Client` (under both Program Files folders); failing that, it takes an installed `SelfService.exe`, then searches `PATH`
 2. Authenticates against StoreFront to enumerate published resources
 3. Generates ICA file for the selected resource
 4. `EmbeddedCitrixView` hosts the session in a tab, following the same lifecycle as RDP sessions
@@ -379,7 +379,7 @@ ISplitContent (marker interface)
 - `MergeExistingSession` - live reparent with CanClose() check on all source tree leaves (not just primary shim); user feedback when blocked by busy tool
 - `ClosePane` - type-aware cleanup: disconnect/dispose host → set `HostControl=null` → remove pane from tree
 - `CloseAllPanes` - centralized tab teardown: CanClose() gate, cancellation, history, tunnel release, state reset, disposal (called by `ConnectionViewModel.CloseSessionInternal`)
-- `ReconnectPaneAsync` - deferred old state machine cleanup (released only after new connection succeeds); no longer creates self-referential LayoutMemory entries
+- `ReconnectPaneAsync` - the old tunnel reference and state are released before the new connection starts, because both use the same server id; no longer creates self-referential LayoutMemory entries
 - `SwapSplitPanesAsync` - async two-phase swap: detach host controls → await visual tree → swap model → await again → restore (prevents WebView2/ActiveX reparenting race)
 - `ToggleSplitOrientation` - in-place tree mutation
 - `ConnectByProtocolAsync` - unified 8-protocol dispatch with CancellationToken passthrough to all `ConnectionService.Connect*Async` handlers
@@ -411,7 +411,7 @@ ISplitContent (marker interface)
 - `CountLeaves >= 8` gate prevents unbounded tree growth
 - Anti-double-reconnect via `pane.HostControl is null` check (overlay hides button when connection starts)
 - `RemovePane` null subtree guard: promotes sibling instead of assigning null to container children
-- Deferred state machine cleanup in reconnect: old tunnel/state released only after new connection definitively succeeds or fails (prevents state loss on reconnect failure)
+- State machine cleanup in reconnect: the old tunnel reference and state are released before the new connection starts, because both use the same server id (a later release would reset the new state entry)
 - `OriginalServerId` set at pane creation (not post-connection) for proper cleanup if pane closed during async connection
 - `MergeExistingSession` checks all source tree leaves for HostControl presence (not just the primary shim), preventing false merge rejection on split tabs with a disconnected primary
 
@@ -804,16 +804,18 @@ Per-profile settings that mirror a global `AppSettings` value resolve in a fixed
 
 WebView2 is required for embedded SSH terminals (xterm.js) and VNC sessions (noVNC). `WebView2Helper` centralizes runtime detection:
 
-1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition, ~436 MB)
+1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition)
 2. **System Evergreen Runtime** via Edge or standalone installer (Standard edition)
 3. **Unavailable** - shows localized error message, no crash
 
 Build editions:
 
-| Edition | Build flag | Size (zip / installer) | WebView2 |
-|---------|-----------|----------------------|----------|
-| **Standard** | `-Variant Standard` | ~177 MB / ~127 MB | Requires Edge (pre-installed on Windows 10/11) |
-| **Self-Contained** | `-Variant SelfContained` | ~397 MB / ~288 MB | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+| Edition | Build flag | WebView2 |
+|---------|-----------|----------|
+| **Standard** | `-Variant Standard` | Requires Edge (pre-installed on Windows 10/11) |
+| **Self-Contained** | `-Variant SelfContained` | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+
+Download sizes are listed in the [README](../README.md#download).
 
 A Release is published precompiled (ReadyToRun): the application's own assemblies and the third-party ones are otherwise compiled again at every start. `Microsoft.Windows.SDK.NET.dll` is left out in `Heimdall.App.csproj`, because it would add 29 MB for the Windows Hello calls alone.
 
