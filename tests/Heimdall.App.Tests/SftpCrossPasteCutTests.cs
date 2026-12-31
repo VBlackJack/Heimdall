@@ -81,6 +81,20 @@ public sealed class SftpCrossPasteCutTests
         await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
 
         Assert.True(server.Exists("/src/proj/a.log"));
+        Assert.Equal(localizer["SftpCutSourceKeptChanged"], viewModel.StatusText);
+    }
+
+    [Fact]
+    public async Task Cut_OfASingleFileTheServerRefusesToRemove_SaysThatItCouldNotBeDeleted()
+    {
+        using ScriptedSftpTree server = Project();
+        server.Refused.Add("/src/proj/a.log");
+        (EmbeddedSftpViewModel viewModel, _, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.File("/src/proj/a.log", 3));
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.True(server.Exists("/src/proj/a.log"));
         Assert.Equal(localizer["SftpCutSourceNotDeleted"], viewModel.StatusText);
     }
 

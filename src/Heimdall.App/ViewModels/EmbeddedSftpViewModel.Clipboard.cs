@@ -344,6 +344,7 @@ public sealed partial class EmbeddedSftpViewModel
 
         bool cut = clipboard.Mode == SftpClipboardMode.Cut;
         bool cutSourceNotDeleted = false;
+        bool cutSourceKeptChanged = false;
         bool cutSourceFolderNotRemoved = false;
         var processedCutSources = new HashSet<string>(StringComparer.Ordinal);
         var skippedUnsupportedPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -430,6 +431,9 @@ public sealed partial class EmbeddedSftpViewModel
                         case CutSourceRemoval.FolderNotRemoved:
                             cutSourceFolderNotRemoved = true;
                             break;
+                        case CutSourceRemoval.KeptChanged:
+                            cutSourceKeptChanged = true;
+                            break;
                         default:
                             cutSourceNotDeleted = true;
                             break;
@@ -479,6 +483,11 @@ public sealed partial class EmbeddedSftpViewModel
                     refusedInKeptRoots));
             }
 
+            if (cutSourceKeptChanged)
+            {
+                completionWarnings.Add(L10n("SftpCutSourceKeptChanged"));
+            }
+
             if (cutSourceNotDeleted)
             {
                 completionWarnings.Add(L10n("SftpCutSourceNotDeleted"));
@@ -520,8 +529,9 @@ public sealed partial class EmbeddedSftpViewModel
         }
         catch (CutSourceRemovalInterruptedException ex)
         {
+            string? causeType = ex.InnerException?.GetType().Name;
             Core.Logging.FileLogger.Warn(
-                $"EmbeddedSFTP cross-endpoint cut was interrupted while removing the source ({ex.InnerException?.GetType().Name}).");
+                $"EmbeddedSFTP cross-endpoint cut was interrupted while removing the source ({causeType}).");
             await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
             await RefreshAfterPasteAsync().ConfigureAwait(false);
             await RunOnUiAsync(() => ShowOperationWarning(
@@ -816,6 +826,9 @@ public sealed partial class EmbeddedSftpViewModel
 
         /// <summary>The folder stayed, though some of what it held may be gone.</summary>
         FolderNotRemoved,
+
+        /// <summary>A file was kept because it holds what its copy does not.</summary>
+        KeptChanged,
     }
 
     /// <summary>
@@ -864,7 +877,12 @@ public sealed partial class EmbeddedSftpViewModel
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP cross-endpoint cut left {ex.RefusedCount} source entries in place.");
-            return root.IsDirectory ? CutSourceRemoval.FolderNotRemoved : CutSourceRemoval.NotDeleted;
+            if (root.IsDirectory)
+            {
+                return CutSourceRemoval.FolderNotRemoved;
+            }
+
+            return ex.ChangedCount > 0 ? CutSourceRemoval.KeptChanged : CutSourceRemoval.NotDeleted;
         }
         catch (Renci.SshNet.Common.SftpPermissionDeniedException ex)
         {

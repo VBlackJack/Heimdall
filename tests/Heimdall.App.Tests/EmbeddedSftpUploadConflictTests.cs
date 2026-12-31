@@ -140,6 +140,27 @@ public sealed class EmbeddedSftpUploadConflictTests
         Assert.Equal("SftpErrorUploadInventoryFailed", viewModel.StatusText);
     }
 
+    // The listing can be made as root, which a fish login shell refuses: checking the connection
+    // and trying again would not help.
+    [Fact]
+    public async Task Inventory_UnsupportedLoginShell_KeepsItsOwnReason()
+    {
+        IReadOnlyList<RemoteUploadOp> ops =
+        [
+            new RemoteUploadOp(RemoteUploadOpKind.UploadFile, "local", "/root/file.txt"),
+        ];
+        RecordingRemoteBrowser browser = new()
+        {
+            ListingFailure = new RemoteLoginShellUnsupportedException(),
+        };
+
+        await Assert.ThrowsAsync<RemoteLoginShellUnsupportedException>(
+            () => EmbeddedSftpViewModel.BuildRemoteUploadConflictInventoryAsync(
+                browser,
+                ops,
+                CancellationToken.None));
+    }
+
     /// <remarks>
     /// "Transfer failed" alone left the user to work out which of their files were on the
     /// server. The count of files that landed is part of the verdict.
@@ -949,6 +970,8 @@ public sealed class EmbeddedSftpUploadConflictTests
         /// <summary>Parents whose listing fails for a reason that says nothing about them.</summary>
         internal HashSet<string> FailingDirectories { get; } = new(StringComparer.Ordinal);
 
+        internal Exception? ListingFailure { get; init; }
+
         internal List<string> ListDirectoryCalls { get; } = [];
 
         internal List<(string LocalPath, string RemotePath)> UploadCalls { get; } = [];
@@ -967,6 +990,11 @@ public sealed class EmbeddedSftpUploadConflictTests
             if (MissingDirectories.Contains(targetPath))
             {
                 throw new SftpPathNotFoundException($"Missing directory: {targetPath}");
+            }
+
+            if (ListingFailure is not null)
+            {
+                throw ListingFailure;
             }
 
             if (FailingDirectories.Contains(targetPath))

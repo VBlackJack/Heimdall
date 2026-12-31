@@ -2251,7 +2251,10 @@ removed. An SFTP or FTP source loses only the files that were copied, then each
 copied folder that is empty: a file added during the copy, or a hidden file an
 FTP listing did not show, stays with its folder, and the pane says that the
 source folder could not be removed. SFTP also keeps a file whose size or
-modification second changed during the copy; FTP does not compare. A folder
+modification second changed before its turn to be removed: it asks the server
+for each file again just before the removal, so only a write between that answer
+and the removal request, or one that keeps both values, goes unseen. A single
+file kept this way is reported as changed. FTP does not compare. A folder
 removal cut short (cancel, lost session, time-out) stops the paste with its own
 warning, because part of the source may already be gone, and leaves the entry in
 the clipboard.

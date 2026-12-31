@@ -484,7 +484,7 @@ public partial class App : System.Windows.Application
             ftpsCertificateStore.LoadEntriesFromConfig(settings.TrustedFtpsCertificates);
             ftpsCertificateStore.CertificateTrusted += (key, entry) =>
             {
-                _ = PersistTrustedFtpsCertificateEntryAsync(configManager, key, entry);
+                _ = PersistTrustedFtpsCertificateEntryAsync(configManager, key, entry, ftpsCertificateStore);
             };
 
             var webCertificateTrust = _serviceProvider.GetRequiredService<WebCertificateTrust>();
@@ -1502,12 +1502,19 @@ public partial class App : System.Windows.Application
     internal static async Task PersistTrustedFtpsCertificateEntryAsync(
         IConfigManager configManager,
         string key,
-        FtpsCertificateEntry entry)
+        FtpsCertificateEntry entry,
+        FtpsCertificateStore? store = null)
     {
         try
         {
             await configManager.MergeSettingAsync(settings =>
             {
+                // Asked inside the merge: a pin forgotten since this write was raised stays so.
+                if (store is not null && !store.GetAllEntries().ContainsKey(key))
+                {
+                    return;
+                }
+
                 settings.TrustedFtpsCertificates[key] = entry;
             });
         }

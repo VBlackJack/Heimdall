@@ -2033,7 +2033,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                 // A missing planned parent has no existing children and therefore no conflicts.
             }
             catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException
-                or SftpSudoNotRunException or SudoBatchStoppedException or SudoAuthenticationException))
+                or SftpSudoNotRunException or SudoBatchStoppedException or SudoAuthenticationException
+                or RemoteLoginShellUnsupportedException))
             {
                 // Anything else says nothing about what the destination holds. It used to be
                 // read as "no conflicts", and every file went out as a replacement. A refused name
