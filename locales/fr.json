@@ -3092,6 +3092,7 @@
   "HealthPanelDisk": "Disque",
   "HealthPanelUnsupported": "Non pris en charge",
   "HealthPanelNoAnswer": "Pas de r\u00e9ponse, nouvel essai",
+  "HealthPanelSessionEnded": "D\u00e9connect\u00e9",
   "HealthPanelCpuFormat": "{0:F1} %",
   "HealthPanelRamFormat": "{0} / {1} Mo",
   "HealthPanelDiskFormat": "{0} / {1}",

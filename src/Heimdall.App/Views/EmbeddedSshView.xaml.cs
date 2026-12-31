@@ -2011,6 +2011,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             // left running would poll that disposed client until the tab
             // closes. Whatever branch below is taken, there is nothing to poll.
             StopHealthMonitor();
+            // Neither the last reading nor the promise to retry holds any more.
+            ShowHealthPlaceholder(L("HealthPanelSessionEnded"));
             StopCastRecorderSilently();
             UpdateCastRecordVisual();
 

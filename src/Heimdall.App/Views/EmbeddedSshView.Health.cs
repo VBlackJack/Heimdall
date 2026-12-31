@@ -103,7 +103,8 @@ public partial class EmbeddedSshView
     {
         BeginInvokeIfAvailable(() =>
         {
-            if (_disposed || !_healthPanelVisible)
+            // A report can be queued behind the stop of the monitor that raised it.
+            if (_disposed || !_healthPanelVisible || _healthMonitor is null)
             {
                 return;
             }
@@ -179,7 +180,8 @@ public partial class EmbeddedSshView
     {
         BeginInvokeIfAvailable(() =>
         {
-            if (_disposed || !_healthPanelVisible)
+            // A report can be queued behind the stop of the monitor that raised it.
+            if (_disposed || !_healthPanelVisible || _healthMonitor is null)
             {
                 return;
             }

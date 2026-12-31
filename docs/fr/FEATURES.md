@@ -275,6 +275,7 @@ paramètres et un générateur qui produit la commande finale à votre place.
 - Panneau repliable de la barre latérale affichant l'usage CPU, RAM, swap, disque, durée de fonctionnement (uptime) et charge moyenne
 - Canal SSH multiplexé (n'interfère pas avec la session terminal)
 - Une lecture qui expire affiche "Pas de réponse, nouvel essai" et est retentée à l'intervalle suivant ; "Non pris en charge" reste réservé à un hôte qui ne répond rien d'exploitable ou qui refuse la commande
+- Quand la session se termine, le panneau affiche "Déconnecté" à la place des mesures
 - Exécute une seule commande shell multiplexée sous `LC_ALL=C` toutes les 15 secondes (compatible GNU/Linux et BusyBox/Alpine), avec barres de progression et indicateurs synthétiques
 
 ### Enregistreur de macros

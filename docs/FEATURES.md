@@ -275,6 +275,7 @@ generator that produces the final command for you.
 - Collapsible sidebar panel showing CPU, RAM, swap, disk, uptime, and load average
 - Multiplexed SSH channel (doesn't interfere with the terminal session)
 - A reading that times out shows "No answer, retrying" and is tried again at the next interval; "Unsupported" is kept for a host that answers with nothing usable or refuses the command
+- When the session ends, the panel shows "Disconnected" in place of the readings
 - Runs a single multiplexed `LC_ALL=C` shell command at a configurable interval (5-300 s, default 15 s) supporting both GNU/Linux and BusyBox/Alpine hosts with progress bars, network RX/TX throughput, and summary readouts
 
 ### Macro Recorder
