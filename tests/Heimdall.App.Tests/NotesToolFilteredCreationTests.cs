@@ -89,7 +89,52 @@ public sealed class NotesToolFilteredCreationTests
         Assert.True(vm.IsDirty);
     }
 
-    private static async Task<(FakeNotesStorage Storage, NotesToolViewModel Vm)> OpenFilteredAsync()
+    [Fact]
+    public async Task RenamingAFilteredOutOpenNote_TellsTheViewAfterTheNewHeadingIsIn()
+    {
+        (_, NotesToolViewModel vm) = await OpenFilteredAsync();
+        vm.SearchText = "matches nothing";
+        List<string> shownToTheView = RecordSelectionNotices(vm);
+
+        await vm.RenameCurrentNoteCommand.ExecuteAsync("Gamma");
+
+        Assert.Equal("gamma.md", Path.GetFileName(vm.CurrentNotePath));
+        Assert.StartsWith("# Gamma", vm.CurrentMarkdown, StringComparison.Ordinal);
+        Assert.Contains(vm.CurrentMarkdown, shownToTheView);
+    }
+
+    [Fact]
+    public async Task MovingAFilteredOutOpenNoteAfterADiscard_TellsTheViewAfterTheFileTextIsIn()
+    {
+        var dialog = new SessionCoordinatorPreMountTests.FakeDialogService();
+        (FakeNotesStorage storage, NotesToolViewModel vm) = await OpenFilteredAsync(dialog);
+        vm.SearchText = "matches nothing";
+        Assert.True(vm.TryApplyEditorMarkdown("discarded"));
+        storage.SaveFailure = new IOException("disk full");
+        List<string> shownToTheView = RecordSelectionNotices(vm);
+
+        await vm.MoveNoteToFolderAsync(vm.CurrentNotePath!, Path.Combine(storage.NotesRootPath, "archive"));
+
+        Assert.Equal("# Alpha\nalpha", vm.CurrentMarkdown);
+        Assert.Contains(vm.CurrentMarkdown, shownToTheView);
+    }
+
+    /// <summary>The text the view reads each time it is told to show the open note again.</summary>
+    private static List<string> RecordSelectionNotices(NotesToolViewModel vm)
+    {
+        var shown = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(NotesToolViewModel.SelectedNote))
+            {
+                shown.Add(vm.CurrentMarkdown);
+            }
+        };
+        return shown;
+    }
+
+    private static async Task<(FakeNotesStorage Storage, NotesToolViewModel Vm)> OpenFilteredAsync(
+        IDialogService? dialog = null)
     {
         var storage = new FakeNotesStorage(
             Path.Combine(Path.GetTempPath(), $"heimdall-notes-fake-{Guid.NewGuid():N}"),
@@ -97,7 +142,7 @@ public sealed class NotesToolFilteredCreationTests
             new FakeNoteSeed("beta.md", "# Beta\nbeta"));
         var localizer = new LocalizationManager();
         await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
-        var vm = new NotesToolViewModel(storage, localizer, new FakeUiDispatcher());
+        var vm = new NotesToolViewModel(storage, localizer, new FakeUiDispatcher(), dialog);
         await vm.InitializeAsync();
         await vm.ReloadAsync(storage.Paths.Single(path => Path.GetFileName(path) == "alpha.md"));
         vm.SearchText = Filter;

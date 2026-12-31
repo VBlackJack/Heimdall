@@ -143,9 +143,20 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
-    public bool TrySaveSynchronously()
+    /// <summary>
+    /// Writes the open note without awaiting and without any dialog: the silent teardown paths,
+    /// a workspace lock among them, run it and must not be held by one.
+    /// </summary>
+    public bool TrySaveSynchronously() => TrySaveSynchronously(out _);
+
+    /// <param name="keptAsCopy">
+    /// True when the edits went to a second note, which an interactive caller says with
+    /// <see cref="WarnAboutConflictCopy"/>.
+    /// </param>
+    public bool TrySaveSynchronously(out bool keptAsCopy)
     {
         ThrowIfDisposed();
+        keptAsCopy = false;
 
         if (!IsDirty || CurrentNotePath is null)
         {
@@ -188,9 +199,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             if (!string.Equals(writtenPath, path, StringComparison.Ordinal))
             {
                 AdoptConflictCopy(path, writtenPath, content);
-
-                // The tab may be closing, and its notice with it.
-                _dialogService?.ShowWarning(L("ToolNotesConflictTitle"), ConflictNotice);
+                keptAsCopy = true;
             }
             else if (string.Equals(CurrentNotePath, path, StringComparison.Ordinal))
             {
@@ -212,6 +221,13 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             return false;
         }
     }
+
+    /// <summary>
+    /// Says in a dialog that the edits went to a second note, for a close the user asked for: the
+    /// notice on the tab goes with the tab.
+    /// </summary>
+    public void WarnAboutConflictCopy() =>
+        _dialogService?.ShowWarning(L("ToolNotesConflictTitle"), ConflictNotice);
 
     /// <summary>
     /// Takes the markdown the editor reports for the open note. A note that is not dirty and
@@ -388,6 +404,9 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 {
                     CurrentMarkdown = content;
                     IsDirty = false;
+
+                    // Under a filter the reload below selects nothing, so it tells the view nothing.
+                    OnPropertyChanged(nameof(SelectedNote));
                 }
             }
         }
@@ -892,6 +911,9 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 {
                     CurrentMarkdown = content;
                     IsDirty = false;
+
+                    // Under a filter the reload below selects nothing, so it tells the view nothing.
+                    OnPropertyChanged(nameof(SelectedNote));
                 }
             }
             finally

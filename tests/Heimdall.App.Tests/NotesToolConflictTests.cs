@@ -93,6 +93,29 @@ public sealed class NotesToolConflictTests : IDisposable
         Assert.Equal("written in the second tab", await File.ReadAllTextAsync(daily));
         Assert.Equal("written in the first tab", await File.ReadAllTextAsync(first.CurrentNotePath!));
 
+        // This save also runs on the silent teardown paths (a workspace lock among them), where a
+        // modal dialog would hold the lock open and name the note on a secured screen.
+        Assert.Empty(_dialog.Warnings);
+        Assert.NotEqual(string.Empty, first.ConflictNotice);
+    }
+
+    [Fact]
+    public async Task ClosingTheOlderTab_KeepsBothTextsAndSaysSo()
+    {
+        (NotesToolViewModel first, NotesToolViewModel second) = await OpenDailyInTwoTabsAsync();
+        string daily = first.CurrentNotePath!;
+        await EditAndSaveAsync(second, "written in the second tab");
+        Assert.True(first.TryApplyEditorMarkdown("written in the first tab"));
+
+        NotesToolViewTestHost.RunOnStaDispatcher(() =>
+        {
+            Assert.True(NotesToolViewTestHost.BuildBareView(first).CanClose());
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal("written in the second tab", await File.ReadAllTextAsync(daily));
+        Assert.Equal("written in the first tab", await File.ReadAllTextAsync(first.CurrentNotePath!));
+
         // The tab is closing: the status line goes with it, so the dialog says it.
         Assert.Single(_dialog.Warnings);
     }

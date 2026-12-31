@@ -126,7 +126,11 @@ public partial class NotesToolView : UserControl, IToolView
         _saveTimer.Stop();
         // CanClose is synchronous like every tool, so no WebView2 flush round trip fits here;
         // up to 400 ms of typing can be lost when the tab is closed right after an edit.
-        bool saved = _vm.TrySaveSynchronously();
+        bool saved = _vm.TrySaveSynchronously(out bool keptAsCopy);
+        if (keptAsCopy)
+        {
+            _vm.WarnAboutConflictCopy();
+        }
 
         // A note that cannot be written must not hold its tab (or the application) open for good:
         // the user may give the edits up, or keep the note.
@@ -1277,7 +1281,7 @@ public partial class NotesToolView : UserControl, IToolView
 
         if (imported > 0)
         {
-            await _vm.ReloadAsync().ConfigureAwait(true);
+            await _vm.ReloadAsync(preserveCurrentNoteWhenFilteredOut: true).ConfigureAwait(true);
             _vm.SetStatus(DescribeImported(_localizer, imported));
         }
     }

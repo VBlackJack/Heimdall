@@ -16,15 +16,11 @@
 
 using System.IO;
 using System.Reflection;
-using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
-using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.Tests.Fakes;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.App.Views.Tools;
 using Heimdall.Core.Localization;
-using ICSharpCode.AvalonEdit;
 
 namespace Heimdall.App.Tests;
 
@@ -40,7 +36,7 @@ public sealed class NotesToolDailyNotePlacementTests
         string root = Path.Combine(Path.GetTempPath(), $"heimdall-notes-daily-{Guid.NewGuid():N}");
         try
         {
-            RunOnStaDispatcher(async () =>
+            NotesToolViewTestHost.RunOnStaDispatcher(async () =>
             {
                 var localizer = new LocalizationManager();
                 await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
@@ -48,7 +44,7 @@ public sealed class NotesToolDailyNotePlacementTests
                 await vm.InitializeAsync();
                 await vm.NewNoteFromTemplateCommand.ExecuteAsync(nameof(NoteTemplateKind.Daily));
                 string daily = vm.CurrentNotePath!;
-                NotesToolView view = BuildBareView(vm);
+                NotesToolView view = NotesToolViewTestHost.BuildBareView(vm);
                 var elsewhere = new NoteTreeNode { Name = "projects", FolderPath = Path.Combine(root, "projects") };
 
                 await CreateNoteAsync(view, NoteTemplateKind.Daily, elsewhere);
@@ -67,60 +63,8 @@ public sealed class NotesToolDailyNotePlacementTests
         }
     }
 
-    private static NotesToolView BuildBareView(NotesToolViewModel vm)
-    {
-        var view = (NotesToolView)RuntimeHelpers.GetUninitializedObject(typeof(NotesToolView));
-        SetField(view, "_vm", vm);
-        SetField(view, "_saveTimer", new DispatcherTimer());
-        SetField(view, "Editor", new TextEditor());
-        return view;
-    }
-
-    private static void SetField(NotesToolView view, string name, object value) =>
-        typeof(NotesToolView)
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(view, value);
-
     private static Task CreateNoteAsync(NotesToolView view, NoteTemplateKind kind, NoteTreeNode context) =>
         (Task)typeof(NotesToolView)
             .GetMethod("CreateNoteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(view, [kind, context])!;
-
-    private static void RunOnStaDispatcher(Func<Task> body)
-    {
-        Exception? failure = null;
-
-        var thread = new Thread(() =>
-        {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
-
-            dispatcher.InvokeAsync(async () =>
-            {
-                try
-                {
-                    await body();
-                }
-                catch (Exception ex)
-                {
-                    failure = ex;
-                }
-                finally
-                {
-                    dispatcher.InvokeShutdown();
-                }
-            });
-
-            Dispatcher.Run();
-        });
-
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        if (failure is not null)
-        {
-            ExceptionDispatchInfo.Capture(failure).Throw();
-        }
-    }
 }
