@@ -2293,8 +2293,11 @@ mot de passe, le protocole, l'hôte, le port, le compte et le transport, ainsi q
 par passerelle SSH (réglages de dossier appliqués, identifiants de passerelle réconciliés),
 et la passerelle Bureau à distance pour celui du RDP ; pour une phrase secrète de clé, le
 fichier de clé ; pour un mot de passe de proxy, le proxy ; pour une commande de lancement
-Citrix, le StoreFront et l'application. Sinon il est effacé, et le récapitulatif dit combien
-l'ont été.
+Citrix, le StoreFront et l'application. Un identifiant de passerelle enregistré qui ne désignait
+aucune passerelle sur cet ordinateur compte comme une route modifiée. Sinon il est effacé, et le
+récapitulatif dit combien l'ont été, les commandes de lancement Citrix à part des mots de passe.
+Un fichier à l'ancien format brut, qui range la phrase secrète d'une clé dans le champ du mot de
+passe, garde ce sens.
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 

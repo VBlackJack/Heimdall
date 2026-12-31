@@ -588,7 +588,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Solution**:
 1. There is nothing to tune: the 1 second wait and the 50 px threshold are fixed
-2. To keep a session from following the window size, clear `Allow dynamic resolution updates` in the session's dialog
+2. A session that uses the global RDP defaults (the default for a profile) follows `Dynamic resolution` in the RDP settings. For one session only, clear `Use global RDP defaults` in its dialog first, then clear `Allow dynamic resolution updates`
 3. Right after a connection, resizes are held back for `RdpResizeEnableDelayMs` (default 10000 ms) while the session settles
 
 **Files**: `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
@@ -1143,7 +1143,7 @@ Do **not** use `IServiceProvider.QueryService` for this case. On `MsTscAx.MsTscA
 
 **Symptom**: Save settings cannot be clicked, Ctrl+S does nothing, or pressing Save shows a red banner instead of "Settings saved".
 
-**Root cause**: Save is enabled only while edits are pending. A card marked "Saved immediately, not by Save" (Application PIN, Master password, trusted host keys, trusted RDP certificates) has already written its change, and the Git sync access token is written as soon as it is entered, so neither leaves anything for Save. A refusal means a value failed its check: a number that is not a whole number or is out of its range, or a resolution preset line that is not `WIDTHxHEIGHT` within 200 to 7680 by 200 to 4320.
+**Root cause**: Save is enabled only while edits are pending. A card marked "Saved immediately, not by Save" (Application PIN, Master password, trusted host keys, trusted RDP certificates, trusted web and FTPS certificates) has already written its change, and the Git sync access token is written as soon as it is entered, so neither leaves anything for Save. A refusal means a value failed its check: a number that is not a whole number or is out of its range, or a resolution preset line that is not `WIDTHxHEIGHT` within 200 to 7680 by 200 to 4320.
 
 **Solution**:
 

@@ -27,27 +27,41 @@ namespace Heimdall.App.Services.Import;
 /// <para>A secret was given for a destination and is not carried to another one. Each secret is
 /// bound to what decides where it goes: a password to the protocol, the host, its own port, login
 /// and transport, the RD Gateway and the SSH gateway route; the key passphrase to the key file;
-/// the proxy password to the proxy.</para>
+/// the proxy password to the proxy; the Citrix launch command to the StoreFront and the
+/// application.</para>
 /// <para>Both profiles are compared as a connection would see them, folder defaults applied, so
 /// the call comes after the gateway identifiers of the file have been reconciled.</para>
 /// </remarks>
 internal static class ReplacedProfileSecrets
 {
     /// <summary>Carries the secrets of <paramref name="replaced"/> onto <paramref name="replacement"/>.</summary>
-    /// <returns>How many saved secrets were left behind because their destination changed.</returns>
-    public static int CarryOver(
+    /// <param name="replaced">The saved profile.</param>
+    /// <param name="replacement">The profile that takes its place.</param>
+    /// <param name="settings">The settings as they were before the import: folder defaults and
+    /// the gateways this computer already had.</param>
+    /// <returns>What was left behind because its destination changed.</returns>
+    public static ReplacedSecretsOutcome CarryOver(
         ServerProfileDto replaced,
         ServerProfileDto replacement,
-        IReadOnlyDictionary<string, GroupDefaultsDto> groupDefaults)
+        AppSettings settings)
     {
+        Dictionary<string, GroupDefaultsDto> groupDefaults = settings.GroupDefaults;
         ServerProfileDto before = Effective(replaced, groupDefaults);
         ServerProfileDto after = Effective(replacement, groupDefaults);
+
+        // An identifier that named no gateway here led nowhere: the file that defines it has
+        // just chosen the host, even though both profiles spell the same identifier.
+        string? gatewayBefore = SshGatewayRoute.GatewayIdFor(before, groupDefaults);
+        bool gatewayResolved = gatewayBefore is null
+            || settings.SshGateways.Any(gateway =>
+                string.Equals(gateway.Id, gatewayBefore, StringComparison.OrdinalIgnoreCase));
 
         bool sameRoute =
             string.Equals(before.ConnectionType, after.ConnectionType, StringComparison.OrdinalIgnoreCase)
             && RdpImportService.SameHost(before.RemoteServer, after.RemoteServer)
+            && gatewayResolved
             && string.Equals(
-                SshGatewayRoute.GatewayIdFor(before, groupDefaults),
+                gatewayBefore,
                 SshGatewayRoute.GatewayIdFor(after, groupDefaults),
                 StringComparison.OrdinalIgnoreCase);
         bool sameKey = string.Equals(
@@ -80,8 +94,12 @@ internal static class ReplacedProfileSecrets
 
         // A declared field, empty included, is what keeps a restored password from being read as a
         // legacy passphrase, and a null one is not written to disk: empty, never null, whenever
-        // the replaced profile declared it.
-        if (replaced.HasSshKeyPassphraseEncryptedField)
+        // the replaced profile declared it. Not when the file brought that password itself in the
+        // legacy form: there it is the passphrase of the key, and declaring the field would offer
+        // it to the server as a login password.
+        bool fileCarriesLegacyPassphrase = !string.IsNullOrEmpty(sshPasswordFromFile)
+            && after.UsesLegacySshCredentialMapping;
+        if (replaced.HasSshKeyPassphraseEncryptedField && !fileCarriesLegacyPassphrase)
         {
             replacement.SshKeyPassphraseEncrypted = Carry(
                 replaced.SshKeyPassphraseEncrypted,
@@ -154,6 +172,8 @@ internal static class ReplacedProfileSecrets
             sameRoute && SamePort(before.VncPort, after.VncPort, DefaultPorts.Vnc),
             ref cleared);
 
+        // Counted apart: it is no password, and no field of the session dialog can take it back.
+        int citrixCommandsCleared = 0;
         replacement.CitrixLaunchCommandLine = Carry(
             replaced.CitrixLaunchCommandLine,
             replacement.CitrixLaunchCommandLine,
@@ -161,7 +181,7 @@ internal static class ReplacedProfileSecrets
                 && string.Equals(before.CitrixStoreFrontUrl, after.CitrixStoreFrontUrl, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(before.CitrixAppName, after.CitrixAppName, StringComparison.Ordinal)
                 && string.Equals(before.CitrixId, after.CitrixId, StringComparison.Ordinal),
-            ref cleared);
+            ref citrixCommandsCleared);
 
         // Not a secret, so never counted: the agent key chosen for this destination.
         if (sameSsh)
@@ -169,7 +189,7 @@ internal static class ReplacedProfileSecrets
             replacement.SshAgentKeyFingerprint ??= replaced.SshAgentKeyFingerprint;
         }
 
-        return cleared;
+        return new ReplacedSecretsOutcome(cleared, citrixCommandsCleared);
     }
 
     private static ServerProfileDto Effective(
@@ -204,3 +224,8 @@ internal static class ReplacedProfileSecrets
     private static bool SameUnixAccount(string? left, string? right) =>
         string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty, StringComparison.Ordinal);
 }
+
+/// <summary>What a Replace did not carry over because its destination changed.</summary>
+/// <param name="PasswordsCleared">Saved passwords and passphrases.</param>
+/// <param name="CitrixCommandsCleared">Saved Citrix launch commands.</param>
+internal readonly record struct ReplacedSecretsOutcome(int PasswordsCleared, int CitrixCommandsCleared);
