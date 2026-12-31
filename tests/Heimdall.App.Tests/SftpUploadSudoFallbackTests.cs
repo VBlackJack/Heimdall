@@ -75,6 +75,85 @@ public sealed class SftpUploadSudoFallbackTests
         Assert.Equal("/remote/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
     }
 
+    [Theory]
+    [InlineData(SftpSudoFallbackMode.Automatic, 0)]
+    [InlineData(SftpSudoFallbackMode.Ask, 1)]
+    public async Task AFolderRefusedByTheServer_IsCreatedAsRoot_AndTheBatchGoesOnToItsFiles(
+        SftpSudoFallbackMode mode,
+        int expectedQuestions)
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string folder = await ProjectAsync(scratch);
+        Harness harness = await Harness.CreateAsync(mode, answer: true);
+        harness.Browser.MkdirHandler = (_, _) => throw Denied();
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/etc").WaitAsync(Patience);
+
+        Assert.Contains("/etc/proj", Assert.Single(harness.MkdirCommands), StringComparison.Ordinal);
+        Assert.Equal("/etc/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
+        Assert.Equal(expectedQuestions, harness.Dialog.Questions.Count);
+        Assert.All(
+            harness.Dialog.Questions,
+            question => Assert.Equal(harness.Localizer["SftpConfirmSudoUploadTitle"], question.Title));
+    }
+
+    [Fact]
+    public async Task ADeclinedFolder_RunsNothingAsRoot_AndSaysWhy()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string folder = await ProjectAsync(scratch);
+        Harness harness = await Harness.CreateAsync(SftpSudoFallbackMode.Ask, answer: false);
+        harness.Browser.MkdirHandler = (_, _) => throw Denied();
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/etc").WaitAsync(Patience);
+
+        Assert.Empty(harness.MkdirCommands);
+        Assert.Empty(harness.Browser.Uploads);
+        Assert.Contains(
+            harness.Localizer["SftpSudoNoteDeclined"], harness.ViewModel.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AMergeIntoAFolderTheListingShows_NeverAsks()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string folder = await ProjectAsync(scratch);
+        Harness harness = await Harness.CreateAsync(SftpSudoFallbackMode.Ask, answer: true);
+        harness.Browser.AddDirectory("/etc", SftpTestKit.Directory("/etc/proj"));
+        harness.Browser.MkdirHandler = (_, _) => throw Denied();
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/etc").WaitAsync(Patience);
+
+        Assert.Empty(harness.Dialog.Questions);
+        Assert.Empty(harness.MkdirCommands);
+        Assert.Equal("/etc/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
+    }
+
+    [Fact]
+    public async Task ANameTakenMeanwhile_IsReportedAsTaken()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string folder = await ProjectAsync(scratch);
+        Harness harness = await Harness.CreateAsync(SftpSudoFallbackMode.Automatic, answer: true);
+        harness.Browser.MkdirHandler = (_, _) => throw Denied();
+        harness.MkdirOutcome = () => throw new SudoDestinationExistsException();
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/etc").WaitAsync(Patience);
+
+        Assert.Contains(
+            harness.Localizer.Format("SftpErrorMkdirExists", "/etc/proj"),
+            harness.ViewModel.StatusText,
+            StringComparison.Ordinal);
+    }
+
+    private static async Task<string> ProjectAsync(SftpTestKit.ScratchFolder scratch)
+    {
+        string folder = Path.Combine(scratch.Path, "proj");
+        Directory.CreateDirectory(folder);
+        await WriteAsync(folder, "one.txt");
+        return folder;
+    }
+
     private static SftpPermissionDeniedException Denied() => new("denied");
 
     private static async Task<string> WriteAsync(string folder, string name)

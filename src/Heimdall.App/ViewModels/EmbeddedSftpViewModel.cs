@@ -1319,6 +1319,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             return DescribeTransferError(stopped.StoppingFailure, logUnrecognised);
         }
 
+        if (ex is SudoDestinationExistsException { RemotePath: { } takenPath })
+        {
+            return LF("SftpErrorMkdirExists", ExecutionTrustDescriber.Visible(takenPath));
+        }
+
         if (ex is LocalDestinationExistsException or RemoteDestinationExistsException)
         {
             return L10n("SftpErrorDestinationChanged");
@@ -1841,7 +1846,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 try
                 {
-                    await _browser.CreateDirectoryAsync(resolved.EffectiveTargetPath, ct);
+                    // A folder the listing already shows is a merge: it never asks for root.
+                    await CreateDirectoryWithSudoFallbackAsync(
+                        _browser,
+                        resolved.EffectiveTargetPath,
+                        sudoScope,
+                        inventory.DirectoryExists(resolved.EffectiveTargetPath),
+                        ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -3011,38 +3022,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         string remotePath = CombineRemotePath(CurrentPath, folderName);
         try
         {
-            try
-            {
-                await _browser.CreateDirectoryAsync(remotePath, LifecycleTokenOrNone());
-            }
-            catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
-            {
-                await RequireSudoAsync(
-                    SftpRootActKind.NewFolder,
-                    remotePath,
-                    new SftpSudoConsentScope(SftpRootActKind.NewFolder),
-                    ex,
-                    LifecycleTokenOrNone());
-                Core.Logging.FileLogger.Info("EmbeddedSFTP mkdir permission denied, falling back to sudo");
-                await _privilegedActs.RunMkdirAsync(
-                    remotePath,
-                    async () =>
-                    {
-                        string mkdirBody = PrivilegedFileCommands.BuildHeldMkdirBody(remotePath);
-                        CancellationToken mkdirToken = LifecycleTokenOrNone();
-                        try
-                        {
-                            await (_sudoMkdirCommandExecutor is null
-                                ? RunSudoCommandAsync(mkdirBody, mkdirToken)
-                                : _sudoMkdirCommandExecutor(mkdirBody, mkdirToken)).ConfigureAwait(false);
-                        }
-                        catch (SudoEntryRefusedException refusal) when (refusal.RemotePath.Length == 0)
-                        {
-                            // The generic runner does not know the path; the message names it.
-                            throw new SudoEntryRefusedException(refusal.Reason, refusal.RemoteDiagnostic, remotePath);
-                        }
-                    });
-            }
+            await CreateDirectoryWithSudoFallbackAsync(
+                _browser,
+                remotePath,
+                new SftpSudoConsentScope(SftpRootActKind.NewFolder),
+                knownToExist: false,
+                LifecycleTokenOrNone());
 
             RequestSelectAfterRefresh(remotePath);
             await ReportSuccessAfterRefreshAsync("SftpSuccessMkdir").ConfigureAwait(false);
@@ -3057,6 +3042,57 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             await RunOnUiAsync(() =>
                 SetTransferError(ex));
+        }
+    }
+
+    /// <summary>
+    /// Creates a remote folder, as root when the account is refused and root is allowed. A folder
+    /// known to exist is never retried as root: the refusal goes back to the caller.
+    /// </summary>
+    private async Task CreateDirectoryWithSudoFallbackAsync(
+        IRemoteBrowser browser,
+        string remotePath,
+        SftpSudoConsentScope scope,
+        bool knownToExist,
+        CancellationToken ct)
+    {
+        try
+        {
+            await browser.CreateDirectoryAsync(remotePath, ct);
+        }
+        catch (Exception ex) when (!knownToExist && _sshParams is not null && IsPermissionDenied(ex))
+        {
+            await RequireSudoAsync(scope.QuestionAct, remotePath, scope, ex, ct);
+            Core.Logging.FileLogger.Info("EmbeddedSFTP mkdir permission denied, falling back to sudo");
+            try
+            {
+                await _privilegedActs.RunMkdirAsync(
+                    remotePath,
+                    async () =>
+                    {
+                        string mkdirBody = PrivilegedFileCommands.BuildHeldMkdirBody(remotePath);
+                        try
+                        {
+                            await (_sudoMkdirCommandExecutor is null
+                                ? RunSudoCommandAsync(mkdirBody, ct)
+                                : _sudoMkdirCommandExecutor(mkdirBody, ct)).ConfigureAwait(false);
+                        }
+                        catch (SudoEntryRefusedException refusal) when (refusal.RemotePath.Length == 0)
+                        {
+                            // The generic runner does not know the path; the message names it.
+                            throw new SudoEntryRefusedException(refusal.Reason, refusal.RemoteDiagnostic, remotePath);
+                        }
+                        catch (SudoDestinationExistsException)
+                        {
+                            throw new SudoDestinationExistsException(remotePath);
+                        }
+                    });
+            }
+            catch (Exception sudoException) when (sudoException is not OperationCanceledException)
+            {
+                scope.Guard.Record(sudoException);
+                throw;
+            }
         }
     }
 
@@ -4508,7 +4544,11 @@ internal sealed record SudoRenameCommandResult(
 internal sealed class SudoRenameCollisionException : InvalidOperationException;
 
 /// <summary>Raised when a privileged script stopped because an entry already holds the name it was to create.</summary>
-internal sealed class SudoDestinationExistsException : InvalidOperationException;
+internal sealed class SudoDestinationExistsException(string? remotePath = null) : InvalidOperationException
+{
+    /// <summary>The path already taken, where the script that stopped knows it.</summary>
+    public string? RemotePath { get; } = remotePath;
+}
 
 internal static class SudoRenameCommands
 {
