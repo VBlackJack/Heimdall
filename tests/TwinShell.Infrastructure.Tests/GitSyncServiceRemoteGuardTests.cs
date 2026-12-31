@@ -77,13 +77,13 @@ public sealed class GitSyncServiceRemoteGuardTests
     /// <summary>
     /// A settings export takes the user part out of an https address: the clone made with it
     /// still belongs to the same repository. Any other difference, and any difference in an
-    /// SSH address, still names another one. A password or another user name written in the
-    /// configured address is not ignored: the clone would go on using the former one.
+    /// http or SSH address, still names another one. A password or a new user name written in
+    /// the configured address is not ignored: the clone would go on using the former one.
     /// </summary>
     [Theory]
     [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
-    [InlineData("https://git.example.invalid/o/r.git", "https://org@git.example.invalid/o/r.git", true)]
-    [InlineData("http://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", true)]
+    [InlineData("https://git.example.invalid/o/r.git", "https://org@git.example.invalid/o/r.git", false)]
+    [InlineData("http://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", false)]
     [InlineData("https://user:old@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
     [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user@git.example.invalid/o/r.git", true)]
     [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user:new@git.example.invalid/o/r.git", false)]
@@ -95,6 +95,13 @@ public sealed class GitSyncServiceRemoteGuardTests
     [InlineData("https://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", false)]
     [InlineData("ssh://git@git.example.invalid/o/r.git", "ssh://git.example.invalid/o/r.git", false)]
     [InlineData("git@git.example.invalid:o/r.git", "other@git.example.invalid:o/r.git", false)]
+    [InlineData("https://host.example/r.git", "https://host.example/r.git", true)]
+    [InlineData("https://host.example/r.git", "https://user@host.example/r.git", false)]
+    [InlineData("https://host.example/r.git?a=1", "https://host.example/r.git?a=2", false)]
+    [InlineData("http://user:tok@host.example/r.git", "http://host.example/r.git", false)]
+    [InlineData("http://user:tok@host.example/r.git", "http://user@host.example/r.git", false)]
+    [InlineData("http://user:tok@host.example/r.git", "http://user:tok@host.example/r.git", true)]
+    [InlineData("ssh://git@host.example/r.git", "ssh://git@host.example/r.git", true)]
     public void TheCloneAddress_MayDifferByTheUserPartOfAnHttpAddressOnly(string origin, string configured, bool same)
     {
         using Fixture fixture = Fixture.Create();

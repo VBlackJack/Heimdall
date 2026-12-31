@@ -228,7 +228,8 @@ internal static class SettingsTransfer
 
     /// <summary>
     /// The repository address with any "user:token@" taken out. The access token itself is held back
-    /// from the file; a token typed into the address travelled with it in clear.
+    /// from the file; a token typed into the address travelled with it in clear. An SSH address
+    /// keeps its user name, without which it no longer connects, and loses the password only.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
@@ -238,6 +239,18 @@ internal static class SettingsTransfer
             || string.IsNullOrEmpty(uri.UserInfo))
         {
             return value?.DeepClone();
+        }
+
+        if (uri.Scheme == Uri.UriSchemeSsh)
+        {
+            if (!uri.UserInfo.Contains(':', StringComparison.Ordinal))
+            {
+                return value.DeepClone();
+            }
+
+            // AbsoluteUri keeps the escapes of the user name and the path.
+            UriBuilder withoutPassword = new(uri) { Password = string.Empty };
+            return JsonValue.Create(withoutPassword.Uri.AbsoluteUri);
         }
 
         UriBuilder builder = new(uri) { UserName = string.Empty, Password = string.Empty };

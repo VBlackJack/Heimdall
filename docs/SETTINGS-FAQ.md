@@ -123,7 +123,8 @@ master password delay; the SSH cryptographic policy, the SSH agent, the SSHFP ch
 `known_hosts` import; SFTP retries as root; clipboard writes from the terminal; session
 transcripts; TFTP sharing; and the update check. Read them before accepting a file someone else
 gave you. The other changes follow, and "and N more" counts only those. An export takes any
-user name and token written into the Git sync address out of it.
+user name and token written into the Git sync address out of it, except that an `ssh://` address
+keeps its user name and loses its password only.
 
 ## Locking Heimdall itself
 

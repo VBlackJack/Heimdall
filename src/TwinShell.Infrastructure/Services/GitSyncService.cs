@@ -1386,10 +1386,10 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
     }
 
     /// <summary>
-    /// True when both texts name one repository. An http or https address may differ by its user
-    /// part, which a settings export leaves out; scheme, host, port and path must match, so the
+    /// True when both texts name one repository. An https address may differ by its user part,
+    /// which a settings export leaves out; scheme, host, port, path and query must match, so the
     /// token reaches no other server. Any other address must match exactly: an SSH user name
-    /// decides what the path means.
+    /// decides what the path means, and clear HTTP gets no relaxation.
     /// </summary>
     private static bool IsSameRemoteAddress(string originUrl, string configuredUrl)
     {
@@ -1398,8 +1398,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             return true;
         }
 
-        return HttpAddress(originUrl) is { } origin
-            && HttpAddress(configuredUrl) is { } configured
+        return HttpsAddress(originUrl) is { } origin
+            && HttpsAddress(configuredUrl) is { } configured
             && string.Equals(WithoutUser(origin), WithoutUser(configured), StringComparison.Ordinal)
             && AddsNothingToUserPart(origin.UserInfo, configured.UserInfo);
     }
@@ -1418,13 +1418,12 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         }
 
         return !configuredUserPart.Contains(UserPasswordSeparator)
-            && (originUserPart.Length == 0
-                || originUserPart.StartsWith(configuredUserPart + UserPasswordSeparator, StringComparison.Ordinal));
+            && originUserPart.StartsWith(configuredUserPart + UserPasswordSeparator, StringComparison.Ordinal);
     }
 
-    private static Uri? HttpAddress(string url)
+    private static Uri? HttpsAddress(string url)
         => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            && uri.Scheme == Uri.UriSchemeHttps
             ? uri
             : null;
 

@@ -141,7 +141,8 @@ politique cryptographique SSH, l'agent SSH, la vérification SSHFP et l'import d
 transcription des sessions ; le partage TFTP ; et la recherche de mises à jour. Lisez-les avant
 d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et
 "et N autres" ne compte qu'eux. Un export retire de l'adresse de synchronisation Git tout nom
-d'utilisateur et jeton écrits dedans.
+d'utilisateur et jeton écrits dedans, sauf qu'une adresse `ssh://` garde son nom d'utilisateur et ne
+perd que son mot de passe.
 
 ## Verrouiller Heimdall lui-même
 
