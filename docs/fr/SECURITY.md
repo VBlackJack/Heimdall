@@ -1189,8 +1189,16 @@ Elle n'atteint pas non plus tout ce qui ressemble aux outils d'un pack. Limites 
 
 ### Politique de machine des sondes de joignabilité
 
-Heimdall colore la pastille de chaque session en ouvrant une connexion vers son serveur à
-intervalle régulier (voir *Sondes en arrière-plan* dans
+Les sondes de joignabilité en arrière-plan sont désactivées par défaut : l'utilisateur les active
+dans `Paramètres > Avancé > Diagnostics`, le choix est ensuite conservé, et **Tester
+l'accessibilité**, dans le menu du clic droit d'une session, contrôle une session à la demande. Les
+installations où elles étaient actives avant ce changement de valeur par défaut les voient coupées
+une fois. Un administrateur qui les veut actives pour les nouveaux utilisateurs écrit
+`"sessionHealthProbesEnabled": true` dans `config/settings.default.json` ; l'ancienne clé,
+`sessionHealthMonitorEnabled`, n'a aucun effet.
+
+Quand elles sont actives, Heimdall colore la pastille de chaque session en ouvrant une connexion vers
+son serveur à intervalle régulier (voir *Sondes en arrière-plan* dans
 [SETTINGS-FAQ.md](SETTINGS-FAQ.md#sondes-en-arrière-plan)). Sur une machine de rebond partagée par
 plusieurs personnes, chaque Heimdall ouvert sonde sa propre liste de sessions, toute la journée et
 depuis une seule adresse. Les sessions derrière une passerelle, et les sessions WinRM, Citrix et de
@@ -1218,7 +1226,7 @@ change :
 Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
 ```
 
-`set by` vaut `user` (l'utilisateur) ou `organisation`, et `targets` est le nombre de sessions
+`set by` vaut `user` (l'utilisateur, valeur par défaut comprise) ou `organisation`, et `targets` est le nombre de sessions
 sondées à chaque intervalle. La ligne ne nomme jamais un hôte, un utilisateur ni une session.
 
 Pour reconnaître une sonde dans le journal d'un serveur ou d'un pare-feu : elle ouvre une connexion

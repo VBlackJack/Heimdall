@@ -367,7 +367,15 @@ coupe pas une connexion inactive.
 
 ## Sondes en arrière-plan
 
-**Activer les sondes de joignabilité en arrière-plan** - Heimdall ouvre périodiquement une
+**Activer les sondes de joignabilité en arrière-plan** - désactivé par défaut. Pour l'activer,
+cochez la case dans `Paramètres > Avancé > Diagnostics` et enregistrez ; elle reste ensuite cochée.
+Les installations où les sondes étaient actives avant ce changement de valeur par défaut les voient
+coupées une fois, et recocher la case les conserve. Tant qu'elles sont coupées, l'anneau d'une
+session non connectée reste gris et son infobulle donne l'état de la session ; **Tester
+l'accessibilité**, dans le menu du clic droit de la session, contrôle une session à la demande et
+affiche le résultat dans la barre d'état.
+
+Quand les sondes sont actives, Heimdall ouvre périodiquement une
 connexion TCP vers chaque serveur configuré pour colorer la pastille dans l'arbre des sessions.
 Les serveurs atteints par une passerelle SSH (définie sur la session ou héritée des réglages par
 défaut de son dossier) ou par une passerelle RD ne sont pas sondés, puisque depuis votre poste ils
@@ -378,8 +386,13 @@ votre poste, même sans session ouverte. Ce n'est pas une tentative de connexion
 s'authentifie pas.
 
 **Intervalle de vérification**, **Délai d'expiration des sondes** et **Sondes simultanées max** règlent la
-fréquence, la patience et le parallélisme. Désactivez l'ensemble si vous gérez beaucoup de
+fréquence, la patience et le parallélisme. Laissez l'ensemble désactivé si vous gérez beaucoup de
 serveurs et que le bruit dans leurs journaux compte plus que les pastilles d'état.
+
+Un administrateur qui veut les sondes actives pour les nouveaux utilisateurs écrit
+`"sessionHealthProbesEnabled": true` dans `config/settings.default.json`, lu au premier démarrage
+et par un retour aux valeurs par défaut. L'ancienne clé, `sessionHealthMonitorEnabled`, n'a aucun
+effet.
 
 Un administrateur peut interdire les sondes à tous les utilisateurs d'une machine, une machine de
 rebond partagée par exemple. La case est alors décochée et grisée, avec une ligne qui dit que votre
