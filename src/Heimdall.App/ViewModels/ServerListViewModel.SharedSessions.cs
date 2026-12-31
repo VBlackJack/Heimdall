@@ -354,7 +354,7 @@ public partial class ServerListViewModel
                 row = ServerItemViewModel.FromDto(
                     profile,
                     project: null,
-                    _connectionSm.GetState(profile.Id).ToString(),
+                    RowStateFor(profile.Id).ToString(),
                     gateways,
                     _localizer);
             }

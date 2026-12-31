@@ -94,6 +94,41 @@ public sealed partial class SessionCoordinatorPreMountTests
         handler.Result.SetResult(new ConnectionResult(false, "recorded", null));
     }
 
+    [Fact]
+    public async Task TreeReload_WithAnOpenSession_KeepsItsRowConnected()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        Connect(harness, SessionIdCodec.Create(server.Id));
+        Assert.Equal(nameof(ConnectionState.Connected), Row(harness, server.Id).ConnectionState);
+
+        await harness.PersistServerAsync(server);
+
+        Assert.Equal(nameof(ConnectionState.Connected), Row(harness, server.Id).ConnectionState);
+        harness.Main.ServerList.ConnectedFilterEnabled = true;
+        Assert.Equal(1, harness.Main.ServerList.FilteredCount);
+    }
+
+    [Fact]
+    public async Task TreeReload_WithAnOpenSharedSession_KeepsItsRowConnected()
+    {
+        SharedSessionTestData shared = SharedSessionTestData.Create();
+        StubSharedSessionProvider provider = new(
+            [shared.DirectProfile],
+            [],
+            [StubSharedSessionProvider.Loaded(SharedSessionTestData.SourceId, "Team", 1)]);
+        using TestHarness harness = TestHarness.Create(
+            profileLookupFactory: configManager => new ProfileLookup(configManager, provider));
+        await harness.PersistServerAsync(harness.CreateServer("SSH"));
+        Connect(harness, SessionIdCodec.Create(shared.DirectProfile.Id));
+        Assert.Equal(nameof(ConnectionState.Connected), Row(harness, shared.DirectProfile.Id).ConnectionState);
+
+        await harness.PersistServerAsync(harness.CreateServer("SSH"));
+
+        Assert.Equal(nameof(ConnectionState.Connected), Row(harness, shared.DirectProfile.Id).ConnectionState);
+    }
+
     private static SessionTabViewModel AddTabOf(TestHarness harness, ServerProfileDto server, string sessionId)
     {
         SessionTabViewModel tab = harness.Main.Connection.AddSession(sessionId, server.DisplayName, "SFTP");
@@ -109,6 +144,14 @@ public sealed partial class SessionCoordinatorPreMountTests
             tab,
             automatic ? ReconnectRequestContext.Automatic(1, 1) : ReconnectRequestContext.Manual,
             callback);
+    }
+
+    private static void Connect(TestHarness harness, string sessionId)
+    {
+        Assert.True(harness.StateMachine.TryTransition(sessionId, ConnectionState.Initializing));
+        Assert.True(harness.StateMachine.TryTransition(sessionId, ConnectionState.ValidatingConfig));
+        Assert.True(harness.StateMachine.TryTransition(sessionId, ConnectionState.LaunchingSsh));
+        Assert.True(harness.StateMachine.TryTransition(sessionId, ConnectionState.Connected));
     }
 
     private static ServerItemViewModel Row(TestHarness harness, string id) =>

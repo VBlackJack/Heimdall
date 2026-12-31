@@ -890,7 +890,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             .Select(dto => ServerItemViewModel.FromDto(
                 dto,
                 ResolveProject(projectMap, dto.ProjectId),
-                _connectionSm.GetState(dto.Id).ToString(),
+                RowStateFor(dto.Id).ToString(),
                 gateways,
                 _localizer))
             .ToList();
@@ -3770,6 +3770,30 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _recentConnections.Record(server.RemoteServer, server.ConnectionType);
             }
         });
+    }
+
+    /// <summary>
+    /// The state a rebuilt row of this profile shows. Live sessions are tracked under their own
+    /// ids, so asking the state machine for the profile id answers "disconnected" for them.
+    /// </summary>
+    private ConnectionState RowStateFor(string inventoryId)
+    {
+        if (!_sessionStatesByInventoryId.TryGetValue(
+                inventoryId,
+                out Dictionary<string, SessionStateRevision>? sessionStates))
+        {
+            return _connectionSm.GetState(inventoryId);
+        }
+
+        foreach (SessionStateRevision sessionState in sessionStates.Values)
+        {
+            if (ConnectionStateSets.IsConnected(sessionState.State))
+            {
+                return sessionState.State;
+            }
+        }
+
+        return sessionStates.Values.First().State;
     }
 
     private StateAggregationResult UpdateProfileSessionState(
