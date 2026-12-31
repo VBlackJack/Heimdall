@@ -64,6 +64,7 @@ public partial class EmbeddedSshView
             ?? Core.Configuration.AppSettings.DefaultSshHealthMonitorIntervalSeconds;
         _healthMonitor = new ServerHealthMonitor(TimeSpan.FromSeconds(pollSeconds));
         _healthMonitor.HealthUpdated += OnHealthDataReceived;
+        _healthMonitor.ReadingTimedOut += OnHealthReadingTimedOut;
         _ = _healthMonitor.StartAsync(client);
 
         Core.Logging.FileLogger.Info("ServerHealthMonitor started");
@@ -91,6 +92,7 @@ public partial class EmbeddedSshView
         if (_healthMonitor is not null)
         {
             _healthMonitor.HealthUpdated -= OnHealthDataReceived;
+            _healthMonitor.ReadingTimedOut -= OnHealthReadingTimedOut;
             _healthMonitor.Dispose();
             _healthMonitor = null;
             Core.Logging.FileLogger.Info("ServerHealthMonitor stopped");
@@ -108,17 +110,7 @@ public partial class EmbeddedSshView
 
             if (!data.IsSupported)
             {
-                SetHealthProgressEnabled(false);
-                string unsupported = L("HealthPanelUnsupported");
-                CpuProgressBar.Value = 0;
-                CpuPercentText.Text = unsupported;
-                RamProgressBar.Value = 0;
-                RamDetailText.Text = unsupported;
-                DiskProgressBar.Value = 0;
-                DiskDetailText.Text = unsupported;
-                HealthUptimeSection.Visibility = Visibility.Collapsed;
-                HealthLoadSection.Visibility = Visibility.Collapsed;
-                HealthNetSection.Visibility = Visibility.Collapsed;
+                ShowHealthPlaceholder(L("HealthPanelUnsupported"));
                 StopHealthMonitor();
                 return;
             }
@@ -181,6 +173,34 @@ public partial class EmbeddedSshView
                 HealthNetSection.Visibility = Visibility.Collapsed;
             }
         });
+    }
+
+    private void OnHealthReadingTimedOut()
+    {
+        BeginInvokeIfAvailable(() =>
+        {
+            if (_disposed || !_healthPanelVisible)
+            {
+                return;
+            }
+
+            // The previous numbers would read as current.
+            ShowHealthPlaceholder(L("HealthPanelNoAnswer"));
+        });
+    }
+
+    private void ShowHealthPlaceholder(string text)
+    {
+        SetHealthProgressEnabled(false);
+        CpuProgressBar.Value = 0;
+        CpuPercentText.Text = text;
+        RamProgressBar.Value = 0;
+        RamDetailText.Text = text;
+        DiskProgressBar.Value = 0;
+        DiskDetailText.Text = text;
+        HealthUptimeSection.Visibility = Visibility.Collapsed;
+        HealthLoadSection.Visibility = Visibility.Collapsed;
+        HealthNetSection.Visibility = Visibility.Collapsed;
     }
 
     private void SetHealthProgressEnabled(bool isEnabled)

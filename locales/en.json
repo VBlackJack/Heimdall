@@ -3093,6 +3093,7 @@
   "HealthPanelRam": "Memory",
   "HealthPanelDisk": "Disk",
   "HealthPanelUnsupported": "Unsupported",
+  "HealthPanelNoAnswer": "No answer, retrying",
   "HealthPanelCpuFormat": "{0:F1}%",
   "HealthPanelRamFormat": "{0} / {1} MB",
   "HealthPanelDiskFormat": "{0} / {1}",

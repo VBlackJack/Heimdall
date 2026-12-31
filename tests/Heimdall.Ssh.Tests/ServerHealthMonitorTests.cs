@@ -435,6 +435,49 @@ public sealed class ServerHealthMonitorTests
         Assert.InRange(calls, 1, 4);
     }
 
+    [Fact]
+    public async Task StartAsync_KeepsPollingAfterAReadingThatTimedOut()
+    {
+        using var client = new ConnectedTestSshClient();
+        var calls = 0;
+        var firstSignal = new TaskCompletionSource<ServerHealthData>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new StaticHealthCommandRunner(command =>
+        {
+            // The first reading is the combined command and its three fallbacks.
+            if (Interlocked.Increment(ref calls) <= 4)
+            {
+                throw new Renci.SshNet.Common.SshOperationTimeoutException("timed out");
+            }
+
+            return command.Contains("top", StringComparison.Ordinal)
+                ? "%Cpu(s):  1.3 us,  0.5 sy,  0.0 ni, 98.2 id"
+                : string.Empty;
+        });
+        using var monitor = new ServerHealthMonitor(_ => runner, TimeSpan.FromMilliseconds(20));
+        monitor.HealthUpdated += data => firstSignal.TrySetResult(data);
+        var timedOutReadings = 0;
+        monitor.ReadingTimedOut += () => Interlocked.Increment(ref timedOutReadings);
+
+        await monitor.StartAsync(client);
+        ServerHealthData received = await firstSignal.Task.WaitAsync(SignalBackstop);
+
+        Assert.True(received.IsSupported);
+        Assert.Equal(1, Volatile.Read(ref timedOutReadings));
+        await monitor.StopAsync().WaitAsync(SignalBackstop);
+    }
+
+    // A server that refuses the command channel is not a slow one: it is reported unsupported.
+    [Fact]
+    public async Task CollectHealthDataAsync_ReportsARefusedCommandAsUnsupported()
+    {
+        var runner = new StaticHealthCommandRunner(_ => throw new Renci.SshNet.Common.SshException("refused"));
+
+        ServerHealthData? data = await ServerHealthMonitor.CollectHealthDataAsync(runner, CancellationToken.None);
+
+        Assert.NotNull(data);
+        Assert.False(data.IsSupported);
+    }
+
     private sealed class ConnectedTestSshClient : SshClient
     {
         public ConnectedTestSshClient()
