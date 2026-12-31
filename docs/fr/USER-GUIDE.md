@@ -485,6 +485,11 @@ l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliq
 approuvé se reconnecte tout seul, et l'ouverture de vos sessions enregistrées au lancement pose
 toujours la question.
 
+Un volet scindé, y compris le terminal à côté du panneau SFTP, se comporte autrement pour les
+étapes post-connexion non approuvées : sa tentative automatique se reconnecte quand même, les étapes
+ne sont pas lancées et la barre d'état dit qu'elles n'ont pas été autorisées. Le terminal est alors
+sous le compte de connexion, sans ce que les étapes préparent.
+
 Si la raison affichée ne suffit pas, le journal en dira davantage.
 
 Dans une session SSH ou SFTP déconnectée, choisissez **Modifier le profil** pour corriger les

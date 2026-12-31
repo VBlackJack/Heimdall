@@ -437,6 +437,10 @@ have not approved yet: the automatic attempts stop and the tab says its post-con
 your confirmation. Click **Reconnect** and you are asked, as on any connection. A profile you
 already approved reconnects by itself, and opening your saved sessions at launch still asks.
 
+A split pane, including the terminal beside the SFTP panel, differs for unapproved post-connect
+steps: its automatic attempt still reconnects, the steps are not run, and the status bar says they
+were not allowed. The terminal is then under the login account, without what the steps prepare.
+
 If the reason on screen is not enough, the log will have more.
 
 For a disconnected SSH or SFTP session, choose **Edit profile** to correct its saved settings,
