@@ -2008,6 +2008,7 @@
   "FileBrowserCtxOpenInTerminal": "Ouvrir dans le terminal",
   "FileBrowserConfirmDeleteTitle": "Confirmer la suppression",
   "FileBrowserConfirmDeleteMessage": "Supprimer d\u00e9finitivement \"{0}\" ? Un dossier est supprim\u00e9 avec tout ce qu'il contient. Cette action n'utilise pas la Corbeille et est irr\u00e9versible.",
+  "FileBrowserConfirmDeleteManyMessage": "Supprimer d\u00e9finitivement {0} \u00e9l\u00e9ments ? Les dossiers sont supprim\u00e9s avec tout leur contenu. La Corbeille n'est pas utilis\u00e9e et cette action est irr\u00e9versible.",
   "FileBrowserRenameTitle": "Renommer",
   "FileBrowserRenamePrompt": "Entrez un nouveau nom :",
   "FileBrowserNewFolderTitle": "Nouveau dossier",

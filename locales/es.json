@@ -2008,6 +2008,7 @@
   "FileBrowserCtxOpenInTerminal": "Abrir en terminal",
   "FileBrowserConfirmDeleteTitle": "Confirmar eliminaci\u00f3n",
   "FileBrowserConfirmDeleteMessage": "\u00bfEliminar \"{0}\" de forma permanente? Una carpeta se elimina con todo su contenido. Esto no usa la Papelera de reciclaje y no se puede deshacer.",
+  "FileBrowserConfirmDeleteManyMessage": "\u00bfEliminar definitivamente {0} elementos? Las carpetas se eliminan con todo su contenido. No se usa la Papelera de reciclaje y no se puede deshacer.",
   "FileBrowserRenameTitle": "Renombrar",
   "FileBrowserRenamePrompt": "Introduce un nombre nuevo:",
   "FileBrowserNewFolderTitle": "Nueva carpeta",

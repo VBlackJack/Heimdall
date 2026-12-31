@@ -356,7 +356,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Deletes the provided entries after user confirmation and refreshes the current directory.
+    /// Deletes the provided entries after one confirmation for the whole selection, which Enter
+    /// declines, and refreshes the current directory.
     /// </summary>
     /// <param name="entries">The selected file system entries to delete.</param>
     public async Task DeleteEntriesAsync(IReadOnlyList<LocalFileEntry> entries)
@@ -367,16 +368,16 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
 
         var title = L10n("FileBrowserConfirmDeleteTitle");
+        var message = entries.Count == 1
+            ? string.Format(L10n("FileBrowserConfirmDeleteMessage"), entries[0].Name)
+            : string.Format(L10n("FileBrowserConfirmDeleteManyMessage"), entries.Count);
+        if (!await dialogService.ShowConfirmAsync(title, message, "warning", L10n("BtnDelete"), L10n("BtnCancel")))
+        {
+            return;
+        }
 
         foreach (var entry in entries)
         {
-            var message = string.Format(L10n("FileBrowserConfirmDeleteMessage"), entry.Name);
-            var confirmed = await dialogService.ShowConfirmAsync(title, message, "warning");
-            if (!confirmed)
-            {
-                continue;
-            }
-
             try
             {
                 await Task.Run(() =>
@@ -451,7 +452,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             if (collisionAction == LocalRenameCollisionAction.ConfirmOverwriteFile)
             {
                 var overwriteMessage = string.Format(L10n("FileBrowserPasteOverwriteMessage"), newName);
-                var overwrite = await dialogService.ShowConfirmAsync(title, overwriteMessage, "warning");
+                var overwrite = await dialogService.ShowConfirmAsync(
+                    title,
+                    overwriteMessage,
+                    "warning",
+                    L10n("DialogFileConflictActionReplace"),
+                    L10n("BtnCancel"));
                 if (!overwrite)
                 {
                     return;

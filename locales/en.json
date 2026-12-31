@@ -2008,6 +2008,7 @@
   "FileBrowserCtxOpenInTerminal": "Open in Terminal",
   "FileBrowserConfirmDeleteTitle": "Confirm Delete",
   "FileBrowserConfirmDeleteMessage": "Permanently delete \"{0}\"? A folder is deleted with everything inside it. This does not use the Recycle Bin and cannot be undone.",
+  "FileBrowserConfirmDeleteManyMessage": "Permanently delete {0} items? Folders are deleted with everything inside them. This does not use the Recycle Bin and cannot be undone.",
   "FileBrowserRenameTitle": "Rename",
   "FileBrowserRenamePrompt": "Enter a new name:",
   "FileBrowserNewFolderTitle": "New Folder",
