@@ -60,6 +60,9 @@ public partial class NotesToolView : UserControl, IToolView
     private bool _responsiveSidebarHidden;
     private string? _lastDragOverDiagnostic;
     private bool _vmOutputHandlersAttached;
+
+    /// <summary>The note whose text the editor was last given.</summary>
+    private string? _shownNotePath;
     private GridLength _savedSidebarWidth = new(LoadSidebarWidth());
 
     public NotesToolView()
@@ -68,9 +71,11 @@ public partial class NotesToolView : UserControl, IToolView
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnViewSizeChanged;
+        IsVisibleChanged += OnViewIsVisibleChanged;
 
         _vm = ResolveViewModel();
         _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.ConflictCopyAdopted += OnConflictCopyAdopted;
         DataContext = _vm;
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
@@ -148,6 +153,16 @@ public partial class NotesToolView : UserControl, IToolView
     {
         DetachVmOutputHandlers();
     }
+
+    private async void OnViewIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true && _initializeStarted && !_disposed)
+        {
+            await _vm.ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void OnConflictCopyAdopted(object? sender, string copyPath) => _shownNotePath = copyPath;
 
     private async void StartInitializationIfNeeded(bool fromLoadedEvent = false)
     {
@@ -245,6 +260,7 @@ public partial class NotesToolView : UserControl, IToolView
             }
 
             _useMilkdown = true;
+            _shownNotePath = null;
             _vm.PendingEditorFlush = FlushMilkdownEditorAsync;
             UpdateSelectionState();
             Core.Logging.FileLogger.Info("Milkdown editor initialized successfully");
@@ -1549,7 +1565,18 @@ public partial class NotesToolView : UserControl, IToolView
             SynchronizeTreeSelection();
 
             var content = _vm.CurrentMarkdown ?? string.Empty;
+
+            // Giving the editor the text it already holds for this note would move the caret back
+            // to the start and could drop keystrokes it has not reported yet.
+            var alreadyShown = string.Equals(_shownNotePath, _vm.CurrentNotePath, StringComparison.Ordinal)
+                && string.Equals(GetCurrentEditorContent(), content, StringComparison.Ordinal);
+            _shownNotePath = _vm.CurrentNotePath;
             _lastMilkdownContent = content;
+
+            if (alreadyShown)
+            {
+                return;
+            }
 
             if (_useMilkdown)
             {
@@ -1755,7 +1782,9 @@ public partial class NotesToolView : UserControl, IToolView
         _saveTimer.Tick -= OnSaveTimerTick;
         _saveTimer.Stop();
         DetachVmOutputHandlers();
+        IsVisibleChanged -= OnViewIsVisibleChanged;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
+        _vm.ConflictCopyAdopted -= OnConflictCopyAdopted;
         Editor.TextChanged -= OnEditorTextChanged;
         Editor.TextArea.TextEntered -= OnTextAreaTextEntered;
         Editor.TextArea.PreviewMouseDown -= OnEditorPreviewMouseDown;

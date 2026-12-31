@@ -20,6 +20,17 @@ using Heimdall.Core.Models;
 namespace Heimdall.App.Services;
 
 /// <summary>
+/// What a note file may hold for a save to replace it. Anything else was written by someone else
+/// (another tab, another program) and is kept: the save goes to a second note instead.
+/// </summary>
+/// <param name="ExpectedContent">The text the writer last read or wrote; null skips the check.</param>
+/// <param name="ConflictLabel">Names the second note, after the name of the first.</param>
+/// <param name="PendingContent">
+/// The text of a write by the same writer that is still in flight and may already be on disk.
+/// </param>
+public sealed record NoteWriteGuard(string? ExpectedContent, string ConflictLabel, string? PendingContent = null);
+
+/// <summary>
 /// Narrow storage contract consumed by <c>NotesToolViewModel</c> and the
 /// remaining view-side NotesTool plumbing.
 /// </summary>
@@ -48,16 +59,26 @@ public interface INotesStorageService
 
     Task<string> LoadNoteAsync(string filePath, CancellationToken cancellationToken = default);
 
-    Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Writes a note, unless the file was changed, moved or removed since the writer last saw it:
+    /// the content then goes to a second note beside it and the file is left as it is.
+    /// </summary>
+    /// <returns>The path that was written: <paramref name="filePath"/> or the second note.</returns>
+    Task<string> SaveNoteAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard guard,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Synchronous save for the close and dispose paths, which cannot await.
+    /// Synchronous save for the close and dispose paths, which cannot await. Guarded like
+    /// <see cref="SaveNoteAsync"/>.
     /// </summary>
     /// <returns>
     /// False when the note was not written because another write held the lock past the
     /// wait: the caller must keep the note dirty rather than report it saved.
     /// </returns>
-    bool SaveNote(string filePath, string content);
+    bool SaveNote(string filePath, string content, NoteWriteGuard guard, out string writtenPath);
 
     Task DeleteNoteAsync(string filePath, CancellationToken cancellationToken = default);
 

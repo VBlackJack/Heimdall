@@ -158,6 +158,7 @@ public sealed class NoteTreeNode
 public sealed class NotesStorageService : INotesStorageService
 {
     private const string TemporaryRenameExtension = ".rename.tmp";
+    private const string FallbackConflictSuffix = "conflict";
     private const string EscapableBracket = "[";
     private const string EscapedBracket = "\\[";
 
@@ -437,7 +438,24 @@ public sealed class NotesStorageService : INotesStorageService
         return await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
+    public Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
+        => SaveNoteCoreAsync(filePath, content, guard: null, cancellationToken);
+
+    public Task<string> SaveNoteAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard guard,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        return SaveNoteCoreAsync(filePath, content, guard, cancellationToken);
+    }
+
+    private async Task<string> SaveNoteCoreAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard? guard,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ValidatePathWithinRoot(filePath);
@@ -445,14 +463,24 @@ public sealed class NotesStorageService : INotesStorageService
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var directory = Path.GetDirectoryName(filePath);
+            var targetPath = filePath;
+            if (guard?.ExpectedContent is not null)
+            {
+                var onDisk = File.Exists(filePath)
+                    ? await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false)
+                    : null;
+                targetPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
+            }
+
+            var directory = Path.GetDirectoryName(targetPath);
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
 
-            await _fileWriter.WriteAsync(filePath, content ?? string.Empty, cancellationToken)
+            await _fileWriter.WriteAsync(targetPath, content ?? string.Empty, cancellationToken)
                 .ConfigureAwait(false);
+            return targetPath;
         }
         finally
         {
@@ -469,7 +497,17 @@ public sealed class NotesStorageService : INotesStorageService
     /// mark the note clean and close, and the last edits were lost without a word.
     /// </remarks>
     public bool SaveNote(string filePath, string content)
+        => SaveNoteCore(filePath, content, guard: null, out _);
+
+    public bool SaveNote(string filePath, string content, NoteWriteGuard guard, out string writtenPath)
     {
+        ArgumentNullException.ThrowIfNull(guard);
+        return SaveNoteCore(filePath, content, guard, out writtenPath);
+    }
+
+    private bool SaveNoteCore(string filePath, string content, NoteWriteGuard? guard, out string writtenPath)
+    {
+        writtenPath = filePath;
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ValidatePathWithinRoot(filePath);
 
@@ -481,13 +519,19 @@ public sealed class NotesStorageService : INotesStorageService
 
         try
         {
-            var directory = Path.GetDirectoryName(filePath);
+            if (guard?.ExpectedContent is not null)
+            {
+                var onDisk = File.Exists(filePath) ? File.ReadAllText(filePath, Utf8NoBom) : null;
+                writtenPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
+            }
+
+            var directory = Path.GetDirectoryName(writtenPath);
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
 
-            _fileWriter.Write(filePath, content ?? string.Empty);
+            _fileWriter.Write(writtenPath, content ?? string.Empty);
             return true;
         }
         finally
@@ -618,6 +662,33 @@ public sealed class NotesStorageService : INotesStorageService
             throw new UnauthorizedAccessException(
                 $"Path '{filePath}' is outside the notes directory.");
         }
+    }
+
+    /// <summary>
+    /// The path a guarded save writes: the note itself when the file holds what the writer
+    /// expects, else a second note beside it.
+    /// </summary>
+    /// <param name="onDisk">The text of the file, or null when it is gone.</param>
+    /// <remarks>Callers hold the write lock: the check and the write must not be split.</remarks>
+    private string ResolveWriteTarget(string filePath, string? onDisk, string content, NoteWriteGuard guard)
+    {
+        if (onDisk is not null
+            && (string.Equals(onDisk, guard.ExpectedContent, StringComparison.Ordinal)
+                || string.Equals(onDisk, content, StringComparison.Ordinal)
+                || string.Equals(onDisk, guard.PendingContent, StringComparison.Ordinal)))
+        {
+            return filePath;
+        }
+
+        var suffix = NotesTemplateFactory.SlugifyValue(guard.ConflictLabel);
+        if (string.IsNullOrWhiteSpace(suffix))
+        {
+            suffix = FallbackConflictSuffix;
+        }
+
+        var directory = Path.GetDirectoryName(filePath) ?? _notesRootPath;
+        var baseName = Path.GetFileNameWithoutExtension(filePath);
+        return GetUniquePath(Path.Combine(directory, $"{baseName}-{suffix}.md"));
     }
 
     /// <summary>
