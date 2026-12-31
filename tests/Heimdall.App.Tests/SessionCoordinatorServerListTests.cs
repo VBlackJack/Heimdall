@@ -36,20 +36,25 @@ public sealed partial class SessionCoordinatorPreMountTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Reconnect_TwoTabsOfOneProfileAtOnce_ConnectsBoth(bool automatic)
+    public void Reconnect_TwoTabsOfOneProfileAtOnce_ConnectsBoth(bool automatic)
     {
-        using TestHarness harness = TestHarness.Create();
-        ServerProfileDto server = harness.CreateServer("SFTP");
-        await harness.PersistServerAsync(server);
-        SessionTabViewModel first = AddTabOf(harness, server, "source-1");
-        SessionTabViewModel second = AddTabOf(harness, server, "source-2");
-        ControlledProtocolHandler handler = harness.GetHandler("SFTP");
+        // The connect guard belongs to the UI thread. Without a single-threaded context the two
+        // reconnects resume on two pool threads and can use its set at the same instant.
+        StaDispatcherRunner.Run(async () =>
+        {
+            using TestHarness harness = TestHarness.Create();
+            ServerProfileDto server = harness.CreateServer("SFTP");
+            await harness.PersistServerAsync(server);
+            SessionTabViewModel first = AddTabOf(harness, server, "source-1");
+            SessionTabViewModel second = AddTabOf(harness, server, "source-2");
+            ControlledProtocolHandler handler = harness.GetHandler("SFTP");
 
-        RaiseReconnect(harness, first, automatic);
-        RaiseReconnect(harness, second, automatic);
+            RaiseReconnect(harness, first, automatic);
+            RaiseReconnect(harness, second, automatic);
 
-        await WaitUntilAsync(() => handler.ConnectCount == 2);
-        handler.Result.SetResult(new ConnectionResult(false, "recorded", null));
+            await WaitUntilAsync(() => handler.ConnectCount == 2);
+            handler.Result.SetResult(new ConnectionResult(false, "recorded", null));
+        });
     }
 
     [Fact]
