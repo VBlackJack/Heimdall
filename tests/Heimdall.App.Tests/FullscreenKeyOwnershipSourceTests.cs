@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Text.RegularExpressions;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
 
 namespace Heimdall.App.Tests;
@@ -65,6 +66,29 @@ public sealed class FullscreenKeyOwnershipSourceTests
         Assert.True(
             body.IndexOf(PaletteTest, StringComparison.Ordinal) < body.IndexOf(Resolve, StringComparison.Ordinal),
             "The palette is looked at after the full screen keys are resolved.");
+    }
+
+    [Theory]
+    [InlineData(
+        "_keyboardShortcutService.Register( Key.F11, ModifierKeys.None, ToggleFullscreen, "
+            + "canExecute: () => Keyboard.Modifiers == ModifierKeys.None && !IsCommandPaletteOpen());")]
+    [InlineData(
+        "_keyboardShortcutService.Register(Key.Escape, ModifierKeys.None, ToggleFullscreen, "
+            + "canExecute: () => _uiState.IsFullscreen && Keyboard.Modifiers == ModifierKeys.None "
+            + "&& !IsCommandPaletteOpen());")]
+    public void TheShortcutService_LeavesFullscreenKeys_ToTheOpenPalette(string registration)
+    {
+        // The palette's keys bubble to the main window's KeyDown, which the service reads.
+        string source = File.ReadAllText(
+            Path.Combine(ViewSource.RepoRoot(), "src", "Heimdall.App", "MainWindow.xaml.cs"));
+        string body = Regex.Replace(
+            ViewSource.HandlerBody(
+                ViewSource.WithoutCommentsAndLiterals(source),
+                "private void RegisterKeyboardShortcuts()"),
+            @"\s+",
+            " ");
+
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(body, registration));
     }
 
     private static string Body(string signature)

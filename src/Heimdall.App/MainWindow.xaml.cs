@@ -2290,12 +2290,12 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             Key.F11,
             ModifierKeys.None,
             ToggleFullscreen,
-            canExecute: () => Keyboard.Modifiers == ModifierKeys.None);
+            canExecute: () => Keyboard.Modifiers == ModifierKeys.None && !IsCommandPaletteOpen());
 
         // Escape: exit fullscreen (only when fullscreen)
         _keyboardShortcutService.Register(Key.Escape, ModifierKeys.None,
             ToggleFullscreen,
-            canExecute: () => _uiState.IsFullscreen && Keyboard.Modifiers == ModifierKeys.None);
+            canExecute: () => _uiState.IsFullscreen && Keyboard.Modifiers == ModifierKeys.None && !IsCommandPaletteOpen());
 
         // ── TreeView context menu ────────────────────────────────────
         // Apps key: open context menu (terminal-gated, modifier-laxist)
