@@ -326,6 +326,8 @@ public sealed class SettingsTransferTests
     // Not an absolute URI, and no "@".
     [InlineData("https://host.example:port/r.git", null)]
     // The scp form and an address without "@" travel as typed.
+    [InlineData("alice@corp.com:token@github.com/o/r.git", null)]
+    [InlineData("alice@corp.com:secret@host.example:o/r.git", null)]
     [InlineData("git@host.example:o/a@b.git", "git@host.example:o/a@b.git")]
     [InlineData("host.example:o/r.git", "host.example:o/r.git")]
     public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string? exported)

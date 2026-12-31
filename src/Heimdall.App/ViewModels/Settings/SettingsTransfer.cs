@@ -237,7 +237,8 @@ internal static partial class SettingsTransfer
 
     /// <summary>
     /// The repository address as a settings file may carry it, or null to leave it out. An allow-list:
-    /// an address with no "@", or in the scp form user@host:path, travels as typed; a "://" address
+    /// an address with no "@", or in the scp form user@host:path with no second "@" before the first
+    /// "/" of the path, travels as typed; a "://" address
     /// with a single "@" and a user part .NET reads loses its credentials (SSH keeps the user name,
     /// without which it no longer connects, and loses the password only). Anything else is left out,
     /// as is a "://" address that is not an absolute URI.
@@ -285,8 +286,11 @@ internal static partial class SettingsTransfer
         return JsonValue.Create(builder.Uri.ToString());
     }
 
-    /// <summary>user@host:path, where what follows the ":" does not start with "//".</summary>
-    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:(?!//)", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// user@host:path, where what follows the ":" does not start with "//" and holds no "@" before
+    /// its first "/": in alice@corp.com:token@host/path that "@" ends a password.
+    /// </summary>
+    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:(?!//|[^/]*@)", RegexOptions.CultureInvariant)]
     private static partial Regex ScpAddress();
 
     /// <summary>
