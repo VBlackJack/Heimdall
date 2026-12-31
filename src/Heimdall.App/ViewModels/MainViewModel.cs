@@ -1735,7 +1735,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         // (e.g., Password Generator, UUID, Chmod). Network tools or tools opened
         // with a specific argument are allowed to have multiple instances.
         var isNetworkTool = ToolRegistry.IsNetworkTool(toolId);
-        var hasContext = !string.IsNullOrWhiteSpace(context?.TargetHost) || !string.IsNullOrWhiteSpace(context?.Argument);
+        // A document body handed over is context too: focusing an open tab would drop it.
+        var hasContext = !string.IsNullOrWhiteSpace(context?.TargetHost)
+            || !string.IsNullOrWhiteSpace(context?.Argument)
+            || !string.IsNullOrEmpty(context?.DocumentContent);
 
         if (!isNetworkTool && !hasContext)
         {

@@ -1063,7 +1063,9 @@ as the Save button. Closing the tab, or replacing the document, asks what to do
 with unsaved work.
 
 Every change the editor reports is also written as a draft under the
-application's data directory, keyed by a hash of the document path. A draft is
+application's data directory, keyed by a hash of the document path; each unsaved
+diagram open at the same time has its own draft. A diagram handed over by another
+tool opens in its own tab and offers no earlier draft. A draft is
 removed as soon as the document reaches its real file, so a draft that is still
 there on open means the previous run did not finish, and the editor offers it
 back. The state itself lives in `DiagramDocumentState`, which answers what a

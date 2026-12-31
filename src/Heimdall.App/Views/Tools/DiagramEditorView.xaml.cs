@@ -92,6 +92,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         if (!string.IsNullOrEmpty(context?.DocumentContent))
         {
             _document.OpenUnsaved(context.DocumentContent);
+            _drafts.ReserveEmptyUnsavedDraft();
         }
         else if (!string.IsNullOrWhiteSpace(context?.Argument))
         {
@@ -1011,6 +1012,8 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         _disposed = true;
 
         if (_localizer is not null) _localizer.LocaleChanged -= OnLocaleChanged;
+
+        _drafts.Dispose();
 
         _lockdown?.Dispose();
         _lockdown = null;

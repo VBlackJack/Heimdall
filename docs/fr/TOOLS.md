@@ -1147,7 +1147,9 @@ remplacer le document, demande quoi faire du travail non enregistré.
 
 Chaque modification signalée par l'éditeur est aussi écrite comme brouillon sous
 le répertoire de données de l'application, indexée par une empreinte du chemin
-du document. Un brouillon est supprimé dès que le document atteint son vrai
+du document ; chaque diagramme non enregistré ouvert en même temps a son propre
+brouillon. Un diagramme transmis par un autre outil s'ouvre dans son propre
+onglet et ne propose aucun ancien brouillon. Un brouillon est supprimé dès que le document atteint son vrai
 fichier ; un brouillon encore présent à l'ouverture signifie donc que la session
 précédente ne s'est pas terminée, et l'éditeur le repropose. L'état lui-même vit
 dans `DiagramDocumentState`, qui répond à ce qu'un enregistrement doit faire
