@@ -1137,13 +1137,13 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
         viewModel.LoadFromSettings(new AppSettings
         {
-            SessionHealthMonitorEnabled = false,
+            SessionHealthProbesEnabled = true,
             SessionHealthCheckIntervalSeconds = 120,
             SessionHealthProbeTimeoutMs = 4000,
             SessionHealthMaxConcurrent = 20
         });
 
-        Assert.False(viewModel.SessionHealthMonitorEnabled);
+        Assert.True(viewModel.SessionHealthProbesEnabled);
         Assert.Equal(120, viewModel.SessionHealthCheckIntervalSeconds);
         Assert.Equal(4000, viewModel.SessionHealthProbeTimeoutMs);
         Assert.Equal(20, viewModel.SessionHealthMaxConcurrent);
@@ -1171,7 +1171,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
     {
         var config = new FakeConfigManager();
         var viewModel = CreateViewModel(config);
-        viewModel.SessionHealthMonitorEnabled = false;
+        viewModel.SessionHealthProbesEnabled = true;
         viewModel.SessionHealthCheckIntervalSeconds = 90;
         viewModel.SessionHealthProbeTimeoutMs = 3500;
         viewModel.SessionHealthMaxConcurrent = 25;
@@ -1179,7 +1179,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
         await viewModel.SaveCommand.ExecuteAsync(null);
 
         var saved = Assert.IsType<AppSettings>(config.SavedSettings);
-        Assert.False(saved.SessionHealthMonitorEnabled);
+        Assert.True(saved.SessionHealthProbesEnabled);
         Assert.Equal(90, saved.SessionHealthCheckIntervalSeconds);
         Assert.Equal(3500, saved.SessionHealthProbeTimeoutMs);
         Assert.Equal(25, saved.SessionHealthMaxConcurrent);
@@ -3776,7 +3776,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
                 || PersistedUnderAnotherName.Contains(StripTextSuffix(property.Name))
                 || property.Name is nameof(SettingsViewModel.IsCommandProvider)
                     or nameof(SettingsViewModel.IsWindowsCredentialManagerProvider)
-                    // The box that edits SessionHealthMonitorEnabled through the policy veto.
+                    // The box that edits SessionHealthProbesEnabled through the policy veto.
                     or nameof(SettingsViewModel.SessionHealthMonitorSwitch))
             {
                 continue;

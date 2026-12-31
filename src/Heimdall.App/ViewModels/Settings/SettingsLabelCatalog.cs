@@ -133,7 +133,7 @@ internal static class SettingsLabelCatalog
         [nameof(AppSettings.RdpConnectWatchdogTimeoutMs)] = new("SettingsLabelRdpTimeout", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
         [nameof(AppSettings.SessionHealthCheckIntervalSeconds)] = new("SettingsLabelSessionHealthCheckInterval", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
         [nameof(AppSettings.SessionHealthMaxConcurrent)] = new("SettingsLabelSessionHealthMaxConcurrent", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
-        [nameof(AppSettings.SessionHealthMonitorEnabled)] = new("SettingsLabelSessionHealthMonitorEnabled", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
+        [nameof(AppSettings.SessionHealthProbesEnabled)] = new("SettingsLabelSessionHealthMonitorEnabled", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
         [nameof(AppSettings.SessionHealthProbeTimeoutMs)] = new("SettingsLabelSessionHealthProbeTimeout", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
         [nameof(AppSettings.SessionLogDirectory)] = new("SettingsLabelSessionLogDirectory", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),
         [nameof(AppSettings.SessionLoggingEnabled)] = new("SettingsLabelSessionLoggingEnabled", "SettingsTabAdvanced", "SettingsAdvancedSubTabDiagnostics"),

@@ -29,6 +29,49 @@ public sealed class SettingsTransferTests
     private const string Profile = @"C:\Users\someone";
 
     [Fact]
+    public void EveryTransferableSettingAppearsInAnExport()
+    {
+        JsonObject exported = SettingsTransfer.Export(new AppSettings(), includeUserPaths: true, Profile, out _);
+        JsonObject carried = exported[SettingsTransfer.SettingsProperty]!.AsObject();
+
+        Assert.NotEmpty(SettingsTransfer.TransferableKeys);
+        Assert.DoesNotContain(SettingsTransfer.TransferableKeys, key => !carried.ContainsKey(key));
+    }
+
+    [Fact]
+    public void ProbesTurnedOn_TravelThroughAnExportAsOneAnnouncedChange()
+    {
+        JsonObject exported = SettingsTransfer.Export(
+            new AppSettings { SessionHealthProbesEnabled = true },
+            includeUserPaths: false,
+            Profile,
+            out _);
+
+        (AppSettings merged, IReadOnlyList<SettingsTransferChange> changed) =
+            SettingsTransfer.Import(new AppSettings(), exported);
+
+        Assert.True(merged.SessionHealthProbesEnabled);
+        Assert.Equal(nameof(AppSettings.SessionHealthProbesEnabled), Assert.Single(changed).Key);
+    }
+
+    [Fact]
+    public void AnOlderExportSayingTheProbesAreOn_ChangesNothingAndAnnouncesNothing()
+    {
+        JsonObject document = new()
+        {
+            [SettingsTransfer.FormatProperty] = SettingsTransfer.FormatName,
+            [SettingsTransfer.VersionProperty] = SettingsTransfer.FormatVersion,
+            [SettingsTransfer.SettingsProperty] = new JsonObject { ["SessionHealthMonitorEnabled"] = true },
+        };
+
+        (AppSettings merged, IReadOnlyList<SettingsTransferChange> changed) =
+            SettingsTransfer.Import(new AppSettings(), document);
+
+        Assert.False(merged.SessionHealthProbesEnabled);
+        Assert.Empty(changed);
+    }
+
+    [Fact]
     public void AnExportCarriesNoSecretAndNoMachineState()
     {
         AppSettings settings = new()

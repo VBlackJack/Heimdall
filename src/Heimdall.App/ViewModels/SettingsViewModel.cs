@@ -1519,7 +1519,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SessionHealthMonitorSwitch))]
-    private bool _sessionHealthMonitorEnabled = true;
+    private bool _sessionHealthProbesEnabled;
 
     [ObservableProperty]
     [NotifyDataErrorInfo]
@@ -2158,7 +2158,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             CmdLibGitSyncAutoPush = settings.CmdLibGitSyncAutoPush;
 
             // Session Health Monitor
-            SessionHealthMonitorEnabled = settings.SessionHealthMonitorEnabled;
+            SessionHealthProbesEnabled = settings.SessionHealthProbesEnabled;
             SessionHealthCheckIntervalSeconds = settings.SessionHealthCheckIntervalSeconds;
             SessionHealthProbeTimeoutMs = settings.SessionHealthProbeTimeoutMs;
             SessionHealthMaxConcurrent = settings.SessionHealthMaxConcurrent;
@@ -2698,7 +2698,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         settings.CmdLibGitSyncAutoPush = CmdLibGitSyncAutoPush;
 
         // Session Health Monitor
-        settings.SessionHealthMonitorEnabled = SessionHealthMonitorEnabled;
+        settings.SessionHealthProbesEnabled = SessionHealthProbesEnabled;
         settings.SessionHealthCheckIntervalSeconds = SessionHealthCheckIntervalSeconds;
         settings.SessionHealthProbeTimeoutMs = SessionHealthProbeTimeoutMs;
         settings.SessionHealthMaxConcurrent = SessionHealthMaxConcurrent;
@@ -2971,7 +2971,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organization policy forbids is not the user's to change, so the reset leaves its
         // entry as it stands and lifting the policy gives the user's own choice back.
         defaults.DisabledToolPacks = [.. WithPolicyPacksKept(defaults.DisabledToolPacks)];
-        defaults.SessionHealthMonitorEnabled = ProbeChoiceKept(defaults.SessionHealthMonitorEnabled);
+        defaults.SessionHealthProbesEnabled = ProbeChoiceKept(defaults.SessionHealthProbesEnabled);
 
         // The language and the theme are kept. A reset that switches the interface into English
         // under a user who reads French leaves them in front of a panel they cannot read, the one
@@ -3201,7 +3201,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organisation policy forbids is not the user's to change, so the file leaves
         // the user's own choice for it alone, the way the resets do.
         merged.DisabledToolPacks = [.. WithPolicyPacksKept(merged.DisabledToolPacks)];
-        merged.SessionHealthMonitorEnabled = ProbeChoiceKept(merged.SessionHealthMonitorEnabled);
+        merged.SessionHealthProbesEnabled = ProbeChoiceKept(merged.SessionHealthProbesEnabled);
 
         LoadFromSettings(merged);
         _originalLocale = localeToReturnTo;

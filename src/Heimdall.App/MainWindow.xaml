@@ -6437,7 +6437,7 @@
                                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                                   FontSize="{StaticResource FontSizeBody}"
                                                   Margin="0,0,0,12"/>
-                                        <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SessionHealthMonitorEnabled]}"/>
+                                        <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[SessionHealthProbesEnabled]}"/>
                                         <TextBlock x:Name="Mw_SettingsHealthMonitorPolicy" Text="{Binding Settings.SessionHealthMonitorPolicyText}" Visibility="{Binding Settings.IsSessionHealthMonitorForbidden, Converter={StaticResource BoolToVisibilityConverter}}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,12" TextWrapping="Wrap"/>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
