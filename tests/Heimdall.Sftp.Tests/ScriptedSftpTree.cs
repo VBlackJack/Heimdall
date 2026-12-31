@@ -72,6 +72,12 @@ internal sealed class ScriptedSftpTree : IDisposable, ISftpExecCommandRunner
     /// <summary>Paths the server refuses to remove.</summary>
     public HashSet<string> Refused { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Fails a removal with what this returns for its path, or lets it run on null.</summary>
+    public Func<string, Exception?>? RemovalFailure { get; set; }
+
+    /// <summary>Hook run after an entry has been removed.</summary>
+    public Action<string>? Removed { get; set; }
+
     public void AddDirectory(string path) => _nodes[path] = new Node(DirectoryMode, 0, DateTime.UnixEpoch);
 
     public void AddFile(string path, long size = 0, DateTime? modified = null)
@@ -131,7 +137,13 @@ internal sealed class ScriptedSftpTree : IDisposable, ISftpExecCommandRunner
             throw new SftpPermissionDeniedException("denied");
         }
 
+        if (RemovalFailure?.Invoke(path) is { } failure)
+        {
+            throw failure;
+        }
+
         _nodes.Remove(path);
+        Removed?.Invoke(path);
     }
 
     private KeyValuePair<string, SftpFileAttributes>[] Children(string folder)

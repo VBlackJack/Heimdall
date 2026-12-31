@@ -20,6 +20,7 @@ using Heimdall.App.ViewModels;
 using Heimdall.Core.Localization;
 using Heimdall.Sftp;
 using Heimdall.Sftp.Tests;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Tests;
 
@@ -95,6 +96,72 @@ public sealed class SftpCrossPasteCutTests
         Assert.False(server.Exists("/src/proj"));
         Assert.Null(clipboard.Current);
         Assert.Equal(localizer["SftpStatusPasteComplete"], viewModel.StatusText);
+    }
+
+    [Fact]
+    public async Task Cut_OfAFileThatChangedSinceItWasListed_StillMovesIt()
+    {
+        using ScriptedSftpTree server = Project();
+        // Written to after the pane listed it with three bytes, and before the paste.
+        server.AddFile("/src/proj/a.log", 12, DateTime.UnixEpoch.AddSeconds(60));
+        (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.File("/src/proj/a.log", 3));
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.False(server.Exists("/src/proj/a.log"));
+        Assert.Null(clipboard.Current);
+        Assert.Equal(localizer["SftpStatusPasteComplete"], viewModel.StatusText);
+    }
+
+    [Fact]
+    public async Task Cut_OfAFolder_SaysThatTheSourceIsBeingRemoved()
+    {
+        using ScriptedSftpTree server = Project();
+        (EmbeddedSftpViewModel viewModel, _, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.Directory("/src/proj"));
+        string? shown = null;
+        server.Removed = _ => shown ??= viewModel.TransferStatusText;
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.Equal(localizer.Format("SftpStatusRemovingCutSource", "proj"), shown);
+    }
+
+    [Fact]
+    public async Task Cut_CancelledWhileTheSourceIsBeingRemoved_SaysThatTheCopyIsComplete()
+    {
+        using ScriptedSftpTree server = Project();
+        (EmbeddedSftpViewModel viewModel, RemoteClipboardService clipboard, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.Directory("/src/proj"));
+        server.Removed = _ => viewModel.CancelTransferCommand.Execute(null);
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.False(server.Exists("/src/proj/a.log"));
+        Assert.True(server.Exists("/src/proj/sub/b.txt"));
+        Assert.Equal(localizer.Format("SftpCutSourceRemovalInterrupted", "proj"), viewModel.StatusText);
+        Assert.NotNull(clipboard.Current);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cut_LosingTheSessionWhileTheSourceIsBeingRemoved_SaysThatTheCopyIsComplete(bool timedOut)
+    {
+        using ScriptedSftpTree server = Project();
+        (EmbeddedSftpViewModel viewModel, _, LocalizationManager localizer) =
+            await ArrangeAsync(server, () => { }, SftpTestKit.Directory("/src/proj"));
+        int removed = 0;
+        server.Removed = _ => removed++;
+        server.RemovalFailure = _ => removed == 0
+            ? null
+            : timedOut ? new SshOperationTimeoutException("late") : new SshConnectionException("lost");
+
+        await viewModel.PasteClipboardAsync().WaitAsync(Backstop);
+
+        Assert.Equal(1, removed);
+        Assert.Equal(localizer.Format("SftpCutSourceRemovalInterrupted", "proj"), viewModel.StatusText);
     }
 
     private static ScriptedSftpTree Project()
