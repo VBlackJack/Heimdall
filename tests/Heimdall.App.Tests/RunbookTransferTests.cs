@@ -19,7 +19,9 @@ using System.Text.Json.Nodes;
 using Heimdall.App.Services.Import;
 using Heimdall.App.ViewModels.CommandLibrary;
 using TwinShell.Core.Enums;
+using TwinShell.Core.Interfaces;
 using TwinShell.Core.Models;
+using TwinShell.Core.Services;
 
 namespace Heimdall.App.Tests;
 
@@ -139,6 +141,68 @@ public sealed class RunbookTransferTests
             File.Delete(path);
         }
     }
+    // A new action gets a new local id on import, and the steps of the runbook that travels with
+    // it have to follow. The real action service, since it is what assigns that id.
+    [Fact]
+    public async Task ImportingIntoAnEmptyLibrary_PointsTheStepAtTheImportedAction()
+    {
+        var actions = new ActionServiceTests.RecordingActionRepository();
+        var actionService = new ActionService(actions, new FakeTwinShellLocalizationService());
+        var target = new FakeBatchService();
+        var own = OwnAction("status");
+
+        await ImportWithActionAsync(own, actionService, target);
+
+        var imported = Assert.Single(actions.AddedActions);
+        Assert.NotEqual("status", imported.Id);
+        Assert.Equal([imported.Id, null], Assert.Single(target.Stored).Commands.Select(step => step.ActionId));
+    }
+
+    // The same action already here under another id: updated when it is the operator's, left
+    // alone when it is not, and the step points at the stored one either way.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportingOverAStoredAction_PointsTheStepAtItsLocalId(bool userCreated)
+    {
+        var own = OwnAction("status");
+        var stored = OwnAction("status-here");
+        stored.PublicId = own.PublicId;
+        stored.IsUserCreated = userCreated;
+        var target = new FakeBatchService();
+
+        await ImportWithActionAsync(own, new FakeActionService([stored]), target);
+
+        Assert.Equal(["status-here", null], Assert.Single(target.Stored).Commands.Select(step => step.ActionId));
+    }
+
+    private static async Task ImportWithActionAsync(
+        TwinShell.Core.Models.Action action,
+        IActionService actionService,
+        FakeBatchService target)
+    {
+        var service = new CommandLibraryTransferService();
+        var path = Path.GetTempFileName();
+        try
+        {
+            await service.ExportAsync([action], [Runbook()], path);
+            await service.ImportAsync(actionService, target, path);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static TwinShell.Core.Models.Action OwnAction(string id) => new()
+    {
+        Id = id,
+        Title = "Service status",
+        Category = "Services",
+        Platform = Platform.Linux,
+        IsUserCreated = true
+    };
+
     private static async Task<CommandLibraryImportResult> RoundTripAsync(CommandBatch runbook, FakeBatchService target)
     {
         var service = new CommandLibraryTransferService();

@@ -126,20 +126,12 @@ public sealed class ActionRepository : IActionRepository
             // Add command templates first if they exist
             if (action.WindowsCommandTemplate != null)
             {
-                var windowsTemplateEntity = CommandTemplateMapper.ToEntity(action.WindowsCommandTemplate);
-                if (!await _context.CommandTemplates.AnyAsync(t => t.Id == windowsTemplateEntity.Id))
-                {
-                    _context.CommandTemplates.Add(windowsTemplateEntity);
-                }
+                await AddTemplateAsync(action.WindowsCommandTemplate);
             }
 
             if (action.LinuxCommandTemplate != null)
             {
-                var linuxTemplateEntity = CommandTemplateMapper.ToEntity(action.LinuxCommandTemplate);
-                if (!await _context.CommandTemplates.AnyAsync(t => t.Id == linuxTemplateEntity.Id))
-                {
-                    _context.CommandTemplates.Add(linuxTemplateEntity);
-                }
+                await AddTemplateAsync(action.LinuxCommandTemplate);
             }
 
             var entity = ActionMapper.ToEntity(action);
@@ -154,6 +146,25 @@ public sealed class ActionRepository : IActionRepository
         {
             _logger.LogError(ex, "Database error while adding action: {ActionId}", action.Id);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Queues the template of an action being added. A row with its id is kept while an action
+    /// uses it; one no action uses is left over from a delete, and takes the incoming content.
+    /// </summary>
+    private async Task AddTemplateAsync(CommandTemplate template)
+    {
+        var entity = CommandTemplateMapper.ToEntity(template);
+        var existing = await _context.CommandTemplates.FindAsync(entity.Id);
+        if (existing is null)
+        {
+            _context.CommandTemplates.Add(entity);
+        }
+        else if (!await _context.Actions.AnyAsync(a =>
+            a.WindowsCommandTemplateId == entity.Id || a.LinuxCommandTemplateId == entity.Id))
+        {
+            _context.Entry(existing).CurrentValues.SetValues(entity);
         }
     }
 
@@ -274,6 +285,7 @@ public sealed class ActionRepository : IActionRepository
     /// <summary>
     /// Records the delete of a user action, and of each of its templates no other action uses,
     /// for the next sync export: the folder only learns of a delete through its tombstone.
+    /// Those templates are removed with the action, so no unused row is left behind.
     /// </summary>
     private async Task RecordSharedDeleteAsync(Entities.ActionEntity entity)
     {
@@ -284,13 +296,10 @@ public sealed class ActionRepository : IActionRepository
         {
             bool usedElsewhere = await _context.Actions.AnyAsync(a =>
                 a.Id != entity.Id && (a.WindowsCommandTemplateId == templateId || a.LinuxCommandTemplateId == templateId));
-            Guid? templatePublicId = await _context.CommandTemplates
-                .Where(t => t.Id == templateId)
-                .Select(t => (Guid?)t.PublicId)
-                .FirstOrDefaultAsync();
-            if (!usedElsewhere && templatePublicId is { } publicId)
+            if (!usedElsewhere && await _context.CommandTemplates.FindAsync(templateId) is { } template)
             {
-                await SyncTombstoneRepository.RecordAsync(_context, publicId, deletedAt);
+                await SyncTombstoneRepository.RecordAsync(_context, template.PublicId, deletedAt);
+                _context.CommandTemplates.Remove(template);
             }
         }
     }

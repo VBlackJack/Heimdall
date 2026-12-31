@@ -121,13 +121,13 @@ public sealed class CommandLibraryTransferService(
             return CommandLibraryImportResult.InvalidFormat();
         }
 
-        var result = await MergeActionsAsync(actionService, actions);
+        var (result, actionIds) = await MergeActionsAsync(actionService, actions);
         if (runbooks.Count == 0)
         {
             return result;
         }
 
-        var (runbooksImported, runbooksUpdated, runbooksSkipped) = await MergeRunbooksAsync(batchService!, runbooks);
+        var (runbooksImported, runbooksUpdated, runbooksSkipped) = await MergeRunbooksAsync(batchService!, runbooks, actionIds);
         return result.WithRunbooks(runbooksImported, runbooksUpdated, runbooksSkipped);
     }
 
@@ -135,10 +135,13 @@ public sealed class CommandLibraryTransferService(
     /// Merges imported runbooks by public id, the way actions are merged: one the operator owns is
     /// updated in place, keeping its local identity, creation date and last run; a new one is
     /// added; one without a name, or matching a runbook the operator does not own, is skipped.
+    /// A step whose action is in <paramref name="actionIds"/>, keyed by the id the file gives it,
+    /// is pointed at the id that action has here; any other step keeps its own.
     /// </summary>
     internal static async Task<(int Imported, int Updated, int Skipped)> MergeRunbooksAsync(
         IBatchService batchService,
-        IReadOnlyList<RunbookTransferModel> runbooks)
+        IReadOnlyList<RunbookTransferModel> runbooks,
+        IReadOnlyDictionary<string, string>? actionIds = null)
     {
         int imported = 0, updated = 0, skipped = 0;
 
@@ -153,6 +156,14 @@ public sealed class CommandLibraryTransferService(
             }
 
             var runbook = model.ToRunbook();
+            foreach (var step in runbook.Commands)
+            {
+                if (step.ActionId is not null && actionIds?.TryGetValue(step.ActionId, out var localId) == true)
+                {
+                    step.ActionId = localId;
+                }
+            }
+
             var existing = model.PublicId == Guid.Empty
                 ? null
                 : await batchService.GetBatchByPublicIdAsync(model.PublicId);
@@ -190,11 +201,14 @@ public sealed class CommandLibraryTransferService(
         return (imported, updated, skipped);
     }
 
-    private static async Task<CommandLibraryImportResult> MergeActionsAsync(
+    private static async Task<(CommandLibraryImportResult Result, Dictionary<string, string> ActionIds)> MergeActionsAsync(
         IActionService actionService,
         List<ActionModel> actions)
     {
         int imported = 0, updated = 0, skipped = 0, truncatedExamples = 0;
+
+        // The id each action has in the file, against the id it is stored under here.
+        var actionIds = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var action in actions)
         {
@@ -215,10 +229,17 @@ public sealed class CommandLibraryTransferService(
             NormalizeParameterQuoting(action);
             var truncatedHere = TruncateExampleLists(action);
 
+            // A file may say "id": null, which no step can refer to.
+            string? fileId = action.Id;
             var existing = await actionService.GetActionByPublicIdAsync(action.PublicId)
                 ?? await actionService.GetActionByIdAsync(action.Id);
             if (existing is not null)
             {
+                if (fileId is not null)
+                {
+                    actionIds[fileId] = existing.Id;
+                }
+
                 if (existing.IsUserCreated)
                 {
                     action.Id = existing.Id;
@@ -240,6 +261,11 @@ public sealed class CommandLibraryTransferService(
                 action.CreatedAt = DateTime.UtcNow;
                 action.UpdatedAt = DateTime.UtcNow;
                 await actionService.CreateActionAsync(action);
+                if (fileId is not null)
+                {
+                    actionIds[fileId] = action.Id;
+                }
+
                 imported++;
                 truncatedExamples += truncatedHere;
             }
@@ -251,7 +277,7 @@ public sealed class CommandLibraryTransferService(
                 $"[CommandLibrary] Import kept the first {ValidationConstants.MaxActionExamplesCount} examples per list; {truncatedExamples} example(s) beyond that were dropped");
         }
 
-        return CommandLibraryImportResult.Success(imported, updated, skipped, truncatedExamples);
+        return (CommandLibraryImportResult.Success(imported, updated, skipped, truncatedExamples), actionIds);
     }
 
     /// <summary>
