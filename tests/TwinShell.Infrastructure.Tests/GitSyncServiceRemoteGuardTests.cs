@@ -74,6 +74,41 @@ public sealed class GitSyncServiceRemoteGuardTests
         GitSyncTestSupport.Tip(fixture.BarePath, fixture.BranchName).Should().Be(tip);
     }
 
+    /// <summary>
+    /// A settings export takes the user part out of an https address: the clone made with it
+    /// still belongs to the same repository. Any other difference, and any difference in an
+    /// SSH address, still names another one. A password or another user name written in the
+    /// configured address is not ignored: the clone would go on using the former one.
+    /// </summary>
+    [Theory]
+    [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
+    [InlineData("https://git.example.invalid/o/r.git", "https://org@git.example.invalid/o/r.git", true)]
+    [InlineData("http://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user@git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user:new@git.example.invalid/o/r.git", false)]
+    [InlineData("https://git.example.invalid/o/r.git", "https://user:new@git.example.invalid/o/r.git", false)]
+    [InlineData("https://old-token@git.example.invalid/o/r.git", "https://new-token@git.example.invalid/o/r.git", false)]
+    [InlineData("https://org@git.example.invalid/o/r.git", "https://other.example.invalid/o/r.git", false)]
+    [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid:8443/o/r.git", false)]
+    [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid/o/R.git", false)]
+    [InlineData("https://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", false)]
+    [InlineData("ssh://git@git.example.invalid/o/r.git", "ssh://git.example.invalid/o/r.git", false)]
+    [InlineData("git@git.example.invalid:o/r.git", "other@git.example.invalid:o/r.git", false)]
+    public void TheCloneAddress_MayDifferByTheUserPartOfAnHttpAddressOnly(string origin, string configured, bool same)
+    {
+        using Fixture fixture = Fixture.Create();
+        GitSyncTestSupport.SetOrigin(fixture, origin);
+        UserSettings settings = GitSyncTestSupport.Settings(fixture);
+        settings.GitRemoteUrl = configured;
+        using GitSyncService service = GitSyncTestSupport.Create(settings, GitSyncTestSupport.ExportingSyncService());
+        object? refusal = typeof(GitSyncService)
+            .GetMethod("CheckManagedClone", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(service, [fixture.LocalPath]);
+
+        (refusal is null).Should().Be(same);
+    }
+
     [Fact]
     public async Task FullSync_WithSpacesAroundTheSameUrlAndBranch_IsNotRefused()
     {

@@ -1233,8 +1233,10 @@ public sealed class JsonSyncService : SyncServiceBase
                     continue;
                 }
 
-                // On the date the file declares, not the clamped one.
-                if (session.IsDeletedHere(model.Id, model.UpdatedAt))
+                // On the date the file declares, not the clamped one. An action put back since the
+                // delete goes on to the newer-wins rule below, which keeps its templates too.
+                if (session.IsDeletedHere(model.Id, model.UpdatedAt)
+                    && await _actionRepository.GetByPublicIdAsync(model.Id) is null)
                 {
                     continue;
                 }
@@ -1461,7 +1463,9 @@ public sealed class JsonSyncService : SyncServiceBase
                     continue;
                 }
 
-                if (_importSession?.IsDeletedHere(model.Id, model.UpdatedAt) == true)
+                // A runbook put back since the delete is compared below, and reported as kept.
+                if (_importSession?.IsDeletedHere(model.Id, model.UpdatedAt) == true
+                    && await _batchRepository.GetByPublicIdAsync(model.Id) is null)
                 {
                     continue;
                 }
