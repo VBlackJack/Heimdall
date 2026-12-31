@@ -66,9 +66,9 @@ public static class GitUrlSanitizer
     /// loses a password only, any other URL loses its whole user part, which may be a token.
     /// </summary>
     /// <remarks>For a message on screen. A log takes <see cref="SanitizeForLogging"/>.</remarks>
-    public static string ForDisplay(string? url, out bool removedSecret)
+    public static string ForDisplay(string? url, out bool leftOutPart)
     {
-        removedSecret = false;
+        leftOutPart = false;
         if (string.IsNullOrWhiteSpace(url))
         {
             return NonePlaceholder;
@@ -85,7 +85,7 @@ public static class GitUrlSanitizer
             shown = UserInfoPasswordRegex.Replace(trimmed, "@", 1);
         }
 
-        removedSecret = !string.Equals(shown, trimmed, StringComparison.Ordinal);
+        leftOutPart = !string.Equals(shown, trimmed, StringComparison.Ordinal);
         return shown;
     }
 

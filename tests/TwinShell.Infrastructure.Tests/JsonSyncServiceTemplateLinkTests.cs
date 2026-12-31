@@ -94,6 +94,22 @@ public sealed class JsonSyncServiceTemplateLinkTests
     }
 
     [Fact]
+    public async Task ANewerLocalCopy_IsNotCountedAsUnsynced_ForTheTemplateItsFileNames()
+    {
+        await using Library library = await Library.CreateAsync();
+        library.EditActionFile(file =>
+        {
+            file[TemplateReference] = Guid.NewGuid();
+            file["updatedAt"] = library.Seed.Actions[0].UpdatedAt.AddDays(-1);
+        });
+
+        var result = await library.First.SyncService.ImportDataFromYamlAsync(library.Folder);
+
+        result.Conflicts.Should().Contain(conflict => conflict.EntityId == library.Seed.Actions[0].PublicId);
+        result.UnsyncedEntries.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task AnActionImportedWithoutItsTemplate_DoesNotStripTheSharedFile()
     {
         await using Library library = await Library.CreateAsync();

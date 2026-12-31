@@ -1262,11 +1262,6 @@ public sealed class JsonSyncService : SyncServiceBase
 
                 bool windowsUnresolved = model.WindowsTemplateId.HasValue && windowsTemplate is null;
                 bool linuxUnresolved = model.LinuxTemplateId.HasValue && linuxTemplate is null;
-                if (windowsUnresolved || linuxUnresolved)
-                {
-                    result.Warnings.Add($"Action '{model.Title}' names a command template that is not available here.");
-                    result.UnsyncedEntries.Add(model.Title);
-                }
 
                 var existing = await _actionRepository.GetByPublicIdAsync(model.Id);
 
@@ -1378,6 +1373,14 @@ public sealed class JsonSyncService : SyncServiceBase
                     };
                     await _actionRepository.AddAsync(action);
                     result.ActionsCreated++;
+                }
+
+                // Only an action that was written without its template: one left alone on
+                // purpose, built-in or newer here, is not an entry that failed to arrive.
+                if (windowsUnresolved || linuxUnresolved)
+                {
+                    result.Warnings.Add($"Action '{model.Title}' names a command template that is not available here.");
+                    result.UnsyncedEntries.Add(model.Title);
                 }
             }
             catch (OperationCanceledException)

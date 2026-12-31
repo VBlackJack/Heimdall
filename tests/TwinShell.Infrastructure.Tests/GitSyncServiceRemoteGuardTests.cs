@@ -15,6 +15,7 @@
  */
 
 using System.Reflection;
+using System.Text.Json;
 using FluentAssertions;
 using LibGit2Sharp;
 using LibGit2Sharp.Handlers;
@@ -116,6 +117,7 @@ public sealed class GitSyncServiceRemoteGuardTests
     [InlineData("ssh://git@git.example.invalid/org/library.git", "ssh://git@git.example.invalid/org/library.git", false)]
     [InlineData("ssh://git:not-a-real-secret@git.example.invalid:2222/o/r.git", "ssh://git@git.example.invalid:2222/o/r.git", true)]
     [InlineData("https://not-a-real-token@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
+    [InlineData("https://not-a-real-org@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
     public async Task ARefusedClone_IsNamedByAnAddressThatCanBeTypedBack(string origin, string shown, bool removed)
     {
         using Fixture fixture = Fixture.Create();
@@ -131,6 +133,38 @@ public sealed class GitSyncServiceRemoteGuardTests
         result.ErrorDetails.Should().NotContain("not-a-real");
         result.ErrorDetails.Contains(MessageKeys.GitSyncResultRepositoryMismatchAddressCut, StringComparison.Ordinal)
             .Should().Be(removed);
+    }
+
+    /// <summary>What was cut may be a bare user name, as in an "https://org@host" address.</summary>
+    [Theory]
+    [InlineData("en", "user name")]
+    [InlineData("fr", "nom d'utilisateur")]
+    [InlineData("es", "nombre de usuario")]
+    public void TheNoteOnACutAddress_AlsoNamesAUserName(string language, string userName)
+        => LocaleText(language, MessageKeys.GitSyncResultRepositoryMismatchAddressCut)
+            .Should().Contain(userName);
+
+    /// <summary>The library only goes to the other repository when the push setting is on.</summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public void TheMismatchMessage_TiesTheSendingToThePushSetting(string language)
+        => LocaleText(language, MessageKeys.GitSyncResultRepositoryMismatchDetails)
+            .Should().Contain(LocaleText(language, "SettingsCmdLibSyncAutoPush"));
+
+    private static string LocaleText(string language, string key)
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Heimdall.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        root.Should().NotBeNull();
+        string json = File.ReadAllText(Path.Combine(root!.FullName, "locales", language + ".json"));
+        using JsonDocument document = JsonDocument.Parse(json);
+        return document.RootElement.GetProperty(key).GetString()!;
     }
 
     [Fact]

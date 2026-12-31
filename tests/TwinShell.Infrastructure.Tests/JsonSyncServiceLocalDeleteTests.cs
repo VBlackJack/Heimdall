@@ -120,6 +120,10 @@ public sealed class JsonSyncServiceLocalDeleteTests : IAsyncLifetime
     /// A date read back from the database carries no kind: it is already UTC, so reading it as
     /// local time would move it by the offset of the machine.
     /// </summary>
+    /// <remarks>
+    /// On a machine set to UTC that move is zero, so this cannot fail there: a CI run on a
+    /// UTC image does not protect this rule.
+    /// </remarks>
     [Theory]
     [InlineData(DateTimeKind.Unspecified)]
     [InlineData(DateTimeKind.Utc)]

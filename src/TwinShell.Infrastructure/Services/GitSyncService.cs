@@ -1345,8 +1345,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             _logger.LogWarning("Sync refused - the local clone does not match the configured repository or branch");
             RaiseStatusChanged(L(MessageKeys.GitSyncResultRepositoryMismatch), SyncPhase.Failed);
-            string shownUrl = GitUrlSanitizer.ForDisplay(originUrl, out bool removedSecret);
-            string cutNote = removedSecret
+            string shownUrl = GitUrlSanitizer.ForDisplay(originUrl, out bool leftOutPart);
+            string cutNote = leftOutPart
                 ? " " + L(MessageKeys.GitSyncResultRepositoryMismatchAddressCut)
                 : string.Empty;
             string Details(string url)
