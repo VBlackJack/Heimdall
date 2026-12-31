@@ -294,6 +294,10 @@ public sealed class JsonSyncService : SyncServiceBase
 
         int count = 0;
 
+        // What the files say before this export rewrites them, to keep a template reference
+        // this database could not take in.
+        Dictionary<Guid, SyncFileIdentity> previousFiles = ReadFileIdentities(actionsPath);
+
         foreach (var action in content.Actions)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -308,6 +312,13 @@ public sealed class JsonSyncService : SyncServiceBase
                 // Get template references by PublicId
                 Guid? windowsTemplatePublicId = action.WindowsCommandTemplate?.PublicId;
                 Guid? linuxTemplatePublicId = action.LinuxCommandTemplate?.PublicId;
+
+                if (previousFiles.TryGetValue(action.PublicId, out SyncFileIdentity previous)
+                    && previous.UpdatedAt == action.UpdatedAt)
+                {
+                    windowsTemplatePublicId = await KeepFileReferenceAsync(windowsTemplatePublicId, previous.WindowsTemplateId);
+                    linuxTemplatePublicId = await KeepFileReferenceAsync(linuxTemplatePublicId, previous.LinuxTemplateId);
+                }
 
                 var model = new ActionModel
                 {
@@ -453,6 +464,35 @@ public sealed class JsonSyncService : SyncServiceBase
             result);
 
         return count;
+    }
+
+    /// <summary>
+    /// The template reference to write over a file of the same last change: the file's one when
+    /// this database holds no link, or does not have the template the file names. Such an
+    /// action was not changed here, so the file holds what was lost on the way in.
+    /// </summary>
+    private async Task<Guid?> KeepFileReferenceAsync(Guid? local, Guid? inFile)
+    {
+        if (inFile is not { } named || local == named)
+        {
+            return local;
+        }
+
+        return local is null || await _templateRepository.GetByPublicIdAsync(named) is null ? named : local;
+    }
+
+    private static Dictionary<Guid, SyncFileIdentity> ReadFileIdentities(string folderPath)
+    {
+        Dictionary<Guid, SyncFileIdentity> identities = new();
+        foreach (string filePath in Directory.GetFiles(folderPath, "*.json", SearchOption.AllDirectories))
+        {
+            if (TryReadFileIdentity(filePath, out SyncFileIdentity identity))
+            {
+                identities[identity.Id] = identity;
+            }
+        }
+
+        return identities;
     }
 
     /// <summary>
@@ -1175,6 +1215,13 @@ public sealed class JsonSyncService : SyncServiceBase
                     linuxTemplate = await _templateRepository.GetByPublicIdAsync(model.LinuxTemplateId.Value);
                 }
 
+                bool windowsUnresolved = model.WindowsTemplateId.HasValue && windowsTemplate is null;
+                bool linuxUnresolved = model.LinuxTemplateId.HasValue && linuxTemplate is null;
+                if (windowsUnresolved || linuxUnresolved)
+                {
+                    result.Warnings.Add($"Action '{model.Title}' names a command template that is not available here.");
+                }
+
                 var existing = await _actionRepository.GetByPublicIdAsync(model.Id);
 
                 if (existing != null && !existing.IsUserCreated)
@@ -1219,6 +1266,19 @@ public sealed class JsonSyncService : SyncServiceBase
                         continue;
                     }
 
+                    // A file of the same last change that names no template was stripped by an
+                    // older build, which lost the link on import: it does not take this one away.
+                    bool sameTime = existing.UpdatedAt == remoteUpdatedAt;
+                    if (windowsUnresolved || (sameTime && !model.WindowsTemplateId.HasValue))
+                    {
+                        windowsTemplate = existing.WindowsCommandTemplate;
+                    }
+
+                    if (linuxUnresolved || (sameTime && !model.LinuxTemplateId.HasValue))
+                    {
+                        linuxTemplate = existing.LinuxCommandTemplate;
+                    }
+
                     // Update existing (remote is newer or same)
                     existing.Title = model.Title;
                     existing.Description = model.Description;
@@ -1226,6 +1286,9 @@ public sealed class JsonSyncService : SyncServiceBase
                     existing.Platform = platform;
                     existing.Level = level;
                     existing.Tags = model.Tags ?? new List<string>();
+                    // Only the ids are stored; the objects are what the repository writes beside.
+                    existing.WindowsCommandTemplateId = windowsTemplate?.Id;
+                    existing.LinuxCommandTemplateId = linuxTemplate?.Id;
                     existing.WindowsCommandTemplate = windowsTemplate;
                     existing.LinuxCommandTemplate = linuxTemplate;
                     existing.Examples = ParseExamples(model.Examples);
@@ -1253,6 +1316,8 @@ public sealed class JsonSyncService : SyncServiceBase
                         Platform = platform,
                         Level = level,
                         Tags = model.Tags ?? new List<string>(),
+                        WindowsCommandTemplateId = windowsTemplate?.Id,
+                        LinuxCommandTemplateId = linuxTemplate?.Id,
                         WindowsCommandTemplate = windowsTemplate,
                         LinuxCommandTemplate = linuxTemplate,
                         Examples = ParseExamples(model.Examples),
@@ -1766,6 +1831,7 @@ public sealed class JsonSyncService : SyncServiceBase
 
             identity = new SyncFileIdentity(
                 publicId,
+                ReadDateProperty(root, "updatedAt"),
                 ReadBooleanProperty(root, "isUserCreated"),
                 ReadBooleanProperty(root, "isSystemCategory"),
                 ReadGuidProperty(root, "windowsTemplateId"),
@@ -1794,6 +1860,12 @@ public sealed class JsonSyncService : SyncServiceBase
     private static Guid? ReadGuidProperty(JsonElement element, string name)
         => FindProperty(element, name) is { ValueKind: JsonValueKind.String } value
             && Guid.TryParse(value.GetString(), out Guid parsed)
+                ? parsed
+                : null;
+
+    private static DateTime? ReadDateProperty(JsonElement element, string name)
+        => FindProperty(element, name) is { ValueKind: JsonValueKind.String } value
+            && value.TryGetDateTime(out DateTime parsed)
                 ? parsed
                 : null;
 
@@ -1996,6 +2068,7 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>What a sync file says about itself, read without the schema.</summary>
     private readonly record struct SyncFileIdentity(
         Guid Id,
+        DateTime? UpdatedAt,
         bool? IsUserCreated,
         bool? IsSystemCategory,
         Guid? WindowsTemplateId,
