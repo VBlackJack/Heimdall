@@ -815,10 +815,12 @@ WebView2 est requis pour les terminaux SSH embarqués (xterm.js) et les sessions
 
 Editions de build :
 
-| Edition | Option de build | Taille (zip / installeur) | WebView2 |
-|---------|-----------|----------------------|----------|
-| **Standard** | `-Variant Standard` | environ 177 Mo / 127 Mo | Nécessite Edge (préinstallé sur Windows 10/11) |
-| **Self-Contained** | `-Variant SelfContained` | environ 397 Mo / 288 Mo | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
+| Edition | Option de build | WebView2 |
+|---------|-----------|----------|
+| **Standard** | `-Variant Standard` | Nécessite Edge (préinstallé sur Windows 10/11) |
+| **Self-Contained** | `-Variant SelfContained` | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
+
+Les tailles de téléchargement figurent dans le [README](../../README.fr.md).
 
 Une Release est publiée précompilée (ReadyToRun) : sans cela, les assemblies de l'application et celles des tiers sont recompilées à chaque démarrage. `Microsoft.Windows.SDK.NET.dll` en est exclue dans `Heimdall.App.csproj`, car elle ajouterait 29 Mo pour les seuls appels à Windows Hello.
 

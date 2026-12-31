@@ -46,6 +46,10 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("docs/SECURITY.md", "running under the **same** Windows user")]
     [InlineData("docs/fr/SECURITY.md", "sous le **m\u00eame** utilisateur Windows")]
     [InlineData("src/Heimdall.Ssh/Pageant/PageantClient.cs", "even running under the same user")]
+    [InlineData("README.md", "~267 MB")]
+    [InlineData("README.fr.md", "~267 Mo")]
+    [InlineData("docs/ARCHITECTURE.md", "~397 MB")]
+    [InlineData("docs/fr/ARCHITECTURE.md", "397 Mo")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);

@@ -89,8 +89,8 @@ toutes les deux :
 
 | Édition | Taille | À choisir quand |
 |---|---|---|
-| **Standard** | ~106 Mo installeur / ~159 Mo zip | Une machine Windows 10 ou 11 ordinaire. |
-| **Self-Contained** | ~267 Mo installeur / ~380 Mo zip | La machine n'a pas Microsoft Edge, ou pas d'accès à Internet. |
+| **Standard** | ~105 Mo installeur / ~146 Mo zip | Une machine Windows 10 ou 11 ordinaire. |
+| **Self-Contained** | ~414 Mo installeur / ~600 Mo zip | La machine n'a pas Microsoft Edge, ou pas d'accès à Internet. |
 
 > **Dans le doute, prenez Standard.** Elle fonctionne sur toute machine Windows 10 ou 11 disposant
 > d'Edge, c'est-à-dire la quasi-totalité.

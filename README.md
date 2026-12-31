@@ -81,8 +81,8 @@ Get the latest release from the [Releases](../../releases) page. Two editions, b
 
 | Edition | Size | Pick it when |
 |---|---|---|
-| **Standard** | ~106 MB installer / ~159 MB zip | An ordinary Windows 10 or 11 machine. |
-| **Self-Contained** | ~267 MB installer / ~380 MB zip | The machine has no Microsoft Edge, or no internet access. |
+| **Standard** | ~105 MB installer / ~146 MB zip | An ordinary Windows 10 or 11 machine. |
+| **Self-Contained** | ~414 MB installer / ~600 MB zip | The machine has no Microsoft Edge, or no internet access. |
 
 > **Not sure? Choose Standard.** It works on any Windows 10 or 11 machine that has Edge, which is
 > nearly all of them.

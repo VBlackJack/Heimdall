@@ -810,10 +810,12 @@ WebView2 is required for embedded SSH terminals (xterm.js) and VNC sessions (noV
 
 Build editions:
 
-| Edition | Build flag | Size (zip / installer) | WebView2 |
-|---------|-----------|----------------------|----------|
-| **Standard** | `-Variant Standard` | ~177 MB / ~127 MB | Requires Edge (pre-installed on Windows 10/11) |
-| **Self-Contained** | `-Variant SelfContained` | ~397 MB / ~288 MB | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+| Edition | Build flag | WebView2 |
+|---------|-----------|----------|
+| **Standard** | `-Variant Standard` | Requires Edge (pre-installed on Windows 10/11) |
+| **Self-Contained** | `-Variant SelfContained` | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+
+Download sizes are listed in the [README](../README.md#download).
 
 A Release is published precompiled (ReadyToRun): the application's own assemblies and the third-party ones are otherwise compiled again at every start. `Microsoft.Windows.SDK.NET.dll` is left out in `Heimdall.App.csproj`, because it would add 29 MB for the Windows Hello calls alone.
 
