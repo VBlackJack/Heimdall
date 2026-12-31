@@ -5777,6 +5777,7 @@
   "ToolCmdLibSyncResultPushRejected": "Envoi refus\u00e9 : le d\u00e9p\u00f4t distant a des modifications \u00e0 r\u00e9cup\u00e9rer d'abord.",
   "ToolCmdLibSyncResultPushRejectedDetails": "R\u00e9cup\u00e9rez les modifications, puis renvoyez.",
   "ToolCmdLibSyncResultPushFailed": "L'export a r\u00e9ussi mais l'envoi a \u00e9chou\u00e9. Vous pouvez envoyer \u00e0 la main avec git push.",
+  "ToolCmdLibSyncResultEntriesNotSynced": "\u00c9l\u00e9ments non synchronis\u00e9s : {0} ({1}).",
   "ToolCmdLibSyncResultExportAndPushFailed": "\u00c9chec de l'export et de l'envoi : {0}",
   "ToolCmdLibSyncResultSyncComplete": "Synchronisation termin\u00e9e. Import\u00e9s : {0}, export\u00e9s : {1}.",
   "ToolCmdLibSyncResultSyncCompletePushFailed": "Synchronisation termin\u00e9e. Import\u00e9s : {0}, export\u00e9s : {1}. \u00c9chec de l'envoi : {2}",

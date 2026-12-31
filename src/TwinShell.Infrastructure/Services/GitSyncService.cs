@@ -720,7 +720,11 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                         CommitsMerged = commitsMerged,
                         ConflictsDetected = keptLocal.Count,
                         Conflicts = keptLocal,
-                        ConflictedFiles = conflictedFiles!
+                        ConflictedFiles = conflictedFiles!,
+                        Warnings = DescribeUnsynced(importResult.UnsyncedEntries)
+                            .Concat(pushResult.Success ? pushResult.Warnings : [])
+                            .Distinct()
+                            .ToList()
                     };
                     await LogSyncOperationAsync(resolvedResult, SyncOperationType.Pull, startedAt);
                     return resolvedResult;
@@ -734,7 +738,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                     ItemsUpdated = importResult.TotalUpdated,
                     CommitsMerged = commitsMerged,
                     ConflictsDetected = keptLocal.Count,
-                    Conflicts = keptLocal
+                    Conflicts = keptLocal,
+                    Warnings = DescribeUnsynced(importResult.UnsyncedEntries)
                 };
                 await LogSyncOperationAsync(successResult, SyncOperationType.Pull, startedAt);
                 return successResult;
@@ -888,7 +893,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 {
                     Success = true,
                     Message = L(MessageKeys.GitSyncResultNothingToPush),
-                    ItemsExported = exportResult.TotalExported
+                    ItemsExported = exportResult.TotalExported,
+                    Warnings = DescribeUnsynced(exportResult.UnsyncedEntries)
                 };
                 await LogSyncOperationAsync(noChangesResult, SyncOperationType.Push, startedAt);
                 return noChangesResult;
@@ -963,7 +969,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             {
                 Success = true,
                 Message = L(MessageKeys.GitSyncResultPushed),
-                ItemsExported = exportResult.TotalExported
+                ItemsExported = exportResult.TotalExported,
+                Warnings = DescribeUnsynced(exportResult.UnsyncedEntries)
             };
             await LogSyncOperationAsync(successResult, SyncOperationType.Push, startedAt);
             return successResult;
@@ -1057,7 +1064,10 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 CommitsMerged = pullResult.CommitsMerged,
                 ConflictsDetected = pullResult.ConflictsDetected,
                 Conflicts = pullResult.Conflicts,
-                Warnings = pushResult.Success ? new List<string>() : new List<string> { pushResult.Message }
+                Warnings = pullResult.Warnings
+                    .Concat(pushResult.Success ? pushResult.Warnings : [pushResult.Message])
+                    .Distinct()
+                    .ToList()
             };
         }
 
@@ -1226,6 +1236,27 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         }
 
         return status;
+    }
+
+    /// <summary>The most names the sentence about unsynced entries lists.</summary>
+    private const int MaxUnsyncedNamesListed = 3;
+
+    /// <summary>
+    /// The sentence saying how many entries did not sync, with a few of their names, or
+    /// nothing when all did. The log gets the count only.
+    /// </summary>
+    private List<string> DescribeUnsynced(IReadOnlyList<string> entries)
+    {
+        List<string> names = entries.Distinct(StringComparer.Ordinal).ToList();
+        if (names.Count == 0)
+        {
+            return [];
+        }
+
+        _logger.LogWarning("{Count} entries did not sync", names.Count);
+        string listed = string.Join(", ", names.Take(MaxUnsyncedNamesListed))
+            + (names.Count > MaxUnsyncedNamesListed ? ", ..." : string.Empty);
+        return [LF(MessageKeys.GitSyncResultEntriesNotSynced, names.Count, listed)];
     }
 
     /// <summary>What one push attempt ended with: the server's refusal, and whether it took.</summary>

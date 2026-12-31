@@ -5777,6 +5777,7 @@
   "ToolCmdLibSyncResultPushRejected": "Push rejected: the remote has changes to pull first.",
   "ToolCmdLibSyncResultPushRejectedDetails": "Pull the changes, then push again.",
   "ToolCmdLibSyncResultPushFailed": "The export succeeded but the push failed. You can push by hand with git push.",
+  "ToolCmdLibSyncResultEntriesNotSynced": "Entries not synced: {0} ({1}).",
   "ToolCmdLibSyncResultExportAndPushFailed": "Export and push failed: {0}",
   "ToolCmdLibSyncResultSyncComplete": "Sync complete. Imported: {0}, exported: {1}.",
   "ToolCmdLibSyncResultSyncCompletePushFailed": "Sync complete. Imported: {0}, exported: {1}. Push failed: {2}",

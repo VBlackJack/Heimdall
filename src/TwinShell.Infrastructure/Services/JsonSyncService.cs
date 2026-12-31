@@ -117,6 +117,11 @@ public sealed class JsonSyncService : SyncServiceBase
             EnsureDirectoryExists(Path.Combine(rootFolderPath, CategoriesFolderName));
 
             TombstoneSet tombstones = await ReadTombstonesAsync(rootFolderPath, result.Warnings);
+            if (!tombstones.FileReadable)
+            {
+                result.UnsyncedEntries.Add(TombstoneFileName);
+            }
+
             UserContent content = await ApplyTombstonesToExportAsync(await ReadUserContentAsync(), tombstones);
             IReadOnlyDictionary<Guid, DateTime> deleted = tombstones.Entries;
 
@@ -197,6 +202,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(category.PublicId);
                 result.Warnings.Add($"Failed to export category '{category.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(category.Name);
             }
         }
 
@@ -266,6 +272,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(template.PublicId);
                 result.Warnings.Add($"Failed to export template '{template.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(template.Name);
             }
         }
 
@@ -375,6 +382,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(action.PublicId);
                 result.Warnings.Add($"Failed to export action '{action.Title}': {ex.Message}");
+                result.UnsyncedEntries.Add(action.Title);
             }
         }
 
@@ -451,6 +459,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(batch.PublicId);
                 result.Warnings.Add($"Failed to export batch '{batch.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(batch.Name);
             }
         }
 
@@ -680,6 +689,11 @@ public sealed class JsonSyncService : SyncServiceBase
     private async Task ApplyFolderTombstonesAsync(string rootFolderPath, SyncImportResult result, CancellationToken cancellationToken)
     {
         TombstoneSet tombstones = ReadFolderTombstones(rootFolderPath, result.Warnings);
+        if (!tombstones.FileReadable)
+        {
+            result.UnsyncedEntries.Add(TombstoneFileName);
+        }
+
         HashSet<string>? usedTemplateIds = null;
 
         foreach ((Guid publicId, DateTime deletedAt) in tombstones.Entries)
@@ -743,6 +757,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to apply the delete of '{publicId}': {ex.Message}");
+                result.UnsyncedEntries.Add(publicId.ToString());
             }
         }
     }
@@ -906,6 +921,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import template '{template.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(template.Name);
             }
         }
     }
@@ -928,6 +944,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -938,6 +955,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -946,6 +964,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid category file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1030,6 +1049,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import category from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
     }
@@ -1050,6 +1070,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1060,6 +1081,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1068,6 +1090,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid template file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1133,6 +1156,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import template from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1157,6 +1181,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1167,6 +1192,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1175,6 +1201,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid action file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1238,6 +1265,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (windowsUnresolved || linuxUnresolved)
                 {
                     result.Warnings.Add($"Action '{model.Title}' names a command template that is not available here.");
+                    result.UnsyncedEntries.Add(model.Title);
                 }
 
                 var existing = await _actionRepository.GetByPublicIdAsync(model.Id);
@@ -1359,6 +1387,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import action from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1379,6 +1408,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1389,6 +1419,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1397,6 +1428,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid batch file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1527,6 +1559,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import batch from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1810,6 +1843,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to remove stale file '{fileName}': {ex.Message}");
+                result.UnsyncedEntries.Add(fileName);
             }
         }
 

@@ -5777,6 +5777,7 @@
   "ToolCmdLibSyncResultPushRejected": "Env\u00edo rechazado: el remoto tiene cambios que hay que descargar primero.",
   "ToolCmdLibSyncResultPushRejectedDetails": "Descarga los cambios y vuelve a enviar.",
   "ToolCmdLibSyncResultPushFailed": "La exportaci\u00f3n se complet\u00f3, pero el env\u00edo fall\u00f3. Puedes enviar a mano con git push.",
+  "ToolCmdLibSyncResultEntriesNotSynced": "Elementos no sincronizados: {0} ({1}).",
   "ToolCmdLibSyncResultExportAndPushFailed": "Error al exportar y enviar: {0}",
   "ToolCmdLibSyncResultSyncComplete": "Sincronizaci\u00f3n completada. Importados: {0}, exportados: {1}.",
   "ToolCmdLibSyncResultSyncCompletePushFailed": "Sincronizaci\u00f3n completada. Importados: {0}, exportados: {1}. Error de env\u00edo: {2}",

@@ -239,6 +239,7 @@ public static class MessageKeys
     public const string GitSyncResultConnected = "ToolCmdLibSyncResultConnected";
     public const string GitSyncResultConnectFailed = "ToolCmdLibSyncResultConnectFailed";
     public const string GitSyncResultConnectionTestFailed = "ToolCmdLibSyncResultConnectionTestFailed";
+    public const string GitSyncResultEntriesNotSynced = "ToolCmdLibSyncResultEntriesNotSynced";
     public const string GitSyncResultPushRefused = "ToolCmdLibSyncResultPushRefused";
     public const string GitSyncResultPushRefusedDetails = "ToolCmdLibSyncResultPushRefusedDetails";
     public const string GitSyncResultPushUnconfirmedDetails = "ToolCmdLibSyncResultPushUnconfirmedDetails";

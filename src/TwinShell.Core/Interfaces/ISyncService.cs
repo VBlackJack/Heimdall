@@ -63,6 +63,9 @@ public sealed class SyncExportResult
     public List<string> Errors { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 
+    /// <summary>Titles or file names of what could not be written or removed.</summary>
+    public List<string> UnsyncedEntries { get; set; } = new();
+
     public int TotalExported => ActionsExported + BatchesExported + TemplatesExported + CategoriesExported;
 }
 
@@ -91,6 +94,12 @@ public sealed class SyncImportResult
 
     public List<string> Errors { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
+
+    /// <summary>
+    /// Titles or file names of what was refused or failed, so did not arrive. Entries left
+    /// out on purpose (shipped, built-in, newer local copy) are only in <see cref="Warnings"/>.
+    /// </summary>
+    public List<string> UnsyncedEntries { get; set; } = new();
 
     /// <summary>
     /// List of conflicts detected during import (when local is newer than remote)

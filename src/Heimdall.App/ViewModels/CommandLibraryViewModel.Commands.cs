@@ -722,6 +722,14 @@ public sealed partial class CommandLibraryViewModel
 
             var presentation = CommandLibrarySyncResultMapper.Map(result, LocalizeKey);
             var body = presentation.Body + DescribeKeptLocalActions(result);
+
+            // On a warning, the result says which entries did not sync.
+            if (presentation.Kind == SyncDialogKind.Warning)
+            {
+                body += Environment.NewLine + Environment.NewLine
+                    + string.Join(Environment.NewLine, result.Warnings);
+            }
+
             switch (presentation.Kind)
             {
                 case SyncDialogKind.Warning:

@@ -105,6 +105,20 @@ public sealed class CommandLibraryViewModelSyncTests
         Assert.Equal("Sync complete.", fixture.DialogService.LastInfoMessage);
     }
 
+    [Fact]
+    public async Task SyncAsync_WithWarnings_ListsThemInTheSummary()
+    {
+        var result = GitOperationResult.Ok("Sync complete.");
+        result.Warnings = ["Entries not synced: 1."];
+        var fixture = await CreateFixtureAsync(result);
+
+        await fixture.ViewModel.SyncAsync();
+
+        Assert.Equal(
+            "Sync complete." + Environment.NewLine + Environment.NewLine + "Entries not synced: 1.",
+            fixture.DialogService.LastWarningMessage);
+    }
+
     private static SyncConflict KeptLocal(string entityType, string name) => new()
     {
         EntityType = entityType,
