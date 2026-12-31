@@ -142,7 +142,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - Reuses the full SFTP browser UI via `IRemoteBrowser` interface
 - Configurable passive mode and SSL/TLS (FTPS) support
 - Cleartext FTP connections, anonymous ones included, surface a non-blocking warning in the session status area; FTPS negotiates TLS 1.2 or 1.3 only
-- The FTPS certificate is prompted for on first use and pinned; a changed certificate is refused without a prompt until the stored one is removed, and a pin the system validated is refused when its revocation status can no longer be checked
+- The FTPS certificate is prompted for on first use and pinned; a changed certificate is refused without a prompt until the stored one is forgotten under `Settings > Security > FTPS certificates`, and a pin the system validated is refused when its revocation status can no longer be checked
 - Host and port validation matches SSH/SFTP handlers
 - Directory listing parsing is delegated to FluentFTP across server variants
 - Files and folders can be renamed and moved. A rename onto a name already in use is refused, a move takes a free name instead, and a folder cannot be moved into itself. A delete removes a link the server lists as such without touching its target, and a cut to an SFTP server removes from the source only what was copied

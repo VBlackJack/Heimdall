@@ -142,7 +142,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - Réutilise l'intégralité de l'interface du navigateur SFTP via l'interface `IRemoteBrowser`
 - Mode passif configurable et prise en charge SSL/TLS (FTPS)
 - Les connexions FTP en clair, anonymes comprises, font remonter un avertissement non bloquant dans la zone d'état de la session ; le FTPS ne négocie que TLS 1.2 ou 1.3
-- Le certificat FTPS est demandé à la première utilisation puis épinglé ; un certificat qui a changé est refusé sans invite tant que celui enregistré n'est pas supprimé, et une épingle validée par le système est refusée quand son statut de révocation ne peut plus être vérifié
+- Le certificat FTPS est demandé à la première utilisation puis épinglé ; un certificat qui a changé est refusé sans invite tant que celui enregistré n'est pas oublié dans `Paramètres > Sécurité > Certificats FTPS`, et une épingle validée par le système est refusée quand son statut de révocation ne peut plus être vérifié
 - La validation de l'hôte et du port est identique à celle des gestionnaires SSH/SFTP
 - L'analyse des listages de répertoires est déléguée à FluentFTP pour couvrir les variantes de serveurs
 - Les fichiers et les dossiers peuvent être renommés et déplacés. Un renommage vers un nom déjà pris est refusé, un déplacement prend un nom libre, et un dossier ne peut pas être déplacé dans lui-même. Une suppression retire un lien que le serveur liste comme tel sans toucher à sa cible, et un couper vers un serveur SFTP ne retire de la source que ce qui a été copié

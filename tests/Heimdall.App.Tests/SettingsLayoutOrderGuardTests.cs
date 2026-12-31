@@ -129,6 +129,7 @@ public sealed class SettingsLayoutOrderGuardTests
     [InlineData("Mw_SettingsVaultTitle", "SettingsSavedImmediately", "SettingsApplyGlyphSavedAtOnce")]
     [InlineData("Mw_SettingsTrustedHostKeysTitle", "SettingsSavedImmediately", "SettingsApplyGlyphSavedAtOnce")]
     [InlineData("Mw_SettingsTrustedRdpCertificatesTitle", "SettingsSavedImmediately", "SettingsApplyGlyphSavedAtOnce")]
+    [InlineData("Mw_SettingsTrustedFtpsCertificatesTitle", "SettingsSavedImmediately", "SettingsApplyGlyphSavedAtOnce")]
     [InlineData("Mw_SettingsAppearanceTitle", "SettingsAppliesImmediately", "SettingsApplyGlyphImmediate")]
     [InlineData("Mw_SettingsRdpDefaultsTitle", "SettingsAppliesToNewConnections", "SettingsApplyGlyphNextConnection")]
     [InlineData("Mw_SettingsTerminalTitle", "SettingsAppliesToNewSessions", "SettingsApplyGlyphNextConnection")]
