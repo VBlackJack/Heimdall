@@ -1351,7 +1351,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             tab.MarkAsAdHoc(dto);
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             Session.FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
-            StatusText = _localizer["StatusLaunchedExternalClient"];
+            StatusText = ConnectionService.WithConnectWarning(
+                _localizer["StatusLaunchedExternalClient"],
+                connectWarning);
         }
         else
         {
