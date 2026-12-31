@@ -32,7 +32,7 @@ All notable changes to Heimdall are documented in this file.
 - Quick connect (Ctrl+K): a tab keeps its place when a reconnect fails, with the reason and a Reconnect button. Before, the tab disappeared.
 - Quick connect: typing `user:password@host` offers nothing. Before, it offered a connection that showed the password and sent it as part of the login name.
 - Reconnect pressed on two tabs of one server at about the same time reconnects both. Before, the second tab closed.
-- Reconnect on a session whose password had been typed asks for the password again. Before, it failed with an authentication error.
+- Reconnect, in the tab of an SFTP or shared session whose password had been typed, asks for the password again. Before, it failed with an authentication error. In a pane of a split tab, it still does not ask.
 - Opening a session from the command palette, Duplicate or Reopen closed tab no longer cancels a connection still in progress.
 - Connection warnings stay in the status: a setting that Plink, PuTTY or Windows OpenSSH cannot honour, or an external RDP launch that did not hand over the saved password. Before, they were overwritten at once.
 - Tunnels: the tunnel of a session that ended on its own is released when its pane is closed or reconnected. A tunnel that drops while the vault is locked waits and reconnects after you unlock.
@@ -54,7 +54,7 @@ All notable changes to Heimdall are documented in this file.
 - Cutting files you may read but not delete: the other files are pasted, and the pane says the source could not be deleted. Before, the whole paste stopped.
 - Cancelling, or losing the connection, while a cut folder is being removed from its source: the pane says that the copy is complete and that part of the source may already be deleted.
 - Uploading into a folder your account cannot list, or a folder into a folder owned by root: Heimdall offers to do it as root, following your sudo setting.
-- A file whose source changed, or was replaced by a link or a folder, during a cut is reported as changed and kept. Before, the pane said that the source could not be deleted.
+- A file whose SFTP source changed, or was replaced by a link or a folder, during a cut is reported as changed and kept. Before, the pane said that the source could not be deleted.
 - An unsupported login shell met before an upload shows its own message. Before, the pane blamed the connection.
 - FTPS: a stored server certificate can be forgotten under `Settings > Security > FTPS certificates`. Before, a server that renewed its certificate was refused for good, with no way to accept the new one.
 
@@ -62,7 +62,7 @@ All notable changes to Heimdall are documented in this file.
 
 - Deleting asks once for the whole selection, and Enter cancels. Before, it asked for each item and Enter erased it for good. Replacing a file by renaming onto it asks with Replace and Cancel.
 - Only a double-click on a row opens a file. Before, a double-click on a column header or the scroll bar opened or ran the selected one.
-- Pasting goes on after a file that cannot be copied, and a summary gives the numbers. It stops at the first failure when the drive or share is gone, and says how many links and junctions were left out.
+- Pasting goes on after a file that cannot be copied, and a summary gives the numbers. It stops when the disk is full, or when the drive or share is gone, and says how many links and junctions were left out.
 - Copying a folder and pasting it in the same place creates a second folder named `name (copy)`. Before, the copies were written inside the original.
 - Pasting to a network share and typing an unreachable folder in the path bar no longer freeze the window.
 
@@ -90,7 +90,7 @@ All notable changes to Heimdall are documented in this file.
 ### Tools
 
 - HTTP Header Analyzer: a site that was never read is reported as an error. Before, it got grade F.
-- DNS Security Checker: DNSSEC and MX pass only when the answer holds the record. A check that could not be made, or that the DNS server did not answer, reads as not checked.
+- DNS Security Checker: DNSSEC and MX pass only when the answer holds the record. A DNSSEC check that could not be made, or that the DNS server did not answer, reads as not checked. The other checks still read as missing in that case.
 - Security audit (ACC-03): every listed target is asked for the default SNMP communities, and silence is reported as not tested.
 - TLS audit: the protocol and cipher results are kept when the certificate cannot be read, and the report says so.
 - Ping Monitor: it never switches from the selected gateway to the direct route, and stops retrying when your approval is needed or a sign-in is refused.
