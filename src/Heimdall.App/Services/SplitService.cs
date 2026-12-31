@@ -16,6 +16,7 @@
 
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Runtime.CompilerServices;
 using Heimdall.App.Services.Handlers;
 using Heimdall.App.Services.SharedSessions;
 using Heimdall.App.ViewModels;
@@ -100,6 +101,12 @@ public sealed class SplitService : ISplitService
 
     // Panes whose user-requested reconnect is waiting on the gate: a second click must not ask again.
     private readonly HashSet<SessionPaneModel> _panesAwaitingGate = [];
+
+    // How many reconnects each pane has started, so a waiting retry can tell it was overtaken.
+    private readonly ConditionalWeakTable<SessionPaneModel, StrongBox<int>> _paneReconnects = new();
+
+    internal int PaneReconnectCount(SessionPaneModel pane)
+        => _paneReconnects.TryGetValue(pane, out StrongBox<int>? started) ? started.Value : 0;
 
     // Fails closed: with the requirement on and no gate to ask, nothing connects.
     private async Task<bool> PassesWindowsHelloAsync(AppSettings settings, CancellationToken ct)
@@ -813,6 +820,8 @@ public sealed class SplitService : ISplitService
             TryReleaseOldConnectionState(oldServerId, context);
             oldConnectionStateReleased = true;
         }
+
+        _paneReconnects.GetOrCreateValue(pane).Value++;
 
         try
         {

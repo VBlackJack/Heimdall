@@ -1490,7 +1490,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         string ServerId,
         string ConnectionType,
         ReconnectRequestContext Context)> _deferredReconnects = new();
-    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic, int Attempt)> _deferredPaneReconnects = new();
+    private readonly List<(SessionTabViewModel Tab, string PaneId, bool Automatic, int Attempt, int MaxAttempts)>
+        _deferredPaneReconnects = new();
 
     private void OnReconnectRequested(SessionTabViewModel tab, string serverId, string connectionType)
     {
@@ -1553,7 +1554,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 owner,
                 pane!,
                 paneContext.IsAutomatic ? new BackgroundPromptRecorder() : null,
-                paneContext.IsAutomatic ? paneContext.Attempt : 0);
+                paneContext.IsAutomatic ? paneContext.Attempt : 0,
+                paneContext.IsAutomatic ? paneContext.MaxAttempts : 0);
             return;
         }
 
@@ -1588,7 +1590,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         SessionTabViewModel tab,
         SessionPaneModel pane,
         BackgroundPromptRecorder? backgroundPrompts,
-        int seedAttempt = 0)
+        int seedAttempt = 0,
+        int maxAttempts = 0)
     {
         if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
         {
@@ -1596,15 +1599,74 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     ReferenceEquals(d.Tab, tab)
                     && string.Equals(d.PaneId, pane.PaneId, StringComparison.Ordinal)))
             {
-                _deferredPaneReconnects.Add((tab, pane.PaneId, backgroundPrompts is not null, seedAttempt));
+                _deferredPaneReconnects.Add(
+                    (tab, pane.PaneId, backgroundPrompts is not null, seedAttempt, maxAttempts));
                 FileLogger.Info("Pane reconnect deferred: vault workspace locked.");
             }
 
             return;
         }
 
-        _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts, seedAttempt).SafeFireAndForget();
+        if (backgroundPrompts is null)
+        {
+            _main.Split.ReconnectPaneAsync(tab, pane.PaneId).SafeFireAndForget();
+            return;
+        }
+
+        RunAutomaticPaneReconnectAsync(tab, pane, backgroundPrompts, seedAttempt, maxAttempts)
+            .SafeFireAndForget();
     }
+
+    /// <summary>
+    /// One automatic attempt on a pane, then the next one after its delay, as the tab chain does:
+    /// up to <paramref name="maxAttempts"/>, unless a question is waiting, the pane is gone or
+    /// somebody else reconnected it meanwhile.
+    /// </summary>
+    private async Task RunAutomaticPaneReconnectAsync(
+        SessionTabViewModel tab,
+        SessionPaneModel pane,
+        BackgroundPromptRecorder backgroundPrompts,
+        int attempt,
+        int maxAttempts)
+    {
+        await _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts, attempt);
+
+        int reconnects = _main.Split.PaneReconnectCount(pane);
+        if (backgroundPrompts.AnyNeeded || attempt >= maxAttempts || FailedPaneOwner(pane, reconnects) is not { } owner)
+        {
+            return;
+        }
+
+        try
+        {
+            await ReconnectDelayAsync(
+                TimeSpan.FromSeconds(EmbeddedSshView.ComputeAutoReconnectDelaySeconds(
+                    _main.CurrentSettings,
+                    attempt + 1)),
+                _main.Split.GetSessionToken(owner));
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab is closing, or its pane was merged into another one: looked up below.
+        }
+
+        if (!_disposed && FailedPaneOwner(pane, reconnects) is { } stillOwner)
+        {
+            OnReconnectPaneRequested(stillOwner, pane, new BackgroundPromptRecorder(), attempt + 1, maxAttempts);
+        }
+    }
+
+    /// <summary>
+    /// The open tab holding <paramref name="pane"/>, or null when it is closed or no longer in the
+    /// failed state that its last reconnect left.
+    /// </summary>
+    private SessionTabViewModel? FailedPaneOwner(SessionPaneModel pane, int reconnects)
+        => pane.HostControl is null
+            && pane.HasFailureDetails
+            && _main.Split.PaneReconnectCount(pane) == reconnects
+                ? _main.Connection.AllOpenSessions.FirstOrDefault(
+                    tab => ReferenceEquals(SplitTreeHelper.FindPane(tab.RootContent, pane.PaneId), pane))
+                : null;
 
     /// <summary>
     /// Replay reconnects that were deferred while the workspace was locked. Called
@@ -1637,15 +1699,19 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectRequestedAsync(tab, serverId, connectionType, context).SafeFireAndForget();
         }
 
-        foreach ((SessionTabViewModel tab, string paneId, bool automatic, int attempt) in pendingPanes)
+        foreach ((SessionTabViewModel tab, string paneId, bool automatic, int attempt, int maxAttempts)
+            in pendingPanes)
         {
             // An automatic request stays automatic after the unlock: a new recorder per attempt.
-            _main.Split.ReconnectPaneAsync(
+            if (SplitTreeHelper.FindPane(tab.RootContent, paneId) is { } pane)
+            {
+                OnReconnectPaneRequested(
                     tab,
-                    paneId,
+                    pane,
                     automatic ? new BackgroundPromptRecorder() : null,
-                    attempt)
-                .SafeFireAndForget();
+                    attempt,
+                    maxAttempts);
+            }
         }
     }
 
