@@ -2483,13 +2483,15 @@ un rechargement en échec ne transforme jamais une issue non confirmée en succ�
 la suppression de la source.
 
 Une fois chaque noeud publié et si rien n'a été laissé de côté, la source du
-couper est supprimée. Une source SFTP est supprimée en entier, y compris un
-fichier qui y a été ajouté pendant la copie. Une source FTP ne perd que les
-fichiers copiés, puis chaque dossier copié qui est vide : un fichier caché que
-la liste ne montrait pas, ou un fichier ajouté pendant la copie, reste avec son
-dossier, et le volet dit que le dossier source n'a pas pu être supprimé. Un
-dossier SFTP dont la suppression a dépassé la limite de dix minutes est signalé
-de la même façon, car une partie a peut-être déjà disparu.
+couper est supprimée. Une source SFTP ou FTP ne perd que les fichiers copiés,
+puis chaque dossier copié qui est vide : un fichier ajouté pendant la copie, ou
+un fichier caché qu'une liste FTP ne montrait pas, reste avec son dossier, et le
+volet dit que le dossier source n'a pas pu être supprimé. SFTP conserve aussi un
+fichier dont la taille ou la seconde de modification a changé pendant la copie ;
+FTP ne compare pas. La suppression d'un dossier interrompue (annulation, session
+perdue, délai dépassé) arrête le collage avec son propre avertissement, car une
+partie de la source a peut-être déjà disparu, et laisse l'entrée dans le
+presse-papiers.
 
 L'atomicité est par noeud, pas transactionnelle à l'échelle d'une arborescence. Un collage interrompu
 en cours de route peut laisser une arborescence partielle sur la destination. C'est délibéré :
