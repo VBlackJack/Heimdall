@@ -854,21 +854,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ServerProfileDto? profile = SharedSessionIds.IsSharedProfile(connectionCopy)
                 ? connectionCopy
                 : (CompanionProfileSource ?? _main.ServerList.InventoryProfileOf)(connectionCopy);
-            if (string.IsNullOrEmpty(profile?.SshUsername))
-            {
-                return null;
-            }
-
-            // A password found in the external vault is on the connection copy only, and the
-            // companion asks nothing: without it the pane cannot sign in. A saved one comes first.
-            if (string.IsNullOrEmpty(profile.SshPasswordEncrypted)
-                && !string.IsNullOrEmpty(connectionCopy.SshPasswordEncrypted))
-            {
-                profile = profile.CloneFaithfully();
-                profile.SshPasswordEncrypted = connectionCopy.SshPasswordEncrypted;
-            }
-
-            return profile;
+            return string.IsNullOrEmpty(profile?.SshUsername) ? null : profile;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
