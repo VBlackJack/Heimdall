@@ -808,6 +808,13 @@ public sealed partial class EmbeddedSftpViewModel
                 $"EmbeddedSFTP cross-endpoint cut left {ex.RefusedCount} source entries in place.");
             return root.IsDirectory ? CutSourceRemoval.FolderNotRemoved : CutSourceRemoval.NotDeleted;
         }
+        catch (Renci.SshNet.Common.SftpPermissionDeniedException ex)
+        {
+            // The copy is done: a source that may be read but not removed must not end the paste.
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP cross-endpoint cut left the source in place ({ex.GetType().Name}).");
+            return CutSourceRemoval.NotDeleted;
+        }
         catch (Exception ex) when (IsSourceUnavailableException(ex))
         {
             throw new SourceSessionUnavailableException(ex);
