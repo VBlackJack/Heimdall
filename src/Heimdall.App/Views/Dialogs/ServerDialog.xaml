@@ -4,6 +4,7 @@
         xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
         xmlns:converters="clr-namespace:Heimdall.App.Converters"
         xmlns:config="clr-namespace:Heimdall.Core.Configuration;assembly=Heimdall.Core"
+        xmlns:models="clr-namespace:Heimdall.Core.Models;assembly=Heimdall.Core"
         xmlns:loc="clr-namespace:Heimdall.App.Localization"
         xmlns:vm="clr-namespace:Heimdall.App.ViewModels.Dialogs"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -2611,11 +2612,22 @@
                                                        VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <ComboBox x:Name="DlgSrv_ElevationModeCmb"
                                                       TabIndex="85" MinWidth="200"
+                                                      SelectedValuePath="Tag"
+                                                      SelectedValue="{Binding ElevationMode}"
                                                       AutomationProperties.Name="{Binding Text, ElementName=DlgSrv_ElevationModeLabel}"
                                                       Background="{DynamicResource CardBrush}"
                                                       Foreground="{DynamicResource TextPrimaryBrush}"
                                                       BorderBrush="{DynamicResource BorderBrush}"
-                                                      VerticalAlignment="Center"/>
+                                                      VerticalAlignment="Center">
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeNone}"
+                                                              Tag="{x:Static models:ElevationMode.None}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeAuto}"
+                                                              Tag="{x:Static models:ElevationMode.Auto}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeGsudo}"
+                                                              Tag="{x:Static models:ElevationMode.Gsudo}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeRunas}"
+                                                              Tag="{x:Static models:ElevationMode.Runas}"/>
+                                            </ComboBox>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>

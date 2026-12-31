@@ -761,7 +761,6 @@ public partial class ServerDialog : Window
         DlgSrv_WorkingDirLabel.Text = _localizer["ServerDialogLabelWorkingDir"];
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_WorkingDirBox, DlgSrv_WorkingDirLabel);
         DlgSrv_ElevationModeLabel.Text = _localizer["ServerDialogElevationMode"];
-        PopulateElevationModeCombo();
 
         // Citrix advanced options
         DlgSrv_CitrixTitle.Text = _localizer["ServerDialogCitrixAdvanced"];
@@ -846,56 +845,6 @@ public partial class ServerDialog : Window
         System.Windows.Automation.AutomationProperties.SetName(VncPasswordBox, _localizer["ServerDialogVncPassword"]);
         // Accessibility: automation names for basic auth browse button
         System.Windows.Automation.AutomationProperties.SetName(DlgSrv_BasicBrowseBtn, _localizer["ServerDialogBtnBrowse"]);
-    }
-
-    private void PopulateElevationModeCombo()
-    {
-        if (DataContext is not ServerDialogViewModel vm || _localizer is null) return;
-
-        DlgSrv_ElevationModeCmb.Items.Clear();
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeNone"],
-            Tag = Core.Models.ElevationMode.None
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeAuto"],
-            Tag = Core.Models.ElevationMode.Auto
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeGsudo"],
-            Tag = Core.Models.ElevationMode.Gsudo
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeRunas"],
-            Tag = Core.Models.ElevationMode.Runas
-        });
-
-        // Select current value
-        for (int i = 0; i < DlgSrv_ElevationModeCmb.Items.Count; i++)
-        {
-            if (DlgSrv_ElevationModeCmb.Items[i] is System.Windows.Controls.ComboBoxItem item
-                && item.Tag is Core.Models.ElevationMode mode && mode == vm.ElevationMode)
-            {
-                DlgSrv_ElevationModeCmb.SelectedIndex = i;
-                break;
-            }
-        }
-
-        DlgSrv_ElevationModeCmb.SelectionChanged += (_, _) =>
-        {
-            if (DlgSrv_ElevationModeCmb.SelectedItem is System.Windows.Controls.ComboBoxItem selected
-                && selected.Tag is Core.Models.ElevationMode selectedMode)
-            {
-                vm.ElevationMode = selectedMode;
-            }
-        };
-
-        System.Windows.Automation.AutomationProperties.SetName(
-            DlgSrv_ElevationModeCmb, _localizer["ServerDialogElevationMode"]);
     }
 }
 
