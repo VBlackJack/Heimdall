@@ -107,9 +107,9 @@ public sealed class PostConnectSequenceRunner : IPostConnectSequenceRunner
             catch (Exception ex)
             {
                 // Log and honor the per-step failure policy so later hooks still run when allowed.
+                // Never the step text nor the exception message: either can hold a secret.
                 FileLogger.Error(
-                    $"Post-connect: step '{Summarize(GetDisplayText(step))}' failed at {index + 1}/{steps.Count} ({ex.GetType().Name})",
-                    ex);
+                    $"Post-connect: {(hasLibraryLink ? "linked" : "literal")} step {index + 1}/{steps.Count} failed ({ex.GetType().Name})");
                 Report(progress, step, index, steps.Count, PostConnectStepStatus.Failed);
                 stepsFailed++;
                 if (step.OnFailure == PostConnectFailurePolicy.Stop)
