@@ -821,7 +821,7 @@ Editions de build :
 | **Standard** | `-Variant Standard` | Nécessite Edge (préinstallé sur Windows 10/11) |
 | **Self-Contained** | `-Variant SelfContained` | Runtime Fixed Version embarqué pour les environnements isolés ou déconnectés |
 
-Les tailles de téléchargement figurent dans le [README](../../README.fr.md).
+Les tailles de téléchargement figurent dans le [README](../../README.fr.md#téléchargement).
 
 Une Release est publiée précompilée (ReadyToRun) : sans cela, les assemblies de l'application et celles des tiers sont recompilées à chaque démarrage. `Microsoft.Windows.SDK.NET.dll` en est exclue dans `Heimdall.App.csproj`, car elle ajouterait 29 Mo pour les seuls appels à Windows Hello.
 

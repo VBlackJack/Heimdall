@@ -50,7 +50,7 @@ All notable changes to Heimdall are documented in this file.
 ### Remote files (SFTP and FTP)
 
 - Deleting names its buttons, Delete and Cancel, and Enter cancels. Before, Enter erased the files.
-- Cutting a folder from one server to another removes only what was copied and has not changed since. Each file is checked again just before it is removed, and the pane says what stayed. Before, the whole source folder was deleted, including files that arrived or changed during the copy.
+- Cutting a folder from an SFTP server to another server removes only what was copied and has not changed since. Each file is checked again just before it is removed, and the pane says when something stayed. Before, the whole source folder was deleted, including files that arrived or changed during the copy. An FTP source is not compared: a file that changes during the copy is still removed.
 - Cutting files you may read but not delete: the other files are pasted, and the pane says the source could not be deleted. Before, the whole paste stopped.
 - Cancelling, or losing the connection, while a cut folder is being removed from its source: the pane says that the copy is complete and that part of the source may already be deleted.
 - Uploading into a folder your account cannot list, or a folder into a folder owned by root: Heimdall offers to do it as root, following your sudo setting.
