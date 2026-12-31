@@ -92,6 +92,16 @@ public sealed class GeneratedFileWriterTests : IDisposable
     }
 
     [Fact]
+    public void Write_Certificate_StartsAtTheFirstDashWithNoByteOrderMark()
+    {
+        string path = Path.Combine(_directory, "server.pem");
+
+        Assert.True(GeneratedFileWriter.Write(path, new SaveFileRequest(CertPem, false, "*.pem", "server.pem")));
+
+        Assert.Equal((byte)'-', File.ReadAllBytes(path)[0]);
+    }
+
+    [Fact]
     public void Write_PrivateKeyOverAnExistingFile_ReplacesItAndLeavesNoTemporaryFile()
     {
         string path = Path.Combine(_directory, "server.key");

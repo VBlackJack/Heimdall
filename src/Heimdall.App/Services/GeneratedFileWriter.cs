@@ -15,7 +15,6 @@
  */
 
 using System.IO;
-using System.Text;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Security;
 
@@ -27,8 +26,6 @@ namespace Heimdall.App.Services;
 /// </summary>
 internal static class GeneratedFileWriter
 {
-    private static readonly UTF8Encoding Utf8WithBom = new(encoderShouldEmitUTF8Identifier: true);
-
     /// <summary>True when the file for <paramref name="request"/> must be written with a protected ACL.</summary>
     internal static bool RequiresProtectedWrite(SaveFileRequest request)
     {
@@ -67,7 +64,8 @@ internal static class GeneratedFileWriter
             }
             else
             {
-                File.WriteAllText(path, text, Utf8WithBom);
+                // UTF-8 without a byte order mark: PEM readers expect the first dash at byte 0.
+                File.WriteAllText(path, text);
             }
 
             return true;
