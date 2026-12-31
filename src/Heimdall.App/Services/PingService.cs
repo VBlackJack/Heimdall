@@ -19,9 +19,10 @@ using System.Net.NetworkInformation;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Network;
 using Heimdall.Core.Security;
+using Heimdall.Core.Security.Vault;
+using Heimdall.Core.Ssh;
 using Heimdall.Ssh;
 using Renci.SshNet;
-using Renci.SshNet.Common;
 
 namespace Heimdall.App.Services;
 
@@ -93,9 +94,11 @@ public sealed class PingService : IPingService
     internal const string GatewayNoAnswerKey = "ToolPingGatewayNoAnswer";
     internal const string GatewayNeedsApprovalKey = "ToolPingGatewayNeedsApproval";
 
+    internal const string GatewayVaultLockedKey = "ToolPingGatewayVaultLocked";
+
     /// <summary>
     /// The text of a reconnect that failed: a locale key for what only Heimdall can word, else the
-    /// gateway's own error.
+    /// connector's own sentence, which is already in the user's language.
     /// </summary>
     internal static string DescribeReconnectFailure(Exception ex, BackgroundPromptRecorder recorder)
     {
@@ -105,9 +108,38 @@ public sealed class PingService : IPingService
         }
 
         // The time limit, not the user: the caller rethrows a cancellation of its own.
-        return ex is OperationCanceledException
-            ? GatewayNoAnswerKey
-            : ex.InnerException?.Message ?? ex.Message;
+        return ex switch
+        {
+            OperationCanceledException => GatewayNoAnswerKey,
+            VaultLockedException => GatewayVaultLockedKey,
+            _ => ex.Message
+        };
+    }
+
+    /// <summary>
+    /// Whether a failed reconnect must wait for the user: a question nobody could be asked, or a
+    /// refusal (host key, credential, agent) that a new attempt cannot change and must not repeat.
+    /// </summary>
+    internal static bool NeedsUser(Exception ex, BackgroundPromptRecorder recorder)
+    {
+        if (recorder.AnyNeeded)
+        {
+            return true;
+        }
+
+        // The time limit: the gateway may answer next time.
+        if (ex is OperationCanceledException)
+        {
+            return false;
+        }
+
+        SshFailureCode? code = null;
+        for (Exception? cause = ex; cause is not null && code is null; cause = cause.InnerException)
+        {
+            code = (cause as GatewayFailureCodeException)?.Code;
+        }
+
+        return !TunnelReconnectPolicy.ShouldRetry(ex, code);
     }
 
     private SshGatewayDto? _gateway;
@@ -173,9 +205,7 @@ public sealed class PingService : IPingService
             catch (Exception ex)
             {
                 _reconnectFailure = DescribeReconnectFailure(ex, recorder);
-                // A refused question or credential is not retried: asking again changes nothing and
-                // can lock the account.
-                _backoff.Failed(Now, recorder.AnyNeeded || ex is SshAuthenticationException);
+                _backoff.Failed(Now, NeedsUser(ex, recorder));
                 return Failed(_reconnectFailure);
             }
         }

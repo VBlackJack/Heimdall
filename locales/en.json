@@ -4188,6 +4188,7 @@
   "ToolPingGatewayError": "Gateway connection failed: {0}",
   "ToolPingGatewayNoAnswer": "The gateway did not answer in time.",
   "ToolPingGatewayNeedsApproval": "Reconnecting to the gateway needs your approval. Stop and start the ping again.",
+  "ToolPingGatewayVaultLocked": "Unlock the vault to connect to the gateway.",
   "ToolPingIntervalLabel": "Interval:",
   "ToolPingTimeoutLabel": "Timeout (ms):",
   "ToolPingCountLabel": "Count:",

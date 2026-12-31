@@ -20,6 +20,7 @@ using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Network;
+using Heimdall.Core.Security.Vault;
 
 namespace Heimdall.App.ViewModels.Tools;
 
@@ -114,7 +115,8 @@ public sealed partial class PingToolViewModel : ObservableObject, IDisposable
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // Text first: the view copies it when ShowError changes and ignores later changes.
-                ErrorText = FormatMessage("ToolPingGatewayError", ex.Message);
+                var detail = ex is VaultLockedException ? Lk(PingService.GatewayVaultLockedKey) : ex.Message;
+                ErrorText = FormatMessage("ToolPingGatewayError", detail);
                 ShowError = true;
                 return;
             }
@@ -229,7 +231,8 @@ public sealed partial class PingToolViewModel : ObservableObject, IDisposable
         }
 
         // The service has no localizer: it names its own failures by locale key.
-        if (result.StatusDetail is PingService.GatewayNoAnswerKey or PingService.GatewayNeedsApprovalKey)
+        if (result.StatusDetail is PingService.GatewayNoAnswerKey or PingService.GatewayNeedsApprovalKey
+            or PingService.GatewayVaultLockedKey)
         {
             result = result with { StatusDetail = Lk(result.StatusDetail) };
         }

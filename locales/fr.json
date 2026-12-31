@@ -4188,6 +4188,7 @@
   "ToolPingGatewayError": "\u00c9chec de connexion \u00e0 la passerelle : {0}",
   "ToolPingGatewayNoAnswer": "La passerelle n'a pas r\u00e9pondu \u00e0 temps.",
   "ToolPingGatewayNeedsApproval": "La reconnexion \u00e0 la passerelle demande votre accord. Arr\u00eatez puis relancez le ping.",
+  "ToolPingGatewayVaultLocked": "D\u00e9verrouillez le coffre pour vous connecter \u00e0 la passerelle.",
   "ToolPingIntervalLabel": "Intervalle :",
   "ToolPingTimeoutLabel": "D\u00e9lai (ms) :",
   "ToolPingCountLabel": "Nombre :",
