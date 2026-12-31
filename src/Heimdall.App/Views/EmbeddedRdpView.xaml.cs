@@ -1664,7 +1664,7 @@ public partial class EmbeddedRdpView
 
         var phase = _connectionPhase.ToString();
         var resolutionMode = _server?.RdpResolutionMode.ToString() ?? "n/a";
-        var dynamicResolution = _server?.RdpDynamicResolution ?? false;
+        var dynamicResolution = IsDynamicResolutionEnabled;
         var hasFixedLocalResolution = UsesFixedLocalResolution();
         var surfaceWidth = SurfaceContainer.ActualWidth;
         var surfaceHeight = SurfaceContainer.ActualHeight;
@@ -1687,7 +1687,7 @@ public partial class EmbeddedRdpView
         }
 
         var shouldWarn = RdpSplitWarningPolicy.ShouldWarn(
-            _server.RdpDynamicResolution,
+            IsDynamicResolutionEnabled,
             UsesFixedLocalResolution(),
             _connectionPhase == RdpConnectionPhase.Connected);
 
@@ -1732,7 +1732,7 @@ public partial class EmbeddedRdpView
         ApplyPickedSizeSmartSizing();
         ApplyHostLayout();
 
-        if (!_server.RdpDynamicResolution || UsesFixedLocalResolution())
+        if (!IsDynamicResolutionEnabled || UsesFixedLocalResolution())
         {
             return;
         }
@@ -1775,8 +1775,15 @@ public partial class EmbeddedRdpView
         }
     }
 
+    // The value in effect for the profile, global or its own; false until the session is
+    // initialized.
+    private bool IsDynamicResolutionEnabled
+        => _server is not null
+            && _settings is not null
+            && RdpProfileResolver.BuildRedirections(_server, _settings).DynamicResolution;
+
     private bool ShouldUseDynamicResolutionUpdates()
-        => _server is { RdpDynamicResolution: true } && !UsesFixedLocalResolution();
+        => IsDynamicResolutionEnabled && !UsesFixedLocalResolution();
 
     private bool UsesFixedLocalResolution()
         => _manualResolutionWidth > 0 && _manualResolutionHeight > 0;
