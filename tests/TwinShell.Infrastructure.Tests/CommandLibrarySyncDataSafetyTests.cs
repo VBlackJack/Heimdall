@@ -475,6 +475,41 @@ public sealed class CommandLibrarySyncDataSafetyTests
         (await fixture.Actions.GetByIdAsync("act-mine"))!.PublicId.Should().Be(mine.PublicId, "a user action keeps the id the folder knows");
     }
 
+    // The delete of the action takes its unused template with it, so the folder's template
+    // tombstone finds no row left: its time still has to be the folder's, not "now".
+    [Fact]
+    public async Task Import_OfADelete_KeepsTheFolderTimeForTheTemplateRemovedWithTheAction()
+    {
+        string folder = CreateTempDirectory();
+        try
+        {
+            await using TwinShellSyncFixture author = await TwinShellSyncFixture.CreateAsync();
+            ActionModel action = CreateAction("act-shared", "Shared then deleted", isUserCreated: true);
+            Guid templateId = action.LinuxCommandTemplate!.PublicId;
+            await author.Actions.AddAsync(action);
+            (await author.SyncService.ExportDataToYamlAsync(folder)).Success.Should().BeTrue();
+            await using TwinShellSyncFixture teammate = await TwinShellSyncFixture.CreateAsync();
+
+            // The teammate holds the same action, linked to the same template.
+            ActionModel copy = CreateAction("act-shared", "Shared then deleted", isUserCreated: true);
+            copy.PublicId = action.PublicId;
+            copy.LinuxCommandTemplate!.PublicId = templateId;
+            await teammate.Actions.AddAsync(copy);
+            await author.Actions.DeleteAsync(action.Id);
+            (await author.SyncService.ExportDataToYamlAsync(folder)).Success.Should().BeTrue();
+            DateTime folderTime = (await author.Tombstones.GetAllAsync())[templateId];
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+            (await teammate.SyncService.ImportDataFromYamlAsync(folder)).Success.Should().BeTrue();
+
+            (await teammate.Tombstones.GetAllAsync())[templateId].Should().Be(folderTime);
+        }
+        finally
+        {
+            DeleteDirectory(folder);
+        }
+    }
+
     private static List<Guid> ReadTombstoneIds(string folder)
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "_deleted.json")));

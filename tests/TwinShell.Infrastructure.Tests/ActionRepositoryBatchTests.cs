@@ -109,6 +109,66 @@ public sealed class ActionRepositoryBatchTests
         afterBatch.Should().Equal("Alpha", "Beta");
     }
 
+    // Producer: CommandLibraryTransferService.MergeActionsAsync creating, from an export file, an
+    // action deleted here: the file's template carries the id the deleted one had.
+    [Fact]
+    public async Task AnActionDeletedAndAddedAgain_StoresTheTemplateItCarries()
+    {
+        await using TempActionRepository repository = await TempActionRepository.CreateAsync();
+        await repository.Actions.AddAsync(CreateUserAction("act-1", CreateTemplate("tpl", Platform.Windows)));
+        ActionModel edited = CreateUserAction("act-1", CreateTemplate("tpl", Platform.Windows));
+        edited.WindowsCommandTemplate!.CommandPattern = "echo edited";
+        await repository.Actions.UpdateAsync(edited);
+        await repository.Actions.DeleteAsync("act-1");
+
+        (await repository.DbContext.CommandTemplates.CountAsync()).Should().Be(0, "no action uses it any more");
+        await repository.Actions.AddAsync(CreateUserAction("act-2", CreateTemplate("tpl", Platform.Windows)));
+
+        (await repository.Actions.GetByIdAsync("act-2"))!.WindowsCommandTemplate!.CommandPattern
+            .Should().Be("echo {value}");
+    }
+
+    // A database written before the delete removed templates still holds the unused row.
+    [Fact]
+    public async Task AddAsync_OverATemplateNoActionUses_StoresTheIncomingOne()
+    {
+        await using TempActionRepository repository = await TempActionRepository.CreateAsync();
+        await repository.Actions.AddAsync(CreateUserAction("act-1", CreateTemplate("tpl", Platform.Windows)));
+        repository.DbContext.Actions.Remove(await repository.DbContext.Actions.SingleAsync());
+        await repository.DbContext.SaveChangesAsync();
+        CommandTemplate incoming = CreateTemplate("tpl", Platform.Windows);
+        incoming.CommandPattern = "echo from-file";
+
+        await repository.Actions.AddAsync(CreateUserAction("act-2", incoming));
+
+        (await repository.Actions.GetByIdAsync("act-2"))!.WindowsCommandTemplate!.CommandPattern
+            .Should().Be("echo from-file");
+    }
+
+    [Fact]
+    public async Task ATemplateAnotherActionUses_IsNeitherDeletedNorOverwritten()
+    {
+        await using TempActionRepository repository = await TempActionRepository.CreateAsync();
+        await repository.Actions.AddAsync(CreateUserAction("act-1", CreateTemplate("tpl", Platform.Windows)));
+        ActionModel keeper = CreateAction("shipped", "Alpha", null, CreateTemplate("tpl", Platform.Windows));
+        await repository.Actions.AddAsync(keeper);
+        await repository.Actions.DeleteAsync("act-1");
+        CommandTemplate incoming = CreateTemplate("tpl", Platform.Windows);
+        incoming.CommandPattern = "echo from-file";
+
+        await repository.Actions.AddAsync(CreateUserAction("act-2", incoming));
+
+        (await repository.Actions.GetByIdAsync("shipped"))!.LinuxCommandTemplate!.CommandPattern
+            .Should().Be("echo {value}");
+    }
+
+    private static ActionModel CreateUserAction(string id, CommandTemplate windowsTemplate)
+    {
+        ActionModel action = CreateAction(id, "Alpha", windowsTemplate, null);
+        action.IsUserCreated = true;
+        return action;
+    }
+
     private static ActionModel CreateAction(
         string id,
         string category,

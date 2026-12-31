@@ -654,6 +654,7 @@ public sealed class JsonSyncService : SyncServiceBase
                     {
                         await _actionRepository.DeleteAsync(action.Id);
                         await KeepFolderDeleteTimeAsync(publicId, deletedAt, result);
+                        await KeepFolderTemplateTimesAsync(action, tombstones, result);
                     }
 
                     continue;
@@ -703,6 +704,25 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to apply the delete of '{publicId}': {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The templates removed with a deleted action are no longer found by their own tombstone,
+    /// so their folder delete time is kept here.
+    /// </summary>
+    private async Task KeepFolderTemplateTimesAsync(
+        Core.Models.Action deleted,
+        TombstoneSet tombstones,
+        SyncImportResult result)
+    {
+        foreach (CommandTemplate template in TemplatesOf([deleted]))
+        {
+            if (tombstones.Entries.TryGetValue(template.PublicId, out DateTime deletedAt)
+                && await _templateRepository.GetByPublicIdAsync(template.PublicId) is null)
+            {
+                await KeepFolderDeleteTimeAsync(template.PublicId, deletedAt, result);
             }
         }
     }
