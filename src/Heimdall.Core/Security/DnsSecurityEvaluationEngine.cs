@@ -317,6 +317,10 @@ public static partial class DnsSecurityEvaluationEngine
          raw.Contains(": REFUSED", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("connection timed out", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("no servers could be reached", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains(";; Connection to ", StringComparison.OrdinalIgnoreCase) ||
+         // A dig header still there means the status was neither NOERROR nor NXDOMAIN, or that
+         // the answer proves nothing: an answered reply has it removed.
+         raw.Contains("->>HEADER<<-", StringComparison.Ordinal) ||
          raw.Contains("communications error", StringComparison.OrdinalIgnoreCase));
 
     // ── Evaluators ───────────────────────────────────────────────────

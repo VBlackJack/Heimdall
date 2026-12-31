@@ -16,6 +16,7 @@
 
 using Heimdall.App.Services;
 using Heimdall.Core.Security;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Tests;
 
@@ -98,6 +99,135 @@ public sealed class DnsSecurityToolRefusalTests
             $"{DigHeader("NOERROR")}\n\n;; ANSWER SECTION:\n{record}");
 
         Assert.Equal(record, answer);
+    }
+
+    private const string Dnskey = "example.com.\t3600\tIN\tDNSKEY\t257 3 13 mdsswUyr3DPW132mOi8V9xESWE8jTo0d";
+    private const string BusyBoxRefusal = "nslookup: invalid query type \"DNSKEY\"";
+    private const string NslookupNoAnswer = "*** Can't find example.com: No answer";
+
+    // A ~/.digrc on the gateway account survives +noall: +short hides the status line and
+    // +multiline splits the key over several lines.
+    [Theory]
+    [InlineData("DNSKEY")]
+    [InlineData("RRSIG")]
+    public void TunnelDigCommand_DnssecType_UndoesTheAccountDigOptions(string recordType)
+    {
+        string command = DnsSecurityService.CreateDigTunnelCommand(recordType, "example.com");
+
+        Assert.Contains(" +noshort +nomultiline +noall +comments +answer ", command, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Tunnel_DigHasTheRecord_NslookupIsNotAsked()
+    {
+        var gateway = new ScriptedGateway($"{DigHeader("NOERROR")}\n{Dnskey}", 0, NslookupNoAnswer, 1);
+
+        Assert.Equal("ToolDnsSecDnssecPresent", gateway.CheckDnskey());
+        Assert.Equal(["dig"], gateway.Asked);
+    }
+
+    [Theory]
+    [InlineData("NOERROR", BusyBoxRefusal, 1)]
+    [InlineData("NXDOMAIN", BusyBoxRefusal, 1)]
+    [InlineData("NOERROR", "bash: nslookup: command not found", 127)]
+    [InlineData("NOERROR", ";; connection timed out; no servers could be reached", 1)]
+    public void Tunnel_DigSaysThereIsNone_IsReportedAsMissing(string status, string nslookup, int exitStatus)
+    {
+        var gateway = new ScriptedGateway(DigHeader(status), 0, nslookup, exitStatus);
+
+        Assert.Equal("ToolDnsSecDnssecMissing", gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
+    }
+
+    [Theory]
+    [InlineData("SERVFAIL")]
+    [InlineData("NOERROR")]
+    public void Tunnel_NslookupSeesTheRecordDigDidNot_IsReportedAsPresent(string status)
+    {
+        var gateway = new ScriptedGateway(
+            DigHeader(status), 0, "example.com\trdata_48 = 257 3 13 mdsswUyr3DPW132mOi8V9xESWE8jTo0d", 0);
+
+        Assert.Equal("ToolDnsSecDnssecPresent", gateway.CheckDnskey());
+    }
+
+    // nslookup goes on to the next resolver where dig stops at the first SERVFAIL.
+    [Theory]
+    [InlineData(NslookupNoAnswer)]
+    [InlineData("** server can't find example.com: NXDOMAIN")]
+    [InlineData(";; communications error to 192.0.2.1#53: timed out\n" + NslookupNoAnswer)]
+    public void Tunnel_DigFailedAndNslookupSaysThereIsNone_IsReportedAsMissing(string nslookup)
+    {
+        var gateway = new ScriptedGateway(DigHeader("SERVFAIL"), 0, nslookup, 1);
+
+        Assert.Equal("ToolDnsSecDnssecMissing", gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
+    }
+
+    [Theory]
+    [InlineData(BusyBoxRefusal, 1)]
+    [InlineData("bash: nslookup: command not found", 127)]
+    [InlineData("** server can't find example.com: SERVFAIL", 1)]
+    [InlineData("nslookup: write to '192.0.2.1': Connection refused", 1)]
+    public void Tunnel_DigFailedAndNslookupTellsNothing_KeepsNoAnswer(string nslookup, int exitStatus)
+    {
+        var gateway = new ScriptedGateway(DigHeader("SERVFAIL"), 0, nslookup, exitStatus);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
+    }
+
+    [Fact]
+    public void Tunnel_DigFailedAndNslookupTimesOut_KeepsNoAnswer()
+    {
+        var gateway = new ScriptedGateway(DigHeader("SERVFAIL"), 0, null, null);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", gateway.CheckDnskey());
+    }
+
+    [Fact]
+    public void Tunnel_NoDigOnTheGateway_ReadsNslookup()
+    {
+        var gateway = new ScriptedGateway(string.Empty, 127, BusyBoxRefusal, 1);
+
+        Assert.Equal("ToolDnsSecDnssecNotTested", gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
+    }
+
+    // A server that does not recurse and is not authoritative knows nothing of the zone.
+    [Theory]
+    [InlineData("qr rd", "ToolDnsSecDnssecNoAnswer")]
+    [InlineData("qr aa rd", "ToolDnsSecDnssecMissing")]
+    [InlineData("qr rd", "ToolDnsSecDnssecNoAnswer", NslookupNoAnswer)]
+    public void Tunnel_NoRecordWithoutRecursion_CountsOnlyWhenAuthoritative(
+        string flags, string expected, string nslookup = BusyBoxRefusal)
+    {
+        string dig =
+            ";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 4242\n" +
+            $";; flags: {flags}; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1\n" +
+            ";; WARNING: recursion requested but not available";
+        var gateway = new ScriptedGateway(dig, 0, nslookup, 1);
+
+        Assert.Equal(expected, gateway.CheckDnskey());
+    }
+
+    /// <summary>Answers each gateway command; a null nslookup output stands for a timeout.</summary>
+    private sealed class ScriptedGateway(string digOutput, int digExit, string? nslookupOutput, int? nslookupExit)
+    {
+        public List<string> Asked { get; } = [];
+
+        public string CheckDnskey()
+        {
+            string answer = DnsSecurityService.QueryTunnelRecord("DNSKEY", "example.com", command =>
+            {
+                string tool = command.Split(' ')[0];
+                Asked.Add(tool);
+                return tool == "dig"
+                    ? (digOutput, digExit)
+                    : (nslookupOutput ?? throw new SshOperationTimeoutException(), nslookupExit);
+            });
+
+            return DnsSecurityEvaluationEngine.EvaluateDnssec(answer, null).DetailKey;
+        }
     }
 
     private static string DigHeader(string status) =>
