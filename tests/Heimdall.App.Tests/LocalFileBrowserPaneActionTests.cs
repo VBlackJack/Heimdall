@@ -114,6 +114,13 @@ public sealed class LocalFileBrowserPaneActionTests
         Assert.DoesNotContain("b.txt", error, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(unchecked((int)0x80070070), true)] // Disk full.
+    [InlineData(unchecked((int)0x80070040), true)] // Network name no longer available.
+    [InlineData(unchecked((int)0x80070020), false)] // File in use: the next one may well copy.
+    public void OnlyAFullDiskOrALostDrive_EndsAPaste(int hresult, bool stops)
+        => Assert.Equal(stops, LocalFileBrowserViewModel.IsPasteStoppingError(new IOException("refused", hresult)));
+
     [Fact]
     public async Task ALinkInsideAPastedFolder_IsSaidAfterThePaste()
     {
