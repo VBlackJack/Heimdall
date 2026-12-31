@@ -515,6 +515,9 @@ public partial class App : System.Windows.Application
             themeService.ApplyTheme(settings.DefaultTheme);
             themeService.ApplyAccentTint(settings.AccentTint);
 
+            // A damaged inventory is only found by reading it, so it is read before the notice.
+            await configManager.LoadServersAsync();
+
             // A configuration file left unreadable (a power cut mid-save) was loaded from its last
             // good copy: say so, because whatever was saved after that copy is missing.
             if (configManager is ConfigManager concreteConfig

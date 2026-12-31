@@ -108,8 +108,29 @@ public partial class VaultEnableDialog : Window
         vm.EnableCommand.Execute(password); // ViewModel owns and zeroes the buffer.
     }
 
+    // Closing does not stop the work: the dialog stays until it can show how the work ended. A
+    // completed operation closes the dialog while IsBusy is still set.
+    private bool IsWorkRunning => DataContext is VaultEnableDialogViewModel { IsBusy: true, IsCompleted: false };
+
+    /// <inheritdoc />
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (IsWorkRunning)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
+        if (IsWorkRunning)
+        {
+            return;
+        }
+
         ClearBoxes();
         DialogResult = false;
     }

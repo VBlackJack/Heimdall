@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.Core.Localization;
@@ -25,8 +26,12 @@ namespace Heimdall.App.ViewModels.Dialogs;
 /// ViewModel for the PIN entry dialog. Manages PIN verification, lockout state,
 /// and brute-force protection via <see cref="PinManager"/>.
 /// </summary>
-public partial class PinDialogViewModel : ObservableObject
+public partial class PinDialogViewModel : ObservableObject, IPasswordRefocusHost
 {
+    /// <summary>How often the window re-reads the lockout while it is shut.</summary>
+    private static readonly TimeSpan LockoutRefreshInterval = TimeSpan.FromSeconds(1);
+
+    private readonly DispatcherTimer _lockoutRefreshTimer;
     private readonly PinManager _pinManager;
     private readonly LocalizationManager _localizer;
     private readonly string _storedHash;
@@ -55,8 +60,19 @@ public partial class PinDialogViewModel : ObservableObject
         _storedHash = storedHash;
         _storedSalt = storedSalt;
 
+        // The lockout expires on its own, but the PIN box and the button are disabled by it, so
+        // nothing the user does can make the view-model read it again.
+        _lockoutRefreshTimer = new DispatcherTimer { Interval = LockoutRefreshInterval };
+        _lockoutRefreshTimer.Tick += (_, _) => UpdateLockoutState();
+
         UpdateLockoutState();
     }
+
+    /// <summary>Fires when the PIN box takes input again after a lockout.</summary>
+    public PasswordRefocusSignal PasswordRefocus { get; } = new();
+
+    /// <summary>Stops re-reading the lockout, once the window is closed.</summary>
+    public void StopLockoutRefresh() => _lockoutRefreshTimer.Stop();
 
     /// <summary>
     /// Verifies the entered PIN against the stored hash.
@@ -107,9 +123,13 @@ public partial class PinDialogViewModel : ObservableObject
             TimeSpan remaining = _pinManager.LockoutRemaining;
             int minutes = (int)Math.Ceiling(remaining.TotalMinutes);
             LockoutMessage = _localizer.FormatCount(minutes, "PinLockedOutOne", "PinLockedOut", minutes);
+            PasswordRefocus.Arm();
+            _lockoutRefreshTimer.Start();
             return;
         }
 
+        _lockoutRefreshTimer.Stop();
         LockoutMessage = "";
+        PasswordRefocus.Release(passwordBoxEnabled: true);
     }
 }

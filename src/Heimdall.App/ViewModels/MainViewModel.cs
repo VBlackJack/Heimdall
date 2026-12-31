@@ -755,6 +755,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 // A masked copy review open over a terminal closes: its text is what the lock hides.
                 MaskedCopy.OnWorkspaceLocked();
 
+                // The palette is a popup, above the overlay: it lists hosts and can act.
+                CommandPalette.CloseCommand.Execute(null);
+
                 // Reuse the unlock VM for the overlay; in-memory (non-persisted) lockout.
                 LockOverlayViewModel = CreateLockOverlayViewModel();
             }

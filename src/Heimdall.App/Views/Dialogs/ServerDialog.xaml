@@ -4,12 +4,14 @@
         xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
         xmlns:converters="clr-namespace:Heimdall.App.Converters"
         xmlns:config="clr-namespace:Heimdall.Core.Configuration;assembly=Heimdall.Core"
+        xmlns:models="clr-namespace:Heimdall.Core.Models;assembly=Heimdall.Core"
         xmlns:loc="clr-namespace:Heimdall.App.Localization"
         xmlns:vm="clr-namespace:Heimdall.App.ViewModels.Dialogs"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:sys="clr-namespace:System;assembly=System.Runtime"
         d:DataContext="{d:DesignInstance Type=vm:ServerDialogViewModel}"
+        TextBoxBase.TextChanged="OnAnyTextChanged"
         mc:Ignorable="d"
         Title="{Binding DialogTitle}"
         Width="650"
@@ -2426,7 +2428,7 @@
                                                                                    Text="{loc:Translate ServerDialogPostConnectDelay}"/>
                                                                         <TextBox Width="72"
                                                                                  HorizontalAlignment="Left"
-                                                                                 Text="{Binding DelayMs, UpdateSourceTrigger=PropertyChanged}"
+                                                                                 Text="{Binding DelayMsText, UpdateSourceTrigger=PropertyChanged}"
                                                                                  Style="{StaticResource DialogFormTextBoxStyle}"
                                                                                  AutomationProperties.Name="{loc:Translate ServerDialogPostConnectDelay}"/>
                                                                     </StackPanel>
@@ -2514,6 +2516,9 @@
                                                            IsHitTestVisible="False"
                                                            Visibility="{Binding HasNoPostConnectSteps, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding PostConnectDelayError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding PostConnectDelayError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <Grid Margin="0,8,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -2611,11 +2616,22 @@
                                                        VerticalAlignment="Center" Margin="0,0,8,0"/>
                                             <ComboBox x:Name="DlgSrv_ElevationModeCmb"
                                                       TabIndex="85" MinWidth="200"
+                                                      SelectedValuePath="Tag"
+                                                      SelectedValue="{Binding ElevationMode}"
                                                       AutomationProperties.Name="{Binding Text, ElementName=DlgSrv_ElevationModeLabel}"
                                                       Background="{DynamicResource CardBrush}"
                                                       Foreground="{DynamicResource TextPrimaryBrush}"
                                                       BorderBrush="{DynamicResource BorderBrush}"
-                                                      VerticalAlignment="Center"/>
+                                                      VerticalAlignment="Center">
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeNone}"
+                                                              Tag="{x:Static models:ElevationMode.None}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeAuto}"
+                                                              Tag="{x:Static models:ElevationMode.Auto}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeGsudo}"
+                                                              Tag="{x:Static models:ElevationMode.Gsudo}"/>
+                                                <ComboBoxItem Content="{loc:Translate ElevationModeRunas}"
+                                                              Tag="{x:Static models:ElevationMode.Runas}"/>
+                                            </ComboBox>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
@@ -3055,6 +3071,9 @@
                                                          Text="{Binding SocksProxyPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding SocksProxyPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding SocksProxyPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock Text="{Binding SocksProxyDisplay}" Style="{StaticResource DialogHintTextStyle}" Margin="0,8,0,0"/>
                                         </StackPanel>
                                     </Border>
@@ -3090,6 +3109,9 @@
                                                          Text="{Binding RemoteBindPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding RemoteBindPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding RemoteBindPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock x:Name="DlgSrv_RemoteGatewayPortsHint" Style="{StaticResource DialogHintTextStyle}" Margin="0,4,0,0"/>
                                             <Grid Margin="0,12,0,0">
                                                 <Grid.ColumnDefinitions>
@@ -3106,6 +3128,9 @@
                                                          Text="{Binding RemoteLocalPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding RemoteLocalPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding RemoteLocalPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock x:Name="DlgSrv_RemoteLocalPortHint" Style="{StaticResource DialogHintTextStyle}" Margin="0,4,0,0"/>
                                             <TextBlock Text="{Binding RemoteForwardDisplay}" Style="{StaticResource DialogHintTextStyle}" Margin="0,8,0,0"/>
                                         </StackPanel>

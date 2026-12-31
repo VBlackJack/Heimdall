@@ -280,6 +280,8 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     /// </summary>
     public void ExecuteSelection(ServerItemViewModel item)
     {
+        if (_main.IsWorkspaceLocked) return;
+
         // Snippets open an in-palette detail view - keep the palette open.
         if (item.Id.StartsWith("snippet-", StringComparison.Ordinal))
         {
@@ -331,7 +333,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     [RelayCommand]
     private async Task ConnectFromPaletteAsync(ServerItemViewModel? server)
     {
-        if (server is null) return;
+        if (server is null || _main.IsWorkspaceLocked) return;
 
         // Snippets open an in-palette detail view - keep the palette open.
         if (server.Id.StartsWith("snippet-", StringComparison.Ordinal))
@@ -436,7 +438,7 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     [RelayCommand]
     private async Task ConnectSplitFromPaletteAsync(ServerItemViewModel? server)
     {
-        if (server is null) return;
+        if (server is null || _main.IsWorkspaceLocked) return;
 
         // Snippets open an in-palette detail view - keep the palette open.
         if (server.Id.StartsWith("snippet-", StringComparison.Ordinal))
