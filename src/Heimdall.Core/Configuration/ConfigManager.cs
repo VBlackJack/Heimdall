@@ -282,7 +282,15 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
             CopyLegacyData();
         }
 
-        File.WriteAllBytes(markerPath, []);
+        try
+        {
+            File.WriteAllBytes(markerPath, []);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing is lost: the settings now present keep the next start from copying again.
+            Logging.FileLogger.Warn("Failed to record the copy of the old data layout", ex);
+        }
     }
 
     private void CopyLegacyData()

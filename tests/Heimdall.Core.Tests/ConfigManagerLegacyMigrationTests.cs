@@ -115,6 +115,20 @@ public sealed class ConfigManagerLegacyMigrationTests : IDisposable
         Assert.True(File.Exists(Path.Combine(macros, "macro.json")));
     }
 
+    [Fact]
+    public async Task AMarkerThatCannotBeWritten_DoesNotStopTheStart()
+    {
+        WriteLegacy("config", "settings.json", LegacySettings);
+
+        // A directory where the marker belongs refuses the write, as a read-only data root would.
+        Directory.CreateDirectory(Path.Combine(DataRoot, AppConstants.LegacyDataMigratedMarkerFileName));
+
+        ConfigManager manager = new(InstallRoot, DataRoot);
+        await manager.InitializeAsync();
+
+        Assert.Equal(LegacySettings, await File.ReadAllTextAsync(manager.SettingsPath));
+    }
+
     private void WriteLegacy(string directory, string fileName, string content)
     {
         string target = Path.Combine(InstallRoot, directory);
