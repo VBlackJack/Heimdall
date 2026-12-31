@@ -60,6 +60,12 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
     /// <summary>Raised when a [[wiki-link]] is clicked.</summary>
     public event Action<string>? LinkClicked;
 
+    /// <summary>
+    /// Raised when the editor refused to store an image in the note. Carries the reason
+    /// ("size" or "type") and the size limit in bytes.
+    /// </summary>
+    public event Action<string, long>? ImageRejected;
+
     /// <summary>Raised when the editor is ready to receive commands.</summary>
     public event Action? EditorReady;
 
@@ -348,6 +354,15 @@ public partial class MilkdownEditorControl : UserControl, IDisposable
                         }
 
                         _gate.CompleteFlush(requestId);
+                    }
+                    break;
+
+                case "image-rejected":
+                    if (root.TryGetProperty("payload", out var refusal)
+                        && refusal.TryGetProperty("reason", out var reason)
+                        && TryReadInt64(refusal, "limitBytes") is { } limitBytes)
+                    {
+                        ImageRejected?.Invoke(reason.GetString() ?? string.Empty, limitBytes);
                     }
                     break;
 

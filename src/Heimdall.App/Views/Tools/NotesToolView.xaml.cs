@@ -229,6 +229,7 @@ public partial class NotesToolView : UserControl, IToolView
         {
             MilkdownEditor.ContentChanged += OnMilkdownContentChanged;
             MilkdownEditor.LinkClicked += OnMilkdownLinkClicked;
+            MilkdownEditor.ImageRejected += OnMilkdownImageRejected;
             MilkdownEditor.EditorReady += OnMilkdownReady;
 
             // Keep the control in the visual tree during startup without exposing
@@ -305,6 +306,16 @@ public partial class NotesToolView : UserControl, IToolView
             _saveTimer.Stop();
             _saveTimer.Start();
         }
+    }
+
+    private void OnMilkdownImageRejected(string reason, long limitBytes)
+    {
+        const long BytesPerMegabyte = 1024 * 1024;
+
+        string message = reason == "size"
+            ? string.Format(L("ToolNotesStatusImageTooLarge"), limitBytes / BytesPerMegabyte)
+            : L("ToolNotesStatusImageUnsupported");
+        _vm.SetStatus(message, isError: true);
     }
 
     private async void OnMilkdownLinkClicked(string noteReference)
@@ -1758,6 +1769,7 @@ public partial class NotesToolView : UserControl, IToolView
         Editor.TextArea.PreviewMouseDown -= OnEditorPreviewMouseDown;
         MilkdownEditor.ContentChanged -= OnMilkdownContentChanged;
         MilkdownEditor.LinkClicked -= OnMilkdownLinkClicked;
+        MilkdownEditor.ImageRejected -= OnMilkdownImageRejected;
         MilkdownEditor.EditorReady -= OnMilkdownReady;
         _vm.PendingEditorFlush = null;
         _vm.TrySaveSynchronously();

@@ -1,11 +1,18 @@
 import { Crepe } from '@milkdown/crepe';
 import '@milkdown/crepe/theme/common/style.css';
 import { editorViewCtx, remarkStringifyOptionsCtx } from '@milkdown/kit/core';
+import { uploadConfig } from '@milkdown/kit/plugin/upload';
 import { Plugin, PluginKey } from '@milkdown/kit/prose/state';
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view';
 import { $prose, getMarkdown, replaceAll } from '@milkdown/kit/utils';
 
 import { createChangeNotifier } from './change-notifier.js';
+import {
+  IMAGE_REJECTED_MESSAGE_TYPE,
+  MAX_INLINE_IMAGE_BYTES,
+  acceptedImages,
+  createImageUploader,
+} from './image-upload.js';
 import { createUserEditTracker } from './user-edit.js';
 import { createWikiLinkPattern, withWikiLinkTextHandler } from './wiki-link-markdown.js';
 
@@ -161,6 +168,33 @@ function postToHost(message) {
   if (window.chrome?.webview?.postMessage) {
     window.chrome.webview.postMessage(message);
   }
+}
+
+function reportRefusedImage(reason) {
+  postToHost({
+    type: IMAGE_REJECTED_MESSAGE_TYPE,
+    payload: { reason, limitBytes: MAX_INLINE_IMAGE_BYTES },
+  });
+}
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(String(reader.result)));
+    reader.addEventListener('error', () => reject(reader.error));
+    reader.readAsDataURL(file);
+  });
+}
+
+const uploadImage = createImageUploader({ readAsDataUrl, onRefused: reportRefusedImage });
+
+// Pasted and dropped files go through the upload plugin, which is given only the images the
+// note can hold.
+function withInlineImagesOnly(options) {
+  return {
+    ...options,
+    uploader: (files, ...rest) => options.uploader(acceptedImages(files, reportRefusedImage), ...rest),
+  };
 }
 
 function serializeLiveDocument() {
@@ -430,11 +464,15 @@ async function createEditor() {
   editor = new Crepe({
     root: hostElement,
     defaultValue: '',
+    featureConfigs: {
+      [Crepe.Feature.ImageBlock]: { onUpload: uploadImage },
+    },
   });
 
   editor.editor
     .config((ctx) => {
       ctx.update(remarkStringifyOptionsCtx, withWikiLinkTextHandler);
+      ctx.update(uploadConfig.key, withInlineImagesOnly);
     })
     .use(userEditPlugin)
     .use(wikiLinkPlugin);

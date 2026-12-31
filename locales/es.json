@@ -5423,6 +5423,8 @@
   "ToolNotesCount": "{0} notas",
   "ToolNotesCountOne": "{0} nota",
   "ToolNotesStatusReady": "Notas listas.",
+  "ToolNotesStatusImageTooLarge": "Imagen no a\u00f1adida: supera los {0} MB.",
+  "ToolNotesStatusImageUnsupported": "Imagen no a\u00f1adida: en una nota solo se pueden guardar im\u00e1genes PNG, JPEG, GIF y WebP.",
   "ToolNotesStatusOpened": "Abierto: {0}",
   "ToolNotesStatusModified": "Cambios sin guardar...",
   "ToolNotesStatusSaving": "Guardando nota...",
