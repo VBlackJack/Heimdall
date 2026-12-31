@@ -1744,8 +1744,13 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         {
             // A tab whose recipe was replaced or removed since it was opened is not the tool any
             // more: it stays for the user to close, and opening the tool makes a fresh one.
+            // Nor is a recipe tab aimed at a session host: it would run against that host while
+            // this request names none.
+            bool isRecipe = ToolRegistry.GetById(toolId) is { IsRecipe: true };
             var existing = Connection.ActiveSessions
-                .FirstOrDefault(s => s.ConnectionType == connectionType && s.HostControl is not IStaleToolView { IsStale: true });
+                .FirstOrDefault(s => s.ConnectionType == connectionType
+                    && s.HostControl is not IStaleToolView { IsStale: true }
+                    && !(isRecipe && s.PrimaryPane.OpenedForSessionHost));
             if (existing is not null)
             {
                 Connection.ActiveSession = existing;
@@ -1767,6 +1772,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         var sessionId = $"tool-{toolId.ToLowerInvariant()}-{Guid.NewGuid():N}";
 
         var tab = Connection.AddSession(sessionId, title, connectionType);
+        tab.PrimaryPane.OpenedForSessionHost = !string.IsNullOrWhiteSpace(context?.TargetHost);
 
         // A recipe tab always carries the descriptor's own wording; any other tab is reworded only
         // when its route said how, never by guessing from what the title happens to equal.

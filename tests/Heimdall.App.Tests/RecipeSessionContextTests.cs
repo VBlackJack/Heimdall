@@ -87,6 +87,58 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(OwnPort, context?.TargetPort);
     }
 
+    [Fact]
+    public void RecipeContext_OfASavedToolEntry_CarriesNoPort()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ToolDescriptor recipe = RegisterRecipe(harness);
+        ServerProfileDto dto = harness.CreateServer("TOOL:TLSAUDIT");
+        harness.Main.ServerList.SelectedServer = ServerItemViewModel.FromDto(dto);
+
+        ToolContext? context = ToolsTabPopulationService.CreateInheritedToolContext(recipe, harness.Main);
+
+        Assert.Equal("demo.example.com", context?.TargetHost);
+        Assert.Null(context?.TargetPort);
+    }
+
+    [Fact]
+    public async Task Palette_RecipeWithNoSessionSelected_DoesNotReturnToATabBoundToAHost()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ToolDescriptor recipe = RegisterRecipe(harness);
+        List<ToolContext?> contexts = CaptureToolContexts(harness);
+        await harness.Main.OpenToolTabAsync(recipe.Id, recipe.Id, new ToolContext(TargetHost: OtherRecipeHost));
+
+        await harness.Main.CommandPalette.ConnectFromPaletteCommand.ExecuteAsync(RecipeRow(recipe));
+        // The tab opened without a session is the one a second request comes back to.
+        ToolOpenOutcome again = await harness.Main.OpenToolTabAsync(recipe.Id, recipe.Id, null);
+
+        Assert.Equal(2, contexts.Count);
+        Assert.Null(contexts[1]);
+        Assert.Equal(ToolOpenOutcome.FocusedExisting, again);
+    }
+
+    [Fact]
+    public async Task OpenWithNoSession_DoesNotReturnToADockedRecipeThatBecameItsOwnTab()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ToolDescriptor recipe = RegisterRecipe(harness);
+        CaptureToolContexts(harness);
+        SelectSshSession(harness);
+        SessionTabViewModel session = AddExistingSession(harness);
+        harness.Main.Connection.ActiveSession = session;
+        await harness.Main.CommandPalette.ConnectSplitFromPaletteCommand.ExecuteAsync(RecipeRow(recipe));
+        // The session pane is closed, so the docked recipe is all the tab holds.
+        session.SetRootContent(Assert.Single(
+            SplitTreeHelper.EnumerateLeaves(session.RootContent),
+            pane => pane.ConnectionType.StartsWith("TOOL:", StringComparison.Ordinal)));
+        harness.Main.ServerList.SelectedServer = null;
+
+        ToolOpenOutcome outcome = await harness.Main.OpenToolTabAsync(recipe.Id, recipe.Id, null);
+
+        Assert.Equal(ToolOpenOutcome.Opened, outcome);
+    }
+
     private static ToolDescriptor RegisterRecipe(TestHarness harness)
     {
         harness.Main.ToolRegistry.RegisterRecipeTools(

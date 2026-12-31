@@ -410,6 +410,7 @@ public sealed class SplitService : ISplitService
             ConnectionType = connectionType,
             Title = title,
             Status = _localizer["StatusReady"],
+            OpenedForSessionHost = !string.IsNullOrWhiteSpace(context?.TargetHost),
         };
 
         newPane.UseTitleWording(() => RecipeToolText.TabTitle(descriptor, _localizer.GetString));

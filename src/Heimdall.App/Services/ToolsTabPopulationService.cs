@@ -23,6 +23,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Heimdall.App.ViewModels;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Control = System.Windows.Controls.Control;
@@ -903,11 +904,15 @@ public sealed class ToolsTabPopulationService
     public static ToolContext? CreateInheritedToolContext(ToolDescriptor descriptor, MainViewModel vm)
     {
         // A recipe tool inherits the selected session like a network tool does, and its port too:
-        // a recipe may use {Port}, and it is told which session it will run against.
+        // a recipe may use {Port}, and it is told which session it will run against. A saved tool
+        // entry has a host but no port of its own: its port field holds the default nobody chose.
         if (descriptor.IsRecipe)
         {
             var recipeHost = GetInheritedToolTargetHost(vm);
-            var recipePort = vm.ServerList.SelectedServer?.EffectivePort;
+            ServerItemViewModel? selected = vm.ServerList.SelectedServer;
+            int? recipePort = selected is null || ConnectionTypeCatalog.IsToolConnectionType(selected.ConnectionType)
+                ? null
+                : selected.EffectivePort;
             return recipeHost is null
                 ? null
                 : new ToolContext(TargetHost: recipeHost, TargetPort: recipePort > 0 ? recipePort : null);
