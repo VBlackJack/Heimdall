@@ -122,11 +122,11 @@ redirections, microphone included; Credential Guard, Windows Hello, the automati
 master password delay; the SSH cryptographic policy, the SSH agent, the SSHFP check and the
 `known_hosts` import; SFTP retries as root; clipboard writes from the terminal; session
 transcripts; TFTP sharing; and the update check. Read them before accepting a file someone else
-gave you. The other changes follow, and "and N more" counts only those. An export takes the
-user name and token written into a `://` Git sync address with a single `@` out of it, except that an `ssh://`
-address keeps its user name and loses its password only. An address with no `@`, or of the form
-`user@host:path` with no second `@` before the first `/` of the path, travels as typed. Any other address with an `@`, and a `://` address that cannot
-be read as a URL, is left out of the file altogether.
+gave you. The other changes follow, and "and N more" counts only those. An export takes the user
+name and token out of a `://` Git sync address, except that an `ssh://` address keeps its user
+name and loses its password only. An address of the form `user@host:path`, or without an `@`,
+travels as typed. An address that holds more than one `@`, or that cannot be read with
+certainty, is left out of the file: the computer that imports it keeps its own.
 
 ## Locking Heimdall itself
 

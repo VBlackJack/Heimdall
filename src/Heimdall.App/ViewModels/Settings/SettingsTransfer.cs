@@ -236,12 +236,12 @@ internal static partial class SettingsTransfer
     }
 
     /// <summary>
-    /// The repository address as a settings file may carry it, or null to leave it out. An allow-list:
-    /// an address with no "@", or in the scp form user@host:path with no second "@" before the first
-    /// "/" of the path, travels as typed; a "://" address
-    /// with a single "@" and a user part .NET reads loses its credentials (SSH keeps the user name,
-    /// without which it no longer connects, and loses the password only). Anything else is left out,
-    /// as is a "://" address that is not an absolute URI.
+    /// The repository address as a settings file may carry it, or null to leave it out:
+    /// no "@": as typed, except a "://" address that is not an absolute URI, which is left out;
+    /// more than one "@": left out, whatever the form;
+    /// one "@": a "://" address whose user part .NET reads loses its credentials (SSH keeps the
+    /// user name and loses the password only), user@host:path travels as typed, and anything
+    /// else is left out.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
@@ -258,14 +258,23 @@ internal static partial class SettingsTransfer
             return null;
         }
 
-        if (!address.Contains('@', StringComparison.Ordinal) || ScpAddress().IsMatch(address))
+        int atSigns = address.AsSpan().Count('@');
+        if (atSigns == 0)
         {
             return value.DeepClone();
         }
 
-        if (!hasScheme
-            || address.AsSpan().Count('@') != 1
-            || string.IsNullOrEmpty(uri!.UserInfo))
+        if (atSigns > 1)
+        {
+            return null;
+        }
+
+        if (!hasScheme)
+        {
+            return ScpAddress().IsMatch(address) ? value.DeepClone() : null;
+        }
+
+        if (string.IsNullOrEmpty(uri!.UserInfo))
         {
             return null;
         }
@@ -286,11 +295,8 @@ internal static partial class SettingsTransfer
         return JsonValue.Create(builder.Uri.ToString());
     }
 
-    /// <summary>
-    /// user@host:path, where what follows the ":" does not start with "//" and holds no "@" before
-    /// its first "/": in alice@corp.com:token@host/path that "@" ends a password.
-    /// </summary>
-    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:(?!//|[^/]*@)", RegexOptions.CultureInvariant)]
+    /// <summary>The scp form, user@host:path.</summary>
+    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:", RegexOptions.CultureInvariant)]
     private static partial Regex ScpAddress();
 
     /// <summary>

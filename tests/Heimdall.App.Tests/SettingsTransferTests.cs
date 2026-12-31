@@ -318,17 +318,21 @@ public sealed class SettingsTransferTests
     [InlineData("https:/user:pw@host/r.git", null)]
     [InlineData("git:secret@host:o/r.git", null)]
     [InlineData("git secret@host.example:o/r.git", null)]
-    // More than one "@", although a user part is read.
+    // More than one "@": left out, whatever the form.
     [InlineData("https://user:p@ss/word@host.example/r.git", null)]
     [InlineData("https://user:p@ss?word@host.example/r.git", null)]
     [InlineData("https://user:p@ss#word@host.example/r.git", null)]
     [InlineData("ssh://git:p@ss/word@host.example/r.git", null)]
-    // Not an absolute URI, and no "@".
-    [InlineData("https://host.example:port/r.git", null)]
-    // The scp form and an address without "@" travel as typed.
     [InlineData("alice@corp.com:token@github.com/o/r.git", null)]
     [InlineData("alice@corp.com:secret@host.example:o/r.git", null)]
-    [InlineData("git@host.example:o/a@b.git", "git@host.example:o/a@b.git")]
+    [InlineData("alice@corp.com:pa/ss@host.example/r.git", null)]
+    [InlineData("alice@corp.com:pa/ss@host.example:o/r.git", null)]
+    [InlineData("git@host.example:a@b.git", null)]
+    // The accepted price of that rule: a harmless "@" in the path of an scp address is left out too.
+    [InlineData("git@host.example:o/a@b.git", null)]
+    // Not an absolute URI, and no "@".
+    [InlineData("https://host.example:port/r.git", null)]
+    // No "@": travels as typed.
     [InlineData("host.example:o/r.git", "host.example:o/r.git")]
     public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string? exported)
     {
