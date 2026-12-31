@@ -6438,7 +6438,7 @@
   "AuditCheckAcc02SummaryFail": "{0} serveurs SMB sur {1} n'exigent pas la signature.",
   "AuditCheckAcc02SummaryFailOne": "{0} serveur SMB sur {1} n'exige pas la signature.",
   "AuditCheckAcc02Error": "\u00c9chec de la v\u00e9rification de la signature SMB : {0}",
-  "AuditCheckAcc03SummarySkip": "Aucun service SNMP trouv\u00e9 \u00e0 v\u00e9rifier.",
+  "AuditCheckAcc03SummarySkip": "Aucun agent SNMP n'a r\u00e9pondu aux communaut\u00e9s par d\u00e9faut (public, private, community), SNMP n'a donc pas \u00e9t\u00e9 test\u00e9.",
   "AuditCheckAcc03SummaryPass": "Aucune cha\u00eene de communaut\u00e9 SNMP par d\u00e9faut accept\u00e9e sur {0} h\u00f4tes.",
   "AuditCheckAcc03SummaryPassOne": "Aucune cha\u00eene de communaut\u00e9 SNMP par d\u00e9faut accept\u00e9e sur {0} h\u00f4te.",
   "AuditCheckAcc03SummaryFail": "{0} h\u00f4tes sur {1} acceptent des communaut\u00e9s SNMP par d\u00e9faut.",

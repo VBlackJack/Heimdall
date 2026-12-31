@@ -6438,7 +6438,7 @@
   "AuditCheckAcc02SummaryFail": "{0} servidores SMB de {1} no requieren firma.",
   "AuditCheckAcc02SummaryFailOne": "{0} servidor SMB de {1} no requiere firma.",
   "AuditCheckAcc02Error": "Fall\u00f3 la comprobaci\u00f3n de firma SMB: {0}",
-  "AuditCheckAcc03SummarySkip": "No se encontraron servicios SNMP que comprobar.",
+  "AuditCheckAcc03SummarySkip": "Ning\u00fan agente SNMP respondi\u00f3 a las comunidades predeterminadas (public, private, community), por lo que no se prob\u00f3 SNMP.",
   "AuditCheckAcc03SummaryPass": "No se aceptaron cadenas de comunidad SNMP predeterminadas en {0} hosts.",
   "AuditCheckAcc03SummaryPassOne": "No se aceptaron cadenas de comunidad SNMP predeterminadas en {0} host.",
   "AuditCheckAcc03SummaryFail": "{0} hosts de {1} aceptan comunidades SNMP predeterminadas.",
