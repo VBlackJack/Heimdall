@@ -32,8 +32,9 @@ namespace Heimdall.App.ViewModels.Settings;
 /// </summary>
 /// <remarks>
 /// A changed FTPS certificate is refused without a prompt, so this is the only way to accept a
-/// renewed one short of editing settings.json. As in the web console panel, the settings are
-/// written first and the pin leaves memory only once that succeeded.
+/// renewed one short of editing settings.json. The pin leaves memory before the settings are
+/// written, so that a connection checking the certificate meanwhile cannot write it back, and it
+/// returns to memory when that write fails.
 /// </remarks>
 public sealed partial class TrustedFtpsCertificatesSettingsViewModel : ObservableObject, IDisposable
 {
@@ -146,21 +147,37 @@ public sealed partial class TrustedFtpsCertificatesSettingsViewModel : Observabl
 
     private async Task RevokeAsync(string key)
     {
-        // Settings written before the host was lower-cased may hold the same pin under
-        // another spelling, which the next start would fold back into the store.
-        await _configManager.MergeSettingAsync(settings =>
-        {
-            foreach (string stored in settings.TrustedFtpsCertificates.Keys
-                .Where(candidate => string.Equals(candidate, key, StringComparison.OrdinalIgnoreCase))
-                .ToList())
-            {
-                settings.TrustedFtpsCertificates.Remove(stored);
-            }
-        }).ConfigureAwait(true);
-
+        FtpsCertificateEntry? forgotten = null;
         if (FtpsCertificateStore.TryParseKey(key, out string host, out int port))
         {
+            forgotten = _store.GetEntry(host, port);
             _store.Remove(host, port);
+        }
+
+        try
+        {
+            // Settings written before the host was lower-cased may hold the same pin under
+            // another spelling, which the next start would fold back into the store.
+            await _configManager.MergeSettingAsync(settings =>
+            {
+                foreach (string stored in settings.TrustedFtpsCertificates.Keys
+                    .Where(candidate => string.Equals(candidate, key, StringComparison.OrdinalIgnoreCase))
+                    .ToList())
+                {
+                    settings.TrustedFtpsCertificates.Remove(stored);
+                }
+            }).ConfigureAwait(true);
+        }
+        catch
+        {
+            // Not saved, so still trusted at the next start: the panel must keep showing it.
+            // A certificate trusted while the write was failing is the newer answer.
+            if (forgotten is not null && _store.GetEntry(host, port) is null)
+            {
+                _store.LoadEntriesFromConfig([KeyValuePair.Create(key, forgotten)]);
+            }
+
+            throw;
         }
     }
 

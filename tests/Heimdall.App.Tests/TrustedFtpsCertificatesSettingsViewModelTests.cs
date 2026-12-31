@@ -111,6 +111,68 @@ public sealed class TrustedFtpsCertificatesSettingsViewModelTests : IDisposable
         Assert.False(vm.IsEmptyStateVisible);
     }
 
+    // A connection to the server checks its certificate between the settings write and the end of
+    // the revocation: the metadata write it raises must not put the pin back.
+    [Fact]
+    public async Task APinRefreshedWhileItIsBeingForgotten_StaysForgotten()
+    {
+        ConfigManager configManager = await ConfigWithAsync("ftp.example.test:21");
+        FtpsCertificateStore store = await LoadStoreAsync(configManager);
+        Task persisted = Task.CompletedTask;
+        store.CertificateTrusted += (key, entry) =>
+            persisted = App.PersistTrustedFtpsCertificateEntryAsync(configManager, key, entry, store);
+        IConfigManager refreshing = AfterMergeConfig.Create(configManager, async () =>
+        {
+            store.RefreshLastSeen("ftp.example.test", 21);
+            await persisted;
+        });
+        var dialog = ConfirmRecorder.Create(answer: true, out _);
+        TrustedFtpsCertificatesSettingsViewModel vm = await CreateAsync(store, refreshing, dialog);
+        vm.Refresh();
+
+        await vm.ForgetCommand.ExecuteAsync(vm.Rows.Single());
+
+        Assert.Null(store.GetEntry("ftp.example.test", 21));
+        AppSettings reloaded = await new ConfigManager(_rootPath).LoadSettingsAsync();
+        Assert.Empty(reloaded.TrustedFtpsCertificates);
+    }
+
+    // A metadata write raised before the pin was forgotten, and run after it.
+    [Fact]
+    public async Task ALateMetadataWrite_DoesNotBringAForgottenPinBack()
+    {
+        ConfigManager configManager = await ConfigWithAsync();
+        var store = new FtpsCertificateStore();
+
+        await App.PersistTrustedFtpsCertificateEntryAsync(
+            configManager, "ftp.example.test:21", Entry("SHA256:AA"), store);
+
+        AppSettings reloaded = await new ConfigManager(_rootPath).LoadSettingsAsync();
+        Assert.Empty(reloaded.TrustedFtpsCertificates);
+    }
+
+    // The messages that send the user to this panel name the tab as the screen does.
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task FtpsMessages_NameTheSettingsTabAsTheScreenDoes(string locale)
+    {
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), locale);
+
+        foreach (string key in new[]
+        {
+            "ErrorFtpsCertificateMismatch",
+            "ErrorFtpsSessionCertificateMismatch",
+            "ErrorFtpsSessionCertificateInvalid",
+            "ErrorFtpsPinnedCertificateInvalid",
+        })
+        {
+            Assert.Contains(localizer["TabSettings"], localizer[key], StringComparison.Ordinal);
+        }
+    }
+
     private async Task<ConfigManager> ConfigWithAsync(params string[] keys)
     {
         var configManager = new ConfigManager(_rootPath);
@@ -157,6 +219,36 @@ public sealed class TrustedFtpsCertificatesSettingsViewModelTests : IDisposable
         DateTimeOffset.UtcNow.AddDays(-1),
         DateTimeOffset.UtcNow.AddYears(1),
         FtpsCertificateSource.UserConfirmed);
+
+    /// <summary>A configuration manager that runs a hook once a settings merge has been written.</summary>
+    public class AfterMergeConfig : DispatchProxy
+    {
+        private IConfigManager _inner = null!;
+        private Func<Task> _afterMerge = null!;
+
+        internal static IConfigManager Create(IConfigManager inner, Func<Task> afterMerge)
+        {
+            IConfigManager proxy = Create<IConfigManager, AfterMergeConfig>();
+            var hook = (AfterMergeConfig)(object)proxy;
+            hook._inner = inner;
+            hook._afterMerge = afterMerge;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            object? result = targetMethod!.Invoke(_inner, args);
+            return targetMethod.Name == nameof(IConfigManager.MergeSettingAsync)
+                ? RunAfterAsync((Task)result!)
+                : result;
+        }
+
+        private async Task RunAfterAsync(Task merge)
+        {
+            await merge;
+            await _afterMerge();
+        }
+    }
 
     /// <summary>A dialog service that answers one confirmation and keeps what it was asked.</summary>
     public class ConfirmRecorder : DispatchProxy

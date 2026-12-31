@@ -88,6 +88,70 @@ public sealed class SftpBrowserCopiedTreeDeleteTests
         Assert.True(server.Exists("/src/proj/a.txt"));
     }
 
+    // The folder is listed once, when its first file is removed: what happens to the second file
+    // after that must still be seen.
+    [Theory]
+    [InlineData(12, 0)]
+    [InlineData(3, 60)]
+    public async Task AFileChangedWhileTheRemovalRuns_StaysWithItsFolder(long size, int secondsLater)
+    {
+        using ScriptedSftpTree server = Pair();
+        server.Removed = path =>
+        {
+            if (path == "/src/proj/a.log")
+            {
+                server.AddFile("/src/proj/b.log", size, DateTime.UnixEpoch.AddSeconds(secondsLater));
+            }
+        };
+
+        await Assert.ThrowsAsync<RemoteCopiedTreeNotRemovedException>(
+            () => RemovePairAsync(server));
+
+        Assert.False(server.Exists("/src/proj/a.log"));
+        Assert.True(server.Exists("/src/proj/b.log"));
+        Assert.True(server.Exists("/src/proj"));
+    }
+
+    [Fact]
+    public async Task AFileReplacedByALinkWhileTheRemovalRuns_Stays()
+    {
+        using ScriptedSftpTree server = Pair();
+        server.AddFile("/src/other.log", 3);
+        server.Removed = path =>
+        {
+            if (path == "/src/proj/a.log")
+            {
+                server.AddLink("/src/proj/b.log");
+                server.LinkTargets["/src/proj/b.log"] = "/src/other.log";
+            }
+        };
+
+        await Assert.ThrowsAsync<RemoteCopiedTreeNotRemovedException>(
+            () => RemovePairAsync(server));
+
+        Assert.True(server.Exists("/src/proj/b.log"));
+        Assert.True(server.Exists("/src/other.log"));
+    }
+
+    private static Task RemovePairAsync(ScriptedSftpTree server)
+        => server.Browser.DeleteUnchangedCopiedTreeAsync(
+                [
+                    new CopiedSourceFile("/src/proj/a.log", 3, DateTime.UnixEpoch),
+                    new CopiedSourceFile("/src/proj/b.log", 3, DateTime.UnixEpoch),
+                ],
+                ["/src/proj"])
+            .WaitAsync(Backstop);
+
+    private static ScriptedSftpTree Pair()
+    {
+        ScriptedSftpTree server = new();
+        server.AddDirectory("/src");
+        server.AddDirectory("/src/proj");
+        server.AddFile("/src/proj/a.log", 3);
+        server.AddFile("/src/proj/b.log", 3);
+        return server;
+    }
+
     private static ScriptedSftpTree Tree()
     {
         ScriptedSftpTree server = new();

@@ -984,6 +984,7 @@
   "SftpSudoBatchStopped": "{0} Root was not tried again for the {1} remaining items that needed it.",
   "SftpSudoBatchStoppedOne": "{0} Root was not tried again for the {1} remaining item that needed it.",
   "SftpCutSourceNotDeleted": "Transfer completed, but the source could not be deleted.",
+  "SftpCutSourceKeptChanged": "Transfer completed. The source changed during the cut and was kept: the copy does not have the latest changes.",
   "SftpCutSourceFolderNotRemoved": "Transfer completed, but the source folder could not be removed. Check it for items that were left behind.",
   "SftpCutSourceRemovalInterrupted": "The copy of {0} is complete, but removing the source was interrupted: part of it may already be deleted. Keep the copy. The paste stopped.",
   "SftpStatusRemovingCutSource": "Removing {0} from the source...",

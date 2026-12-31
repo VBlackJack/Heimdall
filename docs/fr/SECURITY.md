@@ -2503,8 +2503,11 @@ couper est supprimée. Une source SFTP ou FTP ne perd que les fichiers copiés,
 puis chaque dossier copié qui est vide : un fichier ajouté pendant la copie, ou
 un fichier caché qu'une liste FTP ne montrait pas, reste avec son dossier, et le
 volet dit que le dossier source n'a pas pu être supprimé. SFTP conserve aussi un
-fichier dont la taille ou la seconde de modification a changé pendant la copie ;
-FTP ne compare pas. La suppression d'un dossier interrompue (annulation, session
+fichier dont la taille ou la seconde de modification a changé avant que vienne son
+tour d'être supprimé : il redemande chaque fichier au serveur juste avant la
+suppression, de sorte que seule une écriture entre cette réponse et la demande de
+suppression, ou qui conserve les deux valeurs, passe inaperçue. Un fichier seul
+conservé ainsi est signalé comme modifié. FTP ne compare pas. La suppression d'un dossier interrompue (annulation, session
 perdue, délai dépassé) arrête le collage avec son propre avertissement, car une
 partie de la source a peut-être déjà disparu, et laisse l'entrée dans le
 presse-papiers.

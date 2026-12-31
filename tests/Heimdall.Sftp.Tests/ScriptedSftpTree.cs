@@ -75,6 +75,9 @@ internal sealed class ScriptedSftpTree : IDisposable, ISftpExecCommandRunner
     /// <summary>Fails a removal with what this returns for its path, or lets it run on null.</summary>
     public Func<string, Exception?>? RemovalFailure { get; set; }
 
+    /// <summary>What the server resolves a link path to when asked for its canonical form.</summary>
+    public Dictionary<string, string> LinkTargets { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Hook run after an entry has been removed.</summary>
     public Action<string>? Removed { get; set; }
 
@@ -106,7 +109,11 @@ internal sealed class ScriptedSftpTree : IDisposable, ISftpExecCommandRunner
             case "get_IsOpen":
                 return true;
             case "GetCanonicalPath":
-                return args![0];
+                return LinkTargets.GetValueOrDefault((string)args![0]!, (string)args[0]!);
+            case "RequestLStat":
+                return _nodes.TryGetValue((string)args![0]!, out Node? found)
+                    ? Attributes(found)
+                    : throw new SftpPathNotFoundException("missing");
             case "RequestOpenDir":
                 _openFolders[++_nextHandle] = ((string)args![0]!).TrimEnd('/');
                 return BitConverter.GetBytes(_nextHandle);

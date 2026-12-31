@@ -164,8 +164,12 @@ public sealed class FtpsCertificateStore
         }
 
         var updated = existing with { LastSeen = DateTimeOffset.UtcNow };
-        _trustedCertificates[key] = updated;
-        CertificateTrusted?.Invoke(key, updated);
+
+        // Not an assignment: a pin forgotten since the read above must not be added back.
+        if (_trustedCertificates.TryUpdate(key, updated, existing))
+        {
+            CertificateTrusted?.Invoke(key, updated);
+        }
     }
 
     public bool Remove(string host, int port)

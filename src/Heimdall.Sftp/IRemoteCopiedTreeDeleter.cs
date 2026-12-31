@@ -87,14 +87,21 @@ public interface IRemoteCopiedTreeDeleteCapability
 /// </summary>
 public sealed class RemoteCopiedTreeNotRemovedException : IOException
 {
-    /// <summary>Initializes the failure with the number of refused removals.</summary>
+    /// <summary>Initializes the failure with the number of entries that stayed.</summary>
     /// <param name="refusedCount">How many files or directories stayed.</param>
-    public RemoteCopiedTreeNotRemovedException(int refusedCount)
+    /// <param name="changedCount">How many of them are files kept because they changed.</param>
+    public RemoteCopiedTreeNotRemovedException(int refusedCount, int changedCount = 0)
         : base($"{refusedCount} copied files or directories were left on the source.")
     {
         RefusedCount = refusedCount;
+        ChangedCount = changedCount;
     }
 
     /// <summary>Gets how many files or directories stayed.</summary>
     public int RefusedCount { get; }
+
+    /// <summary>
+    /// Gets how many of the files that stayed were kept because they are no longer as copied.
+    /// </summary>
+    public int ChangedCount { get; }
 }

@@ -1382,20 +1382,28 @@ public sealed class SftpBrowser
 
         RememberedListings<ISftpFile> remembered = new();
         int refused = 0;
+        int changed = 0;
 
         foreach ((string path, CopiedSourceFile? asCopied) in files)
         {
-            if (!await TryRemoveCopiedEntryAsync(path, RemoteEntryKind.File, asCopied, remembered, ct)
-                .ConfigureAwait(false))
+            CopiedEntryRemoval removal = await RemoveCopiedEntryAsync(
+                    path, RemoteEntryKind.File, asCopied, remembered, ct)
+                .ConfigureAwait(false);
+            if (removal != CopiedEntryRemoval.Removed)
             {
                 refused++;
+            }
+
+            if (removal == CopiedEntryRemoval.Changed)
+            {
+                changed++;
             }
         }
 
         foreach (string directory in directories)
         {
-            if (!await TryRemoveCopiedEntryAsync(directory, RemoteEntryKind.Directory, null, remembered, ct)
-                .ConfigureAwait(false))
+            if (await RemoveCopiedEntryAsync(directory, RemoteEntryKind.Directory, null, remembered, ct)
+                .ConfigureAwait(false) != CopiedEntryRemoval.Removed)
             {
                 refused++;
             }
@@ -1403,15 +1411,24 @@ public sealed class SftpBrowser
 
         if (refused > 0)
         {
-            throw new RemoteCopiedTreeNotRemovedException(refused);
+            throw new RemoteCopiedTreeNotRemovedException(refused, changed);
         }
     }
 
+    private enum CopiedEntryRemoval
+    {
+        Removed,
+        Refused,
+
+        /// <summary>The file is no longer as it was copied, so it was not asked for.</summary>
+        Changed,
+    }
+
     /// <summary>
-    /// Removes one copied entry through its listed entry; false when it stays. An entry that is
-    /// already gone counts as removed.
+    /// Removes one copied entry through its listed entry. An entry that is already gone counts as
+    /// removed.
     /// </summary>
-    private async Task<bool> TryRemoveCopiedEntryAsync(
+    private async Task<CopiedEntryRemoval> RemoveCopiedEntryAsync(
         string path,
         RemoteEntryKind copiedKind,
         CopiedSourceFile? asCopied,
@@ -1428,26 +1445,30 @@ public sealed class SftpBrowser
                 try
                 {
                     ISftpFile entry = GetEntryWithoutFollowingTarget(client, path, remembered).Entry;
-                    if (GetRemoteEntryKind(entry) != copiedKind
-                        || (asCopied is not null && !IsAsCopied(entry, asCopied)))
+                    if (GetRemoteEntryKind(entry) != copiedKind)
                     {
-                        return false;
+                        return CopiedEntryRemoval.Refused;
+                    }
+
+                    if (asCopied is not null && !IsStillAsCopied(client, entry, asCopied))
+                    {
+                        return CopiedEntryRemoval.Changed;
                     }
 
                     // ISftpFile.Delete acts on the listed entry's own path: SftpClient's deletions
                     // resolve links first, and on a directory it is a plain, non-recursive rmdir.
                     entry.Delete();
-                    return true;
+                    return CopiedEntryRemoval.Removed;
                 }
                 catch (Renci.SshNet.Common.SftpPathNotFoundException)
                 {
-                    return true;
+                    return CopiedEntryRemoval.Removed;
                 }
                 catch (Renci.SshNet.Common.SshException ex) when (ex is not (
                     Renci.SshNet.Common.SshConnectionException
                     or Renci.SshNet.Common.SshOperationTimeoutException))
                 {
-                    return false;
+                    return CopiedEntryRemoval.Refused;
                 }
             }, ct).ConfigureAwait(false);
         }
@@ -1455,6 +1476,19 @@ public sealed class SftpBrowser
         {
             _clientLock.Release();
         }
+    }
+
+    // The listed entry can be as old as the first removal in its folder, so the file is asked for
+    // again when its turn comes: one path resolution and one LSTAT per file, never a new listing.
+    // What is written between this answer and the removal request is still lost. Get resolves a
+    // link first, so a path that now resolves elsewhere is no longer the copied file.
+    // ISftpFile.UpdateStatus is not a refresh: it writes the listed attributes back to the server.
+    private static bool IsStillAsCopied(SftpClient client, ISftpFile listed, CopiedSourceFile copied)
+    {
+        ISftpFile current = client.Get(listed.FullName);
+        return string.Equals(current.FullName, listed.FullName, StringComparison.Ordinal)
+            && GetRemoteEntryKind(current) == RemoteEntryKind.File
+            && IsAsCopied(current, copied);
     }
 
     // SFTP carries whole seconds, while another listing may carry a finer time, and the root
