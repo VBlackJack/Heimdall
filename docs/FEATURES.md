@@ -361,7 +361,7 @@ Changing the interface language also translates what an open tool already shows 
 - Splitter ratio remembered per pane across tab switches; restored on merge from split layout history
 - Split layout persistence (versioned JSON schema): previously paired servers suggested in Command Palette (all servers visible in split mode)
 - **Per-session cancellation**: closing a tab cancels any in-progress split or reconnect operation gracefully (token propagated to SSH/RDP/VNC connection handlers)
-- **Deferred state machine cleanup**: reconnect releases old tunnel/state only after new connection succeeds or definitively fails
+- **State cleanup on reconnect**: the old tunnel reference and state are released before the new connection starts, because both use the same server id
 - **Merge feedback**: status bar message when a busy tool blocks a merge operation
 - Command Palette renders as a WPF `Popup` (own HWND) above RDP/VNC ActiveX surfaces
 - **Bulk operations**: multi-select (Ctrl+Click, Shift+Click) → right-click → bulk connect, duplicate, delete, move to project/folder, edit port, edit username (a WinRM profile keeps its identity mode), edit password (DPAPI-encrypted, with confirmation dialog), and **bulk edit SSH gateway** (credential-free, four explicit outcomes - preserve / force direct / inherit / specific - skipping protocols that do not support gateways)

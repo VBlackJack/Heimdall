@@ -361,7 +361,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
 - Ratio du séparateur mémorisé par volet d'un changement d'onglet à l'autre ; restauré lors d'une fusion à partir de l'historique de disposition
 - Persistance de la disposition des splits (schéma JSON versionné) : les serveurs précédemment appairés sont suggérés dans la palette de commandes (tous les serveurs sont visibles en mode split)
 - **Annulation par session** : fermer un onglet annule proprement toute opération de split ou de reconnexion en cours (jeton propagé aux gestionnaires de connexion SSH/RDP/VNC)
-- **Nettoyage différé de la machine à états** : la reconnexion ne libère l'ancien tunnel/état qu'une fois la nouvelle connexion réussie ou définitivement échouée
+- **Nettoyage de l'état à la reconnexion** : l'ancienne référence de tunnel et l'ancien état sont libérés avant le démarrage de la nouvelle connexion, car les deux utilisent le même identifiant de serveur
 - **Retour sur la fusion** : message dans la barre d'état lorsqu'un outil occupé bloque une opération de fusion
 - La palette de commandes est rendue en `Popup` WPF (HWND propre) au-dessus des surfaces ActiveX RDP/VNC
 - **Opérations en masse** : sélection multiple (Ctrl+Clic, Maj+Clic) → clic droit → connexion groupée, duplication, suppression, déplacement vers un projet/dossier, modification du port, du nom d'utilisateur (un profil WinRM garde son mode d'identité), du mot de passe (chiffré DPAPI, avec boîte de confirmation) et **modification groupée de la passerelle SSH** (sans identifiants, quatre résultats explicites - conserver / forcer en direct / hériter / spécifique - en ignorant les protocoles qui ne gèrent pas les passerelles)

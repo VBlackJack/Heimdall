@@ -379,7 +379,7 @@ ISplitContent (marker interface)
 - `MergeExistingSession` - live reparent with CanClose() check on all source tree leaves (not just primary shim); user feedback when blocked by busy tool
 - `ClosePane` - type-aware cleanup: disconnect/dispose host → set `HostControl=null` → remove pane from tree
 - `CloseAllPanes` - centralized tab teardown: CanClose() gate, cancellation, history, tunnel release, state reset, disposal (called by `ConnectionViewModel.CloseSessionInternal`)
-- `ReconnectPaneAsync` - deferred old state machine cleanup (released only after new connection succeeds); no longer creates self-referential LayoutMemory entries
+- `ReconnectPaneAsync` - the old tunnel reference and state are released before the new connection starts, because both use the same server id; no longer creates self-referential LayoutMemory entries
 - `SwapSplitPanesAsync` - async two-phase swap: detach host controls → await visual tree → swap model → await again → restore (prevents WebView2/ActiveX reparenting race)
 - `ToggleSplitOrientation` - in-place tree mutation
 - `ConnectByProtocolAsync` - unified 8-protocol dispatch with CancellationToken passthrough to all `ConnectionService.Connect*Async` handlers
@@ -411,7 +411,7 @@ ISplitContent (marker interface)
 - `CountLeaves >= 8` gate prevents unbounded tree growth
 - Anti-double-reconnect via `pane.HostControl is null` check (overlay hides button when connection starts)
 - `RemovePane` null subtree guard: promotes sibling instead of assigning null to container children
-- Deferred state machine cleanup in reconnect: old tunnel/state released only after new connection definitively succeeds or fails (prevents state loss on reconnect failure)
+- State machine cleanup in reconnect: the old tunnel reference and state are released before the new connection starts, because both use the same server id (a later release would reset the new state entry)
 - `OriginalServerId` set at pane creation (not post-connection) for proper cleanup if pane closed during async connection
 - `MergeExistingSession` checks all source tree leaves for HostControl presence (not just the primary shim), preventing false merge rejection on split tabs with a disconnected primary
 

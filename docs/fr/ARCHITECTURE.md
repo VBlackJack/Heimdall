@@ -380,7 +380,7 @@ ISplitContent (marker interface)
 - `MergeExistingSession` - reparentage à chaud avec vérification `CanClose()` sur toutes les feuilles de l'arbre source (pas seulement le shim primaire) ; retour utilisateur lorsqu'un outil occupé bloque l'opération
 - `ClosePane` - nettoyage typé : déconnexion/libération de l'hôte → `HostControl=null` → retrait du panneau de l'arbre
 - `CloseAllPanes` - démontage centralisé de l'onglet : contrôle `CanClose()`, annulation, historique, libération des tunnels, remise à zéro de l'état, libération des ressources (appelé par `ConnectionViewModel.CloseSessionInternal`)
-- `ReconnectPaneAsync` - nettoyage différé de l'ancienne machine à états (libérée seulement après le succès de la nouvelle connexion) ; ne crée plus d'entrées LayoutMemory auto-référentielles
+- `ReconnectPaneAsync` - l'ancienne référence de tunnel et l'ancien état sont libérés avant le démarrage de la nouvelle connexion, car les deux utilisent le même identifiant de serveur ; ne crée plus d'entrées LayoutMemory auto-référentielles
 - `SwapSplitPanesAsync` - échange asynchrone en deux phases : détacher les contrôles hôtes → attendre l'arbre visuel → échanger le modèle → attendre de nouveau → restaurer (évite la course de reparentage WebView2/ActiveX)
 - `ToggleSplitOrientation` - mutation d'arbre sur place
 - `ConnectByProtocolAsync` - aiguillage unifié des 8 protocoles avec passage du CancellationToken à tous les gestionnaires `ConnectionService.Connect*Async`
@@ -412,7 +412,7 @@ ISplitContent (marker interface)
 - La barrière `CountLeaves >= 8` empêche une croissance non bornée de l'arbre
 - Anti double reconnexion via le contrôle `pane.HostControl is null` (la surimpression masque le bouton dès le début de la connexion)
 - Garde de sous-arbre nul dans `RemovePane` : promeut le frère au lieu d'assigner null aux enfants du conteneur
-- Nettoyage différé de la machine à états lors d'une reconnexion : l'ancien tunnel/état n'est libéré qu'après le succès ou l'échec définitif de la nouvelle connexion (évite la perte d'état en cas d'échec de reconnexion)
+- Nettoyage de la machine à états lors d'une reconnexion : l'ancienne référence de tunnel et l'ancien état sont libérés avant le démarrage de la nouvelle connexion, car les deux utilisent le même identifiant de serveur (une libération tardive réinitialiserait la nouvelle entrée d'état)
 - `OriginalServerId` défini à la création du panneau (et non après connexion), pour un nettoyage correct si le panneau est fermé pendant la connexion asynchrone
 - `MergeExistingSession` vérifie la présence de HostControl sur toutes les feuilles de l'arbre source (pas seulement le shim primaire), ce qui évite un refus de fusion erroné sur des onglets splittés dont le panneau primaire est déconnecté
 

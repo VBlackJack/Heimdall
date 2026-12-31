@@ -1396,8 +1396,8 @@ public sealed class SplitService : ISplitService
 
     /// <summary>
     /// Releases tunnel reference and tears down state tracking for a previous connection.
-    /// Used by <see cref="ReconnectPaneAsync"/> to defer cleanup until after
-    /// the new connection succeeds (or definitively fails).
+    /// <see cref="ReconnectPaneAsync"/> calls it before the new connection starts: both use
+    /// the same server id, so a later release would reset the new state entry.
     /// </summary>
     private void ReleaseOldConnectionState(string oldServerId)
     {

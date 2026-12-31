@@ -50,6 +50,12 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("README.fr.md", "~267 Mo")]
     [InlineData("docs/ARCHITECTURE.md", "~397 MB")]
     [InlineData("docs/fr/ARCHITECTURE.md", "397 Mo")]
+    [InlineData("docs/ARCHITECTURE.md", "released only after new connection")]
+    [InlineData("docs/fr/ARCHITECTURE.md", "seulement apr\u00e8s le succ\u00e8s de la nouvelle connexion")]
+    [InlineData("docs/fr/ARCHITECTURE.md", "\u00e9tat n'est lib\u00e9r\u00e9 qu'apr\u00e8s")]
+    [InlineData("docs/FEATURES.md", "releases old tunnel/state only after")]
+    [InlineData("docs/fr/FEATURES.md", "ne lib\u00e8re l'ancien tunnel/\u00e9tat qu'une fois")]
+    [InlineData("src/Heimdall.App/Services/SplitService.cs", "to defer cleanup until after")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);
