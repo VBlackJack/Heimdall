@@ -2095,7 +2095,13 @@ d'éviter toute fuite DNS split-horizon.
   l'approbation enregistrée de ses commandes actuelles), la tentative
   s'arrête avant de se connecter, la chaîne prend fin et l'onglet dit que ses
   commandes post-connexion demandent une confirmation ; **Reconnecter** pose la
-  question habituelle. Les étapes ne s'exécutent qu'avec le client intégré :
+  question habituelle. Dans un volet scindé, des étapes post-connexion non
+  approuvées n'arrêtent pas la tentative : le volet se reconnecte, les étapes
+  ne sont pas lancées et la barre d'état le dit. Un volet scindé est ici un
+  terminal qui partage son onglet avec une autre session, ou qui a été échangé
+  avec son panneau SFTP ; un terminal qui n'a que son propre panneau SFTP à côté
+  de lui se comporte comme un onglet normal, où la tentative s'arrête comme
+  ci-dessus. Les étapes ne s'exécutent qu'avec le client intégré :
   un profil OpenSSH ou à client externe dont les seules commandes non
   approuvées sont ses étapes post-connexion se reconnecte quand même ; ces
   clients n'exécutent jamais les étapes. Cas limite connu : quand le client intégré échoue puis que

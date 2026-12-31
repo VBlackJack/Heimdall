@@ -433,16 +433,21 @@ while each attempt runs, and closing it cancels the attempt.
 
 In a split pane and in a **Ctrl+K** tab, the automatic attempts also end at once when the host key
 or the sign-in is refused, or the profile itself cannot connect. Trying again would not help, and a
-refused password sent again and again can lock the account.
+refused password sent again and again can lock the account. In a split pane, a refused or cancelled
+Windows Hello verification ends them too. A terminal with only its own SFTP panel beside it, the usual
+SSH layout, is not a split pane in this sense: it behaves as a normal tab, and a refused sign-in does
+not end its attempts early.
 
 The same goes for a profile whose startup command, `SetEnv` variables, post-connect commands or remote forward you
 have not approved yet: the automatic attempts stop and the tab says its post-connect commands need
 your confirmation. Click **Reconnect** and you are asked, as on any connection. A profile you
 already approved reconnects by itself, and opening your saved sessions at launch still asks.
 
-A split pane, including the terminal beside the SFTP panel, differs for unapproved post-connect
-steps: its automatic attempt still reconnects, the steps are not run, and the status bar says they
-were not allowed. The terminal is then under the login account, without what the steps prepare.
+A split pane differs for unapproved post-connect steps: its automatic attempt still reconnects, the
+steps are not run, and the status bar says they were not allowed. The terminal is then under the login
+account, without what the steps prepare. This is a terminal that shares its tab with another session,
+or that was swapped with its SFTP panel. A terminal with only its own SFTP panel beside it behaves as
+a normal tab: the attempts stop and **Reconnect** asks.
 
 If the reason on screen is not enough, the log will have more.
 
