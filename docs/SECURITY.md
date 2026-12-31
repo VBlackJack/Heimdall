@@ -1869,7 +1869,12 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   `ExecutionConfirmed` flag, or for a shared session the stored approval of
   its current commands) the attempt stops before it connects, the chain ends,
   and the tab says its post-connect commands need confirmation; **Reconnect**
-  asks the usual question. The steps run only on the built-in client, so an
+  asks the usual question. In a split pane, unapproved post-connect steps do
+  not stop the attempt: the pane reconnects, the steps are not run and the
+  status bar says so. A split pane here is a terminal that shares its tab with
+  another session, or that was swapped with its SFTP panel; a terminal with
+  only its own SFTP panel beside it behaves as a normal tab, where the attempt
+  stops as above. The steps run only on the built-in client, so an
   OpenSSH or external-client profile whose only unconfirmed commands are its
   post-connect steps still reconnects; those clients never run the steps.
   Known edge: when the

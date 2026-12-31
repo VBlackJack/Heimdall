@@ -478,7 +478,10 @@ L'onglet reste en place pendant chaque tentative, et le fermer annule la tentati
 Dans un volet scindé et dans un onglet **Ctrl+K**, les tentatives automatiques s'arrêtent aussi
 tout de suite quand la clé d'hôte ou l'authentification est refusée, ou quand le profil lui-même ne
 permet pas la connexion. Réessayer ne servirait à rien, et un mot de passe refusé envoyé en boucle
-peut bloquer le compte.
+peut bloquer le compte. Dans un volet scindé, une vérification Windows Hello refusée ou annulée
+les arrête aussi. Un terminal qui n'a que son propre panneau SFTP à côté de lui, la disposition SSH
+habituelle, n'est pas un volet scindé au sens d'ici : il se comporte comme un onglet normal, et une
+authentification refusée n'arrête pas ses tentatives avant leur terme.
 
 Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv`, les
 commandes post-connexion ou la redirection distante ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
@@ -487,10 +490,12 @@ l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliq
 approuvé se reconnecte tout seul, et l'ouverture de vos sessions enregistrées au lancement pose
 toujours la question.
 
-Un volet scindé, y compris le terminal à côté du panneau SFTP, se comporte autrement pour les
-étapes post-connexion non approuvées : sa tentative automatique se reconnecte quand même, les étapes
-ne sont pas lancées et la barre d'état dit qu'elles n'ont pas été autorisées. Le terminal est alors
-sous le compte de connexion, sans ce que les étapes préparent.
+Un volet scindé se comporte autrement pour les étapes post-connexion non approuvées : sa tentative
+automatique se reconnecte quand même, les étapes ne sont pas lancées et la barre d'état dit qu'elles
+n'ont pas été autorisées. Le terminal est alors sous le compte de connexion, sans ce que les étapes
+préparent. Il s'agit d'un terminal qui partage son onglet avec une autre session, ou qui a été
+échangé avec son panneau SFTP. Un terminal qui n'a que son propre panneau SFTP à côté de lui se
+comporte comme un onglet normal : les tentatives s'arrêtent et **Reconnecter** pose la question.
 
 Si la raison affichée ne suffit pas, le journal en dira davantage.
 

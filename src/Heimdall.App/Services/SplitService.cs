@@ -99,6 +99,15 @@ public sealed class SplitService : ISplitService
     /// </summary>
     internal Action<SessionTabViewModel, string, string, SshSessionResult, bool>? SshPaneConnected { get; set; }
 
+    /// <summary>The failure an automatic pane reconnect records when Windows Hello refuses it.</summary>
+    internal const string WindowsHelloRefusedKey = "WarnWindowsHelloFailed";
+
+    /// <summary>
+    /// Asked once a user-requested reconnect has passed the gate, wired by the session coordinator:
+    /// true when the workspace locked meanwhile and the reconnect now waits for the unlock.
+    /// </summary>
+    internal Func<SessionTabViewModel, SessionPaneModel, bool>? DeferReconnectWhileLocked { get; set; }
+
     // Panes whose user-requested reconnect is waiting on the gate: a second click must not ask again.
     private readonly HashSet<SessionPaneModel> _panesAwaitingGate = [];
 
@@ -814,6 +823,12 @@ public sealed class SplitService : ISplitService
             return;
         }
 
+        // The workspace can lock while the question is open: the pane is then left as it is.
+        if (backgroundPrompts is null && DeferReconnectWhileLocked?.Invoke(session, pane) == true)
+        {
+            return;
+        }
+
         // Save old connection state for cleanup before reconnecting. Reconnects
         // target the same server id, so deferring this until after ConnectAsync
         // can reset the freshly established state machine entry.
@@ -869,7 +884,7 @@ public sealed class SplitService : ISplitService
             if (backgroundPrompts is not null && !await PassesWindowsHelloAsync(settings, ct))
             {
                 ct.ThrowIfCancellationRequested();
-                MarkPaneReconnectFailed(pane, "WarnWindowsHelloFailed", detail: null);
+                MarkPaneReconnectFailed(pane, WindowsHelloRefusedKey, detail: null);
                 return;
             }
 
