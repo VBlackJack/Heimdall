@@ -682,4 +682,52 @@ public class NotesStorageServiceTests : IDisposable
 
         Assert.NotNull(found);
     }
+
+    private const int PastedImageBytes = 2 * 1024 * 1024;
+
+    private static string PastedImage(string needle)
+    {
+        var payload = Convert.ToBase64String(new byte[PastedImageBytes]);
+        return $"![1.00](data:image/png;base64,{payload}{needle}{payload}==)";
+    }
+
+    [Theory]
+    [InlineData("ssh")]
+    [InlineData("vpn")]
+    public async Task Search_DoesNotReadThePayloadOfAPastedImage(string word)
+    {
+        _service.EnsureInitialized();
+        var path = Path.Combine(_testDir, "screens.md");
+        var content = $"# Screens\n\n{PastedImage(word)}\n\n{PastedImage(word)}\n\nthe jump host\n";
+        await _service.SaveNoteAsync(path, content);
+
+        Assert.Empty(await _service.ListNotesAsync(word));
+        Assert.Single(await _service.ListNotesAsync("jump host"));
+        Assert.Equal(content, await _service.LoadNoteAsync(path));
+    }
+
+    [Theory]
+    [InlineData("![1.00](data:image/png;base64,iVBORw0KGgo=)")]
+    [InlineData("![1.00](data:image/png;base64,iVBORw0KGgo= \"a (caption)\")")]
+    public async Task Summary_SkipsALineThatIsOnlyAnImage(string imageLine)
+    {
+        _service.EnsureInitialized();
+        await _service.SaveNoteAsync(Path.Combine(_testDir, "n.md"), $"# T\n\n{imageLine}\n\nfirst words\n");
+
+        var note = Assert.Single(await _service.ListNotesAsync(null));
+
+        Assert.Equal("first words", note.Summary);
+    }
+
+    [Fact]
+    public async Task Summary_DoesNotShowThePayloadOfAnImageInsideALine()
+    {
+        _service.EnsureInitialized();
+        await _service.SaveNoteAsync(
+            Path.Combine(_testDir, "n.md"), "see ![x](data:image/png;base64,iVBORw0KGgo=) here\n");
+
+        var note = Assert.Single(await _service.ListNotesAsync(null));
+
+        Assert.Equal("see ![x](data:image/png;base64,) here", note.Summary);
+    }
 }

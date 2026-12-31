@@ -44,6 +44,8 @@ internal sealed class FakeNotesStorage : INotesStorageService
 
     public string NotesRootPath { get; }
 
+    public event EventHandler<string>? NoteSaved;
+
     public Exception? SaveFailure { get; set; }
 
     /// <summary>The synchronous save reports a write lock it could not take.</summary>
@@ -239,6 +241,7 @@ internal sealed class FakeNotesStorage : INotesStorageService
 
             string target = ResolveWriteTarget(filePath, captured, guard);
             SaveInternal(target, captured);
+            NoteSaved?.Invoke(this, target);
             return target;
         }
         finally
@@ -265,6 +268,7 @@ internal sealed class FakeNotesStorage : INotesStorageService
             OnSaveStarted?.Invoke(content);
             writtenPath = ResolveWriteTarget(filePath, content, guard);
             SaveInternal(writtenPath, content);
+            NoteSaved?.Invoke(this, writtenPath);
             return true;
         }
         finally

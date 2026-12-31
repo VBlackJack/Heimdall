@@ -69,6 +69,9 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
     /// <summary>The second note the conflict notice names, or null when no notice shows.</summary>
     private string? _conflictCopyPath;
+
+    /// <summary>The note the conflict notice says was changed elsewhere.</summary>
+    private string? _conflictOriginalPath;
     private IReadOnlyList<NoteListItem> _allNotes = Array.Empty<NoteListItem>();
     private CancellationTokenSource? _refreshCts;
     private ToolContext? _context;
@@ -97,6 +100,14 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _selectedNotePathDisplay = string.Empty;
     [ObservableProperty] private string _listFooterText = string.Empty;
     [ObservableProperty] private string _conflictNotice = string.Empty;
+    [ObservableProperty] private string _imageNotice = string.Empty;
+
+
+    /// <summary>
+    /// Set by the view. A tab on screen follows what another tab saves; a tab off screen reads
+    /// the file when it comes back.
+    /// </summary>
+    internal bool IsOnScreen { get; set; }
 
     public ObservableCollection<string> AvailableTags { get; } = [];
     public ObservableCollection<NoteTagFilterChip> TagFilters { get; } = [];
@@ -126,6 +137,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         SelectedNotePathDisplay = storage.NotesRootPath;
         ListFooterText = FormatNoteCount(0);
         StatusMessage = L("ToolNotesStatusReady");
+        _storage.NoteSaved += OnNoteSaved;
     }
 
     public string NotesRootPath => _storage.NotesRootPath;
@@ -490,6 +502,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _storage.NoteSaved -= OnNoteSaved;
         _refreshCts?.Cancel();
         _refreshCts?.Dispose();
         GC.SuppressFinalize(this);
@@ -734,7 +747,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     /// </summary>
     private void AdoptConflictCopy(string originalPath, string copyPath, string content)
     {
-        ShowConflictNotice(copyPath);
+        ShowConflictNotice(originalPath, copyPath);
 
         if (!string.Equals(CurrentNotePath, originalPath, StringComparison.Ordinal))
         {
@@ -747,31 +760,61 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         UpdateSelectionMetadata();
     }
 
-    private void ShowConflictNotice(string copyPath)
+    private void ShowConflictNotice(string originalPath, string copyPath)
     {
+        _conflictOriginalPath = originalPath;
         _conflictCopyPath = copyPath;
-        ConflictNotice = string.Format(L("ToolNotesConflictNotice"), _storage.GetRelativePath(copyPath));
+        ConflictNotice = string.Format(
+            L("ToolNotesConflictNotice"),
+            _storage.GetRelativePath(copyPath),
+            _storage.GetRelativePath(originalPath));
     }
 
-    /// <summary>Keeps the notice naming the second note after it was renamed or moved.</summary>
+    /// <summary>Keeps the notice naming both notes after one of them was renamed or moved.</summary>
     private void RenameInConflictNotice(string oldPath, string newPath)
     {
-        if (string.Equals(_conflictCopyPath, oldPath, StringComparison.OrdinalIgnoreCase))
+        if (_conflictOriginalPath is not { } original || _conflictCopyPath is not { } copy)
         {
-            ShowConflictNotice(newPath);
+            return;
+        }
+
+        if (string.Equals(copy, oldPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowConflictNotice(original, newPath);
+        }
+        else if (string.Equals(original, oldPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowConflictNotice(newPath, copy);
         }
     }
 
     [RelayCommand]
     private void DismissConflictNotice()
     {
+        _conflictOriginalPath = null;
         _conflictCopyPath = null;
         ConflictNotice = string.Empty;
     }
 
+    [RelayCommand]
+    private void DismissImageNotice() => ImageNotice = string.Empty;
+
+    private void OnNoteSaved(object? sender, string path)
+    {
+        // Raised on the thread that wrote, which is not always the UI one. This tab's own save
+        // ends here too: it is still dirty then, or already holds what the file holds.
+        _ = _uiDispatcher.InvokeAsync(async () =>
+        {
+            if (!_disposed && IsOnScreen && IsCurrentNote(path))
+            {
+                await ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+            }
+        });
+    }
+
     /// <summary>
-    /// Shows what the file of a clean open note holds now, for a tab coming back on screen: the
-    /// same note may have been edited in another tab meanwhile.
+    /// Shows what the file of a clean open note holds now, for a tab coming back on screen or
+    /// told that the note was saved: the same note may have been edited in another tab.
     /// </summary>
     internal async Task ReloadIfChangedOnDiskAsync()
     {
@@ -783,6 +826,10 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         await _noteMutationGate.WaitAsync().ConfigureAwait(true);
         try
         {
+            // Text typed and not reported by the editor yet is an edit too: the reload below
+            // must not replace it.
+            await FlushPendingEditorAsync().ConfigureAwait(true);
+
             // Read after the wait: another note may have been opened meanwhile.
             if (_disposed || IsDirty || CurrentNotePath is not { } path)
             {
@@ -1324,6 +1371,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
 
             var content = await _storage.LoadNoteAsync(filePath).ConfigureAwait(true);
+            ImageNotice = string.Empty;
             CurrentMarkdown = content;
             IsDirty = false;
             SelectedNote = FindNodeByPath(Notes, filePath);
@@ -1345,6 +1393,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
     private Task ClearCurrentNoteAsync()
     {
+        ImageNotice = string.Empty;
         CurrentMarkdown = string.Empty;
         IsDirty = false;
         SelectedNote = null;

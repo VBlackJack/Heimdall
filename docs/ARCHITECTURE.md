@@ -942,8 +942,8 @@ The Notes tool (#34) provides a local-first Markdown editing experience inspired
 - **Selection**: `MilkdownEditorControl.IsAvailable` checks for `index.html` asset; `IsHostInitialized` verifies WebView2 host was created; WebView2 init deferred to `Loaded` event via `WaitUntilLoadedAsync()` dispatcher yield. Falls back to AvalonEdit if `!IsHostInitialized` after `InitializeAsync()`.
 
 **C# ↔ JS bridge** (`MilkdownEditorControl`):
-- JS → C#: `ready`, `change { markdown, dirty }`, `open-link { payload }`
-- C# → JS: `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`
+- JS → C#: `ready`, `change { markdown, dirty }`, `open-link { payload }`, `image-rejected { reason, limitBytes }`
+- C# → JS: `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`, `flush`
 - Content sync via `ContentChanged` event (debounced 200ms on JS side)
 - Theme: Dracula palette in dark mode via Crepe `--crepe-*` CSS tokens (removed legacy `@milkdown/theme-nord`). AvalonEdit highlighting uses matching Dracula colors
 

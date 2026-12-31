@@ -5486,7 +5486,7 @@
   "ToolNotesStatusMoved": "Moved: {0}",
   "ToolNotesConflictSuffix": "conflict copy",
   "ToolNotesConflictTitle": "Note kept as a second copy",
-  "ToolNotesConflictNotice": "This note was changed or removed elsewhere since it was opened here. Your text was saved as a second note: {0}. The other version was not overwritten.",
+  "ToolNotesConflictNotice": "The note {1} was changed or removed elsewhere since it was opened here. Your text was saved as a second note: {0}. The other version was not overwritten.",
   "ToolNotesNewFolder": "New Folder",
   "ToolNotesNewFolderPrompt": "Enter folder name:",
   "ToolNotesMarkdownHelpBtn": "Markdown",

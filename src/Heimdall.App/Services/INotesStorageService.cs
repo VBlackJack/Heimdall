@@ -40,6 +40,12 @@ public interface INotesStorageService
 
     void EnsureInitialized();
 
+    /// <summary>
+    /// Raised with the path a save has written, on the thread that wrote it, so another tab
+    /// holding that note can read it again.
+    /// </summary>
+    event EventHandler<string>? NoteSaved;
+
     Task<IReadOnlyList<NoteListItem>> ListNotesAsync(
         string? searchText,
         NoteSortOrder sortOrder = NoteSortOrder.DateDescending,
