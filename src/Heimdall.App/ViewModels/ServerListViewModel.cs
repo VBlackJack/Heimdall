@@ -3145,7 +3145,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
 
         var host = server.RemoteServer;
-        var port = server.RemotePort;
+        var port = server.EffectivePort;
 
         // Do not guess a port: a server without one cannot be probed deterministically.
         if (port <= 0)
@@ -3172,8 +3172,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// </summary>
     internal static string BuildAddress(ServerItemViewModel server)
     {
-        return server.RemotePort > 0
-            ? $"{server.RemoteServer}:{server.RemotePort}"
+        return server.EffectivePort > 0
+            ? $"{server.RemoteServer}:{server.EffectivePort}"
             : server.RemoteServer;
     }
 
@@ -3188,8 +3188,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             ? server.RemoteServer
             : $"{server.Username}@{server.RemoteServer}";
 
-        var portSuffix = server.RemotePort > 0 && server.RemotePort != DefaultSshPort
-            ? $" -p {server.RemotePort}"
+        var portSuffix = server.EffectivePort > 0 && server.EffectivePort != DefaultSshPort
+            ? $" -p {server.EffectivePort}"
             : string.Empty;
 
         return $"ssh {target}{portSuffix}";

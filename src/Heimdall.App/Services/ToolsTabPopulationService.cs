@@ -907,7 +907,7 @@ public sealed class ToolsTabPopulationService
         if (descriptor.IsRecipe)
         {
             var recipeHost = GetInheritedToolTargetHost(vm);
-            var recipePort = vm.ServerList.SelectedServer?.RemotePort;
+            var recipePort = vm.ServerList.SelectedServer?.EffectivePort;
             return recipeHost is null
                 ? null
                 : new ToolContext(TargetHost: recipeHost, TargetPort: recipePort > 0 ? recipePort : null);

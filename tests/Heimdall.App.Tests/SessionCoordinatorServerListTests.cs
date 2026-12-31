@@ -185,6 +185,45 @@ public sealed partial class SessionCoordinatorPreMountTests
             folder.SubFolders.Select(child => child.FullPath).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task RecipeContext_ForAnSshSession_TakesTheSshPort()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SSH");
+        server.SshPort = 2222;
+        await harness.PersistServerAsync(server);
+        harness.Main.ServerList.SelectedServer = Row(harness, server.Id);
+        ToolDescriptor recipe = new(
+            "RCP:demo", ToolCategory.Network, "ToolCategoryNetwork", "Demo", null, ["demo"], false,
+            RecipeAuthor: "author");
+
+        ToolContext? context = ToolsTabPopulationService.CreateInheritedToolContext(recipe, harness.Main);
+
+        Assert.Equal(2222, context?.TargetPort);
+    }
+
+    [Fact]
+    public async Task TestReachability_ForAnSshSession_ProbesTheSshPort()
+    {
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto server = harness.CreateServer("SSH");
+        server.RemoteServer = IPAddress.Loopback.ToString();
+        server.SshPort = port;
+        await harness.PersistServerAsync(server);
+        List<string> statuses = [];
+        harness.Main.ServerList.StatusMessageRequested += statuses.Add;
+
+        await harness.Main.ServerList.TestReachabilityCommand.ExecuteAsync(Row(harness, server.Id));
+
+        Assert.Equal(
+            harness.Main.GetLocalizer().Format(
+                "StatusReachabilityTesting", server.RemoteServer, port),
+            statuses[0]);
+    }
+
     private static SessionTabViewModel AddTabOf(TestHarness harness, ServerProfileDto server, string sessionId)
     {
         SessionTabViewModel tab = harness.Main.Connection.AddSession(sessionId, server.DisplayName, "SFTP");
