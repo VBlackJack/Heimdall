@@ -226,6 +226,7 @@ public sealed class ProfileImportService(
 
         if ((result.ImportedCount > 0 || result.ReplacedCount > 0)
             && result.GatewayOrphanCount == 0
+            && result.PasswordsClearedCount == 0
             && sanitizationWarnings.Count == 0)
         {
             _dialogService.ShowInfo(_localizer["ImportDialogTitle"], fullSummary);
@@ -243,6 +244,7 @@ public sealed class ProfileImportService(
             ReplacedCount = result.ReplacedCount,
             RenamedCount = result.RenamedCount,
             SkippedCount = result.SkippedCount,
+            PasswordsClearedCount = result.PasswordsClearedCount,
             GatewayCreatedCount = result.GatewayCreatedCount,
             GatewayMergedCount = result.GatewayMergedCount,
             GatewayOrphanCount = result.GatewayOrphanCount,
@@ -377,6 +379,9 @@ public sealed class ProfileImportService(
             var renamedCount = 0;
             var skippedCount = 0;
 
+            // Each replacement of this batch, with the saved profile whose place it took.
+            Dictionary<ServerProfileDto, ServerProfileDto> replacedProfiles = new(ReferenceEqualityComparer.Instance);
+
             foreach (RdpImportSelectionEntry selectionEntry in selection.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -414,6 +419,15 @@ public sealed class ProfileImportService(
                             candidate.Id = BuildUniqueId(
                                 inventory[existingIndex].Id,
                                 inventory.Where((_, index) => index != existingIndex).ToList());
+
+                            // Two rows of one file can name the same profile: the saved one stays
+                            // the reference, not the row that replaced it first.
+                            if (!replacedProfiles.Remove(inventory[existingIndex], out ServerProfileDto? saved))
+                            {
+                                saved = inventory[existingIndex];
+                            }
+
+                            replacedProfiles[candidate] = saved;
                             inventory[existingIndex] = candidate;
                             appliedServers.Add(candidate);
                             replacedCount++;
@@ -447,6 +461,11 @@ public sealed class ProfileImportService(
                 ApplyGatewayIdMap(appliedServers, gatewayReconciliation.GatewayIdMap);
             }
 
+            // After the gateway map: the identifier the file carried can end up naming another
+            // gateway, and the route is part of what a saved password was given for.
+            int passwordsClearedCount = replacedProfiles.Sum(
+                pair => ReplacedProfileSecrets.CarryOver(pair.Value, pair.Key, settings.GroupDefaults));
+
             return (
                 Result: new ProfileImportResult
                 {
@@ -455,6 +474,7 @@ public sealed class ProfileImportService(
                     ReplacedCount = replacedCount,
                     RenamedCount = renamedCount,
                     SkippedCount = skippedCount,
+                    PasswordsClearedCount = passwordsClearedCount,
                     GatewayCreatedCount = gatewayReconciliation.CreatedCount,
                     GatewayMergedCount = gatewayReconciliation.MergedCount,
                     GatewayOrphanCount = gatewayReconciliation.OrphanReferences.Count,
@@ -505,13 +525,19 @@ public sealed class ProfileImportService(
         ProfileImportResult result,
         IReadOnlyList<string> sanitizationWarnings)
     {
+        List<string> passwordWarnings = result.PasswordsClearedCount == 0
+            ? []
+            : [_localizer.FormatCount(
+                result.PasswordsClearedCount,
+                "ImportWarningPasswordsClearedOne",
+                "ImportWarningPasswordsCleared",
+                result.PasswordsClearedCount)];
+
         if (result.GatewayCreatedCount == 0 &&
             result.GatewayMergedCount == 0 &&
             result.GatewayOrphanCount == 0)
         {
-            return sanitizationWarnings.Count == 0
-                ? profileSummary
-                : string.Join(Environment.NewLine, [profileSummary, .. sanitizationWarnings]);
+            return string.Join(Environment.NewLine, [profileSummary, .. sanitizationWarnings, .. passwordWarnings]);
         }
 
         List<string> lines =
@@ -524,6 +550,7 @@ public sealed class ProfileImportService(
                 result.GatewayOrphanCount)
         ];
         lines.AddRange(sanitizationWarnings);
+        lines.AddRange(passwordWarnings);
 
         if (result.GatewayCreatedCount > 0)
         {

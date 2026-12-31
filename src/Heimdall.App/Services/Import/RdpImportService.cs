@@ -763,7 +763,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
         || !SameHost(stored.RdpGateway, replaced.RdpGateway)
         || !SameAccount(stored, replaced);
 
-    private static bool SameHost(string? left, string? right) =>
+    internal static bool SameHost(string? left, string? right) =>
         string.Equals(NormalizeHost(left), NormalizeHost(right), StringComparison.OrdinalIgnoreCase);
 
     // One spelling per host: brackets and compression of an IPv6 literal are not a change.
@@ -771,7 +771,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
 
     private static int EffectivePort(int port) => port > 0 ? port : Heimdall.Core.Models.DefaultPorts.Rdp;
 
-    private static bool SameAccount(ServerProfileDto left, ServerProfileDto right)
+    internal static bool SameAccount(ServerProfileDto left, ServerProfileDto right)
     {
         (string leftDomain, string leftUser) = SplitAccount(left);
         (string rightDomain, string rightUser) = SplitAccount(right);
