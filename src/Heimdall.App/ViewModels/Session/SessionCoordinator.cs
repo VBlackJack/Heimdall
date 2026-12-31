@@ -3590,6 +3590,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     var connectResult = await _main.ServerList.ConnectionService
                         .ConnectSftpAsync(sftpProfile, settings, shell.ResolvedHostKeyVerifier, uploadCt)
                         .ConfigureAwait(true);
+                    // Owned before the check: the session can end while this connect completes.
+                    transientSession = connectResult.Session;
                     uploadCt.ThrowIfCancellationRequested();
 
                     if (!connectResult.Success || connectResult.Session is not SftpSessionBundle bundle)
@@ -3600,7 +3602,6 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                         return;
                     }
 
-                    transientSession = bundle;
                     browser = bundle.Browser;
                 }
 

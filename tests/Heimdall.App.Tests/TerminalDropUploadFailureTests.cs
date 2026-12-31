@@ -122,6 +122,22 @@ public class TerminalDropUploadFailureTests
             "InvokeOnUi(()=>_main.StatusText=_localizer.Format(");
     }
 
+    // A session can end while the upload's own SFTP connect is completing: the connection is
+    // owned before the cancellation is checked, or nothing would close it.
+    [Fact]
+    public void TheUploadConnection_IsOwnedBeforeTheCancellationIsChecked()
+    {
+        string method = Flatten(SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "ViewModels", "Session", "SessionCoordinator.cs"),
+            "private async Task UploadDroppedFilesToTerminalAsync("));
+
+        SourceStatements.AssertStatementChain(
+            method,
+            "try",
+            "if(browserisnull)",
+            "transientSession=connectResult.Session;uploadCt.ThrowIfCancellationRequested();");
+    }
+
     // The view disposes its session with Disconnect, and a server drop announces the same way.
     [Fact]
     public void TheEndOfTheShellSession_CancelsTheUpload()
