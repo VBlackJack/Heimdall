@@ -373,14 +373,36 @@ public sealed class LoggingRemoteBrowser
             IReadOnlyList<string> filePaths,
             IReadOnlyList<string> directoryPaths,
             CancellationToken ct = default)
+            => RunRemovalAsync(
+                () => _inner.DeleteCopiedTreeAsync(filePaths, directoryPaths, ct),
+                filePaths.FirstOrDefault(),
+                directoryPaths,
+                ct);
+
+        /// <inheritdoc />
+        public Task DeleteUnchangedCopiedTreeAsync(
+            IReadOnlyList<CopiedSourceFile> files,
+            IReadOnlyList<string> directoryPaths,
+            CancellationToken ct = default)
+            => RunRemovalAsync(
+                () => _inner.DeleteUnchangedCopiedTreeAsync(files, directoryPaths, ct),
+                files.FirstOrDefault()?.Path,
+                directoryPaths,
+                ct);
+
+        private Task RunRemovalAsync(
+            Func<Task> removal,
+            string? firstFilePath,
+            IReadOnlyList<string> directoryPaths,
+            CancellationToken ct)
         {
             // The shortest directory path is the root of a copied tree; a single file has none.
             string root = directoryPaths.MinBy(static path => path.Length)
-                ?? filePaths.FirstOrDefault()
+                ?? firstFilePath
                 ?? string.Empty;
 
             return _owner.RunLoggedAsync(
-                () => _inner.DeleteCopiedTreeAsync(filePaths, directoryPaths, ct),
+                removal,
                 ms => SessionOperationRecord.Delete.Success(_owner._protocol, _owner._host, root, ms),
                 ms => SessionOperationRecord.Delete.Cancelled(_owner._protocol, _owner._host, root, ms),
                 (ms, category) => SessionOperationRecord.Delete.Error(

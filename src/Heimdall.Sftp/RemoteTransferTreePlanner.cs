@@ -58,6 +58,11 @@ public sealed record RemoteTransferPlan(
     /// in no operation, so a plan that carries any must never authorise deleting its source.
     /// </summary>
     public int RefusedRemoteNameCount { get; init; }
+
+    /// <summary>
+    /// Every source file of the plan as it was listed, so that a cut can tell that one changed.
+    /// </summary>
+    public IReadOnlyList<CopiedSourceFile> SourceFiles { get; init; } = [];
 }
 
 /// <summary>
@@ -114,6 +119,7 @@ public static class RemoteTransferTreePlanner
 
         var ops = new List<RemoteTransferOp>();
         var skippedUnsupportedPaths = new List<string>();
+        var sourceFiles = new List<CopiedSourceFile>();
         var refused = new RefusedCounter();
         foreach (SftpFileInfo root in roots)
         {
@@ -124,12 +130,17 @@ public static class RemoteTransferTreePlanner
                 depth: 0,
                 ops,
                 skippedUnsupportedPaths,
+                sourceFiles,
                 refused,
                 ct)
                 .ConfigureAwait(false);
         }
 
-        return new RemoteTransferPlan(ops, skippedUnsupportedPaths) { RefusedRemoteNameCount = refused.Count };
+        return new RemoteTransferPlan(ops, skippedUnsupportedPaths)
+        {
+            RefusedRemoteNameCount = refused.Count,
+            SourceFiles = sourceFiles,
+        };
     }
 
     private sealed class RefusedCounter
@@ -144,6 +155,7 @@ public static class RemoteTransferTreePlanner
         int depth,
         List<RemoteTransferOp> ops,
         List<string> skippedUnsupportedPaths,
+        List<CopiedSourceFile> sourceFiles,
         RefusedCounter refused,
         CancellationToken ct)
     {
@@ -171,6 +183,7 @@ public static class RemoteTransferTreePlanner
         if (!entry.IsDirectory)
         {
             ops.Add(new RemoteTransferOp(RemoteTransferOpKind.TransferFile, entry.FullPath, remotePath));
+            sourceFiles.Add(new CopiedSourceFile(entry.FullPath, entry.Size, entry.LastModified));
             return;
         }
 
@@ -187,6 +200,7 @@ public static class RemoteTransferTreePlanner
                 depth + 1,
                 ops,
                 skippedUnsupportedPaths,
+                sourceFiles,
                 refused,
                 ct)
                 .ConfigureAwait(false);

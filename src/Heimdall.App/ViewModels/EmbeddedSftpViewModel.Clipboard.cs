@@ -780,9 +780,9 @@ public sealed partial class EmbeddedSftpViewModel
             }
             else
             {
-                await copiedTreeDeleter.DeleteCopiedTreeAsync(
-                        CopiedSourcePaths(plan, RemoteTransferOpKind.TransferFile),
-                        CopiedSourcePaths(plan, RemoteTransferOpKind.MakeDirectory),
+                await copiedTreeDeleter.DeleteUnchangedCopiedTreeAsync(
+                        plan.SourceFiles,
+                        CopiedSourceDirectories(plan),
                         ct)
                     .ConfigureAwait(false);
             }
@@ -821,8 +821,11 @@ public sealed partial class EmbeddedSftpViewModel
         }
     }
 
-    private static List<string> CopiedSourcePaths(RemoteTransferPlan plan, RemoteTransferOpKind kind)
-        => plan.Ops.Where(op => op.Kind == kind).Select(op => op.SourceRemotePath).ToList();
+    private static List<string> CopiedSourceDirectories(RemoteTransferPlan plan)
+        => plan.Ops
+            .Where(op => op.Kind == RemoteTransferOpKind.MakeDirectory)
+            .Select(op => op.SourceRemotePath)
+            .ToList();
 
     private bool CanPasteClipboard(SftpClipboardContent clipboard)
     {
