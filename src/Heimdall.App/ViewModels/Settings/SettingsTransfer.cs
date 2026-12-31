@@ -16,6 +16,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Recipes;
 
@@ -46,7 +47,7 @@ internal sealed record SettingsTransferChange(string Key, JsonNode? Before, Json
 /// under the user's own profile is machine-specific and is left out unless the user asks for it.
 /// The same allow-list filters an import, so a hand-edited file cannot slip a PIN hash in.</para>
 /// </remarks>
-internal static class SettingsTransfer
+internal static partial class SettingsTransfer
 {
     /// <summary>The value of <see cref="FormatProperty"/> in a settings file.</summary>
     internal const string FormatName = "heimdall-settings";
@@ -235,12 +236,11 @@ internal static class SettingsTransfer
     }
 
     /// <summary>
-    /// The repository address with any "user:token@" taken out. The access token itself is held back
-    /// from the file; a token typed into the address travelled with it in clear. An SSH address
-    /// keeps its user name, without which it no longer connects, and loses the password only.
-    /// Null, leaving the address out, when a "://" address is not an absolute URI or has an "@" after
-    /// its authority: an unescaped "@", "/", "?" or "#" in a password leaves no sure place to cut.
-    /// Null too when it holds an "@" but no user part is read, as behind a "url:" or "gcrypt::" prefix.
+    /// The repository address as a settings file may carry it, or null to leave it out. An allow-list:
+    /// an address with no "@", or in the scp form user@host:path, travels as typed; a "://" address
+    /// with a single "@" and a user part .NET reads loses its credentials (SSH keeps the user name,
+    /// without which it no longer connects, and loses the password only). Anything else is left out,
+    /// as is a "://" address that is not an absolute URI.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
@@ -250,18 +250,23 @@ internal static class SettingsTransfer
         }
 
         string address = scalar.GetValue<string>();
+        bool hasScheme = address.Contains(Uri.SchemeDelimiter, StringComparison.Ordinal);
         bool parsed = Uri.TryCreate(address, UriKind.Absolute, out Uri? uri);
-        if (address.Contains(Uri.SchemeDelimiter, StringComparison.Ordinal)
-            && (!parsed
-                || HasAtAfterAuthority(address)
-                || (string.IsNullOrEmpty(uri!.UserInfo) && address.Contains('@', StringComparison.Ordinal))))
+        if (hasScheme && !parsed)
         {
             return null;
         }
 
-        if (uri is null || string.IsNullOrEmpty(uri.UserInfo))
+        if (!address.Contains('@', StringComparison.Ordinal) || ScpAddress().IsMatch(address))
         {
             return value.DeepClone();
+        }
+
+        if (!hasScheme
+            || address.AsSpan().Count('@') != 1
+            || string.IsNullOrEmpty(uri!.UserInfo))
+        {
+            return null;
         }
 
         if (uri.Scheme == Uri.UriSchemeSsh)
@@ -280,13 +285,9 @@ internal static class SettingsTransfer
         return JsonValue.Create(builder.Uri.ToString());
     }
 
-    /// <summary>Whether a "://" address has an "@" past the first "/", "\", "?" or "#" after its scheme.</summary>
-    private static bool HasAtAfterAuthority(string address)
-    {
-        int start = address.IndexOf(Uri.SchemeDelimiter, StringComparison.Ordinal) + Uri.SchemeDelimiter.Length;
-        int end = address.AsSpan(start).IndexOfAny("/\\?#");
-        return end >= 0 && address.AsSpan(start + end).Contains('@');
-    }
+    /// <summary>user@host:path, where what follows the ":" does not start with "//".</summary>
+    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:(?!//)", RegexOptions.CultureInvariant)]
+    private static partial Regex ScpAddress();
 
     /// <summary>
     /// The list of switched-off packs a settings file would set, with the Recipes pack kept in it when

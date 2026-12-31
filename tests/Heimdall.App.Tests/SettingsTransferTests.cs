@@ -312,6 +312,22 @@ public sealed class SettingsTransferTests
     [InlineData("origin:https://user:tok@host.example/r.git", null)]
     [InlineData("gcrypt::https://user:tok@host.example/r.git", null)]
     [InlineData("gcrypt::https://host.example/r.git", "gcrypt::https://host.example/r.git")]
+    // Neither a "://" address nor user@host:path, so nothing says which part is secret.
+    [InlineData("user:token@github.com/o/r.git", null)]
+    [InlineData("ghp_token@github.com/o/r.git", null)]
+    [InlineData("https:/user:pw@host/r.git", null)]
+    [InlineData("git:secret@host:o/r.git", null)]
+    [InlineData("git secret@host.example:o/r.git", null)]
+    // More than one "@", although a user part is read.
+    [InlineData("https://user:p@ss/word@host.example/r.git", null)]
+    [InlineData("https://user:p@ss?word@host.example/r.git", null)]
+    [InlineData("https://user:p@ss#word@host.example/r.git", null)]
+    [InlineData("ssh://git:p@ss/word@host.example/r.git", null)]
+    // Not an absolute URI, and no "@".
+    [InlineData("https://host.example:port/r.git", null)]
+    // The scp form and an address without "@" travel as typed.
+    [InlineData("git@host.example:o/a@b.git", "git@host.example:o/a@b.git")]
+    [InlineData("host.example:o/r.git", "host.example:o/r.git")]
     public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string? exported)
     {
         AppSettings settings = new() { CmdLibGitSyncUrl = typed };
