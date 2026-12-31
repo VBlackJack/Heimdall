@@ -19,8 +19,10 @@ npm run build
 ```
 
 `npm test` runs node's own test runner over `test/`: the logic that decides when a note counts
-as edited (`src/user-edit.js`, `src/change-notifier.js`) and how a `[[note link]]` is written back
-to the file (`src/wiki-link-markdown.js`). CI runs it before the .NET tests. The two
+as edited (`src/user-edit.js`, `src/change-notifier.js`), how a `[[note link]]` is written back
+to the file (`src/wiki-link-markdown.js`), which images are stored in a note
+(`src/image-upload.js`) and what the context menu runs (`src/format-actions.js`). CI runs it
+before the .NET tests. The two
 `mdast-util-*` dev dependencies are in the lock only for those tests; the bundle already carries
 the same versions through Milkdown.
 
