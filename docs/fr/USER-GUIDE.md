@@ -430,8 +430,8 @@ machine d'un côté, la machine distante de l'autre.
   libérée par un lancement précédent n'est pas couverte.
 
 > La suppression dans l'explorateur de fichiers local est **définitive**. Elle n'utilise pas la
-> Corbeille, et un dossier part avec tout ce qu'il contient. La confirmation le dit ; lisez-la
-> avant de cliquer sur oui.
+> Corbeille, et un dossier part avec tout ce qu'il contient. Une seule confirmation couvre toute
+> la sélection et le dit ; **Entrée** l'annule : choisissez **Supprimer** pour continuer.
 
 ---
 

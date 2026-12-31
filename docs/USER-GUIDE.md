@@ -389,7 +389,8 @@ remote machine on the other.
   server, and a copy released by an earlier run is not covered.
 
 > Deleting in the local file browser is **permanent**. It does not use the Recycle Bin, and a
-> folder goes with everything inside it. The confirmation says so; read it before clicking yes.
+> folder goes with everything inside it. One confirmation covers the whole selection and says so;
+> **Enter** cancels it, so choose **Delete** to go ahead.
 
 ---
 
