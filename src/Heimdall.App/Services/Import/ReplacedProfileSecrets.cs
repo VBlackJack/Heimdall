@@ -69,6 +69,8 @@ internal static class ReplacedProfileSecrets
                 && RdpImportService.SameAccount(before, after),
             ref cleared);
 
+        string? sshPasswordFromFile = replacement.SshPasswordEncrypted;
+
         // A legacy profile with a key file stores the passphrase in the password field.
         replacement.SshPasswordEncrypted = Carry(
             replaced.SshPasswordEncrypted,
@@ -86,6 +88,17 @@ internal static class ReplacedProfileSecrets
                 replacement.SshKeyPassphraseEncrypted,
                 sameKey,
                 ref cleared) ?? string.Empty;
+        }
+
+        // The same holds for a login password kept from a profile that had no key file and
+        // declared no field, once the replacement has a key, its own or its folder's.
+        bool keptSshPassword = string.IsNullOrEmpty(sshPasswordFromFile)
+            && !string.IsNullOrEmpty(replacement.SshPasswordEncrypted);
+        if (keptSshPassword
+            && !before.UsesLegacySshCredentialMapping
+            && Effective(replacement, groupDefaults).UsesLegacySshCredentialMapping)
+        {
+            replacement.SshKeyPassphraseEncrypted = string.Empty;
         }
 
         replacement.SshProxyPasswordEncrypted = Carry(

@@ -1121,6 +1121,56 @@ public sealed class ProfileImportServiceTests
         Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
     }
 
+    // A password-only profile saved without a passphrase field must not be read as a legacy one
+    // once it gains a key file: the login password would be tried as the key passphrase.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportFromPathAsync_Json_ReplaceThatAddsAKey_KeepsThePasswordAsALoginPassword(
+        bool keyFromFolder)
+    {
+        const string keyPath = @"C:\keys\added";
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveSettingsAsync(new AppSettings
+        {
+            GroupDefaults = new Dictionary<string, GroupDefaultsDto>
+            {
+                ["Keys"] = new GroupDefaultsDto { SshKeyPath = keyPath }
+            }
+        });
+        ServerProfileDto saved = new()
+        {
+            Id = "s",
+            DisplayName = "S",
+            ConnectionType = "SSH",
+            RemoteServer = "ssh.example.com",
+            SshPort = 22,
+            SshPasswordEncrypted = "enc-ssh"
+        };
+        await fixture.ConfigManager.SaveServersAsync([saved]);
+        Assert.False(Assert.Single(await fixture.ConfigManager.LoadServersAsync()).HasSshKeyPassphraseEncryptedField);
+        ServerProfileDto edited = new()
+        {
+            Id = "s",
+            DisplayName = "S",
+            ConnectionType = "SSH",
+            RemoteServer = "ssh.example.com",
+            SshPort = 22,
+            Group = keyFromFolder ? "Keys" : null,
+            SshKeyPath = keyFromFolder ? null : keyPath
+        };
+        string path = await fixture.WriteExportAsync("replace.json", [edited]);
+
+        await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        GroupDefaultsDto.ApplyInherited(server, (await fixture.ConfigManager.LoadSettingsAsync()).GroupDefaults);
+        Assert.Equal(keyPath, server.SshKeyPath);
+        Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
+        Assert.False(server.UsesLegacySshCredentialMapping);
+    }
+
     private static ServerProfileDto ExportedSshProfile() => new()
     {
         Id = "ssh-1",
