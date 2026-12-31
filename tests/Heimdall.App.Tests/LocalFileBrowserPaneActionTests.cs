@@ -169,6 +169,26 @@ public sealed class LocalFileBrowserPaneActionTests
             plan.Roots.Select(root => root.Operations[0].TargetPath));
     }
 
+    [Theory]
+    [InlineData(
+        "FileConflictPlanner.Analyze(",
+        "IReadOnlyList<FileConflictAnalysisItem> analysis = await Task.Run(() => AnalyzeTargets(operations));")]
+    [InlineData(
+        "FileConflictPlanner.Resolve(",
+        "IReadOnlyList<FileConflictResolvedItem> resolvedOperations = await Task.Run(() => ResolveTargets(analysis, decisions));")]
+    public void TheConflictProbes_RunOffTheCallingThread(string plannerCall, string statement)
+    {
+        string code = ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
+            ViewSource.RepoRoot(), "src", "Heimdall.App", "ViewModels", "LocalFileBrowserViewModel.cs")));
+        string paste = ViewSource.HandlerBody(code, PasteMember);
+
+        // The planner probes every target; the paste reaches it only through a helper run on a pool thread.
+        Assert.DoesNotContain(plannerCall, paste, StringComparison.Ordinal);
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(paste, statement),
+            $"The paste does not run this statement: {statement}");
+    }
+
     private static void CreateJunction(string link, string target)
     {
         ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))

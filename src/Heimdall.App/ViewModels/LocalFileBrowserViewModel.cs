@@ -606,16 +606,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             dialogService.ShowError(title, errorMessage);
         }
 
-        IReadOnlyList<FileConflictPlanItem> planItems = BuildConflictPlanItems(operations);
-        IReadOnlyList<FileConflictAnalysisItem> analysis = FileConflictPlanner.Analyze(
-            planItems,
-            path => File.Exists(path)
-                ? FileConflictItemKind.File
-                : Directory.Exists(path)
-                    ? FileConflictItemKind.Directory
-                    : null,
-            StringComparer.OrdinalIgnoreCase,
-            FileConflictPolicy.Transfer);
+        // Both planner passes probe every target, so they stay off the UI thread like the source walk.
+        IReadOnlyList<FileConflictAnalysisItem> analysis = await Task.Run(() => AnalyzeTargets(operations));
         IReadOnlyList<FileConflictAnalysisItem> conflicts = analysis
             .Where(item => item.HasConflict)
             .ToList();
@@ -635,11 +627,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             decisions = dialogResult.Decisions;
         }
 
-        IReadOnlyList<FileConflictResolvedItem> resolvedOperations = FileConflictPlanner.Resolve(
-            analysis,
-            decisions,
-            path => File.Exists(path) || Directory.Exists(path),
-            StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<FileConflictResolvedItem> resolvedOperations = await Task.Run(() => ResolveTargets(analysis, decisions));
 
         PasteCopyReport report = new();
         await Task.Run(() => CopyPlannedOperations(operations, analysis, resolvedOperations, report));
@@ -784,6 +772,26 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
         public List<(string Name, string Reason)> Failures { get; } = [];
     }
+
+    private static IReadOnlyList<FileConflictAnalysisItem> AnalyzeTargets(IReadOnlyList<LocalPasteOp> operations) =>
+        FileConflictPlanner.Analyze(
+            BuildConflictPlanItems(operations),
+            path => File.Exists(path)
+                ? FileConflictItemKind.File
+                : Directory.Exists(path)
+                    ? FileConflictItemKind.Directory
+                    : null,
+            StringComparer.OrdinalIgnoreCase,
+            FileConflictPolicy.Transfer);
+
+    private static IReadOnlyList<FileConflictResolvedItem> ResolveTargets(
+        IReadOnlyList<FileConflictAnalysisItem> analysis,
+        IReadOnlyList<FileConflictDecision> decisions) =>
+        FileConflictPlanner.Resolve(
+            analysis,
+            decisions,
+            path => File.Exists(path) || Directory.Exists(path),
+            StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Plans every root of a paste. Pure apart from the file system it is handed, so the walk can
