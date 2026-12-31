@@ -108,6 +108,9 @@ public sealed class SplitService : ISplitService
     internal int PaneReconnectCount(SessionPaneModel pane)
         => _paneReconnects.TryGetValue(pane, out StrongBox<int>? started) ? started.Value : 0;
 
+    // A retry that is due while the user is still answering must not start beside the answer.
+    internal bool IsAwaitingGate(SessionPaneModel pane) => _panesAwaitingGate.Contains(pane);
+
     // Fails closed: with the requirement on and no gate to ask, nothing connects.
     private async Task<bool> PassesWindowsHelloAsync(AppSettings settings, CancellationToken ct)
         => !settings.RequireWindowsHelloOnConnect
@@ -1029,11 +1032,17 @@ public sealed class SplitService : ISplitService
 
         try
         {
-            AppSettings settings = await _configManager.LoadSettingsAsync();
             object? hostBefore = pane.HostControl;
+            int reconnectsBefore = PaneReconnectCount(pane);
+            AppSettings settings = await _configManager.LoadSettingsAsync();
+
+            // A failed pane has no host before and after another attempt starts: the count, and
+            // a host that is gone without a failure to show, tell that one did.
             return await PassesWindowsHelloAsync(settings, ct)
                 && !ct.IsCancellationRequested
+                && PaneReconnectCount(pane) == reconnectsBefore
                 && ReferenceEquals(pane.HostControl, hostBefore)
+                && (pane.HostControl is not null || pane.HasFailureDetails)
                 && SplitTreeHelper.FindPane(session.RootContent, pane.PaneId) is not null;
         }
         catch (Exception ex)

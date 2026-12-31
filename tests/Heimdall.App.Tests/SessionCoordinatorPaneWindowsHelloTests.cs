@@ -20,6 +20,7 @@ using Heimdall.App.ViewModels;
 using Heimdall.App.Views;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
+using Heimdall.Core.SessionDiagnostics;
 
 namespace Heimdall.App.Tests;
 
@@ -102,6 +103,89 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.True(pane.HasFailureDetails);
         Assert.Equal("WarnWindowsHelloFailed", pane.FailureDetails?.MessageKey);
         Assert.Equal(1, hello.VerifyCalls);
+    }
+
+    // A retry delay that expires while the user is still answering the manual Reconnect starts
+    // nothing: two verified attempts would run under one state key.
+    [Fact]
+    public async Task AutomaticPaneRetry_WhileAManualReconnectAwaitsWindowsHello_StartsNothing()
+    {
+        HeldWindowsHello hello = new();
+        using TestHarness harness = TestHarness.Create(windowsHello: hello);
+        ManualReconnectDelayScheduler scheduler = new();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        await RequireWindowsHelloAsync(harness);
+        (SessionTabViewModel tab, SessionPaneModel pane) = AddSplitSshTab(harness, server);
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+        ssh.Result.SetResult(Refused());
+
+        RaiseHostReconnect(harness, tab, pane, ReconnectRequestContext.Automatic(1, 3));
+        await WaitUntilAsync(() => hello.Questions.Count == 1);
+        hello.Questions[0].SetResult(true);
+        ScheduledReconnectDelay next = await scheduler.TakeAsync();
+        ssh.Reset();
+
+        Task manual = harness.Main.Split.ReconnectPaneAsync(tab, pane.PaneId);
+        await WaitUntilAsync(() => hello.Questions.Count == 2);
+        next.Release();
+        await Task.Delay(200);
+
+        Assert.Equal(2, hello.Questions.Count);
+        Assert.False(ssh.Started.Task.IsCompleted);
+
+        hello.Questions[1].SetResult(true);
+        await ssh.Started.Task.WaitAsync(TestTimeout);
+        ssh.Result.SetResult(Refused());
+        await manual.WaitAsync(TestTimeout);
+    }
+
+    // A failed pane has no host before and after another attempt starts, so the host alone does
+    // not tell the manual Reconnect that it was overtaken.
+    [Fact]
+    public async Task ManualPaneReconnect_OvertakenWhileWindowsHelloIsAsked_DoesNotConnectTwice()
+    {
+        HeldWindowsHello hello = new();
+        using TestHarness harness = TestHarness.Create(windowsHello: hello);
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        await RequireWindowsHelloAsync(harness);
+        (SessionTabViewModel tab, SessionPaneModel pane) = AddSplitSshTab(harness, server);
+        pane.HostControl = null;
+        pane.FailureDetails = new SessionDiagnostic(SessionFailureStage.GenericFailure, "ErrorConnectionFailed");
+        ControlledProtocolHandler ssh = harness.GetHandler("SSH");
+
+        Task manual = harness.Main.Split.ReconnectPaneAsync(tab, pane.PaneId);
+        await WaitUntilAsync(() => hello.Questions.Count == 1);
+        Task automatic = harness.Main.Split.ReconnectPaneAsync(tab, pane.PaneId, new BackgroundPromptRecorder());
+        await WaitUntilAsync(() => hello.Questions.Count == 2);
+        hello.Questions[1].SetResult(true);
+        await ssh.Started.Task.WaitAsync(TestTimeout);
+        TaskCompletionSource<ConnectionResult> firstAttempt = ssh.Result;
+        ssh.Reset();
+
+        hello.Questions[0].SetResult(true);
+        await Task.Delay(200);
+
+        Assert.False(ssh.Started.Task.IsCompleted);
+        firstAttempt.SetResult(Refused());
+        await automatic.WaitAsync(TestTimeout);
+        await manual.WaitAsync(TestTimeout);
+    }
+
+    private sealed class HeldWindowsHello : IWindowsHelloService
+    {
+        public List<TaskCompletionSource<bool>> Questions { get; } = [];
+
+        public Task<bool> IsAvailableAsync() => Task.FromResult(true);
+
+        public Task<bool> VerifyAsync(string message, CancellationToken ct)
+        {
+            TaskCompletionSource<bool> answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Questions.Add(answer);
+            return answer.Task;
+        }
     }
 
     private sealed class RecordingWindowsHello(bool verified) : IWindowsHelloService

@@ -1664,6 +1664,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     private SessionTabViewModel? FailedPaneOwner(SessionPaneModel pane, int reconnects)
         => pane.HostControl is null
             && pane.HasFailureDetails
+            && !_main.Split.IsAwaitingGate(pane)
             && _main.Split.PaneReconnectCount(pane) == reconnects
                 ? _main.Connection.AllOpenSessions.FirstOrDefault(
                     tab => ReferenceEquals(SplitTreeHelper.FindPane(tab.RootContent, pane.PaneId), pane))
