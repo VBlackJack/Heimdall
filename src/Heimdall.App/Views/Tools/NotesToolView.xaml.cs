@@ -636,7 +636,10 @@ public partial class NotesToolView : UserControl, IToolView
             var targetFolder = contextNode?.FolderPath
                 ?? (contextNode?.FilePath is not null ? Path.GetDirectoryName(contextNode.FilePath) : null);
 
-            if (!string.IsNullOrWhiteSpace(targetFolder)
+            // The daily note is placed by its date: moving it would let the next request for the
+            // same day create a second one.
+            if (templateKind != NoteTemplateKind.Daily
+                && !string.IsNullOrWhiteSpace(targetFolder)
                 && _vm.CurrentNotePath is not null
                 && !string.Equals(targetFolder, Path.GetDirectoryName(_vm.CurrentNotePath), StringComparison.OrdinalIgnoreCase))
             {
