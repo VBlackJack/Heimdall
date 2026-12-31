@@ -22,13 +22,13 @@ public static class Base64Codec
     {
         ArgumentNullException.ThrowIfNull(data);
 
-        var encoded = Convert.ToBase64String(data, Base64FormattingOptions.InsertLineBreaks);
         if (!urlSafe)
         {
-            return encoded;
+            return Convert.ToBase64String(data, Base64FormattingOptions.InsertLineBreaks);
         }
 
-        return encoded
+        // A URL-safe value goes into a URL or a header: it stays on one line.
+        return Convert.ToBase64String(data)
             .Replace('+', '-')
             .Replace('/', '_')
             .TrimEnd('=');
@@ -40,7 +40,10 @@ public static class Base64Codec
 
         if (urlSafe)
         {
-            base64 = base64.Replace('-', '+').Replace('_', '/');
+            // White space is ignored by the converter, so it must not count towards the padding.
+            base64 = string.Concat(base64.Where(c => !char.IsWhiteSpace(c)))
+                .Replace('-', '+')
+                .Replace('_', '/');
             switch (base64.Length % 4)
             {
                 case 2:
