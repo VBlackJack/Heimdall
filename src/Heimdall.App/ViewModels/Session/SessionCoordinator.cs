@@ -1673,7 +1673,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// <summary>
     /// Opens another connection for the supplied tab while retaining the source tab.
     /// Ad-hoc tabs reconnect from their immutable profile snapshot; persisted tabs keep
-    /// using the inventory-backed connect command.
+    /// using the inventory-backed connection.
     /// </summary>
     public void DuplicateSession(SessionTabViewModel? tab)
     {
@@ -1690,7 +1690,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
 
         string lookupId = tab.ProfileLookupServerId;
-        if (string.IsNullOrEmpty(lookupId) || _main.ServerList.ConnectCommand is null)
+        if (string.IsNullOrEmpty(lookupId))
         {
             return;
         }
@@ -1701,7 +1701,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             candidate => string.Equals(candidate.Id, lookupId, StringComparison.Ordinal));
         if (server is not null)
         {
-            _main.ServerList.ConnectCommand.Execute(server);
+            _main.ServerList.ConnectAlongsideAsync(server).SafeFireAndForget();
         }
     }
 
@@ -1711,11 +1711,6 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// </summary>
     public void ReopenClosedTab()
     {
-        if (_main.ServerList.ConnectCommand is null)
-        {
-            return;
-        }
-
         IReadOnlyList<string> profileIds = _main.Connection.TakeMostRecentlyClosed(
             id => _main.ServerList.AllServers.Any(
                 candidate => string.Equals(candidate.Id, id, StringComparison.Ordinal)));
@@ -1725,13 +1720,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             .ToList();
         if (servers.Count == 1)
         {
-            _main.ServerList.ConnectCommand.Execute(servers[0]);
+            _main.ServerList.ConnectAlongsideAsync(servers[0]).SafeFireAndForget();
         }
         else if (servers.Count > 1)
         {
-            // Through the bulk path: the connect command refuses a second run while the first is
-            // under way, so a loop over it reopened one tab of the gesture, and the bulk path is
-            // where the session limit and the sign-in gate are applied to a batch.
+            // Through the bulk path: it is where the session limit and the sign-in gate are
+            // applied to a batch.
             _main.ServerList.ConnectServersBulkCoreAsync(servers).SafeFireAndForget();
         }
     }

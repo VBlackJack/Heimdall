@@ -426,7 +426,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
     {
         try
         {
-            await _main.ServerList.ConnectScheduledAsync(server);
+            await _main.ServerList.ConnectAlongsideAsync(server);
         }
         catch (Exception ex)
         {
