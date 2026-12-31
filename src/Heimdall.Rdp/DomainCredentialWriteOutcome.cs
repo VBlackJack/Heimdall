@@ -26,7 +26,8 @@ public enum DomainCredentialWriteOutcome
 
     /// <summary>
     /// An entry was left in place: one saved outside Heimdall, or one a launch of this process
-    /// still in flight wrote for the same account. The client signs in with what is stored.
+    /// still in flight wrote for the same account and the same password. The client signs in
+    /// with what is stored.
     /// </summary>
     ExistingEntryKept,
 
@@ -36,4 +37,11 @@ public enum DomainCredentialWriteOutcome
     /// the launch must be refused until the earlier one has read its entry.
     /// </summary>
     LaunchInFlightForAnotherAccount,
+
+    /// <summary>
+    /// A launch of this process still in flight holds the entry for the same account with a
+    /// password that differs from this launch's, or that this process has no record of.
+    /// Nothing is written; the launch must be refused until the earlier one has read its entry.
+    /// </summary>
+    LaunchInFlightWithAnotherPassword,
 }

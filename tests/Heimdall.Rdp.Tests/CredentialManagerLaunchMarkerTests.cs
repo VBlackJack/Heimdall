@@ -74,12 +74,15 @@ public sealed class CredentialManagerLaunchMarkerTests
         string firstMarker = CredentialManagerHelper.CreateDomainCredentialOwnershipMarker(
             OwningProcessId,
             WriteInstant);
-        FakeCredentialStore store = new FakeCredentialStore(firstMarker, "admin", "pw-a");
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Assert.Equal(
+            DomainCredentialWriteOutcome.Written,
+            Stage(store, "admin", "pw-a", firstMarker, WriteInstant));
 
         bool result = CredentialManagerHelper.WriteDomainCredential(
             "TERMSRV/srv01",
             "ADMIN",
-            "pw-a2",
+            "pw-a",
             CredentialManagerHelper.CreateDomainCredentialOwnershipMarker(
                 OwningProcessId,
                 WriteInstant.AddSeconds(3)),
@@ -96,6 +99,157 @@ public sealed class CredentialManagerLaunchMarkerTests
         Assert.Equal(firstMarker, store.Comment);
         Assert.Equal("admin", store.UserName);
         Assert.Equal("pw-a", store.Secret);
+    }
+
+    [Fact]
+    public void WriteDomainCredential_SameAccountWithAnotherPassword_IsRefused()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Stage(store, "admin", "pw-a", firstMarker, WriteInstant);
+
+        DomainCredentialWriteOutcome outcome = Stage(
+            store,
+            "admin",
+            "pw-b",
+            MarkerAt(WriteInstant.AddSeconds(3)),
+            WriteInstant.AddSeconds(3));
+
+        Assert.Equal(DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword, outcome);
+        Assert.Equal(firstMarker, store.Comment);
+        Assert.Equal("admin", store.UserName);
+        Assert.Equal("pw-a", store.Secret);
+    }
+
+    [Fact]
+    public void WriteDomainCredential_LiveEntryWithoutARecordedSecret_IsRefused()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(firstMarker, "admin", "pw-a");
+
+        DomainCredentialWriteOutcome outcome = Stage(
+            store,
+            "admin",
+            "pw-a",
+            MarkerAt(WriteInstant.AddSeconds(3)),
+            WriteInstant.AddSeconds(3));
+
+        Assert.Equal(DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword, outcome);
+        Assert.Equal(firstMarker, store.Comment);
+        Assert.Equal("pw-a", store.Secret);
+    }
+
+    [Fact]
+    public void DeleteCredential_DeletedEntry_ForgetsTheRecordedSecret()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Stage(store, "admin", "pw-a", firstMarker, WriteInstant);
+
+        Assert.True(Delete(store, firstMarker, new(true, 0)));
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Heimdall:RDP:someone-else")]
+    public void DeleteCredential_EntryMissingOrReplaced_ForgetsTheRecordedSecret(string? currentComment)
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        Stage(new FakeCredentialStore(null, null, null), "admin", "pw-a", firstMarker, WriteInstant);
+
+        Assert.True(Delete(
+            new FakeCredentialStore(currentComment, "admin", "pw-a"),
+            firstMarker,
+            new(true, 0)));
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Fact]
+    public void DeleteCredential_FailedDeletion_KeepsTheRecordedSecret()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Stage(store, "admin", "pw-a", firstMarker, WriteInstant);
+
+        Assert.False(Delete(store, firstMarker, new(false, 5)));
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.ExistingEntryKept,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Fact]
+    public void SweepStaleOwnedCredentials_DeletedEntry_ForgetsTheRecordedSecret()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        Stage(new FakeCredentialStore(null, null, null), "admin", "pw-a", firstMarker, WriteInstant);
+
+        int deleted = CredentialManagerHelper.SweepStaleOwnedCredentials(
+            WriteInstant + CredentialManagerHelper.LiveLaunchMarkerWindow + TimeSpan.FromSeconds(1),
+            (string _, out IReadOnlyList<CredentialManagerHelper.StoredCredentialSummary> credentials, out int errorCode) =>
+            {
+                credentials =
+                [
+                    new("TERMSRV/srv01", CredentialManagerHelper.CredTypeDomainPassword, firstMarker),
+                ];
+                errorCode = 0;
+                return true;
+            },
+            (_, _) => new CredentialManagerHelper.CredentialDeleteResult(true, 0),
+            warn: null,
+            probeCredential: (_, _) => new(true, true, true, null));
+
+        Assert.Equal(1, deleted);
+        Assert.Equal(
+            DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Fact]
+    public void WriteDomainCredential_ReplacedEntry_ForgetsTheRecordedSecret()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Stage(store, "admin", "pw-a", firstMarker, WriteInstant);
+        DateTime later = WriteInstant +
+            CredentialManagerHelper.LiveLaunchMarkerWindow +
+            TimeSpan.FromSeconds(1);
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.Written,
+            Stage(store, "admin", "pw-b", MarkerAt(later), later));
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Fact]
+    public void WriteDomainCredential_AfterTheFirstEntryIsDeleted_WritesTheOtherPassword()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        string secondMarker = MarkerAt(WriteInstant.AddSeconds(3));
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+        Stage(store, "admin", "pw-a", firstMarker, WriteInstant);
+        Assert.True(Delete(store, firstMarker, new(true, 0)));
+
+        DomainCredentialWriteOutcome outcome = Stage(
+            store,
+            "admin",
+            "pw-b",
+            secondMarker,
+            WriteInstant.AddSeconds(3));
+
+        Assert.Equal(DomainCredentialWriteOutcome.Written, outcome);
+        Assert.Equal(secondMarker, store.Comment);
+        Assert.Equal("pw-b", store.Secret);
     }
 
     [Fact]
@@ -234,6 +388,59 @@ public sealed class CredentialManagerLaunchMarkerTests
             CredentialManagerHelper.IsLiveLaunchMarker(marker, OwningProcessId, WriteInstant));
     }
 
+    private static string MarkerAt(DateTime instant)
+        => CredentialManagerHelper.CreateDomainCredentialOwnershipMarker(OwningProcessId, instant);
+
+    private static DomainCredentialWriteOutcome Stage(
+        FakeCredentialStore store,
+        string userName,
+        string password,
+        string marker,
+        DateTime now)
+    {
+        Assert.True(CredentialManagerHelper.WriteDomainCredential(
+            "TERMSRV/srv01",
+            userName,
+            password,
+            marker,
+            store.Probe,
+            store.Write,
+            OwningProcessId,
+            now,
+            out DomainCredentialWriteOutcome outcome,
+            out _));
+        return outcome;
+    }
+
+    /// <summary>Stages a second launch while an entry carrying the given marker is shown as live.</summary>
+    private static DomainCredentialWriteOutcome StageAgainstLiveEntry(string liveMarker, string password)
+        => Stage(
+            new FakeCredentialStore(liveMarker, "admin", password),
+            "admin",
+            password,
+            MarkerAt(WriteInstant.AddSeconds(3)),
+            WriteInstant.AddSeconds(3));
+
+    private static bool Delete(
+        FakeCredentialStore store,
+        string marker,
+        CredentialManagerHelper.CredentialDeleteResult result)
+        => CredentialManagerHelper.DeleteCredential(
+            "TERMSRV/srv01",
+            marker,
+            store.Probe,
+            (_, _) =>
+            {
+                if (result.Success)
+                {
+                    store.Remove();
+                }
+
+                return result;
+            },
+            out _,
+            out _);
+
     /// <summary>
     /// Minimal stand-in for one Credential Manager target: it answers the probe with the
     /// comment it currently holds, and a write replaces all three stored fields.
@@ -245,6 +452,13 @@ public sealed class CredentialManagerLaunchMarkerTests
         public string? UserName { get; private set; } = userName;
 
         public string? Secret { get; private set; } = secret;
+
+        public void Remove()
+        {
+            Comment = null;
+            UserName = null;
+            Secret = null;
+        }
 
         public CredentialManagerHelper.CredentialProbeResult Probe(string target, string marker)
         {

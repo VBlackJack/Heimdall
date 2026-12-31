@@ -15,6 +15,7 @@
  */
 
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Heimdall.Rdp;
@@ -29,6 +30,13 @@ public static class CredentialManagerHelper
     // Covers ownership probes and mutations, including background cleanup and startup sweep.
     // Windows does not offer compare-and-delete; unrelated processes remain outside this gate.
     private static readonly Lock CredentialGate = new();
+
+    // Windows does not give the secret of a DOMAIN_PASSWORD entry back, so what this process
+    // staged is remembered here as a keyed digest, indexed by the per-launch ownership marker.
+    // The key never leaves the process. Both members are only touched under CredentialGate.
+    private static readonly byte[] SecretDigestKey = RandomNumberGenerator.GetBytes(32);
+    private static readonly Dictionary<string, byte[]> StagedSecretDigests = new(StringComparer.Ordinal);
+
     #region Constants
 
     internal const uint CredTypeGeneric = 1;
@@ -212,6 +220,11 @@ public static class CredentialManagerHelper
                 }
 
                 CredentialDeleteResult result = deleteCredential(credential.TargetName, credential.Type);
+                if (result.Success || result.ErrorCode == ErrorNotFound)
+                {
+                    StagedSecretDigests.Remove(credential.Comment!);
+                }
+
                 if (result.Success)
                 {
                     deleted++;
@@ -402,8 +415,11 @@ public static class CredentialManagerHelper
     /// Target must follow the TERMSRV/host format for RDP auto-login.
     /// Persist is set to Session - credential lives only until logoff and is cleaned
     /// up by the caller after the RDP session launches (defense-in-depth).
+    /// While a launch of this process may still have to read its entry, a second launch keeps
+    /// that entry only when it brings the same account and the same password.
     /// Returns false only on a store failure; <paramref name="outcome"/> then says whether the
-    /// entry was written, left in place, or held by a launch in flight for another account.
+    /// entry was written, left in place, or held by a launch in flight for another account or
+    /// with another password.
     /// </summary>
     public static bool WriteDomainCredential(
         string targetName,
@@ -520,18 +536,25 @@ public static class CredentialManagerHelper
             {
                 // The entry belongs to a launch of this process that may not have read it yet.
                 // Overwriting it would hand that session this profile's account instead of its
-                // own, so it stays in place. For the same account the client can sign in with it;
-                // for another account, or one that cannot be read, launching now would open the
-                // session as the first launch's account, so this launch is refused instead.
+                // own, so it stays in place. The client can sign in with it only for the same
+                // account and the same password; another account, or one that cannot be read,
+                // would open the session as the first launch's account, and another password,
+                // or one this process has no record of, would present the first launch's
+                // password to this launch's server. Both are refused instead.
                 if (probe.UserName is null ||
                     !string.Equals(probe.UserName, username, StringComparison.OrdinalIgnoreCase))
                 {
                     outcome = DomainCredentialWriteOutcome.LaunchInFlightForAnotherAccount;
                 }
+                else if (!IsStagedSecret(probe.Comment!, ComputeSecretDigest(password)))
+                {
+                    outcome = DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword;
+                }
 
                 return true;
             }
 
+            byte[] secretDigest = ComputeSecretDigest(password);
             bool written = writeCredential(
                 targetName,
                 username,
@@ -543,6 +566,12 @@ public static class CredentialManagerHelper
             if (written)
             {
                 outcome = DomainCredentialWriteOutcome.Written;
+                if (probe.Exists && probe.Comment is not null)
+                {
+                    StagedSecretDigests.Remove(probe.Comment);
+                }
+
+                StagedSecretDigests[ownershipMarker] = secretDigest;
             }
 
             return written;
@@ -586,6 +615,7 @@ public static class CredentialManagerHelper
 
             if (!probe.Exists || !probe.MarkerMatches)
             {
+                StagedSecretDigests.Remove(ownershipMarker);
                 return true;
             }
 
@@ -596,10 +626,28 @@ public static class CredentialManagerHelper
                 return false;
             }
 
+            StagedSecretDigests.Remove(ownershipMarker);
             credentialDeleted = result.Success;
             return true;
         }
     }
+
+    private static byte[] ComputeSecretDigest(string? secret)
+    {
+        byte[] secretBytes = Encoding.Unicode.GetBytes(secret ?? string.Empty);
+        try
+        {
+            return HMACSHA256.HashData(SecretDigestKey, secretBytes);
+        }
+        finally
+        {
+            Array.Clear(secretBytes, 0, secretBytes.Length);
+        }
+    }
+
+    private static bool IsStagedSecret(string marker, byte[] digest)
+        => StagedSecretDigests.TryGetValue(marker, out byte[]? staged)
+            && CryptographicOperations.FixedTimeEquals(staged, digest);
 
     internal delegate bool CredentialWriteOperation(
         string target,

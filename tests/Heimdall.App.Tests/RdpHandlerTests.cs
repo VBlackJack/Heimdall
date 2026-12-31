@@ -402,6 +402,74 @@ public sealed class RdpHandlerTests : IDisposable
         Assert.Equal(0, launcher.LaunchCalls);
     }
 
+    [Fact]
+    public async Task ConnectAsync_EarlierLaunchInFlightWithAnotherPassword_RefusesWithoutLaunching()
+    {
+        TrackingRdpExternalClientLauncher launcher = new TrackingRdpExternalClientLauncher
+        {
+            ProcessToReturn = new FakeLaunchedRdpClientProcess(4242)
+        };
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            Outcome = Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword
+        };
+        LocalizationManager localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        RdpHandler handler = CreateHandler(launcher, credentialManager, localizer);
+        AppSettings settings = new AppSettings
+        {
+            RdpArtifactCleanupDelayMs = 1,
+            RdpCredentialAutofillTimeoutMs = 1
+        };
+
+        ConnectionResult result = await handler.ConnectAsync(
+            CreateCredentialedServer(),
+            settings,
+            CancellationToken.None,
+            RdpModeOverride.ForceExternal);
+
+        Assert.False(result.Success);
+        Assert.Equal(localizer["RdpErrorLaunchInFlightWithAnotherPassword"], result.ErrorMessage);
+        Assert.NotEqual("RdpErrorLaunchInFlightWithAnotherPassword", result.ErrorMessage);
+        Assert.Equal(1, credentialManager.WriteCalls);
+        Assert.Equal(0, credentialManager.DeleteCalls);
+        Assert.Equal(0, launcher.LaunchCalls);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_UnknownCredentialOutcome_RefusesWithoutLaunching()
+    {
+        TrackingRdpExternalClientLauncher launcher = new TrackingRdpExternalClientLauncher
+        {
+            ProcessToReturn = new FakeLaunchedRdpClientProcess(4242)
+        };
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            Outcome = (Heimdall.Rdp.DomainCredentialWriteOutcome)int.MaxValue
+        };
+        LocalizationManager localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        RdpHandler handler = CreateHandler(launcher, credentialManager, localizer);
+        AppSettings settings = new AppSettings
+        {
+            RdpArtifactCleanupDelayMs = 1,
+            RdpCredentialAutofillTimeoutMs = 1
+        };
+
+        ConnectionResult result = await handler.ConnectAsync(
+            CreateCredentialedServer(),
+            settings,
+            CancellationToken.None,
+            RdpModeOverride.ForceExternal);
+
+        Assert.False(result.Success);
+        Assert.Equal(localizer["RdpErrorStoreCredentials"], result.ErrorMessage);
+        Assert.NotEqual("RdpErrorStoreCredentials", result.ErrorMessage);
+        Assert.Equal(1, credentialManager.WriteCalls);
+        Assert.Equal(0, credentialManager.DeleteCalls);
+        Assert.Equal(0, launcher.LaunchCalls);
+    }
+
     [Theory]
     [InlineData("alice", "CORP", "CORP\\alice")]
     [InlineData("alice", " CORP ", "CORP\\alice")]
