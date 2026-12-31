@@ -43,6 +43,9 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("docs/fr/TROUBLESHOOTING.md", "non encore impl\u00e9ment\u00e9e")]
     [InlineData("docs/TROUBLESHOOTING.md", "default: 500ms")]
     [InlineData("docs/fr/TROUBLESHOOTING.md", "par d\u00e9faut : 500 ms")]
+    [InlineData("docs/SECURITY.md", "running under the **same** Windows user")]
+    [InlineData("docs/fr/SECURITY.md", "sous le **m\u00eame** utilisateur Windows")]
+    [InlineData("src/Heimdall.Ssh/Pageant/PageantClient.cs", "even running under the same user")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);
