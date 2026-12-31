@@ -307,6 +307,11 @@ public sealed class SettingsTransferTests
     [InlineData("https://domain\\user:pw@host.example/r.git", null)]
     // The price of the rule: an unescaped "@" after the host leaves a harmless address behind too.
     [InlineData("https://host.example/o/a@b.git", null)]
+    // A prefix before the real scheme hides the user part from .NET, so nothing can be stripped.
+    [InlineData("url:https://user:tok@host.example/r.git", null)]
+    [InlineData("origin:https://user:tok@host.example/r.git", null)]
+    [InlineData("gcrypt::https://user:tok@host.example/r.git", null)]
+    [InlineData("gcrypt::https://host.example/r.git", "gcrypt::https://host.example/r.git")]
     public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string? exported)
     {
         AppSettings settings = new() { CmdLibGitSyncUrl = typed };

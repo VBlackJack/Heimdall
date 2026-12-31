@@ -240,6 +240,7 @@ internal static class SettingsTransfer
     /// keeps its user name, without which it no longer connects, and loses the password only.
     /// Null, leaving the address out, when a "://" address is not an absolute URI or has an "@" after
     /// its authority: an unescaped "@", "/", "?" or "#" in a password leaves no sure place to cut.
+    /// Null too when it holds an "@" but no user part is read, as behind a "url:" or "gcrypt::" prefix.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
@@ -251,7 +252,9 @@ internal static class SettingsTransfer
         string address = scalar.GetValue<string>();
         bool parsed = Uri.TryCreate(address, UriKind.Absolute, out Uri? uri);
         if (address.Contains(Uri.SchemeDelimiter, StringComparison.Ordinal)
-            && (!parsed || HasAtAfterAuthority(address)))
+            && (!parsed
+                || HasAtAfterAuthority(address)
+                || (string.IsNullOrEmpty(uri!.UserInfo) && address.Contains('@', StringComparison.Ordinal))))
         {
             return null;
         }
