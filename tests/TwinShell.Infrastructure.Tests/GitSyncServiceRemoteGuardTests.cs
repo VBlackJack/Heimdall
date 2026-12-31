@@ -77,12 +77,18 @@ public sealed class GitSyncServiceRemoteGuardTests
     /// <summary>
     /// A settings export takes the user part out of an https address: the clone made with it
     /// still belongs to the same repository. Any other difference, and any difference in an
-    /// SSH address, still names another one.
+    /// SSH address, still names another one. A password or another user name written in the
+    /// configured address is not ignored: the clone would go on using the former one.
     /// </summary>
     [Theory]
     [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
     [InlineData("https://git.example.invalid/o/r.git", "https://org@git.example.invalid/o/r.git", true)]
     [InlineData("http://org@git.example.invalid/o/r.git", "http://git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user@git.example.invalid/o/r.git", true)]
+    [InlineData("https://user:old@git.example.invalid/o/r.git", "https://user:new@git.example.invalid/o/r.git", false)]
+    [InlineData("https://git.example.invalid/o/r.git", "https://user:new@git.example.invalid/o/r.git", false)]
+    [InlineData("https://old-token@git.example.invalid/o/r.git", "https://new-token@git.example.invalid/o/r.git", false)]
     [InlineData("https://org@git.example.invalid/o/r.git", "https://other.example.invalid/o/r.git", false)]
     [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid:8443/o/r.git", false)]
     [InlineData("https://org@git.example.invalid/o/r.git", "https://git.example.invalid/o/R.git", false)]

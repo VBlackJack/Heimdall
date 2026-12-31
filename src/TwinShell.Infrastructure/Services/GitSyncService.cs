@@ -1392,15 +1392,44 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
     /// decides what the path means.
     /// </summary>
     private static bool IsSameRemoteAddress(string originUrl, string configuredUrl)
-        => string.Equals(originUrl, configuredUrl, StringComparison.Ordinal)
-            || (HttpAddressWithoutUser(originUrl) is { } origin
-                && string.Equals(origin, HttpAddressWithoutUser(configuredUrl), StringComparison.Ordinal));
+    {
+        if (string.Equals(originUrl, configuredUrl, StringComparison.Ordinal))
+        {
+            return true;
+        }
 
-    private static string? HttpAddressWithoutUser(string url)
+        return HttpAddress(originUrl) is { } origin
+            && HttpAddress(configuredUrl) is { } configured
+            && string.Equals(WithoutUser(origin), WithoutUser(configured), StringComparison.Ordinal)
+            && AddsNothingToUserPart(origin.UserInfo, configured.UserInfo);
+    }
+
+    /// <summary>
+    /// True when the configured user part is absent, the origin's, or its user name alone. Only
+    /// the origin is used to fetch and push, so a new password, token or user name written in
+    /// Settings would be silently ignored.
+    /// </summary>
+    private static bool AddsNothingToUserPart(string originUserPart, string configuredUserPart)
+    {
+        if (configuredUserPart.Length == 0
+            || string.Equals(configuredUserPart, originUserPart, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return !configuredUserPart.Contains(UserPasswordSeparator)
+            && (originUserPart.Length == 0
+                || originUserPart.StartsWith(configuredUserPart + UserPasswordSeparator, StringComparison.Ordinal));
+    }
+
+    private static Uri? HttpAddress(string url)
         => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.PathAndQuery, UriFormat.UriEscaped)
+            ? uri
             : null;
+
+    private static string WithoutUser(Uri uri)
+        => uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.PathAndQuery, UriFormat.UriEscaped);
 
     /// <summary>A refused clone: the result to show, and the details the history takes instead.</summary>
     private sealed record CloneRefusal(GitOperationResult Result, string? RecordedDetails);
@@ -1416,6 +1445,9 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         => url is not null && url.TrimStart().StartsWith(Uri.UriSchemeHttp + Uri.SchemeDelimiter, StringComparison.OrdinalIgnoreCase);
 
     private const string OriginUrlConfigKey = "remote.origin.url";
+
+    /// <summary>Separates the user name from the password in the user part of an address.</summary>
+    private const char UserPasswordSeparator = ':';
 
     /// <summary>The prefix of a branch in a remote's reference list.</summary>
     private const string BranchReferencePrefix = "refs/heads/";
