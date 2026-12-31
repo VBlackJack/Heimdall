@@ -87,6 +87,9 @@ public sealed class CartographyEngine
     }
 
     /// <summary>Ports that typically serve TLS-encrypted traffic.</summary>
+    /// <summary>Destination port of the unsent datagram that selects the route to a target.</summary>
+    private const int RouteProbePort = 9;
+
     internal static readonly HashSet<int> TlsPorts = [443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 
     /// <summary>Subset of TLS ports where HTTPS (HTTP-over-TLS) is expected.</summary>
@@ -145,6 +148,13 @@ public sealed class CartographyEngine
         // Pre-scan ARP table: seed alive hosts with IPs already known to the OS.
         // This catches hosts that respond to broadcast but block ICMP ping.
         var arpTable = GetArpTable();
+
+        // The same private address means another host on another network. Without an identity
+        // for this one, no stored host can be told apart, so none is reused.
+        var networkKey = ResolveDirectNetworkKey(ipList, arpTable);
+        if (networkKey is null)
+            knowledgeBase = null;
+
         var subnetIpSet = new HashSet<string>(ipList, StringComparer.OrdinalIgnoreCase);
         var arpSeedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ip in arpTable.Keys)
@@ -168,7 +178,7 @@ public sealed class CartographyEngine
             {
                 foreach (var ip in ipList)
                 {
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (cached is not null &&
                         KnowledgeBaseManager.IsAliveFresh(cached, knowledgeBase.TtlConfig) &&
                         cached.IsAlive?.Value == true)
@@ -191,7 +201,7 @@ public sealed class CartographyEngine
                 if (aliveSet.Add(ip))
                 {
                     aliveHosts.Add(ip);
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase!, ip)!;
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase!, ip, networkKey)!;
                     pingResults[ip] = (cached.PingLatencyMs?.Value ?? 0, 0);
                     CacheHitProgress?.Invoke(ip, "ping");
                 }
@@ -276,7 +286,7 @@ public sealed class CartographyEngine
                 // KB cache: if all probe data is fresh, reuse cached result
                 if (knowledgeBase is not null && ttlConfig is not null)
                 {
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (cached is not null &&
                         KnowledgeBaseManager.IsAliveFresh(cached, ttlConfig) &&
                         KnowledgeBaseManager.ArePortsFresh(cached, ttlConfig) &&
@@ -299,7 +309,7 @@ public sealed class CartographyEngine
                 // Backfill null fields from KB (OS/hostname may exist from prior scans)
                 if (knowledgeBase is not null)
                 {
-                    var prior = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var prior = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (prior is not null)
                     {
                         if (result.OsFingerprint is null && prior.OsFingerprint is not null)
@@ -344,7 +354,7 @@ public sealed class CartographyEngine
             // Backfill null fields from KB (OS, hostname, etc. may exist from prior scans)
             if (knowledgeBase is not null)
             {
-                var cached = KnowledgeBaseManager.Lookup(knowledgeBase, h.IpAddress);
+                var cached = KnowledgeBaseManager.Lookup(knowledgeBase, h.IpAddress, networkKey);
                 if (cached is not null)
                 {
                     if (h.OsFingerprint is null && cached.OsFingerprint is not null)
@@ -374,7 +384,8 @@ public sealed class CartographyEngine
             null,
             DateTime.UtcNow - startTime,
             orderedHosts,
-            detectedVlans);
+            detectedVlans,
+            networkKey);
     }
 
     private async Task<Dictionary<string, (long LatencyMs, int Ttl)>> PingSweepAsync(
@@ -1206,6 +1217,57 @@ public sealed class CartographyEngine
     /// Detects the OS default gateway IP addresses from all active network interfaces.
     /// Used to auto-classify the gateway host as Router/Gateway with high confidence.
     /// </summary>
+    /// <summary>
+    /// Identifies the network a direct scan leaves by: the hardware address of the default gateway
+    /// of the interface routed to the first target, else that interface's DNS suffix. Null when
+    /// neither is known.
+    /// </summary>
+    private static string? ResolveDirectNetworkKey(
+        List<string> targets, Dictionary<string, string> arpTable)
+    {
+        try
+        {
+            if (targets.Count == 0 || !IPAddress.TryParse(targets[0], out var target))
+                return null;
+
+            // Connecting a datagram socket only selects the route: nothing is sent.
+            using var socket = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(target, RouteProbePort);
+            var local = ((IPEndPoint)socket.LocalEndPoint!).Address;
+
+            foreach (var iface in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (iface.OperationalStatus != OperationalStatus.Up) continue;
+                if (iface.NetworkInterfaceType is NetworkInterfaceType.Loopback) continue;
+                var props = iface.GetIPProperties();
+                if (!props.UnicastAddresses.Any(unicast => unicast.Address.Equals(local))) continue;
+
+                string? mac = null;
+                foreach (var gateway in props.GatewayAddresses)
+                {
+                    if (arpTable.TryGetValue(gateway.Address.ToString(), out mac)) break;
+                }
+
+                return BuildDirectNetworkKey(mac, props.DnsSuffix);
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or NetworkInformationException
+                                      or PlatformNotSupportedException)
+        {
+            Logging.FileLogger.Debug($"Network identity unavailable: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        return null;
+    }
+
+    internal static string? BuildDirectNetworkKey(string? gatewayMac, string? dnsSuffix)
+    {
+        if (!string.IsNullOrWhiteSpace(gatewayMac))
+            return "direct:mac:" + gatewayMac.ToLowerInvariant();
+
+        return string.IsNullOrWhiteSpace(dnsSuffix) ? null : "direct:dns:" + dnsSuffix.ToLowerInvariant();
+    }
+
     private static HashSet<string> GetDefaultGatewayIps()
     {
         var gateways = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

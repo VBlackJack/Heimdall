@@ -353,7 +353,8 @@ public sealed class CartographyScanner : ICartographyScanner
             gateway.Name,
             DateTime.UtcNow - startTime,
             orderedHosts,
-            vlans);
+            vlans,
+            $"gateway:{gateway.Id}");
     }
 
     internal static bool ShouldListTunnelHost(bool answered, HostScanResult host)
