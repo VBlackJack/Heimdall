@@ -105,7 +105,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
         using var cts = ReplaceCancellationTokenSource();
         try
         {
-            await EncodeCoreAsync(cts.Token).ConfigureAwait(false);
+            await EncodeCoreAsync(cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -127,7 +127,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var outcome = await _service.LoadFileAsync(path, MaxFileSizeBytes, ct).ConfigureAwait(false);
+        var outcome = await _service.LoadFileAsync(path, MaxFileSizeBytes, ct).ConfigureAwait(true);
         switch (outcome.Error)
         {
             case FileLoadError.None:
@@ -156,7 +156,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
 
         try
         {
-            await _service.SaveFileAsync(path, _lastDecodedBytes, ct).ConfigureAwait(false);
+            await _service.SaveFileAsync(path, _lastDecodedBytes, ct).ConfigureAwait(true);
             ApplyStatus(Base64StatusKind.Saved, path);
         }
         catch (OperationCanceledException)
@@ -209,7 +209,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
         using var cts = ReplaceCancellationTokenSource();
         try
         {
-            await EncodeCoreAsync(cts.Token).ConfigureAwait(false);
+            await EncodeCoreAsync(cts.Token).ConfigureAwait(true);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -235,7 +235,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
         using var cts = ReplaceCancellationTokenSource();
         try
         {
-            var decoded = await _service.DecodeAsync(InputText.Trim(), IsUrlSafe, cts.Token).ConfigureAwait(false);
+            var decoded = await _service.DecodeAsync(InputText.Trim(), IsUrlSafe, cts.Token).ConfigureAwait(true);
             _lastDecodedBytes = decoded;
 
             if (IsFileMode)
@@ -322,7 +322,7 @@ public sealed partial class Base64ToolViewModel : ObservableObject, IDisposable
             ? _fileBytes
             : Encoding.UTF8.GetBytes(InputText);
 
-        var encoded = await _service.EncodeAsync(data, IsUrlSafe, ct).ConfigureAwait(false);
+        var encoded = await _service.EncodeAsync(data, IsUrlSafe, ct).ConfigureAwait(true);
         OutputText = encoded;
         _lastDecodedBytes = null;
         IsResultsPanelVisible = true;
