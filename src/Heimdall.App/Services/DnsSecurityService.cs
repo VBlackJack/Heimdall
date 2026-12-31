@@ -19,6 +19,7 @@ using System.Diagnostics;
 using System.Text;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Security;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Services;
 
@@ -47,6 +48,10 @@ public sealed class DnsSecurityService : IDnsSecurityService
     private const int CommandNotFoundExitStatus = 127;
     private const string DigAnsweredStatus = "status: NOERROR";
     private const string DigNoSuchNameStatus = "status: NXDOMAIN";
+    private const string DigFlagsPrefix = ";; flags:";
+    private const string DigNoRecursionWarning = "recursion requested but not available";
+    // dig's own words for a silent server: the evaluator reads them as "not checked".
+    private const string NoAnswerFromGateway = ";; connection timed out; no servers could be reached";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
     private static readonly FrozenSet<string> AllowedRecordTypes =
         FrozenSet.ToFrozenSet(
@@ -316,23 +321,13 @@ public sealed class DnsSecurityService : IDnsSecurityService
 
             try
             {
-                using var digCommand = client.CreateCommand(CreateDigTunnelCommand(type, domain));
-                digCommand.CommandTimeout = CommandTimeout;
-                var digResult = digCommand.Execute()?.Trim();
-                if (IsDnssecType(type))
+                return QueryTunnelRecord(type, domain, command =>
                 {
-                    digResult = ReadDigAnswer(digResult ?? string.Empty);
-                }
-
-                if (!string.IsNullOrWhiteSpace(digResult))
-                {
-                    return digResult;
-                }
-
-                using var nslookupCommand = client.CreateCommand(CreateNslookupTunnelCommand(type, domain));
-                nslookupCommand.CommandTimeout = CommandTimeout;
-                var answer = nslookupCommand.Execute()?.Trim() ?? string.Empty;
-                return ReadTunnelAnswer(digCommand.ExitStatus, nslookupCommand.ExitStatus, answer);
+                    using var sshCommand = client.CreateCommand(command);
+                    sshCommand.CommandTimeout = CommandTimeout;
+                    var output = sshCommand.Execute()?.Trim() ?? string.Empty;
+                    return (output, sshCommand.ExitStatus);
+                });
             }
             finally
             {
@@ -348,6 +343,99 @@ public sealed class DnsSecurityService : IDnsSecurityService
         }, ct).ConfigureAwait(false);
     }
 
+    // Asks dig, then nslookup. The runner executes one command on the gateway.
+    internal static string QueryTunnelRecord(
+        string type,
+        string domain,
+        Func<string, (string Output, int? ExitStatus)> run)
+    {
+        if (IsDnssecType(type))
+        {
+            return QueryTunnelDnssecRecord(type, domain, run);
+        }
+
+        var dig = run(CreateDigTunnelCommand(type, domain));
+        if (!string.IsNullOrWhiteSpace(dig.Output))
+        {
+            return dig.Output;
+        }
+
+        var nslookup = run(CreateNslookupTunnelCommand(type, domain));
+        return ReadTunnelAnswer(dig.ExitStatus, nslookup.ExitStatus, nslookup.Output);
+    }
+
+    // A record or a clear "there is none" is passed on. Everything else must read as "not checked",
+    // whatever words the gateway used.
+    private static string QueryTunnelDnssecRecord(
+        string type,
+        string domain,
+        Func<string, (string Output, int? ExitStatus)> run)
+    {
+        var dig = RunOrTimeOut(run, CreateDigTunnelCommand(type, domain));
+        var digAnswer = ReadDigAnswer(dig.Output);
+        if (DnsSecurityEvaluationEngine.ContainsDnsRecords(digAnswer, type))
+        {
+            return digAnswer;
+        }
+
+        // Short of a record, nslookup is still asked, as it goes on to the next resolver where dig
+        // stops at the first one that fails.
+        var nslookup = RunOrTimeOut(run, CreateNslookupTunnelCommand(type, domain));
+        if (DnsSecurityEvaluationEngine.ContainsDnsRecords(nslookup.Output, type))
+        {
+            return nslookup.Output;
+        }
+
+        // An output kept whole is one the resolver did not answer: dig's answered reply stands.
+        if (!string.Equals(digAnswer, dig.Output, StringComparison.Ordinal))
+        {
+            return digAnswer;
+        }
+
+        // For an alias whose target has no such record, BIND nslookup prints the alias line only.
+        var nslookupSaysNone = nslookup.Output.Contains(": No answer", StringComparison.Ordinal)
+            || nslookup.Output.Contains(": NXDOMAIN", StringComparison.Ordinal)
+            || (nslookup.Output.Contains("canonical name = ", StringComparison.Ordinal)
+                && !nslookup.Output.Contains("can't find", StringComparison.OrdinalIgnoreCase));
+        // Nor does nslookup show whether a server that does not recurse was authoritative.
+        if (nslookupSaysNone && !IsUnrecursedAnswer(dig.Output))
+        {
+            return DropCommentLines(nslookup.Output);
+        }
+
+        if (ReadsAsNotChecked(digAnswer))
+        {
+            return digAnswer;
+        }
+
+        if (string.IsNullOrWhiteSpace(dig.Output)
+            && nslookup.ExitStatus is CannotExecuteExitStatus or CommandNotFoundExitStatus)
+        {
+            return ReadTunnelAnswer(dig.ExitStatus, nslookup.ExitStatus, nslookup.Output);
+        }
+
+        return ReadsAsNotChecked(nslookup.Output) ? nslookup.Output : NoAnswerFromGateway;
+    }
+
+    private static (string Output, int? ExitStatus) RunOrTimeOut(
+        Func<string, (string Output, int? ExitStatus)> run,
+        string command)
+    {
+        try
+        {
+            return run(command);
+        }
+        catch (SshOperationTimeoutException)
+        {
+            return (NoAnswerFromGateway, null);
+        }
+    }
+
+    private static bool ReadsAsNotChecked(string answer) =>
+        DnsSecurityEvaluationEngine.EvaluateDnssec(answer, null).DetailKey
+            is DnsSecurityEvaluationEngine.DnssecNoAnswerDetailKey
+            or DnsSecurityEvaluationEngine.DnssecNotTestedDetailKey;
+
     internal static string ReadTunnelAnswer(int? digExitStatus, int? nslookupExitStatus, string nslookupOutput)
     {
         if (nslookupExitStatus is not (CannotExecuteExitStatus or CommandNotFoundExitStatus))
@@ -362,8 +450,9 @@ public sealed class DnsSecurityService : IDnsSecurityService
 
     private static bool IsDnssecType(string recordType) => recordType is "DNSKEY" or "RRSIG";
 
-    // An answered query keeps its records only. Anything else (SERVFAIL, REFUSED, a timeout)
-    // is kept whole, so that the evaluator sees that the resolver did not answer.
+    // An answered query keeps its records only. Anything else (SERVFAIL, REFUSED, a timeout, no
+    // record from a server that neither recurses nor holds the zone) is kept whole, so that the
+    // evaluator sees that the resolver did not answer.
     internal static string ReadDigAnswer(string digOutput)
     {
         if (!digOutput.Contains(DigAnsweredStatus, StringComparison.Ordinal)
@@ -372,11 +461,22 @@ public sealed class DnsSecurityService : IDnsSecurityService
             return digOutput;
         }
 
-        var records = digOutput
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(line => !line.StartsWith(';'));
-        return string.Join('\n', records);
+        var records = DropCommentLines(digOutput);
+        return records.Length == 0 && IsUnrecursedAnswer(digOutput) ? digOutput : records;
     }
+
+    private static bool IsUnrecursedAnswer(string digOutput) =>
+        digOutput.Contains(DigAnsweredStatus, StringComparison.Ordinal)
+        && digOutput.Contains(DigNoRecursionWarning, StringComparison.Ordinal)
+        && !digOutput.Split('\n').Any(line =>
+            line.StartsWith(DigFlagsPrefix, StringComparison.Ordinal)
+            && line[DigFlagsPrefix.Length..].Split(';')[0].Split(' ').Contains("aa"));
+
+    private static string DropCommentLines(string output) => string.Join(
+        '\n',
+        output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.StartsWith(';')));
 
     internal static string CreateDigTunnelCommand(string recordType, string domain)
     {
@@ -384,7 +484,11 @@ public sealed class DnsSecurityService : IDnsSecurityService
         var escapedRecordType = InputValidator.EscapeShellArg(validatedRecordType);
         var escapedDomain = InputValidator.EscapeShellArg(ValidateLookupDomain(domain));
         // +short prints nothing on SERVFAIL or REFUSED, which would read as "no record".
-        var outputOptions = IsDnssecType(validatedRecordType) ? "+noall +comments +answer" : "+short";
+        // A ~/.digrc on the gateway account survives +noall: +qr (a second status line), +short,
+        // +multiline and +norecurse (NOERROR with nothing for an uncached name) are undone first.
+        var outputOptions = IsDnssecType(validatedRecordType)
+            ? "+noqr +noshort +nomultiline +recurse +noall +comments +answer"
+            : "+short";
         return $"dig {escapedRecordType} {escapedDomain} {outputOptions} 2>/dev/null";
     }
 

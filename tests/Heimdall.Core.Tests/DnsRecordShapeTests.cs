@@ -92,6 +92,18 @@ public sealed class DnsRecordShapeTests
         Assert.Equal("ToolDnsSecDnssecNoAnswer", result.DetailKey);
     }
 
+    // A dig output kept whole was not answered, whatever status its header names.
+    [Theory]
+    [InlineData(";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: NOTIMP, id: 4242")]
+    [InlineData(";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: FORMERR, id: 4242")]
+    [InlineData(";; Connection to 192.0.2.1#53(192.0.2.1) for example.com failed: connection refused.")]
+    public void Dnssec_DigKeptWholeOutput_IsNotReportedAsMissing(string answer)
+    {
+        DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", result.DetailKey);
+    }
+
     // The DNSKEY answer decides: the RRSIG fallback failing alone does not undo it.
     [Fact]
     public void Dnssec_DnskeyAnsweredAndRrsigRefused_IsReportedAsMissing()
