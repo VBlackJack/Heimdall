@@ -4186,6 +4186,8 @@
   "ToolPingTimeoutFormat": "[{0}] seq={1} D\u00e9lai d'attente d\u00e9pass\u00e9 ({2})",
   "ToolPingErrorFormat": "[{0}] seq={1} Erreur : {2}",
   "ToolPingGatewayError": "\u00c9chec de connexion \u00e0 la passerelle : {0}",
+  "ToolPingGatewayNoAnswer": "La passerelle n'a pas r\u00e9pondu \u00e0 temps.",
+  "ToolPingGatewayNeedsApproval": "La reconnexion \u00e0 la passerelle demande votre accord. Arr\u00eatez puis relancez le ping.",
   "ToolPingIntervalLabel": "Intervalle :",
   "ToolPingTimeoutLabel": "D\u00e9lai (ms) :",
   "ToolPingCountLabel": "Nombre :",

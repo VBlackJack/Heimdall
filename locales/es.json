@@ -4186,6 +4186,8 @@
   "ToolPingTimeoutFormat": "[{0}] seq={1} Se agot\u00f3 el tiempo de espera de la solicitud ({2})",
   "ToolPingErrorFormat": "[{0}] seq={1} Error: {2}",
   "ToolPingGatewayError": "Fall\u00f3 la conexi\u00f3n de la pasarela: {0}",
+  "ToolPingGatewayNoAnswer": "La pasarela no respondi\u00f3 a tiempo.",
+  "ToolPingGatewayNeedsApproval": "La reconexi\u00f3n a la pasarela requiere su aprobaci\u00f3n. Detenga y vuelva a iniciar el ping.",
   "ToolPingIntervalLabel": "Intervalo:",
   "ToolPingTimeoutLabel": "Tiempo de espera (ms):",
   "ToolPingCountLabel": "Cantidad:",

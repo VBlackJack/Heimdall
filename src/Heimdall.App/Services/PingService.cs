@@ -21,6 +21,7 @@ using Heimdall.Core.Network;
 using Heimdall.Core.Security;
 using Heimdall.Ssh;
 using Renci.SshNet;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Services;
 
@@ -49,14 +50,70 @@ public interface IPingService : IDisposable
 }
 
 /// <summary>
+/// Spaces the reconnect attempts of a monitor that pings every few hundred milliseconds.
+/// </summary>
+internal sealed class GatewayReconnectBackoff
+{
+    internal static readonly TimeSpan InitialDelay = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan MaximumDelay = TimeSpan.FromMinutes(5);
+
+    private TimeSpan _delay;
+    private TimeSpan _notBefore;
+
+    public bool CanAttempt(TimeSpan now) => now >= _notBefore;
+
+    /// <summary>Doubles the wait after each failure; no further attempt when the user is needed.</summary>
+    public void Failed(TimeSpan now, bool needsUser)
+    {
+        if (needsUser)
+        {
+            _notBefore = TimeSpan.MaxValue;
+            return;
+        }
+
+        TimeSpan next = _delay == TimeSpan.Zero ? InitialDelay : _delay * 2;
+        _delay = next > MaximumDelay ? MaximumDelay : next;
+        _notBefore = now + _delay;
+    }
+
+    public void Reset()
+    {
+        _delay = TimeSpan.Zero;
+        _notBefore = TimeSpan.Zero;
+    }
+}
+
+/// <summary>
 /// Stateful ping service for direct and tunnel-based probes.
 /// </summary>
 public sealed class PingService : IPingService
 {
     private static readonly TimeSpan ReconnectTimeout = TimeSpan.FromSeconds(10);
 
+    internal const string GatewayNoAnswerKey = "ToolPingGatewayNoAnswer";
+    internal const string GatewayNeedsApprovalKey = "ToolPingGatewayNeedsApproval";
+
+    /// <summary>
+    /// The text of a reconnect that failed: a locale key for what only Heimdall can word, else the
+    /// gateway's own error.
+    /// </summary>
+    internal static string DescribeReconnectFailure(Exception ex, BackgroundPromptRecorder recorder)
+    {
+        if (recorder.AnyNeeded)
+        {
+            return GatewayNeedsApprovalKey;
+        }
+
+        // The time limit, not the user: the caller rethrows a cancellation of its own.
+        return ex is OperationCanceledException
+            ? GatewayNoAnswerKey
+            : ex.InnerException?.Message ?? ex.Message;
+    }
+
     private SshGatewayDto? _gateway;
     private SshClient? _sshClient;
+    private readonly GatewayReconnectBackoff _backoff = new();
+    private string _reconnectFailure = string.Empty;
     private bool _disposed;
 
     public void SetGateway(SshGatewayDto? gateway)
@@ -68,6 +125,7 @@ public sealed class PingService : IPingService
     {
         ct.ThrowIfCancellationRequested();
         EndSession();
+        _backoff.Reset();
 
         if (_gateway is not null)
         {
@@ -91,12 +149,22 @@ public sealed class PingService : IPingService
             return await PingDirectAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
         }
 
+        PingProbeResult Failed(string detail)
+            => new(seq, timestamp, -1, PingStatus.Error, 0, detail, host);
+
         // A selected gateway is never replaced by the direct route: reconnect, or report the failure.
         if (_sshClient is null || !_sshClient.IsConnected)
         {
+            if (!_backoff.CanAttempt(Now))
+            {
+                return Failed(_reconnectFailure);
+            }
+
+            var recorder = new BackgroundPromptRecorder();
             try
             {
-                await ReconnectAsync(_gateway, ct).ConfigureAwait(false);
+                await ReconnectAsync(_gateway, recorder, ct).ConfigureAwait(false);
+                _backoff.Reset();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -104,21 +172,27 @@ public sealed class PingService : IPingService
             }
             catch (Exception ex)
             {
-                var message = ex.InnerException?.Message ?? ex.Message;
-                return new PingProbeResult(seq, timestamp, -1, PingStatus.Error, 0, message, host);
+                _reconnectFailure = DescribeReconnectFailure(ex, recorder);
+                // A refused question or credential is not retried: asking again changes nothing and
+                // can lock the account.
+                _backoff.Failed(Now, recorder.AnyNeeded || ex is SshAuthenticationException);
+                return Failed(_reconnectFailure);
             }
         }
 
         return await PingViaTunnelAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
     }
 
-    private async Task ReconnectAsync(SshGatewayDto gateway, CancellationToken ct)
+    private static TimeSpan Now => TimeSpan.FromMilliseconds(Environment.TickCount64);
+
+    private async Task ReconnectAsync(
+        SshGatewayDto gateway, BackgroundPromptRecorder recorder, CancellationToken ct)
     {
         EndSession();
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(ReconnectTimeout);
-        var client = await ToolGatewayConnector.ConnectAsync(gateway, limit.Token).ConfigureAwait(false);
+        var client = await ToolGatewayConnector.ConnectAsync(gateway, limit.Token, recorder).ConfigureAwait(false);
 
         // The session may have been stopped while connecting: nothing would dispose this client.
         if (ct.IsCancellationRequested || _disposed)

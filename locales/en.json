@@ -4186,6 +4186,8 @@
   "ToolPingTimeoutFormat": "[{0}] seq={1} Request timed out ({2})",
   "ToolPingErrorFormat": "[{0}] seq={1} Error: {2}",
   "ToolPingGatewayError": "Gateway connection failed: {0}",
+  "ToolPingGatewayNoAnswer": "The gateway did not answer in time.",
+  "ToolPingGatewayNeedsApproval": "Reconnecting to the gateway needs your approval. Stop and start the ping again.",
   "ToolPingIntervalLabel": "Interval:",
   "ToolPingTimeoutLabel": "Timeout (ms):",
   "ToolPingCountLabel": "Count:",

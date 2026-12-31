@@ -228,6 +228,12 @@ public sealed partial class PingToolViewModel : ObservableObject, IDisposable
             result = new PingProbeResult(seq, timestamp, -1, PingStatus.Error, 0, message, inputs.Host);
         }
 
+        // The service has no localizer: it names its own failures by locale key.
+        if (result.StatusDetail is PingService.GatewayNoAnswerKey or PingService.GatewayNeedsApprovalKey)
+        {
+            result = result with { StatusDetail = Lk(result.StatusDetail) };
+        }
+
         lock (_lock)
         {
             _history.Add(result);

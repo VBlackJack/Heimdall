@@ -36,9 +36,11 @@ internal static class ToolGatewayConnector
     /// <summary>
     /// Connects without blocking the tool UI. The returned client owns the complete
     /// parent route; disposing it releases the forwarding ports, sessions and keys.
-    /// Every hop must already have a trusted host key.
+    /// Every hop must already have a trusted host key. Pass <paramref name="backgroundPrompts"/>
+    /// when nobody asked for this connection: it then records a question instead of asking it.
     /// </summary>
-    public static async Task<SshClient> ConnectAsync(SshGatewayDto gateway, CancellationToken ct)
+    public static async Task<SshClient> ConnectAsync(
+        SshGatewayDto gateway, CancellationToken ct, BackgroundPromptRecorder? backgroundPrompts = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ct.ThrowIfCancellationRequested();
@@ -79,12 +81,7 @@ internal static class ToolGatewayConnector
                 SshAgentPreference = hop.SshAgentPreference,
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = beforeAgentSign,
-                ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                    settings,
-                    hop.HostKeyVerificationHost,
-                    hop.HostKeyVerificationPort,
-                    localizer,
-                    ct),
+                ConfirmAgentSign = BuildAgentConfirm(settings, hop, localizer, backgroundPrompts, ct),
                 AgentForwarding = hop.AgentForwarding,
                 Compression = hop.Compression,
                 CryptoPolicy = hop.CryptoPolicy,
@@ -111,6 +108,14 @@ internal static class ToolGatewayConnector
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
+
+    internal static Func<ISshAgentKey, bool>? BuildAgentConfirm(
+        AppSettings settings, SshConnectionParams hop, LocalizationManager? localizer,
+        BackgroundPromptRecorder? backgroundPrompts, CancellationToken ct)
+        => backgroundPrompts is null
+            ? SshAgentSignConfirmHelper.BuildConfirmCallback(
+                settings, hop.HostKeyVerificationHost, hop.HostKeyVerificationPort, localizer, ct)
+            : BackgroundPrompts.AgentConfirm(settings, backgroundPrompts);
 
     internal sealed record ParentRoute(string Host, int Port, IDisposable Lifetime);
     internal delegate Task<ParentRoute> OpenParentRoute(
