@@ -390,7 +390,7 @@ public sealed partial class ServerListSelectionTests
         dto.ConnectionType = type;
         ServerItemViewModel server = ServerItemViewModel.FromDto(dto, localizer: localizer);
 
-        Assert.Equal($"Alpha, protocol {expected}, state {server.HealthTooltipText}", server.AccessibleName);
+        Assert.Equal($"Alpha, protocol {expected}, state {server.ConnectionStateDisplayName}", server.AccessibleName);
         Assert.Contains($"Protocol: {expected}", server.RowTooltipText ?? "", StringComparison.Ordinal);
     }
 

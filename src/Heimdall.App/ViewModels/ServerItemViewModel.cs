@@ -190,7 +190,15 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
         ConnectionStateSets.StateOverridesHealth(ConnectionState);
 
     /// <summary>
-    /// Tooltip for the sidebar status dot, describing whatever the dot is coloured for.
+    /// Whether the tooltip and the spoken name say the session state: when the dot is coloured for
+    /// it, and when there is no verdict at all to report, the usual case with the probes off.
+    /// </summary>
+    private bool StatusDescribesConnectionState =>
+        StatusShowsConnectionState || HealthState == HealthState.Initial;
+
+    /// <summary>
+    /// Tooltip for the sidebar status dot, describing whatever the dot is coloured for, or the
+    /// session state when there is no verdict.
     /// </summary>
     /// <remarks>
     /// It used to describe reachability unconditionally, while the dot beside it was already
@@ -199,7 +207,7 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
     /// corrected to follow the dot, agreed with neither.
     /// </remarks>
     public string StatusTooltipText =>
-        StatusShowsConnectionState ? ConnectionStateTooltip : HealthTooltipText;
+        StatusDescribesConnectionState ? ConnectionStateTooltip : HealthTooltipText;
 
     /// <summary>
     /// When the profile was last opened, in UTC, from the connection history; null when it
@@ -385,7 +393,8 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
 
     /// <summary>
     /// Spoken description of the row. Its status half follows the SAME priority as the sidebar
-    /// dot - connection state first, health only where the dot itself falls back to health.
+    /// dot - connection state first, health only where the dot itself falls back to health and
+    /// there is a verdict to report.
     /// </summary>
     /// <remarks>
     /// It used to key off <see cref="IsActiveSession"/>, which is a strictly narrower set: an
@@ -433,7 +442,7 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
                 key,
                 DisplayName,
                 ProtocolDisplayName,
-                StatusShowsConnectionState
+                StatusDescribesConnectionState
                     ? ConnectionStateDisplayName
                     : HealthTooltipText,
                 SharedSourceName);
