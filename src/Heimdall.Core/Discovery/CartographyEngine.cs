@@ -1225,10 +1225,6 @@ public sealed class CartographyEngine
     }
 
     /// <summary>
-    /// Detects the OS default gateway IP addresses from all active network interfaces.
-    /// Used to auto-classify the gateway host as Router/Gateway with high confidence.
-    /// </summary>
-    /// <summary>
     /// Identifies the network a direct scan leaves by, from the default gateway and DNS suffix of
     /// the interface routed to the first target. Null when nothing there tells networks apart.
     /// </summary>
@@ -1303,6 +1299,10 @@ public sealed class CartographyEngine
             || GenericDnsSuffixes.Contains(name);
     }
 
+    /// <summary>
+    /// Detects the OS default gateway IP addresses from all active network interfaces.
+    /// Used to auto-classify the gateway host as Router/Gateway with high confidence.
+    /// </summary>
     private static HashSet<string> GetDefaultGatewayIps()
     {
         var gateways = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
