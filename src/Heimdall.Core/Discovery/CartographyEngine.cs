@@ -86,10 +86,21 @@ public sealed class CartographyEngine
         }
     }
 
-    /// <summary>Ports that typically serve TLS-encrypted traffic.</summary>
     /// <summary>Destination port of the unsent datagram that selects the route to a target.</summary>
     private const int RouteProbePort = 9;
 
+    /// <summary>Hardware address prefixes of the VRRP, HSRP and GLBP virtual routers.</summary>
+    private static readonly string[] VirtualRouterMacPrefixes =
+    [
+        "00-00-5e-00-01-", "00-00-5e-00-02-", "00-00-0c-07-ac-", "00-00-0c-9f-f",
+        "00-05-73-a0-", "00-07-b4-00-",
+    ];
+
+    /// <summary>Dotted DNS suffixes that routers hand out by default.</summary>
+    private static readonly HashSet<string> GenericDnsSuffixes =
+        new(StringComparer.OrdinalIgnoreCase) { "home.arpa", "fritz.box" };
+
+    /// <summary>Ports that typically serve TLS-encrypted traffic.</summary>
     internal static readonly HashSet<int> TlsPorts = [443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 
     /// <summary>Subset of TLS ports where HTTPS (HTTP-over-TLS) is expected.</summary>
@@ -1218,9 +1229,8 @@ public sealed class CartographyEngine
     /// Used to auto-classify the gateway host as Router/Gateway with high confidence.
     /// </summary>
     /// <summary>
-    /// Identifies the network a direct scan leaves by: the hardware address of the default gateway
-    /// of the interface routed to the first target, else that interface's DNS suffix. Null when
-    /// neither is known.
+    /// Identifies the network a direct scan leaves by, from the default gateway and DNS suffix of
+    /// the interface routed to the first target. Null when nothing there tells networks apart.
     /// </summary>
     private static string? ResolveDirectNetworkKey(
         List<string> targets, Dictionary<string, string> arpTable)
@@ -1243,12 +1253,16 @@ public sealed class CartographyEngine
                 if (!props.UnicastAddresses.Any(unicast => unicast.Address.Equals(local))) continue;
 
                 string? mac = null;
+                string? gatewayIp = null;
                 foreach (var gateway in props.GatewayAddresses)
                 {
-                    if (arpTable.TryGetValue(gateway.Address.ToString(), out mac)) break;
+                    gatewayIp = gateway.Address.ToString();
+                    if (arpTable.TryGetValue(gatewayIp, out mac)) break;
                 }
 
-                return BuildDirectNetworkKey(mac, props.DnsSuffix);
+                var prefixLength = props.UnicastAddresses
+                    .First(unicast => unicast.Address.Equals(local)).PrefixLength;
+                return BuildDirectNetworkKey(mac, props.DnsSuffix, gatewayIp, prefixLength);
             }
         }
         catch (Exception ex) when (ex is SocketException or NetworkInformationException
@@ -1260,12 +1274,33 @@ public sealed class CartographyEngine
         return null;
     }
 
-    internal static string? BuildDirectNetworkKey(string? gatewayMac, string? dnsSuffix)
+    internal static string? BuildDirectNetworkKey(
+        string? gatewayMac, string? dnsSuffix, string? gatewayIp = null, int? prefixLength = null)
     {
-        if (!string.IsNullOrWhiteSpace(gatewayMac))
-            return "direct:mac:" + gatewayMac.ToLowerInvariant();
+        var subnet = string.IsNullOrWhiteSpace(gatewayIp) ? string.Empty : $"|{gatewayIp}/{prefixLength}";
 
-        return string.IsNullOrWhiteSpace(dnsSuffix) ? null : "direct:dns:" + dnsSuffix.ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(gatewayMac) && !IsVirtualRouterMac(gatewayMac))
+            return "direct:mac:" + gatewayMac.ToLowerInvariant() + subnet;
+
+        return IsGenericDnsSuffix(dnsSuffix)
+            ? null
+            : "direct:dns:" + dnsSuffix!.ToLowerInvariant() + subnet;
+    }
+
+    // VRRP, HSRP and GLBP derive the address from a group number that any site may reuse.
+    private static bool IsVirtualRouterMac(string mac)
+    {
+        var normalized = mac.Replace(':', '-').ToLowerInvariant();
+        return VirtualRouterMacPrefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    // A single label and the home-router defaults name countless unrelated networks.
+    private static bool IsGenericDnsSuffix(string? suffix)
+    {
+        var name = suffix?.Trim().TrimEnd('.');
+        return string.IsNullOrEmpty(name)
+            || !name.Contains('.')
+            || GenericDnsSuffixes.Contains(name);
     }
 
     private static HashSet<string> GetDefaultGatewayIps()

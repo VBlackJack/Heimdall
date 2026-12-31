@@ -63,6 +63,22 @@ public sealed class KnowledgeBaseNetworkKeyTests
         Assert.Equal(expected, CartographyEngine.BuildDirectNetworkKey(mac, suffix));
     }
 
+    [Theory]
+    [InlineData("00-00-5e-00-01-0a", null, "192.168.1.1", 24, null)]
+    [InlineData("00:00:5E:00:02:0A", "home", "192.168.1.1", 24, null)]
+    [InlineData("00-00-0c-07-ac-01", "lan", "192.168.1.1", 24, null)]
+    [InlineData("00-00-0c-9f-f0-01", "localdomain", "192.168.1.1", 24, null)]
+    [InlineData("00-07-b4-00-01-02", "home.arpa", "192.168.1.1", 24, null)]
+    [InlineData(null, "home", "192.168.1.1", 24, null)]
+    [InlineData(null, "LocalDomain", null, null, null)]
+    [InlineData("00-00-5e-00-01-0a", "site-a.example.com", "192.168.1.1", 24, "direct:dns:site-a.example.com|192.168.1.1/24")]
+    [InlineData("AA-BB-CC-DD-EE-FF", "lan", "192.168.1.1", 24, "direct:mac:aa-bb-cc-dd-ee-ff|192.168.1.1/24")]
+    public void NetworkKey_NeverRestsOnAVirtualRouterOrAGenericSuffix(
+        string? mac, string? suffix, string? gatewayIp, int? prefixLength, string? expected)
+    {
+        Assert.Equal(expected, CartographyEngine.BuildDirectNetworkKey(mac, suffix, gatewayIp, prefixLength));
+    }
+
     private static NetworkScanSnapshot Snapshot(string? networkKey) => new(
         "id",
         DateTime.UtcNow,
