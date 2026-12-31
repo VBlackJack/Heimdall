@@ -7380,6 +7380,7 @@
   "TerminalDropUploadFailedPermission": "\u00c9chec de l'envoi : permission refus\u00e9e.",
   "TerminalDropUploadFailedConnection": "\u00c9chec de l'envoi : connexion perdue.",
   "TerminalDropUploadFailedOther": "\u00c9chec de l'envoi.",
+  "TerminalDropUploadCancelled": "Envoi annul\u00e9 : la session du terminal s'est termin\u00e9e. Fichiers envoy\u00e9s : {0} sur {1}.",
   "TerminalDropUploadNoProfile": "Impossible d'envoyer les fichiers d\u00e9pos\u00e9s : profil SSH introuvable.",
   "TerminalDropUploadOverwriteTitle": "Remplacer le fichier distant ?",
   "TerminalDropUploadOverwriteMessage": "Le fichier distant {0} existe d\u00e9j\u00e0. Le remplacer ?",

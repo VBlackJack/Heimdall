@@ -443,7 +443,7 @@ ISplitContent (marker interface)
 
 **KeePassXC key-file authentication**: enterprise KeePassXC databases authenticate with a key file (`.keyx`/`.key`), used alone or together with a master password. A `{KeyFile}` placeholder and the `CredentialProviderKeyFile` setting (a plaintext file path, not a secret) feed the key file into the command via `-k "{KeyFile}"`. The two path placeholders `{Database}` and `{KeyFile}` use a **path-aware sanitizer** for non-shell targets that strips only the double quote and CR/LF, instead of the broader relaxed set. The rationale: the provider runs with `UseShellExecute=false`, so no shell interprets the arguments, and the double quote (illegal in Windows filenames) is the sole argument-boundary metacharacter; stripping only it preserves every legal path character. This also fixes latent corruption of `{Database}` paths containing characters such as `&` or `$`. Three KeePassXC presets ship: `"KeePassXC"` (master password, now with `-q`), `"KeePassXC (key file)"` (master password + key file), and `"KeePassXC (key file only)"` (`--no-password`, key file alone). In Settings, a **Key file** field with a Browse dialog (`*.keyx;*.key`) sits beside the database field, and the **Test** button warns up front when a `{KeyFile}` template is selected with no key file path, before launching the tool. EN/FR locale keys are added at parity. The presets are validated against the real `keepassxc-cli` 2.7.11.
 
-A complementary **Windows Hello gate** (`IWindowsHelloService` over `UserConsentVerifier`) can require a biometric/PIN verification before any stored credential is resolved, on both single and bulk connect. It is fail-closed (blocks when Hello is enabled but unavailable/not enrolled) and remembers a successful verification for a configurable in-memory grace window (`RequireWindowsHelloOnConnect`, `WindowsHelloGraceMinutes`) to avoid prompting on every connection.
+A complementary **Windows Hello gate** (`IWindowsHelloService` over `UserConsentVerifier`) can require a biometric/PIN verification before any stored credential is resolved, on single and bulk connect, on a split with a server and on the reconnect of a pane. It is fail-closed (blocks when Hello is enabled but unavailable/not enrolled) and remembers a successful verification for a configurable in-memory grace window (`RequireWindowsHelloOnConnect`, `WindowsHelloGraceMinutes`) to avoid prompting on every connection.
 
 ### 20. Scheduled Tasks Engine (TaskSchedulerService)
 
@@ -589,7 +589,8 @@ next to `ServerProfileDto` and `ConfigManager`.
 The resolution chain is:
 
 1. `SessionCoordinator.OnSessionReady` starts the post-connect sequence for SSH
-   embedded tabs only.
+   embedded tabs, and `SplitService.SshPaneConnected` starts it for an SSH pane,
+   when it is opened by a split with a server and after its Reconnect.
 2. `PostConnectSequenceRunner` inspects each step.
 3. Literal step (`CommandLibraryId == null`) executes `Input` exactly as in
    batch 57.

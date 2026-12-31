@@ -42,6 +42,26 @@ public sealed class ConnectionStateMachineTunnelPortTests
         Assert.Null(machine.GetStateData(ServerId)?.TunnelProcessId);
     }
 
+    // A session that ends while its pane stays open keeps its tunnel reference recorded: the pane
+    // close or the reconnect that follows is what gives it back.
+    [Fact]
+    public void TryEndSession_Cleanly_KeepsTheTunnelForTheCloseToRelease()
+    {
+        ConnectionStateMachine machine = new();
+        Assert.True(machine.TryTransition(ServerId, ConnectionState.Initializing));
+        Assert.True(machine.TryTransition(ServerId, ConnectionState.ValidatingConfig));
+        Assert.True(machine.TryTransition(ServerId, ConnectionState.LaunchingSsh));
+        machine.SetTunnelInfo(ServerId, 45172, processId: 0, leaseId: 9);
+        Assert.True(machine.TryTransition(ServerId, ConnectionState.Connected));
+
+        Assert.True(machine.TryEndSession(ServerId, null));
+        Assert.Equal(ConnectionState.Disconnected, machine.GetState(ServerId));
+
+        Assert.True(machine.TryTakeTunnelLocalPort(ServerId, out int port, out long leaseId));
+        Assert.Equal(45172, port);
+        Assert.Equal(9, leaseId);
+    }
+
     [Fact]
     public void TryTakeTunnelLocalPort_UnknownServerOrNoTunnel_ReturnsFalse()
     {
