@@ -12,7 +12,7 @@
 
 All notable changes to Heimdall are documented in this file.
 
-## Unreleased
+## 2026-12-31: The tree no longer freezes, probes off by default, and a full review
 
 ### Session tree
 
