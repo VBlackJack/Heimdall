@@ -1919,7 +1919,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 snapshot,
                 CloneAdHocProfileForConnection(snapshot),
                 automatic: context.IsAutomatic,
-                seedAttempt: context.IsAutomatic ? context.Attempt : 0);
+                seedAttempt: context.IsAutomatic ? context.Attempt : 0,
+                maxAttempts: context.IsAutomatic ? context.MaxAttempts : 0);
             return;
         }
 
@@ -2219,11 +2220,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
         bool automatic = false,
-        int seedAttempt = 0)
+        int seedAttempt = 0,
+        int maxAttempts = 0)
     {
+        BackgroundPromptRecorder? backgroundPrompts = automatic ? new BackgroundPromptRecorder() : null;
+        SessionTabViewModel? failedTab;
+        AppSettings settings;
         try
         {
-            AppSettings settings = await _configManager.LoadSettingsAsync();
+            settings = await _configManager.LoadSettingsAsync();
 
             // Silent, aligned with the standard reconnect: the session being replaced is already
             // dead, and a guard withholding it would strand the user between two tabs.
@@ -2233,19 +2238,92 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 confirm: false,
                 CloseIntent.Silent);
 
-            await ConnectAdHocProfileAsync(
+            failedTab = await ConnectAdHocProfileAsync(
                 snapshot,
                 runtimeProfile,
                 settings,
-                automatic ? new BackgroundPromptRecorder() : null,
-                seedAttempt);
+                backgroundPrompts,
+                seedAttempt,
+                keepFailedTab: true);
         }
         catch (Exception ex)
         {
             // Never the exception text: it can carry a host name, a path or a server message.
             FileLogger.Warn($"Ad-hoc reconnect failed for {LogIdentity.Profile(snapshot.Id)}: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            _main.StatusText = _localizer[ReconnectFailureKey(ex)];
+            string key = ReconnectFailureKey(ex);
+            _main.StatusText = _localizer[key];
+            if (!_main.Connection.AllOpenSessions.Contains(tab))
+            {
+                AddFailedAdHocTab(
+                    snapshot,
+                    runtimeProfile,
+                    SessionStatusTokens.Error,
+                    new SessionDiagnostic(SessionFailureStage.GenericFailure, key));
+            }
+
+            return;
         }
+
+        // The same number of attempts as any other tab; the failed one stays between them, and
+        // closing it or pressing its Reconnect ends the series.
+        if (failedTab is null
+            || backgroundPrompts is null
+            || backgroundPrompts.AnyNeeded
+            || seedAttempt >= maxAttempts)
+        {
+            return;
+        }
+
+        int attempt = seedAttempt + 1;
+        try
+        {
+            await ReconnectDelayAsync(
+                TimeSpan.FromSeconds(EmbeddedSshView.ComputeAutoReconnectDelaySeconds(settings, attempt)),
+                _main.Split.GetSessionToken(failedTab));
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_disposed || !_main.Connection.AllOpenSessions.Contains(failedTab))
+        {
+            return;
+        }
+
+        if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
+        {
+            _deferredReconnects.Add((
+                failedTab,
+                snapshot.Id,
+                failedTab.ConnectionType,
+                ReconnectRequestContext.Automatic(attempt, maxAttempts)));
+            return;
+        }
+
+        await OnReconnectAdHocRequestedAsync(
+            failedTab,
+            snapshot,
+            CloneAdHocProfileForConnection(snapshot),
+            automatic: true,
+            seedAttempt: attempt,
+            maxAttempts: maxAttempts);
+    }
+
+    private SessionTabViewModel AddFailedAdHocTab(
+        ServerProfileDto snapshot,
+        ServerProfileDto runtimeProfile,
+        string status,
+        SessionDiagnostic failure)
+    {
+        SessionTabViewModel failedTab = _main.Connection.AddSession(
+            runtimeProfile.Id,
+            runtimeProfile.DisplayName,
+            runtimeProfile.ConnectionType.ToUpperInvariant());
+        failedTab.MarkAsAdHoc(snapshot);
+        failedTab.Status = status;
+        failedTab.FailureDetails = failure;
+        return failedTab;
     }
 
     private async Task ConnectAdHocProfileAsync(
@@ -2264,12 +2342,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
     }
 
-    private async Task ConnectAdHocProfileAsync(
+    /// <returns>The tab left in place for a connection that failed, or null.</returns>
+    private async Task<SessionTabViewModel?> ConnectAdHocProfileAsync(
         ServerProfileDto snapshot,
         ServerProfileDto runtimeProfile,
         AppSettings settings,
         BackgroundPromptRecorder? backgroundPrompts = null,
-        int seedAttempt = 0)
+        int seedAttempt = 0,
+        bool keepFailedTab = false)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
         if (backgroundPrompts is not null)
@@ -2334,7 +2414,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                         ? runtimeProfile.DisplayName
                         : runtimeProfile.RemoteServer),
                 connectWarning);
-            return;
+            return null;
         }
 
         if (result.Success)
@@ -2347,30 +2427,37 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
             _main.StatusText = _localizer["StatusLaunchedExternalClient"];
-            return;
+            return null;
         }
 
-        // An automatic reconnect that reached a question only the user can answer leaves its tab
-        // in place with the reason and a Reconnect, which is interactive: a quick-connect session
-        // has no inventory row to retry from, so a status line alone would lose it.
+        // A reconnect that failed leaves its tab in place with the reason and a Reconnect, which
+        // is interactive: a quick-connect session has no inventory row to retry from, so a status
+        // line alone would lose it.
         if (backgroundPrompts is not null
             && BackgroundPrompts.DescribeNeed(
                 backgroundPrompts,
                 _localizer,
                 BackgroundPrompts.NameFor(runtimeProfile)) is { } needMessage)
         {
-            SessionTabViewModel failedTab = _main.Connection.AddSession(
-                runtimeProfile.Id,
-                runtimeProfile.DisplayName,
-                connectionType);
-            failedTab.MarkAsAdHoc(snapshot);
-            failedTab.Status = needMessage;
-            failedTab.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
             _main.StatusText = needMessage;
-            return;
+            return AddFailedAdHocTab(
+                snapshot,
+                runtimeProfile,
+                needMessage,
+                BackgroundPrompts.Diagnose(backgroundPrompts, needMessage));
         }
 
         _main.StatusText = result.ErrorMessage ?? _localizer["ErrorConnectionFailed"];
+        return keepFailedTab
+            ? AddFailedAdHocTab(
+                snapshot,
+                runtimeProfile,
+                SessionStatusTokens.Error,
+                result.Failure ?? new SessionDiagnostic(
+                    SessionFailureStage.GenericFailure,
+                    "ErrorConnectionFailed",
+                    Detail: result.ErrorMessage))
+            : null;
     }
 
     /// <summary>

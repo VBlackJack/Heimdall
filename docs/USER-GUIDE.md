@@ -425,6 +425,9 @@ output of the remote shell; for native OpenSSH and Telnet, where a refused sign-
 the same screen as a shell, it is the first key you type. A connection that never gets that far
 stops after the number of attempts you set, and the tab then shows **Reconnect**.
 
+A session opened with **Ctrl+K** keeps its tab when a reconnect fails, with the reason and a
+**Reconnect** button, and its automatic reconnect makes the same number of attempts.
+
 The same goes for a profile whose startup command, `SetEnv` variables, post-connect commands or remote forward you
 have not approved yet: the automatic attempts stop and the tab says its post-connect commands need
 your confirmation. Click **Reconnect** and you are asked, as on any connection. A profile you

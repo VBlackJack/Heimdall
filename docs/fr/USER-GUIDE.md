@@ -470,6 +470,9 @@ connexion s'affiche sur le même écran qu'un shell, c'est la première touche q
 connexion qui n'y arrive jamais s'arrête après le nombre de tentatives que vous avez réglé, et
 l'onglet affiche alors **Reconnecter**.
 
+Une session ouverte avec **Ctrl+K** garde son onglet quand une reconnexion échoue, avec la raison
+et un bouton **Reconnecter**, et sa reconnexion automatique fait le même nombre de tentatives.
+
 Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv`, les
 commandes post-connexion ou la redirection distante ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
 l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur
