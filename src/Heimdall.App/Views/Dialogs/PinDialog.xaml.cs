@@ -36,6 +36,8 @@ public partial class PinDialog : Window
 
         Loaded += (_, _) => PinBox.Focus();
         DataContextChanged += OnDataContextChanged;
+        PasswordBoxRefocus.Attach(this, PinBox);
+        Closed += (_, _) => (DataContext as PinDialogViewModel)?.StopLockoutRefresh();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
