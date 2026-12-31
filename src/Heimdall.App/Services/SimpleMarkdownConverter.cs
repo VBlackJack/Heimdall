@@ -67,8 +67,12 @@ public static partial class SimpleMarkdownConverter
     [GeneratedRegex(@"`([^`]+)`")]
     private static partial Regex InlineCodeRegex();
 
-    [GeneratedRegex(@"!\[(.*?)\]\((.+?)\)")]
+    [GeneratedRegex(@"!\[(.*?)\]\((.+?)(?:\s+""(?<title>(?:\\.|[^""\\])*)"")?\)")]
     private static partial Regex InlineImageRegex();
+
+    // A Markdown backslash escape: a backslash in front of an ASCII punctuation character.
+    [GeneratedRegex(@"\\([!-/:-@\[-`{-~])")]
+    private static partial Regex BackslashEscapeRegex();
 
     [GeneratedRegex(@"\[(.*?)\]\((.+?)\)")]
     private static partial Regex InlineLinkRegex();
@@ -414,8 +418,10 @@ public static partial class SimpleMarkdownConverter
         {
             var alt = match.Groups[1].Value;
             var url = match.Groups[2].Value;
+            var title = BackslashEscapeRegex().Replace(match.Groups["title"].Value, "$1");
+            var titleAttribute = title.Length == 0 ? string.Empty : $" title=\"{WebUtility.HtmlEncode(title)}\"";
             return IsAllowedUrl(url, isImage: true)
-                ? Store($"""<img src="{WebUtility.HtmlEncode(url)}" alt="{WebUtility.HtmlEncode(alt)}" />""")
+                ? Store($"""<img src="{WebUtility.HtmlEncode(url)}" alt="{WebUtility.HtmlEncode(alt)}"{titleAttribute} />""")
                 : Store(WebUtility.HtmlEncode(alt));
         });
         value = NoteLinkRegex().Replace(value, match =>
