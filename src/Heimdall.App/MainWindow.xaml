@@ -772,6 +772,7 @@
                                 <controls:SessionTreeView x:Name="SessionTreeView"
                                   ItemsSource="{Binding ServerList.GroupedServers}"
                                   SelectionHost="{Binding ServerList}"
+                                  controls:SessionTreeView.ShowsSearchContext="{Binding ServerList.ShowSearchContext}"
                                   Style="{DynamicResource ThemedTreeViewStyle}"
                                   Padding="8,4,0,0"
                                   AllowDrop="True"
@@ -1028,11 +1029,14 @@
                                                          behaviors:InlineRenameFocusBehavior.CommitOnLostKeyboardFocus="True"
                                                          behaviors:InlineRenameFocusBehavior.CommitRequested="OnInlineRenameEditorCommitRequested"
                                                          Visibility="{Binding IsEditing, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                <!-- Shown during a search. Read from the row itself, never from an ancestor: that binding is
+                                                     answered only after the layout, so every new row changed height once laid out, and the
+                                                     tree could go on correcting itself for ever. -->
                                                 <TextBlock Grid.Row="1" FontSize="{StaticResource FontSizeSmallCaption}"
                                                            Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"
                                                            Text="{Binding SearchContextText}"
                                                            ToolTip="{Binding SearchContextText}"
-                                                           Visibility="{Binding DataContext.ServerList.ShowSearchContext, RelativeSource={RelativeSource AncestorType={x:Type TreeView}}, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                                           Visibility="{Binding Path=(controls:SessionTreeView.ShowsSearchContext), RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                             </Grid>
                                             <!-- The fixed marks first; the gateway badge takes what is left, ellipsized,
                                                  and is hidden below its own minimum rather than shown as an empty frame. -->
