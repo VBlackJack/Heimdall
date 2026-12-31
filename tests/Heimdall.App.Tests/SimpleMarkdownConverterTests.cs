@@ -394,4 +394,23 @@ public class SimpleMarkdownConverterTests
 
         Assert.Contains($"<img src=\"{safeUrl}\" alt=\"pic\" />", result, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("- a\n  more\n- b", "<li>a<br />more</li>")]
+    [InlineData("1. a\n   more\n- b", "<li>a<br />more</li>")]
+    [InlineData("- a\n  > quoted\n- b", "&gt; quoted")]
+    [InlineData("- a\n  - \n- b", "<li>a<br />-</li>")]
+    [InlineData("- a\n  ```\n  code\n  ```\n- b", "<pre><code>")]
+    [InlineData("- a\n  - child\n    more\n- b", "<li>child<br />more</li>")]
+    public async Task ListWithAnIndentedNonItemLine_FinishesAndKeepsTheText(string markdown, string expected)
+    {
+        string result = await Task.Run(() => SimpleMarkdownConverter.ToHtmlFragment(markdown))
+            .WaitAsync(ConversionLimit);
+
+        Assert.Contains(expected, result, StringComparison.Ordinal);
+        Assert.Contains("<li>b</li>", result, StringComparison.Ordinal);
+    }
+
+    /// <summary>Far longer than any conversion of a few lines: only a loop that never ends reaches it.</summary>
+    private static readonly TimeSpan ConversionLimit = TimeSpan.FromSeconds(10);
 }
