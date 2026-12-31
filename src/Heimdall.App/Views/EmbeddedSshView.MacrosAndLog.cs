@@ -368,8 +368,9 @@ public partial class EmbeddedSshView
                 return;
             }
 
+            // Only the header text changes: the session is as alive as before the macro.
             UpdateStatus(
-                "MacroExpectTimeout",
+                CurrentPaneStatus ?? SessionStatusTokens.Connected,
                 displayTextOverride: _localizer?.Format(SshLocalizationKeys.StatusMacroExpectTimedOut, result.TimeoutMs)
                     ?? SshLocalizationKeys.StatusMacroExpectTimedOut,
                 forceErrorBrush: true);
