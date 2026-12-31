@@ -107,6 +107,7 @@ All notable changes to Heimdall are documented in this file.
 - Importing a JSON file with Replace keeps the saved secrets of a profile whose destination is unchanged, and clears them when it changed, the SSH gateway included; the summary says how many. Before, it erased them all. The key passphrase of an old file is no longer taken for a login password.
 - Settings no longer erase the stored unlock secret of the credential provider when it cannot be decrypted: it is kept as it is until a new one is typed, or until the vault is turned off.
 - Settings export: an ssh:// Git address keeps its user name, which it needs to connect, and loses only its password.
+- Settings export: a Git address that holds more than one `@`, or that cannot be read with certainty, is left out of the file. Before, a mistyped address could travel with its password. An import then keeps the address already on that computer.
 - A password of a shared session that cannot be remembered after a successful connection no longer shows a connection error.
 - Vault: the dialog that enables, changes or removes the master password stays open until it shows how the work ended.
 - Lock: an open command palette closes when the workspace locks. Before, it stayed usable above the lock screen.
