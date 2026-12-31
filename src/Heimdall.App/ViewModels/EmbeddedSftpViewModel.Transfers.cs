@@ -1002,11 +1002,23 @@ public sealed partial class EmbeddedSftpViewModel
     /// Lists a remote folder for a transfer (the download walk and the upload inventory), falling back
     /// to a privileged listing when the account is refused, as browsing into that folder would.
     /// </summary>
-    private async Task<RemoteListing> ListDirectoryWithSudoFallbackAsync(
+    private Task<RemoteListing> ListDirectoryWithSudoFallbackAsync(
         IRemoteBrowser browser,
         string path,
         CancellationToken ct,
         SftpSudoConsentScope scope)
+        => ListDirectoryUnlessAbsentAsync(browser, path, ct, scope, absentFromListedParent: false);
+
+    /// <summary>
+    /// The plain listing with its root fallback. A refusal about a folder that its listed parent
+    /// does not hold reads as an empty folder instead.
+    /// </summary>
+    private async Task<RemoteListing> ListDirectoryUnlessAbsentAsync(
+        IRemoteBrowser browser,
+        string path,
+        CancellationToken ct,
+        SftpSudoConsentScope scope,
+        bool absentFromListedParent)
     {
         try
         {
@@ -1016,6 +1028,13 @@ public sealed partial class EmbeddedSftpViewModel
         }
         catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
         {
+            // The listed parent does not hold this folder: the refusal is how a private folder
+            // answers for a path that does not exist, so root is not asked for.
+            if (absentFromListedParent)
+            {
+                return new RemoteListing([], 0);
+            }
+
             await RequireSudoAsync(SftpRootActKind.Listing, path, scope, ex, ct).ConfigureAwait(false);
             Core.Logging.FileLogger.Info("EmbeddedSFTP download or upload listing permission denied, falling back to sudo.");
             try

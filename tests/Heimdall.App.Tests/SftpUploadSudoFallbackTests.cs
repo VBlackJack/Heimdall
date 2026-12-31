@@ -75,6 +75,26 @@ public sealed class SftpUploadSudoFallbackTests
         Assert.Equal("/remote/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
     }
 
+    [Fact]
+    public async Task ASubfolderTheServerKnowsUnderAnotherUnicodeForm_IsStillListedAndMerged()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        // The local name is composed (one code point); the server listing returns it decomposed.
+        const string composed = "caf\u00e9";
+        const string decomposed = "cafe\u0301";
+        string folder = Path.Combine(scratch.Path, composed);
+        Directory.CreateDirectory(folder);
+        await WriteAsync(folder, "one.txt");
+        Harness harness = await Harness.CreateAsync(SftpSudoFallbackMode.Ask, answer: false);
+        harness.Browser.AddDirectory("/remote", SftpTestKit.Directory("/remote/" + decomposed));
+        harness.Browser.AddDirectory("/remote/" + composed, SftpTestKit.File("/remote/" + composed + "/old.txt", 1));
+        harness.Browser.MkdirHandler = (_, _) => throw new IOException("exists");
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/remote").WaitAsync(Patience);
+
+        Assert.Equal("/remote/" + composed + "/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
+    }
+
     [Theory]
     [InlineData(SftpSudoFallbackMode.Automatic, 0)]
     [InlineData(SftpSudoFallbackMode.Ask, 1)]

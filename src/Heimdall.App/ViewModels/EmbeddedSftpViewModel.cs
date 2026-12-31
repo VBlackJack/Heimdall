@@ -1964,9 +1964,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// Lists one planned parent for the upload inventory, with the root fallback of the download walk.
     /// </summary>
     /// <remarks>
-    /// Over SFTP a folder that its listed parent does not hold is not asked about: under a private
-    /// folder the server answers "permission denied" for a path that does not exist, and the root
-    /// listing of it fails. The match ignores case, so a doubt is settled by listing.
+    /// Every parent is listed plainly first: a server may find a folder under a name its parent's
+    /// listing spells differently (Unicode form). Only the root fallback is skipped, over SFTP,
+    /// for a folder the listed parent does not hold, ignoring case: under a private folder the
+    /// server answers "permission denied" for a path that does not exist, and the root listing of
+    /// it fails.
     /// </remarks>
     private async Task<IReadOnlyList<SftpFileInfo>> ListUploadParentAsync(
         IRemoteBrowser browser,
@@ -1982,9 +1984,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             && listedParents.TryGetValue(parent, out IReadOnlyList<SftpFileInfo>? siblings)
             && !siblings.Any(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase));
 
-        IReadOnlyList<SftpFileInfo> entries = absent
-            ? []
-            : (await ListDirectoryWithSudoFallbackAsync(browser, path, ct, scope).ConfigureAwait(false)).Entries;
+        IReadOnlyList<SftpFileInfo> entries =
+            (await ListDirectoryUnlessAbsentAsync(browser, path, ct, scope, absent).ConfigureAwait(false)).Entries;
         listedParents[path] = entries;
         return entries;
     }
