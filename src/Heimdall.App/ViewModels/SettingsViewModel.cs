@@ -1136,7 +1136,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private string? _unlockSecretCiphertext;
 
     // True while the stored secret cannot be read (locked vault, unavailable key, foreign blob):
-    // a save then writes the ciphertext back as it is, until the user types a new value.
+    // a save then leaves the stored value alone, until the user types a new value.
     private bool _unlockSecretWithheld;
 
     partial void OnCredentialProviderUnlockSecretChanged(string value)
@@ -2739,11 +2739,16 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 : CredentialProviderKeyFile.Trim();
         settings.CredentialProviderUsernameCommand = CredentialProviderUsernameCommand;
         settings.CredentialProviderFirstLineOnly = CredentialProviderFirstLineOnly;
-        settings.CredentialProviderUnlockSecretEncrypted = _unlockSecretWithheld
-            ? _unlockSecretCiphertext
-            : string.IsNullOrEmpty(CredentialProviderUnlockSecret)
-                ? null
-                : CredentialProtector.Protect(CredentialProviderUnlockSecret);
+        // A withheld secret is not the panel's to write. The copy it loaded can be out of date:
+        // turning the vault off removes an unreadable entry, and writing it back would leave a
+        // secret nothing can open.
+        if (!_unlockSecretWithheld)
+        {
+            settings.CredentialProviderUnlockSecretEncrypted =
+                string.IsNullOrEmpty(CredentialProviderUnlockSecret)
+                    ? null
+                    : CredentialProtector.Protect(CredentialProviderUnlockSecret);
+        }
         settings.CredentialProviderTimeoutMs = CredentialProviderTimeoutMs;
         settings.VaultHelloMaxDaysBeforeMasterPassword = VaultHelloMaxDaysBeforeMasterPassword;
         settings.RequireCredentialGuard = RequireCredentialGuard;

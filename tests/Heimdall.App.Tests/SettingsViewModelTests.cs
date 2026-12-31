@@ -2553,6 +2553,35 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Null(config.Settings.CredentialProviderUnlockSecretEncrypted);
     }
 
+    // Turning the vault off with the unreadable entries removed clears the secret on disk. The
+    // panel still holds the old blob, which nothing can open once the key is gone.
+    [Fact]
+    public async Task SaveAfterAnUnreadableUnlockSecretWasRemovedOnDisk_DoesNotWriteItBack()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string tamperedCiphertext = TamperWithSealedBlob(CredentialProtector.Protect("provider-secret"));
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = tamperedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        // What the disable with removal leaves on disk.
+        config.Settings.VaultEnabled = false;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = null;
+        CredentialProtector.ClearVaultKey();
+        CredentialProtector.SetVaultEnabled(false);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Null(config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
     private static string TamperWithSealedBlob(string sealedBlob)
     {
         byte[] raw = Convert.FromBase64String(sealedBlob);
