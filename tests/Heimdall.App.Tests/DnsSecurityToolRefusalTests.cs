@@ -57,4 +57,50 @@ public sealed class DnsSecurityToolRefusalTests
 
         Assert.Equal("ToolDnsSecDnssecMissing", result.DetailKey);
     }
+
+    // dig +short prints nothing on SERVFAIL: the status line is what tells it from "no record".
+    [Theory]
+    [InlineData("DNSKEY")]
+    [InlineData("RRSIG")]
+    public void TunnelDigCommand_DnssecType_AsksForTheStatus(string recordType)
+    {
+        string command = DnsSecurityService.CreateDigTunnelCommand(recordType, "example.com");
+
+        Assert.Contains("+noall +comments +answer", command, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SERVFAIL")]
+    [InlineData("REFUSED")]
+    public void TunnelDigAnswer_FailedStatus_IsNotReportedAsMissing(string status)
+    {
+        string answer = DnsSecurityService.ReadDigAnswer(DigHeader(status));
+
+        DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", result.DetailKey);
+    }
+
+    [Theory]
+    [InlineData("NOERROR")]
+    [InlineData("NXDOMAIN")]
+    public void TunnelDigAnswer_NoRecord_IsEmptySoNslookupIsAsked(string status)
+    {
+        Assert.Empty(DnsSecurityService.ReadDigAnswer(DigHeader(status)));
+    }
+
+    [Fact]
+    public void TunnelDigAnswer_Record_IsKeptWithoutTheCommentLines()
+    {
+        const string record = "example.com.\t3600\tIN\tDNSKEY\t257 3 13 mdsswUyr3DPW132mOi8V9xESWE8jTo0d";
+
+        string answer = DnsSecurityService.ReadDigAnswer(
+            $"{DigHeader("NOERROR")}\n\n;; ANSWER SECTION:\n{record}");
+
+        Assert.Equal(record, answer);
+    }
+
+    private static string DigHeader(string status) =>
+        $";; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: {status}, id: 4242\n" +
+        ";; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1";
 }

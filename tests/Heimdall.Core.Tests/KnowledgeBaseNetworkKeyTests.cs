@@ -54,6 +54,18 @@ public sealed class KnowledgeBaseNetworkKeyTests
         Assert.Null(KnowledgeBaseManager.Lookup(kb, Address));
     }
 
+    [Fact]
+    public void MergeSnapshot_WithANetworkIdentity_ReplacesTheEntryKeptUnderTheBareAddress()
+    {
+        NetworkKnowledgeBase kb = KnowledgeBaseManager.MergeSnapshot(
+            KnowledgeBaseManager.CreateEmpty(), Snapshot(null));
+
+        kb = KnowledgeBaseManager.MergeSnapshot(kb, Snapshot("gateway:a"));
+
+        Assert.Equal(1, KnowledgeBaseManager.HostCount(kb));
+        Assert.NotNull(KnowledgeBaseManager.Lookup(kb, Address, "gateway:a"));
+    }
+
     [Theory]
     [InlineData("AA-BB-CC-DD-EE-FF", "corp.example.com", "direct:mac:aa-bb-cc-dd-ee-ff")]
     [InlineData(null, "Corp.Example.Com", "direct:dns:corp.example.com")]

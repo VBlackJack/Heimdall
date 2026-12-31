@@ -239,6 +239,15 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             }
 
             var findings = TlsAuditEngine.BuildFindings(protocolResults, cipherResults, Localize, ciphersTested);
+            if (summary is null)
+            {
+                findings.Add(new TlsAuditFinding
+                {
+                    Severity = TlsFindingSeverity.Warning,
+                    Message = L("ToolTlsAuditFindingNoCertificate")
+                });
+            }
+
             var grade = TlsAuditEngine.CalculateGrade(protocolResults, cipherResults, ciphersTested);
             var report = TlsAuditEngine.BuildReportText(
                 grade,

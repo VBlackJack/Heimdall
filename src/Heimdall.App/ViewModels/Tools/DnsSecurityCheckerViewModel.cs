@@ -301,13 +301,27 @@ public sealed partial class DnsSecurityCheckerViewModel : ObservableObject, IDis
                 Kind: result.Kind,
                 Status: result.Status,
                 Name: L(DnsSecurityEvaluationEngine.KindToDisplayKey(result.Kind)),
-                Value: string.IsNullOrEmpty(result.RawRecord) ? L("ToolDnsSecNoRecord") : result.RawRecord,
+                Value: BuildValue(result),
                 Detail: BuildDetail(result)));
         }
 
         SummaryStatus = _lastReport.Summary;
         SummaryText = string.Format(L("ToolDnsSecSummary"), _lastReport.PassCount, _lastReport.Total);
         ReportText = DnsSecurityEvaluationEngine.BuildReportText(_lastReport, L);
+    }
+
+    private string BuildValue(DnsCheckResult result)
+    {
+        if (!string.IsNullOrEmpty(result.RawRecord))
+        {
+            return result.RawRecord;
+        }
+
+        // "No record found" is a claim about the zone: not for a lookup that gave none.
+        return result.DetailKey is DnsSecurityEvaluationEngine.DnssecNotTestedDetailKey
+            or DnsSecurityEvaluationEngine.DnssecNoAnswerDetailKey
+            ? string.Empty
+            : L("ToolDnsSecNoRecord");
     }
 
     private string BuildDetail(DnsCheckResult result)

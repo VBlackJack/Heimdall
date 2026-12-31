@@ -22,7 +22,7 @@ namespace Heimdall.Core.Security;
 
 /// <summary>
 /// Pure, I/O-free evaluator for the six DNS security controls (SPF, DKIM, DMARC,
-/// CAA, DNSSEC, MX). Parses raw <c>dig +short</c> or <c>nslookup</c> output and
+/// CAA, DNSSEC, MX). Parses raw <c>dig</c> or <c>nslookup</c> output and
 /// classifies each domain's posture. Locale-neutral: localization keys travel on
 /// <see cref="DnsCheckResult.DetailKey"/>; only <see cref="BuildReport"/> consumes
 /// a <see cref="Func{T, TResult}"/> localizer to emit the clipboard text.
@@ -35,6 +35,12 @@ public static partial class DnsSecurityEvaluationEngine
 
     /// <summary>The answer that stands for a resolver tool that could not be run.</summary>
     public const string ToolUnavailableAnswer = "command not found";
+
+    /// <summary>Detail key of a DNSSEC check that the DNS tool could not make.</summary>
+    public const string DnssecNotTestedDetailKey = "ToolDnsSecDnssecNotTested";
+
+    /// <summary>Detail key of a DNSSEC check that got no answer from the DNS server.</summary>
+    public const string DnssecNoAnswerDetailKey = "ToolDnsSecDnssecNoAnswer";
 
     /// <summary>
     /// Common DKIM selectors probed when no explicit selector is known.
@@ -303,6 +309,15 @@ public static partial class DnsSecurityEvaluationEngine
          raw.Contains("nslookup: invalid option", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("nslookup: unrecognized option", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("nslookup: not found", StringComparison.OrdinalIgnoreCase));
+
+    // The tool asked and the resolver failed: that says nothing about what the zone holds.
+    private static bool GotNoAnswer(string? raw) =>
+        raw is not null &&
+        (raw.Contains(": SERVFAIL", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains(": REFUSED", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("connection timed out", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("no servers could be reached", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("communications error", StringComparison.OrdinalIgnoreCase));
 
     // ── Evaluators ───────────────────────────────────────────────────
 
@@ -586,7 +601,8 @@ public static partial class DnsSecurityEvaluationEngine
 
     /// <summary>
     /// Evaluates DNSSEC presence from raw DNSKEY and (fallback) RRSIG responses.
-    /// A hit on either indicates DNSSEC is configured; both absent fails.
+    /// A hit on either indicates DNSSEC is configured; both absent fails, unless the query could
+    /// not be made or got no answer, which warns.
     /// </summary>
     public static DnsCheckResult EvaluateDnssec(string? dnskeyRaw, string? rrsigRaw)
     {
@@ -616,7 +632,19 @@ public static partial class DnsSecurityEvaluationEngine
                 DnsCheckKind.Dnssec,
                 DnsCheckStatus.Warn,
                 string.Empty,
-                "ToolDnsSecDnssecNotTested",
+                DnssecNotTestedDetailKey,
+                Array.Empty<string>());
+        }
+
+        // The DNSKEY answer decides: a validating resolver fails that query too when the
+        // signatures are broken, while the RRSIG fallback alone may simply be refused.
+        if (GotNoAnswer(dnskeyRaw))
+        {
+            return new DnsCheckResult(
+                DnsCheckKind.Dnssec,
+                DnsCheckStatus.Warn,
+                string.Empty,
+                DnssecNoAnswerDetailKey,
                 Array.Empty<string>());
         }
 

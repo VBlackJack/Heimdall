@@ -45,6 +45,8 @@ public sealed class DnsSecurityService : IDnsSecurityService
 
     private const int CannotExecuteExitStatus = 126;
     private const int CommandNotFoundExitStatus = 127;
+    private const string DigAnsweredStatus = "status: NOERROR";
+    private const string DigNoSuchNameStatus = "status: NXDOMAIN";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
     private static readonly FrozenSet<string> AllowedRecordTypes =
         FrozenSet.ToFrozenSet(
@@ -258,7 +260,7 @@ public sealed class DnsSecurityService : IDnsSecurityService
             var error = await errorTask.ConfigureAwait(false);
             // nslookup.exe says on stderr that it cannot ask for a DNSSEC type, and still writes
             // its server lines on stdout: both are needed to tell that from "no record".
-            if (type is "DNSKEY" or "RRSIG")
+            if (IsDnssecType(type))
             {
                 return $"{output}\n{error}";
             }
@@ -317,6 +319,11 @@ public sealed class DnsSecurityService : IDnsSecurityService
                 using var digCommand = client.CreateCommand(CreateDigTunnelCommand(type, domain));
                 digCommand.CommandTimeout = CommandTimeout;
                 var digResult = digCommand.Execute()?.Trim();
+                if (IsDnssecType(type))
+                {
+                    digResult = ReadDigAnswer(digResult ?? string.Empty);
+                }
+
                 if (!string.IsNullOrWhiteSpace(digResult))
                 {
                     return digResult;
@@ -353,11 +360,32 @@ public sealed class DnsSecurityService : IDnsSecurityService
         return digExitStatus == 0 ? string.Empty : DnsSecurityEvaluationEngine.ToolUnavailableAnswer;
     }
 
+    private static bool IsDnssecType(string recordType) => recordType is "DNSKEY" or "RRSIG";
+
+    // An answered query keeps its records only. Anything else (SERVFAIL, REFUSED, a timeout)
+    // is kept whole, so that the evaluator sees that the resolver did not answer.
+    internal static string ReadDigAnswer(string digOutput)
+    {
+        if (!digOutput.Contains(DigAnsweredStatus, StringComparison.Ordinal)
+            && !digOutput.Contains(DigNoSuchNameStatus, StringComparison.Ordinal))
+        {
+            return digOutput;
+        }
+
+        var records = digOutput
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.StartsWith(';'));
+        return string.Join('\n', records);
+    }
+
     internal static string CreateDigTunnelCommand(string recordType, string domain)
     {
-        var escapedRecordType = InputValidator.EscapeShellArg(ValidateRecordType(recordType));
+        var validatedRecordType = ValidateRecordType(recordType);
+        var escapedRecordType = InputValidator.EscapeShellArg(validatedRecordType);
         var escapedDomain = InputValidator.EscapeShellArg(ValidateLookupDomain(domain));
-        return $"dig {escapedRecordType} {escapedDomain} +short 2>/dev/null";
+        // +short prints nothing on SERVFAIL or REFUSED, which would read as "no record".
+        var outputOptions = IsDnssecType(validatedRecordType) ? "+noall +comments +answer" : "+short";
+        return $"dig {escapedRecordType} {escapedDomain} {outputOptions} 2>/dev/null";
     }
 
     internal static string CreateNslookupTunnelCommand(string recordType, string domain)

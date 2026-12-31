@@ -40,6 +40,18 @@ public sealed class TlsAuditUnreadableCertificateTests
     }
 
     [Fact]
+    public async Task RunAudit_CertificateNotRead_SaysSoInTheFindingsAndTheReport()
+    {
+        var vm = Audit(SslProtocols.Tls12);
+
+        await vm.RunAuditCommand.ExecuteAsync(null);
+
+        Assert.Contains(vm.Findings, finding =>
+            finding is { Severity: TlsFindingSeverity.Warning, Message: "ToolTlsAuditFindingNoCertificate" });
+        Assert.Contains("ToolTlsAuditFindingNoCertificate", vm.ReportText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RunAudit_NoProtocolSupported_AndNoHandshake_ShowsTheError()
     {
         var vm = Audit(null);
