@@ -51,19 +51,19 @@ internal sealed class PasswordGeneratorStore
     /// </summary>
     [JsonIgnore]
     public bool IsUnreadable { get; init; }
+
+    /// <summary>
+    /// True when an update handed this store back without having written it: what it was asked to
+    /// change is not in the file.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsUnsaved { get; set; }
 }
 
 internal interface IPasswordPresetStorage
 {
     PasswordGeneratorStore Load();
     void Save(PasswordGeneratorStore store);
-
-    /// <summary>Saves without holding the caller; a storage with no background path saves at once.</summary>
-    Task SaveAsync(PasswordGeneratorStore store)
-    {
-        Save(store);
-        return Task.CompletedTask;
-    }
 
     /// <summary>
     /// Applies <paramref name="change"/> to what is saved now and saves the result, which is
@@ -205,20 +205,6 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
     }
 
     /// <summary>
-    /// Saves without holding the caller: the seal gate and the file are entered on a pool thread,
-    /// so a save started on the UI thread never blocks it on a disable that is draining writers.
-    /// Failures are logged, as they always were; the unreadable-store protection is unchanged.
-    /// </summary>
-    public Task SaveAsync(PasswordGeneratorStore store)
-    {
-        ArgumentNullException.ThrowIfNull(store);
-
-        return TrySerialize(store, out string json)
-            ? Task.Run(() => WriteSealedAsync(json))
-            : Task.CompletedTask;
-    }
-
-    /// <summary>
     /// Reads the file again, applies the change and writes it back under one lock, so that two
     /// writers cannot each replace what the other has just saved.
     /// </summary>
@@ -246,11 +232,19 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
             try
             {
                 store = Read(out _);
+                store.IsUnsaved = true;
                 change(store);
                 if (TrySerialize(store, out string json))
                 {
+                    // Sealed the way a session's password is: the vault's key when it is unlocked,
+                    // the Windows account's own otherwise. A preset holds no password, but it does
+                    // describe the shape of the ones this person makes, and the leet mode's base
+                    // word is whatever they typed. The seal and the write are one scope for the
+                    // vault: disabling it waits for this save to land before it withdraws the key,
+                    // so no blob sealed with that key is left.
                     var content = CredentialProtector.Protect(json);
                     await SecureFileWriter.WriteAllTextAtomicAsync(_filePath, content).ConfigureAwait(false);
+                    store.IsUnsaved = false;
                 }
             }
             finally
@@ -264,7 +258,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         }
 
         // Nothing was read: an unreadable stand-in, so that no caller takes it for the file.
-        return store ?? new PasswordGeneratorStore { IsUnreadable = true };
+        return store ?? new PasswordGeneratorStore { IsUnreadable = true, IsUnsaved = true };
     }
 
     /// <summary>
@@ -295,25 +289,6 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         {
             FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
             return false;
-        }
-    }
-
-    private async Task WriteSealedAsync(string json)
-    {
-        try
-        {
-            // Sealed the way a session's password is: the vault's key when it is unlocked, the
-            // Windows account's own otherwise. A preset holds no password, but it does describe
-            // the shape of the ones this person makes, and the leet mode's base word is whatever
-            // they typed. The seal and the write are one scope for the vault: disabling it waits for
-            // this save to land before it withdraws the key, so no blob sealed with that key is left.
-            using IDisposable sealScope = await VaultSealGate.Shared.EnterAsync().ConfigureAwait(false);
-            var content = CredentialProtector.Protect(json);
-            await WriteContentAsync(content).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
         }
     }
 
