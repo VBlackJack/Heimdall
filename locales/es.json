@@ -5781,6 +5781,8 @@
   "ToolCmdLibSyncResultConnected": "Conexi\u00f3n con el repositorio remoto correcta.",
   "ToolCmdLibSyncResultConnectFailed": "No se ha podido conectar con el repositorio remoto.",
   "ToolCmdLibSyncResultConnectionTestFailed": "La prueba de conexi\u00f3n ha fallado.",
+  "ToolCmdLibSyncResultRepositoryMismatch": "La carpeta local de sincronizaci\u00f3n no coincide con los ajustes de Git.",
+  "ToolCmdLibSyncResultRepositoryMismatchDetails": "No se ha enviado ni recibido nada. La carpeta {0} pertenece a {1}, rama {2}, y los ajustes indican otro repositorio u otra rama. Para conservarlo, vuelva a escribir esos valores en los ajustes. Para cambiar, cierre Heimdall, mueva esa carpeta a otro lugar y sincronice de nuevo: se clona el repositorio configurado, su contenido se a\u00f1ade a su biblioteca y su biblioteca se env\u00eda a \u00e9l.",
   "SettingsCmdLibSyncTitle": "Sincronizaci\u00f3n Git de la biblioteca de comandos",
   "SettingsCmdLibSyncEnable": "Activar sincronizaci\u00f3n Git",
   "SettingsCmdLibSyncUrl": "URL del repositorio",

@@ -413,7 +413,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
         UserSettings settings = Settings!;
         string localPath = settings.GitRepositoryPath!;
-        string remoteUrl = settings.GitRemoteUrl!;
+        string remoteUrl = settings.GitRemoteUrl!.Trim();
         bool hasToken = !string.IsNullOrWhiteSpace(settings.GitAccessToken);
 
         // SECURITY: Validate repository path
@@ -478,7 +478,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 {
                     CloneOptions options = new()
                     {
-                        BranchName = settings.GitBranch
+                        BranchName = ConfiguredBranch
                     };
                     options.FetchOptions.CredentialsProvider = GetCredentialsHandler();
                     options.FetchOptions.OnTransferProgress = _ => !cancellationToken.IsCancellationRequested;
@@ -563,6 +563,12 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             {
                 return initResult;
             }
+        }
+
+        if (CheckManagedClone(localPath) is { } refusal)
+        {
+            await LogSyncOperationAsync(refusal, SyncOperationType.Pull, startedAt);
+            return refusal;
         }
 
         try
@@ -827,6 +833,12 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             return failResult;
         }
 
+        if (CheckManagedClone(localPath) is { } refusal)
+        {
+            await LogSyncOperationAsync(refusal, SyncOperationType.Push, startedAt);
+            return refusal;
+        }
+
         try
         {
             // Export database to YAML
@@ -903,7 +915,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                     using var repo = new Repository(localPath);
 
                     var remote = repo.Network.Remotes["origin"];
-                    var pushRefSpec = $"refs/heads/{Settings.GitBranch}";
+                    var pushRefSpec = $"refs/heads/{ConfiguredBranch}";
 
                     repo.Network.Push(remote, pushRefSpec, new PushOptions
                     {
@@ -1208,6 +1220,76 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         return repo.Info.CurrentOperation;
     }
 
+    /// <summary>The branch of the settings, trimmed; a blank one means the default.</summary>
+    private string ConfiguredBranch => string.IsNullOrWhiteSpace(Settings?.GitBranch)
+        ? UserSettings.Default.GitBranch
+        : Settings.GitBranch.Trim();
+
+    /// <summary>
+    /// Refuses, before anything is fetched or pushed, a local clone that does not belong to the
+    /// configured repository and branch, and one that would carry the token over clear HTTP.
+    /// Returns null when the sync may go on.
+    /// </summary>
+    /// <remarks>
+    /// The clone is made once and keeps the origin and branch of that day. Nothing is cloned
+    /// again or moved here: switching repositories would send the whole library to the new one,
+    /// which is the operator's decision.
+    /// </remarks>
+    private GitOperationResult? CheckManagedClone(string localPath)
+    {
+        using Repository repo = new(localPath);
+
+        // The stored text, not Remote.Url, which applies the "insteadOf" rewrites.
+        string? originUrl = repo.Config.Get<string>(OriginUrlConfigKey)?.Value;
+        bool otherUrl = originUrl is not null
+            && !string.Equals(originUrl.Trim(), Settings!.GitRemoteUrl!.Trim(), StringComparison.Ordinal);
+
+        // A clone of an empty repository has no commit, so no branch of its own yet.
+        string checkedOut = repo.Head.FriendlyName;
+        bool otherBranch = repo.Head.Tip is not null
+            && !string.Equals(checkedOut, ConfiguredBranch, StringComparison.Ordinal);
+
+        if (otherUrl || otherBranch)
+        {
+            _logger.LogWarning("Sync refused - the local clone does not match the configured repository or branch");
+            RaiseStatusChanged(L(MessageKeys.GitSyncResultRepositoryMismatch), SyncPhase.Failed);
+            return GitOperationResult.Fail(
+                L(MessageKeys.GitSyncResultRepositoryMismatch),
+                GitSyncErrorCode.InvalidConfiguration,
+                LF(
+                    MessageKeys.GitSyncResultRepositoryMismatchDetails,
+                    localPath,
+                    GitUrlSanitizer.SanitizeForLogging(originUrl),
+                    checkedOut));
+        }
+
+        if (string.IsNullOrWhiteSpace(Settings?.GitAccessToken))
+        {
+            return null;
+        }
+
+        Remote? origin = repo.Network.Remotes["origin"];
+        foreach (string? url in new[] { origin?.Url, origin?.PushUrl })
+        {
+            if (IsClearHttp(url) && !GitUrlValidator.IsAllowed(url, hasToken: true, out string reason))
+            {
+                _logger.LogWarning("Sync refused - the token would be sent over clear HTTP");
+                RaiseStatusChanged(L(MessageKeys.GitSyncResultInvalidRemoteUrl), SyncPhase.Failed);
+                return GitOperationResult.Fail(
+                    L(MessageKeys.GitSyncResultInvalidRemoteUrl),
+                    GitSyncErrorCode.InvalidConfiguration,
+                    reason);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsClearHttp(string? url)
+        => url is not null && url.TrimStart().StartsWith(Uri.UriSchemeHttp + Uri.SchemeDelimiter, StringComparison.OrdinalIgnoreCase);
+
+    private const string OriginUrlConfigKey = "remote.origin.url";
+
     /// <summary>The prefix of a branch in a remote's reference list.</summary>
     private const string BranchReferencePrefix = "refs/heads/";
 
@@ -1221,7 +1303,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             // directly from the encrypted settings and passed to LibGit2Sharp.
             // Token is cleared from memory when UsernamePasswordCredentials is disposed.
             var token = Settings?.GitAccessToken;
-            if (!string.IsNullOrWhiteSpace(token))
+            if (!string.IsNullOrWhiteSpace(token) && !IsClearHttp(url))
             {
                 return new UsernamePasswordCredentials
                 {
