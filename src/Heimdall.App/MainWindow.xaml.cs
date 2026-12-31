@@ -92,6 +92,9 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private bool _shutdownStatePersistenceStarted;
     private bool _closeInProgress;
     private bool _suppressSidebarLaunch;
+
+    // Set while a click or Enter selects a leaf again, so that the keyboard test lets it open.
+    private bool _sidebarLaunchRequested;
     private DispatcherTimer? _rdpImportDragLeaveTimer;
     private bool _suppressFileShareStartDialog;
     private bool _settingsRuntimeBridgeInitialized;
@@ -2825,6 +2828,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
             if (e.NewValue is not ViewModels.SidebarToolItemViewModel item) return;
             if (DataContext is not MainViewModel vm) return;
+            if (IsSidebarSelectionByKeyboardBrowsing()) return;
 
             if (!await CheckUnsavedSettingsAsync()) { ClearSidebarToolSelection(item); return; }
 
@@ -2834,13 +2838,62 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             SwitchToTab(ShellTab.Sessions);
 
             await vm.Sidebar.LaunchToolAsync(item);
+
+            // A selection change is what opens a tool: without this, a second click on it did nothing.
+            ClearSidebarToolSelection(item);
         }
         catch (Exception ex) { Core.Logging.FileLogger.Error("Sidebar tool launch failed", ex); }
     }
 
+    // Arrow keys move the selection through the list: they browse it and open nothing.
+    private bool IsSidebarSelectionByKeyboardBrowsing() =>
+        !_sidebarLaunchRequested && InputManager.Current.MostRecentInputDevice is KeyboardDevice;
+
+    private void OnSidebarToolsPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter
+            || e.OriginalSource is not TreeViewItem { DataContext: ViewModels.SidebarToolItemViewModel item } container)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        SelectSidebarToolAgain(container, item);
+    }
+
+    // A click on a leaf that already has the selection or the focus raises no selection change.
+    private void OnSidebarToolsLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount > 1)
+        {
+            return;
+        }
+
+        var container = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
+        if (container?.DataContext is ViewModels.SidebarToolItemViewModel item
+            && (container.IsSelected || container.IsFocused))
+        {
+            SelectSidebarToolAgain(container, item);
+        }
+    }
+
+    private void SelectSidebarToolAgain(TreeViewItem container, ViewModels.SidebarToolItemViewModel item)
+    {
+        ClearSidebarToolSelection(item);
+        _sidebarLaunchRequested = true;
+        try
+        {
+            container.IsSelected = true;
+        }
+        finally
+        {
+            _sidebarLaunchRequested = false;
+        }
+    }
+
     /// <summary>
-    /// Drops the selection of a sidebar tool whose launch the unsaved-settings guard cancelled, so
-    /// clicking the same tool again raises a new selection change instead of doing nothing.
+    /// Drops the selection of a sidebar tool, after its launch or when the unsaved-settings guard
+    /// cancelled it, so clicking the same tool again raises a new selection change.
     /// </summary>
     private void ClearSidebarToolSelection(ViewModels.SidebarToolItemViewModel item)
     {

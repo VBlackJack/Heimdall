@@ -1500,6 +1500,8 @@
                                           Background="Transparent"
                                           ItemsSource="{Binding Sidebar.ToolsCategories}"
                                           SelectedItemChanged="OnSidebarToolsSelectedItemChanged"
+                                          PreviewKeyDown="OnSidebarToolsPreviewKeyDown"
+                                          PreviewMouseLeftButtonDown="OnSidebarToolsLeftButtonDown"
                                           PreviewMouseRightButtonDown="OnSidebarToolsRightButtonDown"
                                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                           VirtualizingPanel.IsVirtualizing="True"
