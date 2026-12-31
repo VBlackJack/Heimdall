@@ -285,6 +285,12 @@ public sealed class SettingsTransferTests
     [Theory]
     [InlineData("https://alice:ghp_secret@github.com/team/commands.git", "https://github.com/team/commands.git")]
     [InlineData("https://github.com/team/commands.git", "https://github.com/team/commands.git")]
+    [InlineData("http://user:tok@host.example/r.git", "http://host.example/r.git")]
+    [InlineData("ssh://git@host.example/r.git", "ssh://git@host.example/r.git")]
+    [InlineData("ssh://git:tok@host.example/r.git", "ssh://git@host.example/r.git")]
+    [InlineData("ssh://git:tok@host.example:2222/o/my%20r.git", "ssh://git@host.example:2222/o/my%20r.git")]
+    [InlineData("ssh://:tok@host.example/r.git", "ssh://host.example/r.git")]
+    [InlineData("git@host.example:o/r.git", "git@host.example:o/r.git")]
     public void AnExport_TakesCredentialsOutOfTheRepositoryAddress(string typed, string exported)
     {
         AppSettings settings = new() { CmdLibGitSyncUrl = typed };
