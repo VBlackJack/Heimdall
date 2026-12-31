@@ -100,6 +100,32 @@ public sealed class HttpHeaderFetchFailureTests
         Assert.Equal("ToolHttpHeadersErrorNoResponse", vm.ErrorText);
     }
 
+    [Fact]
+    public async Task ViewModel_FailureArrivingAfterCancel_ShowsNoError()
+    {
+        var service = new LateFailingService();
+        var vm = new HttpHeaderAnalyzerViewModel(service) { UrlInput = "https://example.com" };
+
+        Task check = vm.CheckCommand.ExecuteAsync(null);
+        vm.CancelCommand.Execute(null);
+        service.Reply.SetException(new HttpHeaderFetchException("ToolHttpHeadersErrorTimeout"));
+        await check.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.False(vm.ShowError);
+        Assert.Equal(string.Empty, vm.ErrorText);
+    }
+
+    private sealed class LateFailingService : IHttpHeaderService
+    {
+        public TaskCompletionSource<HttpResponseInfo> Reply { get; } = new();
+
+        public void SetGateway(SshGatewayDto? gateway)
+        {
+        }
+
+        public Task<HttpResponseInfo> FetchAsync(Uri uri, CancellationToken ct) => Reply.Task;
+    }
+
     private sealed class FailingService : IHttpHeaderService
     {
         public void SetGateway(SshGatewayDto? gateway)
