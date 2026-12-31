@@ -392,8 +392,11 @@ public sealed class DnsSecurityService : IDnsSecurityService
             return digAnswer;
         }
 
+        // For an alias whose target has no such record, BIND nslookup prints the alias line only.
         var nslookupSaysNone = nslookup.Output.Contains(": No answer", StringComparison.Ordinal)
-            || nslookup.Output.Contains(": NXDOMAIN", StringComparison.Ordinal);
+            || nslookup.Output.Contains(": NXDOMAIN", StringComparison.Ordinal)
+            || (nslookup.Output.Contains("canonical name = ", StringComparison.Ordinal)
+                && !nslookup.Output.Contains("can't find", StringComparison.OrdinalIgnoreCase));
         // Nor does nslookup show whether a server that does not recurse was authoritative.
         if (nslookupSaysNone && !IsUnrecursedAnswer(dig.Output))
         {
@@ -481,10 +484,10 @@ public sealed class DnsSecurityService : IDnsSecurityService
         var escapedRecordType = InputValidator.EscapeShellArg(validatedRecordType);
         var escapedDomain = InputValidator.EscapeShellArg(ValidateLookupDomain(domain));
         // +short prints nothing on SERVFAIL or REFUSED, which would read as "no record".
-        // A ~/.digrc on the gateway account survives +noall: +qr (a second status line), +short and
-        // +multiline are undone first.
+        // A ~/.digrc on the gateway account survives +noall: +qr (a second status line), +short,
+        // +multiline and +norecurse (NOERROR with nothing for an uncached name) are undone first.
         var outputOptions = IsDnssecType(validatedRecordType)
-            ? "+noqr +noshort +nomultiline +noall +comments +answer"
+            ? "+noqr +noshort +nomultiline +recurse +noall +comments +answer"
             : "+short";
         return $"dig {escapedRecordType} {escapedDomain} {outputOptions} 2>/dev/null";
     }

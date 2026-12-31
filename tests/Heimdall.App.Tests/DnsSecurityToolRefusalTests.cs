@@ -115,7 +115,7 @@ public sealed class DnsSecurityToolRefusalTests
     {
         string command = DnsSecurityService.CreateDigTunnelCommand(recordType, "example.com");
 
-        Assert.Contains(" +noqr +noshort +nomultiline +noall +comments +answer ", command, StringComparison.Ordinal);
+        Assert.Contains(" +noqr +noshort +nomultiline +recurse +noall +comments +answer ", command, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -169,6 +169,7 @@ public sealed class DnsSecurityToolRefusalTests
     [InlineData("bash: nslookup: command not found", 127)]
     [InlineData("** server can't find example.com: SERVFAIL", 1)]
     [InlineData("nslookup: write to '192.0.2.1': Connection refused", 1)]
+    [InlineData(NslookupAliasOnly + "\n** server can't find example.com: SERVFAIL", 1)]
     public void Tunnel_DigFailedAndNslookupTellsNothing_KeepsNoAnswer(string nslookup, int exitStatus)
     {
         var gateway = new ScriptedGateway(DigHeader("SERVFAIL"), 0, nslookup, exitStatus);
@@ -209,6 +210,23 @@ public sealed class DnsSecurityToolRefusalTests
         var gateway = new ScriptedGateway(dig, 0, nslookup, 1);
 
         Assert.Equal(expected, gateway.CheckDnskey());
+    }
+
+    // BIND nslookup prints no ": No answer" line for an alias whose target has no such record.
+    private const string NslookupAliasOnly =
+        "Server:\t\t192.0.2.53\nAddress:\t192.0.2.53#53\n\n" +
+        "Non-authoritative answer:\nwww.example.com\tcanonical name = example.com.\n";
+
+    [Theory]
+    [InlineData(null, 127)]
+    [InlineData("SERVFAIL", 0)]
+    public void Tunnel_NslookupShowsAnAliasOnly_IsReportedAsMissing(string? digStatus, int digExit)
+    {
+        string dig = digStatus is null ? string.Empty : DigHeader(digStatus);
+        var gateway = new ScriptedGateway(dig, digExit, NslookupAliasOnly, 0);
+
+        Assert.Equal("ToolDnsSecDnssecMissing", gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
     }
 
     private const string NologinText = "This account is currently not available.";
