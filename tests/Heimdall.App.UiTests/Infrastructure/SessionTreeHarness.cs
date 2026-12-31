@@ -51,6 +51,9 @@ internal sealed class SessionTreeHarness
         CreateFolder("last", isExpanded: true, FourFolderServerCount)
     ]);
 
+    /// <summary>A tree over the given root folders.</summary>
+    public static SessionTreeHarness Create(IReadOnlyList<FolderViewModel> folders) => new(folders);
+
     /// <summary>Runs a test on the application thread and closes its window afterwards.</summary>
     public static Task RunAsync(Func<SessionTreeHarness> create, Action<SessionTreeHarness> test) =>
         WpfTestHost.Dispatcher.InvokeAsync(() =>
@@ -206,7 +209,7 @@ internal sealed class SessionTreeHarness
     }
 
     /// <summary>Builds a folder holding <paramref name="serverCount"/> sessions.</summary>
-    private static FolderViewModel CreateFolder(string name, bool isExpanded, int serverCount)
+    public static FolderViewModel CreateFolder(string name, bool isExpanded, int serverCount)
     {
         FolderViewModel folder = new() { Name = name, FullPath = name, IsExpanded = isExpanded };
         for (int index = 0; index < serverCount; index++)
@@ -220,6 +223,14 @@ internal sealed class SessionTreeHarness
         }
 
         return folder;
+    }
+
+    private static FrameworkElementFactory CreateHeader(string textPath, double height)
+    {
+        FrameworkElementFactory header = new(typeof(TextBlock));
+        header.SetBinding(TextBlock.TextProperty, new Binding(textPath));
+        header.SetValue(FrameworkElement.HeightProperty, height);
+        return header;
     }
 
     private static SessionTreeView CreateTree(IEnumerable<FolderViewModel> roots)
@@ -241,11 +252,23 @@ internal sealed class SessionTreeHarness
         VirtualizingPanel.SetIsVirtualizing(tree, true);
         VirtualizingPanel.SetVirtualizationMode(tree, VirtualizationMode.Recycling);
 
+        // The minimum heights the shipped folder and session row templates of MainWindow.xaml
+        // take from the theme, made fixed: a header sized by its text has a fractional height, and
+        // WPF's exact page comparison can then leave the last row out by a rounding error.
         tree.Resources.Add(
             new DataTemplateKey(typeof(FolderViewModel)),
             new HierarchicalDataTemplate(typeof(FolderViewModel))
             {
-                ItemsSource = new Binding(nameof(FolderViewModel.Children))
+                ItemsSource = new Binding(nameof(FolderViewModel.Children)),
+                VisualTree = CreateHeader(
+                    nameof(FolderViewModel.Name), (double)theme["SessionTreeFolderRowMinHeight"])
+            });
+        tree.Resources.Add(
+            new DataTemplateKey(typeof(ServerItemViewModel)),
+            new DataTemplate(typeof(ServerItemViewModel))
+            {
+                VisualTree = CreateHeader(
+                    nameof(ServerItemViewModel.DisplayName), (double)theme["SessionTreeServerRowMinHeight"])
             });
         tree.ItemContainerStyle = LoadShippedRowStyle();
         return tree;
