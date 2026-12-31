@@ -588,7 +588,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Solution** :
 1. Il n'y a rien à régler : l'attente de 1 seconde et le seuil de 50 px sont fixes
-2. Pour qu'une session ne suive pas la taille de la fenêtre, décocher `Autoriser la résolution dynamique` dans la boîte de dialogue de la session
+2. Une session qui utilise les valeurs RDP globales (le cas par défaut d'un profil) suit `Résolution dynamique` dans les paramètres RDP. Pour une seule session, décocher d'abord `Utiliser les valeurs par défaut globales` dans sa boîte de dialogue, puis `Autoriser la résolution dynamique`
 3. Juste après une connexion, les redimensionnements sont retenus pendant `RdpResizeEnableDelayMs` (10000 ms par défaut), le temps que la session se stabilise
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
@@ -1143,7 +1143,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 
 **Symptôme** : Enregistrer ne se clique pas, Ctrl+S ne fait rien, ou appuyer sur Enregistrer affiche un bandeau rouge au lieu de "Paramètres enregistrés".
 
-**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
+**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et FTPS de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
 
 **Solution** :
 
