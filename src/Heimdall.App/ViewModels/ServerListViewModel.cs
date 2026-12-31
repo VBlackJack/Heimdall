@@ -118,6 +118,12 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _lastHealthGenerationByServerId =
         new(StringComparer.Ordinal);
+
+    /// <summary>Guards the two fields below; never held while a change is applied or posted.</summary>
+    private readonly object _pendingHealthGate = new();
+    private readonly Dictionary<string, HealthStateChange> _pendingHealthChanges =
+        new(StringComparer.Ordinal);
+    private bool _healthBatchQueued;
     private List<ProjectTarget> _projectTargets = [];
     private readonly Dictionary<string, Dictionary<string, SessionStateRevision>> _sessionStatesByInventoryId =
         new(StringComparer.Ordinal);
@@ -329,12 +335,59 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// because <see cref="SessionHealthMonitor.StatusChanged"/> fires from a
     /// background scheduler thread.
     /// </summary>
+    /// <remarks>
+    /// At most one batch waits on the UI thread, holding the latest change of each server. The
+    /// monitor keeps cycling whatever the UI thread does, so one operation per change grew
+    /// without bound for as long as the UI thread was busy.
+    /// </remarks>
     private void OnServerHealthChanged(HealthStateChange change)
     {
-        _ = _uiDispatcher.InvokeAsync(() =>
+        lock (_pendingHealthGate)
+        {
+            if (!_pendingHealthChanges.TryGetValue(change.ServerId, out HealthStateChange pending)
+                || change.Generation >= pending.Generation)
+            {
+                _pendingHealthChanges[change.ServerId] = change;
+            }
+
+            if (_healthBatchQueued)
+            {
+                return;
+            }
+
+            _healthBatchQueued = true;
+        }
+
+        try
+        {
+            _ = _uiDispatcher.InvokeAsync(ApplyPendingHealthChanges);
+        }
+        catch
+        {
+            // Nothing will drain the batch, so the next change has to queue one again.
+            lock (_pendingHealthGate)
+            {
+                _healthBatchQueued = false;
+            }
+
+            throw;
+        }
+    }
+
+    private void ApplyPendingHealthChanges()
+    {
+        HealthStateChange[] changes;
+        lock (_pendingHealthGate)
+        {
+            changes = [.. _pendingHealthChanges.Values];
+            _pendingHealthChanges.Clear();
+            _healthBatchQueued = false;
+        }
+
+        foreach (HealthStateChange change in changes)
         {
             ApplyServerHealthChange(change);
-        });
+        }
     }
 
     internal int HealthServerIndexCount => _healthServerById.Count;

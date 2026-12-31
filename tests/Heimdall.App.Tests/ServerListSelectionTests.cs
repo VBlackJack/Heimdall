@@ -1099,7 +1099,8 @@ public sealed partial class ServerListSelectionTests(ITestOutputHelper output)
             bool withHealthMonitor = false,
             IConfigManager? configManager = null,
             TimeProvider? timeProvider = null,
-            string locale = "en")
+            string locale = "en",
+            Action<SessionHealthMonitor>? beforeViewModelSubscribes = null)
         {
             var rootPath = Path.Combine(Path.GetTempPath(), "heimdall-b65-selection", Guid.NewGuid().ToString("N"));
             IConfigManager actualConfigManager = configManager ?? new ConfigManager(rootPath);
@@ -1125,6 +1126,10 @@ public sealed partial class ServerListSelectionTests(ITestOutputHelper output)
                     new FixtureHealthProbe(),
                     policy: new Heimdall.Core.Security.SessionHealthMonitorPolicy(() => null))
                 : null;
+            if (healthMonitor is not null)
+            {
+                beforeViewModelSubscribes?.Invoke(healthMonitor);
+            }
 
             var viewModel = new ServerListViewModel(
                 actualConfigManager,
