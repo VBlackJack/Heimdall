@@ -266,14 +266,32 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         ApplyFileAcl(_serversPath);
     }
 
+    // Copies the data of the old layout (beside the program) once. The sources are never removed,
+    // so without the marker every file deleted since came back at the next start.
     private void MigrateLegacyData()
+    {
+        string markerPath = Path.Combine(_dataPath, AppConstants.LegacyDataMigratedMarkerFileName);
+        if (File.Exists(markerPath))
+        {
+            return;
+        }
+
+        // A data root that already has its settings, or their backup, is in use.
+        if (!File.Exists(_settingsPath) && !File.Exists(BackupPathFor(_settingsPath)))
+        {
+            CopyLegacyData();
+        }
+
+        File.WriteAllBytes(markerPath, []);
+    }
+
+    private void CopyLegacyData()
     {
         string legacyConfigPath =
             Path.Combine(_installPath, AppConstants.BundledConfigDirectoryName);
 
         string[] legacyRuntimeFiles =
         [
-            "settings.json",
             "servers.json",
             "password-presets.json",
             AppConstants.NetworkKnowledgeBaseFileName,
@@ -306,6 +324,10 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         CopyDirectoryContentsWithoutOverwrite(
             Path.Combine(_installPath, AppConstants.LogsDirectoryName),
             _logsPath);
+
+        // Last: its presence is what marks a data root as in use, so a copy that stopped part way
+        // is completed at the next start.
+        CopyFileIfMissing(Path.Combine(legacyConfigPath, SettingsFileName), _settingsPath);
     }
 
     private static void CopyFileIfMissing(string sourcePath, string destinationPath)
