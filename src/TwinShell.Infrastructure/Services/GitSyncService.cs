@@ -1334,7 +1334,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         // The stored text, not Remote.Url, which applies the "insteadOf" rewrites.
         string? originUrl = repo.Config.Get<string>(OriginUrlConfigKey)?.Value;
         bool otherUrl = originUrl is not null
-            && !string.Equals(originUrl.Trim(), Settings!.GitRemoteUrl!.Trim(), StringComparison.Ordinal);
+            && !IsSameRemoteAddress(originUrl.Trim(), Settings!.GitRemoteUrl!.Trim());
 
         // A clone of an empty repository has no commit, so no branch of its own yet.
         string checkedOut = repo.Head.FriendlyName;
@@ -1384,6 +1384,23 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
         return null;
     }
+
+    /// <summary>
+    /// True when both texts name one repository. An http or https address may differ by its user
+    /// part, which a settings export leaves out; scheme, host, port and path must match, so the
+    /// token reaches no other server. Any other address must match exactly: an SSH user name
+    /// decides what the path means.
+    /// </summary>
+    private static bool IsSameRemoteAddress(string originUrl, string configuredUrl)
+        => string.Equals(originUrl, configuredUrl, StringComparison.Ordinal)
+            || (HttpAddressWithoutUser(originUrl) is { } origin
+                && string.Equals(origin, HttpAddressWithoutUser(configuredUrl), StringComparison.Ordinal));
+
+    private static string? HttpAddressWithoutUser(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.PathAndQuery, UriFormat.UriEscaped)
+            : null;
 
     /// <summary>A refused clone: the result to show, and the details the history takes instead.</summary>
     private sealed record CloneRefusal(GitOperationResult Result, string? RecordedDetails);
