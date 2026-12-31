@@ -64,6 +64,23 @@ internal interface IPasswordPresetStorage
         Save(store);
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Applies <paramref name="change"/> to what is saved now and saves the result, which is
+    /// returned. A caller holding an older copy of the store must go through here, or it writes
+    /// that copy back over what was saved since it was read.
+    /// </summary>
+    PasswordGeneratorStore Update(Action<PasswordGeneratorStore> change)
+    {
+        PasswordGeneratorStore store = Load();
+        change(store);
+        Save(store);
+        return store;
+    }
+
+    /// <summary>The same without holding the caller; <paramref name="change"/> may run on a pool thread.</summary>
+    Task<PasswordGeneratorStore> UpdateAsync(Action<PasswordGeneratorStore> change)
+        => Task.FromResult(Update(change));
 }
 
 internal sealed class PasswordPresetStorage : IPasswordPresetStorage
@@ -100,6 +117,20 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
     /// </remarks>
     public PasswordGeneratorStore Load()
     {
+        PasswordGeneratorStore store = Read(out bool isInTheClear);
+        if (isInTheClear)
+        {
+            // Read in the clear once, written back sealed. The old file is overwritten rather
+            // than left beside the new one, which would defeat the point of sealing it.
+            Save(store);
+        }
+
+        return store;
+    }
+
+    private PasswordGeneratorStore Read(out bool isInTheClear)
+    {
+        isInTheClear = false;
         try
         {
             if (!File.Exists(_filePath))
@@ -128,14 +159,7 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
             }
 
             var store = Parse(json);
-
-            if (!wasSealed)
-            {
-                // Read in the clear once, written back sealed. The old file is overwritten rather
-                // than left beside the new one, which would defeat the point of sealing it.
-                Save(store);
-            }
-
+            isInTheClear = !wasSealed;
             return store;
         }
         catch (Exception ex)
@@ -192,6 +216,55 @@ internal sealed class PasswordPresetStorage : IPasswordPresetStorage
         return TrySerialize(store, out string json)
             ? Task.Run(() => WriteSealedAsync(json))
             : Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Reads the file again, applies the change and writes it back under one lock, so that two
+    /// writers cannot each replace what the other has just saved.
+    /// </summary>
+    /// <remarks>The whole of it runs on a pool thread, for the same reason as <see cref="Save"/>.</remarks>
+    public PasswordGeneratorStore Update(Action<PasswordGeneratorStore> change)
+        => UpdateAsync(change).GetAwaiter().GetResult();
+
+    /// <inheritdoc cref="Update"/>
+    public Task<PasswordGeneratorStore> UpdateAsync(Action<PasswordGeneratorStore> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        return Task.Run(() => UpdateSealedAsync(change));
+    }
+
+    private async Task<PasswordGeneratorStore> UpdateSealedAsync(Action<PasswordGeneratorStore> change)
+    {
+        PasswordGeneratorStore? store = null;
+        try
+        {
+            // The vault first, then the file: the order every writer of this file takes them in.
+            using IDisposable sealScope = await VaultSealGate.Shared.EnterAsync().ConfigureAwait(false);
+            var gate = PasswordPresetFileGate.For(_filePath);
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                store = Read(out _);
+                change(store);
+                if (TrySerialize(store, out string json))
+                {
+                    var content = CredentialProtector.Protect(json);
+                    await SecureFileWriter.WriteAllTextAtomicAsync(_filePath, content).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"[PasswordGenerator] Failed to save custom presets: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        // Nothing was read: an unreadable stand-in, so that no caller takes it for the file.
+        return store ?? new PasswordGeneratorStore { IsUnreadable = true };
     }
 
     /// <summary>

@@ -474,6 +474,7 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     private Func<string, string, Task<bool>>? _confirmAsync;
     private readonly IPasswordPresetStorage _presetStorage;
     private PasswordGeneratorStore? _cachedStore;
+    private int _storeRevision;
     private string[][] _wordLists = [];
 
     /// <summary>Creates the view model over the supplied preset storage.</summary>
@@ -1032,10 +1033,11 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     internal void SavePreset(string name)
     {
         var preset = SnapshotCurrentPreset(name);
-        var presets = LoadCustomPresets();
-        presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-        presets.Add(preset);
-        SaveCustomPresets(presets);
+        UpdateStore(store =>
+        {
+            store.Presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            store.Presets.Add(preset);
+        });
         OnPropertyChanged(nameof(CustomPresetsChanged));
     }
 
@@ -1051,9 +1053,8 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
             }
         }
 
-        var presets = LoadCustomPresets();
-        presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-        SaveCustomPresets(presets);
+        UpdateStore(store =>
+            store.Presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
         OnPropertyChanged(nameof(CustomPresetsChanged));
         return true;
     }
@@ -3586,11 +3587,63 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
 
     private List<PasswordPreset> LoadCustomPresets() => LoadStore().Presets;
 
-    private void SaveCustomPresets(List<PasswordPreset> presets)
+    /// <summary>
+    /// Saves one change over what the file holds now, not over the copy this tab read when it
+    /// opened: another tab may have written since.
+    /// </summary>
+    private void UpdateStore(Action<PasswordGeneratorStore> change)
     {
-        var store = LoadStore();
-        store.Presets = presets;
-        _presetStorage.Save(store);
+        if (RefuseUnreadableStore(change))
+        {
+            return;
+        }
+
+        _storeRevision++;
+        AdoptStore(_presetStorage.Update(change), change);
+    }
+
+    private async Task UpdateStoreInBackgroundAsync(Action<PasswordGeneratorStore> change)
+    {
+        if (RefuseUnreadableStore(change))
+        {
+            return;
+        }
+
+        int revision = ++_storeRevision;
+        PasswordGeneratorStore saved = await _presetStorage.UpdateAsync(change).ConfigureAwait(true);
+
+        // A later update has already brought a newer copy back.
+        if (revision == _storeRevision)
+        {
+            AdoptStore(saved, change);
+        }
+    }
+
+    // A tab that could not read the file knows nothing of what it holds: it keeps the change for
+    // itself, and the storage refuses the write.
+    private bool RefuseUnreadableStore(Action<PasswordGeneratorStore> change)
+    {
+        PasswordGeneratorStore cached = LoadStore();
+        if (!cached.IsUnreadable)
+        {
+            return false;
+        }
+
+        change(cached);
+        _presetStorage.Save(cached);
+        return true;
+    }
+
+    private void AdoptStore(PasswordGeneratorStore saved, Action<PasswordGeneratorStore> change)
+    {
+        if (saved.IsUnreadable)
+        {
+            change(LoadStore());
+        }
+        else
+        {
+            _cachedStore = saved;
+        }
     }
 
     /// <summary>
@@ -3619,16 +3672,21 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
             return;
         }
 
-        var store = LoadStore();
-        store.RememberSettings = RememberSettings;
-        store.Settings = RememberSettings ? SnapshotCurrentPreset(string.Empty) : null;
+        bool remember = RememberSettings;
+        PasswordPreset? settings = remember ? SnapshotCurrentPreset(string.Empty) : null;
+        void Change(PasswordGeneratorStore store)
+        {
+            store.RememberSettings = remember;
+            store.Settings = settings;
+        }
+
         if (inBackground)
         {
-            _ = _presetStorage.SaveAsync(store);
+            _ = UpdateStoreInBackgroundAsync(Change);
         }
         else
         {
-            _presetStorage.Save(store);
+            UpdateStore(Change);
         }
     }
 
