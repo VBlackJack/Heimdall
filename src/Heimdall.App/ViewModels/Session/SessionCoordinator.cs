@@ -2268,6 +2268,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // Taken once: closing the tab forgets its source before cancelling it, so a later lookup
         // answers None.
         CancellationToken tabToken = CancellationToken.None;
+
+        // Closing the tab of a host that could not be built cancels that token too.
+        bool hostFailed = false;
         try
         {
             settings = await _configManager.LoadSettingsAsync();
@@ -2280,9 +2283,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 settings,
                 backgroundPrompts,
                 seedAttempt,
-                pendingTab);
+                pendingTab,
+                onHostFailed: () => hostFailed = true);
         }
-        catch (Exception) when (tabToken.IsCancellationRequested)
+        catch (Exception) when (!hostFailed && tabToken.IsCancellationRequested)
         {
             // The user closed the tab while it was connecting: however the attempt ended, there is
             // nothing to show for it.
@@ -2426,6 +2430,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// The tab a reconnect already shows as connecting: it takes the outcome, and closing it
     /// cancels the connect. Null for a duplicate, which opens a tab only when it succeeds.
     /// </param>
+    /// <param name="onHostFailed">
+    /// Called when no view could be created, before the tab is closed for that reason: the close
+    /// cancels the tab's token, which must not then read as a close by the user.
+    /// </param>
     /// <returns>The tab left in place for a connection that failed, or null.</returns>
     private async Task<SessionTabViewModel?> ConnectAdHocProfileAsync(
         ServerProfileDto snapshot,
@@ -2433,7 +2441,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         AppSettings settings,
         BackgroundPromptRecorder? backgroundPrompts = null,
         int seedAttempt = 0,
-        SessionTabViewModel? pendingTab = null)
+        SessionTabViewModel? pendingTab = null,
+        Action? onHostFailed = null)
     {
         string connectionType = runtimeProfile.ConnectionType.ToUpperInvariant();
         if (backgroundPrompts is not null)
@@ -2492,6 +2501,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 // No host took the session: close it and drop the tab rather than leave one
                 // showing Connecting forever over a connection nobody can reach.
                 SafeDisposeSessionResult(result.Session);
+                onHostFailed?.Invoke();
                 _main.Connection.CloseFailedMaterialization(tab);
                 throw;
             }

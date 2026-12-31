@@ -83,6 +83,26 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Single(harness.Main.Connection.ActiveSessions);
     }
 
+    // The program closes the tab of a host it could not build, which cancels the tab's token like
+    // a close by the user does: the failure is still reported.
+    [Fact]
+    public async Task ManualReconnect_OfAQuickConnectTab_WhenTheHostFails_KeepsAFailedTabWithTheReason()
+    {
+        using TestHarness harness = TestHarness.Create();
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        harness.EmbeddedSessionManager.CreateHostControlBehavior = (_, _) =>
+            throw new InvalidOperationException("host creation failed");
+        harness.GetHandler("SSH").Result.SetResult(SuccessWithTerminalSession());
+
+        harness.Main.Session.ReconnectSession(source);
+
+        await WaitUntilAsync(() => FailedQuickConnectTab(harness, source) is not null);
+        SessionTabViewModel failed = Assert.Single(harness.Main.Connection.ActiveSessions);
+        Assert.True(failed.IsAdHoc);
+        Assert.True(failed.HasFailureDetails);
+        Assert.Equal("StatusReconnectFailed", failed.FailureDetails!.MessageKey);
+    }
+
     // The tab is there while the attempt runs, and closing it cancels the connect. The cancelled
     // attempt ends after the tab has left the strip, as with the real handlers: nothing comes back.
     // What it ends with does not matter, a handler can fail on a resource the cancel took away.
