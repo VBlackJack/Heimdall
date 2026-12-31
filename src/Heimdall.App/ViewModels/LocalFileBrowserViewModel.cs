@@ -228,7 +228,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Navigates to a user-entered path when it points to an existing directory.
+    /// Navigates to a user-entered path. The load runs off the UI thread and reports a path that
+    /// cannot be listed, so nothing probes it here first.
     /// </summary>
     /// <param name="path">The requested directory path.</param>
     public Task NavigateToPath(string? path)
@@ -238,13 +239,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        string requestedPath = path.Trim();
-        if (!Directory.Exists(requestedPath))
-        {
-            return Task.CompletedTask;
-        }
-
-        return LoadDirectory(requestedPath);
+        return LoadDirectory(path.Trim());
     }
 
     /// <summary>
@@ -1002,6 +997,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             if (generation == _loadGeneration)
             {
                 StatusText = L10n("FileBrowserLoadError");
+                IsErrorStatus = true;
+
+                // The path bar still holds what was typed; this puts the shown folder back.
+                OnPropertyChanged(nameof(CurrentPath));
             }
         }
         finally

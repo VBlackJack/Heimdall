@@ -189,6 +189,21 @@ public sealed class LocalFileBrowserPaneActionTests
             $"The paste does not run this statement: {statement}");
     }
 
+    [Fact]
+    public async Task ATypedFolderThatDoesNotExist_IsReported_AndTheBarIsRefreshed()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        List<string?> changed = [];
+        pane.ViewModel.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        await pane.ViewModel.NavigateToPath(Path.Combine(pane.Folder, "missing"));
+
+        Assert.Equal(pane.Localizer["FileBrowserLoadError"], pane.ViewModel.StatusText);
+        Assert.True(pane.ViewModel.IsErrorStatus);
+        Assert.Equal(pane.Folder, pane.ViewModel.CurrentPath);
+        Assert.Contains(nameof(LocalFileBrowserViewModel.CurrentPath), changed);
+    }
+
     private static void CreateJunction(string link, string target)
     {
         ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))

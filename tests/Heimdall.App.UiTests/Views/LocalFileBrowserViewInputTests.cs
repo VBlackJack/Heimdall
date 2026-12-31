@@ -56,6 +56,23 @@ public sealed class LocalFileBrowserViewInputTests
         });
     }
 
+    [StaFact]
+    public void ThePathBar_ShowsTheShownFolderAgain_AfterATypedOneCouldNotBeOpened()
+    {
+        WithView((view, viewModel) =>
+        {
+            TextBox bar = (TextBox)view.FindName("PathTextBox");
+            string shown = viewModel.CurrentPath;
+            string typed = Path.Combine(shown, "missing");
+            bar.SetCurrentValue(TextBox.TextProperty, typed);
+
+            Task navigation = viewModel.NavigateToPath(typed);
+            PumpUntil(() => navigation.IsCompleted);
+
+            Assert.Equal(shown, bar.Text);
+        });
+    }
+
     private static void WithView(Action<LocalFileBrowserView, LocalFileBrowserViewModel> assert)
     {
         WpfTestHost.ResetLocale();
