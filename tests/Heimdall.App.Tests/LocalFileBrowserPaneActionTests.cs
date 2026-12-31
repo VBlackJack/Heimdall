@@ -139,6 +139,36 @@ public sealed class LocalFileBrowserPaneActionTests
         Assert.True(pane.ViewModel.IsErrorStatus);
     }
 
+    [Fact]
+    public void PastingAFolderBesideItself_MakesASecondFolder()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string source = Directory.CreateDirectory(Path.Combine(scratch.Path, "app-1.2")).FullName;
+        File.WriteAllText(Path.Combine(source, "a.txt"), "a");
+
+        LocalPastePlan plan = LocalFileBrowserViewModel.PlanPasteRoots([source], scratch.Path, File.GetAttributes);
+
+        IReadOnlyList<LocalPasteOp> operations = Assert.Single(plan.Roots).Operations;
+        string copy = Path.Combine(scratch.Path, "app-1.2 (copy)");
+        Assert.Equal([copy, Path.Combine(copy, "a.txt")], operations.Select(op => op.TargetPath));
+    }
+
+    [Fact]
+    public void PastingAFolderBesideItself_TakesTheNextFreeName()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        using SftpTestKit.ScratchFolder elsewhere = new();
+        string source = Directory.CreateDirectory(Path.Combine(scratch.Path, "cfg")).FullName;
+        File.WriteAllText(Path.Combine(scratch.Path, "cfg (copy)"), "taken by a file");
+        string other = Directory.CreateDirectory(Path.Combine(elsewhere.Path, "cfg (copy 2)")).FullName;
+
+        LocalPastePlan plan = LocalFileBrowserViewModel.PlanPasteRoots([source, other], scratch.Path, File.GetAttributes);
+
+        Assert.Equal(
+            [Path.Combine(scratch.Path, "cfg (copy 3)"), Path.Combine(scratch.Path, "cfg (copy 2)")],
+            plan.Roots.Select(root => root.Operations[0].TargetPath));
+    }
+
     private static void CreateJunction(string link, string target)
     {
         ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))

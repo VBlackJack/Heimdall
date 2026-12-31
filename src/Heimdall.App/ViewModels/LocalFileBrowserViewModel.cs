@@ -803,6 +803,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         ArgumentException.ThrowIfNullOrWhiteSpace(targetDirectory);
         ArgumentNullException.ThrowIfNull(getAttributes);
 
+        // The leaf names this paste already writes, so a folder duplicated beside itself takes none.
+        HashSet<string> takenNames = new(
+            sourcePaths.Select(path => Path.GetFileName(path) ?? string.Empty),
+            StringComparer.OrdinalIgnoreCase);
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> roots = [];
         List<string> refusedSelfTargets = [];
         List<string> refusedLinks = [];
@@ -845,9 +849,16 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                     continue;
                 }
 
+                string name = Path.GetFileName(sourcePath);
+                if (isDirectory && IsDirectChild(sourcePath, targetDirectory))
+                {
+                    name = FreeFolderCopyName(name, targetDirectory, takenNames);
+                    takenNames.Add(name);
+                }
+
                 LocalPasteEntry root = new(
                     sourcePath,
-                    Path.GetFileName(sourcePath),
+                    name,
                     isDirectory,
                     IsReparsePoint: false);
                 List<string> rootSkippedLinks = [];
@@ -877,6 +888,31 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
 
         return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks);
+    }
+
+    private static bool IsDirectChild(string sourcePath, string targetDirectory) =>
+        string.Equals(
+            Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourcePath))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDirectory)),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The first "name (copy)" that nothing holds. The suffix goes at the very end: a dot in a folder
+    /// name does not start an extension.
+    /// </summary>
+    private static string FreeFolderCopyName(string name, string targetDirectory, HashSet<string> takenNames)
+    {
+        string candidate = $"{name} (copy)";
+        for (int counter = 2; ; counter++)
+        {
+            string path = Path.Combine(targetDirectory, candidate);
+            if (!takenNames.Contains(candidate) && !File.Exists(path) && !Directory.Exists(path))
+            {
+                return candidate;
+            }
+
+            candidate = $"{name} (copy {counter})";
+        }
     }
 
     /// <summary>
