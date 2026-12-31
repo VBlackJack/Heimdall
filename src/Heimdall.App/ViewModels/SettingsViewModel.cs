@@ -1134,6 +1134,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private string _credentialProviderUnlockSecret = "";
 
     private string? _unlockSecretCiphertext;
+
+    // True while the stored secret cannot be read (locked vault, unavailable key, foreign blob):
+    // a save then writes the ciphertext back as it is, until the user types a new value.
     private bool _unlockSecretWithheld;
 
     partial void OnCredentialProviderUnlockSecretChanged(string value)
@@ -2198,11 +2201,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             {
                 try
                 {
-                    CredentialProviderUnlockSecret =
-                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
-                    _unlockSecretWithheld = false;
+                    string? unlockSecret = CredentialProtector.Unprotect(_unlockSecretCiphertext);
+                    CredentialProviderUnlockSecret = unlockSecret ?? "";
+                    _unlockSecretWithheld = unlockSecret is null;
                 }
-                catch (VaultLockedException)
+                catch (Exception ex) when (ex is VaultLockedException
+                    or System.Security.Cryptography.CryptographicException)
                 {
                     CredentialProviderUnlockSecret = "";
                     _unlockSecretWithheld = true;
@@ -5030,9 +5034,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             {
                 try
                 {
-                    CredentialProviderUnlockSecret =
-                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
-                    _unlockSecretWithheld = false;
+                    string? unlockSecret = CredentialProtector.Unprotect(_unlockSecretCiphertext);
+                    CredentialProviderUnlockSecret = unlockSecret ?? "";
+                    _unlockSecretWithheld = unlockSecret is null;
                 }
                 catch (VaultLockedException)
                 {
