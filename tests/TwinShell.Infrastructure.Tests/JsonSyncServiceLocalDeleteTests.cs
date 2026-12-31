@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-using System.Text.Json.Nodes;
 using FluentAssertions;
+using TwinShell.Infrastructure.Services;
 
 namespace TwinShell.Infrastructure.Tests;
 
@@ -71,18 +71,65 @@ public sealed class JsonSyncServiceLocalDeleteTests : IAsyncLifetime
         await _fixture.Actions.DeleteAsync(_seed.Actions[0].Id);
         await _fixture.Templates.DeleteAsync(_seed.Template.Id);
         _fixture.DbContext.ChangeTracker.Clear();
-        string actionFile = Directory.GetFiles(
-            Path.Combine(_folder, "actions"),
-            $"*{_seed.Actions[0].PublicId:N}.json",
-            SearchOption.AllDirectories).Single();
-        JsonObject content = JsonNode.Parse(File.ReadAllText(actionFile))!.AsObject();
-        content["updatedAt"] = DateTime.UtcNow.AddMinutes(1);
-        File.WriteAllText(actionFile, content.ToJsonString());
+        string otherFolder = await ExportAnEditMadeElsewhereAsync(DateTime.UtcNow.AddMinutes(1));
 
-        await _fixture.SyncService.ImportDataFromYamlAsync(_folder);
+        (await _fixture.SyncService.ImportDataFromYamlAsync(otherFolder)).Success.Should().BeTrue();
         _fixture.DbContext.ChangeTracker.Clear();
 
         (await _fixture.Actions.GetByPublicIdAsync(_seed.Actions[0].PublicId))!
             .WindowsCommandTemplate.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task AnActionDeletedMinutesAfterItsLastEdit_StaysDeleted()
+    {
+        TwinShell.Core.Models.Action edited = (await _fixture.Actions.GetByIdAsync(_seed.Actions[0].Id))!;
+        edited.UpdatedAt = DateTime.UtcNow.AddMinutes(-5);
+        await _fixture.Actions.UpdateAsync(edited);
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await _fixture.SyncService.ExportDataToYamlAsync(_folder)).Success.Should().BeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+        await _fixture.Actions.DeleteAsync(_seed.Actions[0].Id);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        (await _fixture.SyncService.ImportDataFromYamlAsync(_folder)).Success.Should().BeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        (await _fixture.Actions.GetByPublicIdAsync(_seed.Actions[0].PublicId)).Should().BeNull();
+    }
+
+    /// <summary>
+    /// A second install takes the folder in, edits the first action at <paramref name="editedAt"/>
+    /// and exports: the dates of that folder are written the way the product writes them.
+    /// </summary>
+    private async Task<string> ExportAnEditMadeElsewhereAsync(DateTime editedAt)
+    {
+        await using TwinShellSyncFixture other = await TwinShellSyncFixture.CreateAsync();
+        (await other.SyncService.ImportDataFromYamlAsync(_folder)).Success.Should().BeTrue();
+        other.DbContext.ChangeTracker.Clear();
+        TwinShell.Core.Models.Action edited = (await other.Actions.GetByPublicIdAsync(_seed.Actions[0].PublicId))!;
+        edited.UpdatedAt = editedAt;
+        await other.Actions.UpdateAsync(edited);
+        other.DbContext.ChangeTracker.Clear();
+        string otherFolder = Path.Combine(_folder, "elsewhere");
+        (await other.SyncService.ExportDataToYamlAsync(otherFolder)).Success.Should().BeTrue();
+        return otherFolder;
+    }
+
+    /// <summary>
+    /// A date read back from the database carries no kind: it is already UTC, so reading it as
+    /// local time would move it by the offset of the machine.
+    /// </summary>
+    [Theory]
+    [InlineData(DateTimeKind.Unspecified)]
+    [InlineData(DateTimeKind.Utc)]
+    public void AsUtc_KeepsTheTicksOfADateThatIsNotLocal(DateTimeKind kind)
+    {
+        DateTime stored = new(2026, 7, 1, 14, 0, 0, kind);
+
+        DateTime utc = JsonSyncService.AsUtc(stored);
+
+        utc.Ticks.Should().Be(stored.Ticks);
+        utc.Kind.Should().Be(DateTimeKind.Utc);
     }
 }

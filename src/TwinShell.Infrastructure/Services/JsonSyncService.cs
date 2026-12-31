@@ -1980,7 +1980,16 @@ public sealed class JsonSyncService : SyncServiceBase
     /// </summary>
     private static bool IsDeleted(IReadOnlyDictionary<Guid, DateTime> deleted, Guid publicId, DateTime? changedAt)
         => deleted.TryGetValue(publicId, out DateTime deletedAt)
-            && deletedAt >= (changedAt?.ToUniversalTime() ?? DateTime.MinValue);
+            && deletedAt >= (changedAt is { } changed ? AsUtc(changed) : DateTime.MinValue);
+
+    /// <summary>
+    /// A date read from the database or from a file without a zone is already UTC and only
+    /// lacks the kind: converting it as local time would move it by the machine's offset.
+    /// </summary>
+    internal static DateTime AsUtc(DateTime value)
+        => value.Kind == DateTimeKind.Local
+            ? value.ToUniversalTime()
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static void AddShippedFilesIgnoredWarning(SyncImportResult result, int count, string entityType)
     {
