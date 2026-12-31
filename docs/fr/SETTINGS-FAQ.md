@@ -559,8 +559,8 @@ saisi là où il n'y en a pas affiche "Aucun dossier à cet emplacement." sous l
 
 ## Éditeur externe
 
-L'éditeur ouvert quand vous modifiez un fichier distant en SFTP. Laissé vide, Windows ouvre le
-fichier avec ce qu'il associe à cette extension.
+L'éditeur ouvert quand vous modifiez un fichier distant en SFTP. Laissé vide, Heimdall ouvre le
+fichier dans le Bloc-notes.
 
 ## Où vit la plage d'un réglage, et ce qui se passe en dehors
 

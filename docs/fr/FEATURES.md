@@ -36,7 +36,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - **Édition du profil toujours accessible depuis la surcouche de reconnexion** : quel que soit le code de déconnexion (réseau, transitoire, sécurité), le bouton `Edit profile` reste visible pour ajuster la résolution, la passerelle ou le multi-écran sans fermer la surcouche au préalable
 - Remplissage automatique des identifiants pour les boîtes CredUI (EnumThreadWindows + UI Automation), avec des diagnostics Debug de fenêtre broker limités aux métadonnées : titre, handle, PID et nom de processus ; les champs d'identifiants ne sont jamais journalisés (`1d7c78c`)
 - **État de lancement externe honnête** : lorsqu'un client mstsc externe est lancé, la session apparaît en couleur d'avertissement avec un état dédié *External client launched*, signalant que Heimdall ne peut pas observer directement la session distante au-delà du lancement lui-même
-- **Import RDP unifié** : les fichiers `.rdp` déposés sur la fenêtre principale ou importés depuis `Settings -> Import` empruntent le même flux d'aperçu et de résolution de conflits ; remplacer un profil existant conserve tous les champs que le fichier ne peut pas porter (résolution fixe, étapes post-connexion), mais efface ses mots de passe enregistrés quand le fichier change l'hôte, le port, la passerelle Bureau à distance ou le compte, pour qu'un mot de passe ne parte jamais vers une autre machine, et le récapitulatif d'import dit combien sont à saisir de nouveau ; l'import lit les clés que le client Bureau à distance écrit lui-même quand il enregistre un fichier (`redirectdrives`, `domain`, ports COM, micro, session console, compression, cache bitmap, reconnexion automatique, USB, caméra, résolution dynamique) ; la redirection des lecteurs, de l'USB, de la webcam et des ports COM est désactivée sur chaque profil importé et listée dans le récapitulatif d'import, et l'aperçu signale un fichier qui désactive NLA
+- **Import RDP unifié** : les fichiers `.rdp` déposés sur la fenêtre principale ou importés depuis `Paramètres > Général > Fichier et import` empruntent le même flux d'aperçu et de résolution de conflits ; remplacer un profil existant conserve tous les champs que le fichier ne peut pas porter (résolution fixe, étapes post-connexion), mais efface ses mots de passe enregistrés quand le fichier change l'hôte, le port, la passerelle Bureau à distance ou le compte, pour qu'un mot de passe ne parte jamais vers une autre machine, et le récapitulatif d'import dit combien sont à saisir de nouveau ; l'import lit les clés que le client Bureau à distance écrit lui-même quand il enregistre un fichier (`redirectdrives`, `domain`, ports COM, micro, session console, compression, cache bitmap, reconnexion automatique, USB, caméra, résolution dynamique) ; la redirection des lecteurs, de l'USB, de la webcam et des ports COM est désactivée sur chaque profil importé et listée dans le récapitulatif d'import, et l'aperçu signale un fichier qui désactive NLA
 - **Performance** : préchauffage COM au démarrage, pré-résolution DNS à la sélection d'un serveur, indicateurs d'expérience par serveur (fond d'écran/thèmes/animations), suppression de la sonde de transport UDP pour les environnements très filtrés (le client Bureau à distance n'expose aucun moyen, pour une application, de forcer TCP ; ce qui disparaît, c'est la sonde qui expire quand UDP est bloqué)
 
 ### Terminal SSH
@@ -365,7 +365,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
 - **Retour sur la fusion** : message dans la barre d'état lorsqu'un outil occupé bloque une opération de fusion
 - La palette de commandes est rendue en `Popup` WPF (HWND propre) au-dessus des surfaces ActiveX RDP/VNC
 - **Opérations en masse** : sélection multiple (Ctrl+Clic, Maj+Clic) → clic droit → connexion groupée, duplication, suppression, déplacement vers un projet/dossier, modification du port, du nom d'utilisateur (un profil WinRM garde son mode d'identité), du mot de passe (chiffré DPAPI, avec boîte de confirmation) et **modification groupée de la passerelle SSH** (sans identifiants, quatre résultats explicites - conserver / forcer en direct / hériter / spécifique - en ignorant les protocoles qui ne gèrent pas les passerelles)
-- **Renommage en ligne** : F2 ou Ctrl+E renomme sessions et dossiers directement dans l'arborescence, sans ouvrir de boîte de dialogue, et reste correct sous virtualisation
+- **Renommage en ligne** : F2 renomme sessions et dossiers directement dans l'arborescence, sans ouvrir de boîte de dialogue (Ctrl+E ouvre la boîte de modification), et reste correct sous virtualisation
 - **Recherche et sélection dans l'arbre** : chaque mot cherché doit figurer quelque part dans le nom, l'adresse, le dossier, le nom d'utilisateur, le protocole, l'environnement, les étiquettes ou le projet de la session, accents ignorés ; dans le champ de filtre, Echap efface, Bas passe à la première session et Entrée ouvre le seul résultat ; filtres retirables, une seule réinitialisation, une action Effacer la recherche quand rien ne correspond, dossier et hôte dans les résultats, et actions de la sélection multiple affichées sous l'arbre. Une sélection masquée par une recherche ou un dossier replié revient dès que ses lignes sont de nouveau visibles, et n'est jamais enregistrée comme une désélection.
 - **Organisation guidée** : indication de destination, ouverture au survol et défilement pendant le glisser-déposer ; annulation du dernier déplacement, renommage dans l'arbre, changement d'ordre ou tri de A à Z, avec contrôle des conflits ; la barre d'annulation nomme la modification et se retire au bout de 30 secondes, ou aussitôt quand une session ou un dossier est supprimé.
 - **Filtres d'arborescence structurés** : filtrez l'arborescence des sessions par protocole/type, favori et état de connexion, en combinaison avec la recherche textuelle temporisée, le tout en une passe versionnée sur des noeuds stables ; une pastille colorée sur le bouton de filtre signale un filtre actif, et sous un filtre le compteur d'un dossier se lit visibles/total
@@ -455,7 +455,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
 - Migration depuis Heimdall v1 (identifiants chiffrés DPAPI préservés)
 - Import depuis JSON, MobaXterm (.mxtsessions / .ini), mRemoteNG (.xml), RDCMan (.rdg) et fichiers .rdp
 - L'import RDCMan hérite des identifiants de connexion et des réglages de passerelle à travers tous les dossiers parents jusqu'au fichier, et n'importe pas une passerelle dont l'indicateur `enabled` est faux. Un import JSON ignore une passerelle dont l'hôte est invalide ou dont le port dépasse 65535, ainsi qu'une entrée nulle, au lieu de faire échouer tout le fichier ; les hôtes sont enregistrés sous leur forme canonique
-- Fichiers de sessions MobaXterm (Paramètres > Import) :
+- Fichiers de sessions MobaXterm (Paramètres > Général > Fichier et import) :
   - Les sessions SSH, RDP, SFTP, Telnet et VNC sont importées. Tout autre type de session MobaXterm
     (FTP, WSL et autres) est signalé comme non pris en charge dans le résumé d'import, avec sa
     section INI et le nom de la session ; aucune ligne n'est écartée sans avertissement. Une
@@ -488,11 +488,11 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
     fichier, et un chemin UNC ferait s'authentifier cette machine auprès d'un serveur de fichiers
     distant à la lecture de la clé
   - Les identifiants des profils et des passerelles sont dérivés du fichier (dossier et nom de
-    session ; hôte, port et utilisateur), donc réimporter le même fichier remplace les profils créés
-    la fois précédente, y compris les modifications locales qui leur ont été apportées
+    session ; hôte, port et utilisateur), donc réimporter le même fichier retrouve les mêmes profils
+    et fusionne comme décrit ci-dessus
   - Les mots de passe enregistrés par MobaXterm ne sont pas importés (chiffrement propriétaire) ; le
     résumé d'import les compte
-- Les fichiers de connexions mRemoteNG (Paramètres > Import) gardent l'ordre du fichier : dossiers
+- Les fichiers de connexions mRemoteNG (Paramètres > Général > Fichier et import) gardent l'ordre du fichier : dossiers
   et sessions apparaissent dans l'ordre où mRemoteNG les liste, et non par ordre alphabétique. Dans
   un dossier qui contient déjà des sessions ou des sous-dossiers, ceux-ci gardent leur place et les
   éléments importés viennent après. L'arbre affiche toujours les sous-dossiers avant les sessions, et
@@ -571,7 +571,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
     et une courte explication :
     - les sessions ignorées et pourquoi (type non pris en charge, hôte absent, passerelle
       inutilisable, nom en double dans un dossier, ligne mal formée), et les sessions que le filtrage
-      des sessions partagées refuse, chacune avec sa raison : un protocole autre que SSH ou RDP, un
+      des sessions partagées refuse, chacune avec sa raison : un protocole autre que SSH, SFTP, RDP, Telnet ou VNC, un
       hôte qui n'est ni un nom d'hôte ni une adresse valide, une passerelle hors de la source, ou une
       passerelle que le fichier ne définit pas (ou définit avec un hôte refusé)
     - les variables `[NOM]` non résolues

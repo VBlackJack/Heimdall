@@ -36,7 +36,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - **Edit profile always reachable from the reconnect overlay**: every disconnect code (network, transient, security) keeps the `Edit profile` button visible so users can tweak resolution, gateway or multi-monitor without closing the overlay first
 - Credential autofill for CredUI dialogs (EnumThreadWindows + UI Automation), with Debug broker-window diagnostics limited to metadata such as title, handle, PID, and process name; credential fields are never logged (`1d7c78c`)
 - **Honest external-launch state**: when an external mstsc client is spawned, the session shows up in warning color with a dedicated *External client launched* status, signalling that Heimdall cannot directly observe the remote session beyond the launch itself
-- **Unified RDP import**: `.rdp` files dragged onto the main window or imported from `Settings → Import` go through the same preview/conflict resolution flow; replacing an existing profile keeps every field the file cannot carry (fixed resolution, post-connect steps), but clears its saved passwords when the file changes the host, the port, the RD Gateway or the account, so that a password never goes to another machine, and the import summary says how many to enter again; the import reads the keys the Remote Desktop client itself writes when it saves a file (`redirectdrives`, `domain`, COM ports, microphone, console session, compression, bitmap cache, auto-reconnect, USB, camera, dynamic resolution); drive, USB, webcam and COM port redirection are turned off on every imported profile and listed in the import summary, and the preview flags a file that turns NLA off
+- **Unified RDP import**: `.rdp` files dragged onto the main window or imported from `Settings > General > Settings file & import` go through the same preview/conflict resolution flow; replacing an existing profile keeps every field the file cannot carry (fixed resolution, post-connect steps), but clears its saved passwords when the file changes the host, the port, the RD Gateway or the account, so that a password never goes to another machine, and the import summary says how many to enter again; the import reads the keys the Remote Desktop client itself writes when it saves a file (`redirectdrives`, `domain`, COM ports, microphone, console session, compression, bitmap cache, auto-reconnect, USB, camera, dynamic resolution); drive, USB, webcam and COM port redirection are turned off on every imported profile and listed in the import summary, and the preview flags a file that turns NLA off
 - **Performance**: COM pre-warm at startup, DNS pre-resolution on server selection, per-server experience flags (wallpaper/themes/animations), UDP transport probe suppression for firewall-heavy environments (the Remote Desktop client exposes no way for an application to force TCP; what this removes is the probe that times out when UDP is dropped)
 
 ### SSH Terminal
@@ -365,7 +365,7 @@ Changing the interface language also translates what an open tool already shows 
 - **Merge feedback**: status bar message when a busy tool blocks a merge operation
 - Command Palette renders as a WPF `Popup` (own HWND) above RDP/VNC ActiveX surfaces
 - **Bulk operations**: multi-select (Ctrl+Click, Shift+Click) → right-click → bulk connect, duplicate, delete, move to project/folder, edit port, edit username (a WinRM profile keeps its identity mode), edit password (DPAPI-encrypted, with confirmation dialog), and **bulk edit SSH gateway** (credential-free, four explicit outcomes - preserve / force direct / inherit / specific - skipping protocols that do not support gateways)
-- **Inline rename**: F2 or Ctrl+E renames sessions and folders directly in the tree, without opening a dialog, and stays correct under virtualization
+- **Inline rename**: F2 renames sessions and folders directly in the tree, without opening a dialog (Ctrl+E opens the edit dialog), and stays correct under virtualization
 - **Tree search and selection**: every search word must match somewhere in the session's name, address, folder, username, protocol, environment, tags or project, accents ignored; in the filter box Escape clears, Down moves to the first session and Enter opens the only match; removable filter chips, one reset, a Clear search action when nothing matches, folder/host context in search results, and actions for a multiple selection shown below the tree. A selection hidden by a search or a collapsed folder is restored once its rows are visible again, and is never saved as a deselection.
 - **Guided tree organization**: destination hints, hover expansion and edge scrolling during drag and drop; one-step undo for the latest move, inline rename, session reorder or sort A to Z, with conflict checks; the undo bar names the change and withdraws after 30 seconds, or at once when a session or a folder is deleted.
 - **Structured tree filters**: filter the session tree by protocol/type, favorite, and connected state, combined with the debounced text search through one versioned pass over stable nodes; a colored dot on the filter button signals an active filter, and under a filter a folder's count reads visible/total
@@ -455,7 +455,7 @@ Changing the interface language also translates what an open tool already shows 
 - Migration from Heimdall v1 (DPAPI-encrypted credentials preserved)
 - Import from JSON, MobaXterm (.mxtsessions / .ini), mRemoteNG (.xml), RDCMan (.rdg), and .rdp files
 - RDCMan import inherits logon credentials and gateway settings through every ancestor folder up to the file, and does not import a gateway whose `enabled` flag is false. A JSON import skips a gateway with an invalid host or a port above 65535, and a null entry, instead of failing the whole file; hosts are stored in their canonical form
-- MobaXterm session files (Settings > Import):
+- MobaXterm session files (Settings > General > Settings file & import):
   - SSH, RDP, SFTP, Telnet and VNC sessions are imported. Every other MobaXterm session type (FTP,
     WSL and others) is listed as unsupported in the import summary, with its INI section and
     session name; no line is skipped without a warning. A Telnet or VNC session through a jump
@@ -483,11 +483,10 @@ Changing the interface language also translates what an open tool already shows 
   - SSH key paths are never imported: they belong to the machine that wrote the file, and a UNC
     path would make this machine authenticate to a remote file server when the key is read
   - Profile and gateway identifiers are derived from the file (folder and session name; host, port
-    and user), so importing the same file again replaces the profiles it created before, including
-    any local edits made to them
+    and user), so importing the same file again finds the same profiles and merges as described above
   - Passwords stored by MobaXterm are not imported (proprietary encryption); the import summary
     counts them
-- mRemoteNG connection files (Settings > Import) keep the order of the file: folders and sessions
+- mRemoteNG connection files (Settings > General > Settings file & import) keep the order of the file: folders and sessions
   show in the order mRemoteNG lists them instead of alphabetically. In a folder that already holds
   sessions or sub-folders, those keep their place and the imported ones follow them. The tree still
   lists sub-folders before sessions, and sessions outside any folder go to "(No Folder)". A folder
@@ -554,7 +553,7 @@ Changing the interface language also translates what an open tool already shows 
     never changes one. It lists, with the folder, the session and a short explanation:
     - skipped sessions and why (unsupported type, missing host, unusable gateway, duplicate name in
       a folder, malformed line), and the sessions the shared-session filter refused, each with its
-      reason: a protocol other than SSH or RDP, a host that is neither a valid host name nor a valid
+      reason: a protocol other than SSH, SFTP, RDP, Telnet or VNC, a host that is neither a valid host name nor a valid
       address, a gateway outside the source, or a gateway the file does not define (or defines with
       a refused host)
     - unresolved `[NAME]` variables

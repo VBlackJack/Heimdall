@@ -56,6 +56,18 @@ public sealed class DocumentationClaimGuardTests
     [InlineData("docs/FEATURES.md", "releases old tunnel/state only after")]
     [InlineData("docs/fr/FEATURES.md", "ne lib\u00e8re l'ancien tunnel/\u00e9tat qu'une fois")]
     [InlineData("src/Heimdall.App/Services/SplitService.cs", "to defer cleanup until after")]
+    [InlineData("docs/FEATURES.md", "any local edits made to them")]
+    [InlineData("docs/fr/FEATURES.md", "les modifications locales qui leur ont \u00e9t\u00e9 apport\u00e9es")]
+    [InlineData("docs/FEATURES.md", "other than SSH or RDP")]
+    [InlineData("docs/fr/FEATURES.md", "autre que SSH ou RDP")]
+    [InlineData("docs/FEATURES.md", "F2 or Ctrl+E")]
+    [InlineData("docs/fr/FEATURES.md", "F2 ou Ctrl+E")]
+    [InlineData("docs/FEATURES.md", "Settings > Import")]
+    [InlineData("docs/fr/FEATURES.md", "Param\u00e8tres > Import")]
+    [InlineData("docs/FEATURES.md", "Settings \u2192 Import")]
+    [InlineData("docs/fr/FEATURES.md", "Settings -> Import")]
+    [InlineData("docs/SETTINGS-FAQ.md", "Windows opens the file with")]
+    [InlineData("docs/fr/SETTINGS-FAQ.md", "Windows ouvre le fichier avec")]
     public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
     {
         string path = Path.Combine(ViewSource.RepoRoot(), relativePath);

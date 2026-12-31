@@ -494,8 +494,8 @@ where there is none says "No folder at this path." under the field.
 
 ## External editor
 
-The editor opened when you edit a remote file over SFTP. Left empty, Windows opens the file with
-whatever it associates with that extension.
+The editor opened when you edit a remote file over SFTP. Left empty, Heimdall opens the file in
+Notepad.
 
 ## Where a setting's range lives, and what happens outside it
 
