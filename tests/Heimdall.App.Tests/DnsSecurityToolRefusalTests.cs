@@ -15,6 +15,7 @@
  */
 
 using Heimdall.App.Services;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Security;
 using Renci.SshNet.Common;
 
@@ -114,7 +115,7 @@ public sealed class DnsSecurityToolRefusalTests
     {
         string command = DnsSecurityService.CreateDigTunnelCommand(recordType, "example.com");
 
-        Assert.Contains(" +noshort +nomultiline +noall +comments +answer ", command, StringComparison.Ordinal);
+        Assert.Contains(" +noqr +noshort +nomultiline +noall +comments +answer ", command, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -210,8 +211,90 @@ public sealed class DnsSecurityToolRefusalTests
         Assert.Equal(expected, gateway.CheckDnskey());
     }
 
-    /// <summary>Answers each gateway command; a null nslookup output stands for a timeout.</summary>
-    private sealed class ScriptedGateway(string digOutput, int digExit, string? nslookupOutput, int? nslookupExit)
+    private const string NologinText = "This account is currently not available.";
+
+    // None of these comes from a server that said there is no record.
+    [Theory]
+    [InlineData("** server can't find example.com: NOTIMP")]
+    [InlineData("** server can't find example.com: FORMERR")]
+    [InlineData("")]
+    public void Tunnel_NoDigAndNslookupFailsInOtherWords_IsNotChecked(string nslookup)
+    {
+        var gateway = new ScriptedGateway(string.Empty, 1, nslookup, 1);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", gateway.CheckDnskey());
+    }
+
+    [Theory]
+    [InlineData(NslookupNoAnswer)]
+    [InlineData("** server can't find example.com: NXDOMAIN")]
+    [InlineData(";; communications error to 192.0.2.1#53: timed out\n" + NslookupNoAnswer)]
+    public void Tunnel_NoDigAndNslookupSaysThereIsNone_IsReportedAsMissing(string nslookup)
+    {
+        var gateway = new ScriptedGateway(string.Empty, 127, nslookup, 1);
+
+        Assert.Equal("ToolDnsSecDnssecMissing", gateway.CheckDnskey());
+    }
+
+    [Theory]
+    [InlineData(NologinText, NologinText)]
+    [InlineData(";; Got bad packet: bad label type", "nslookup: write to '192.0.2.1': Connection refused")]
+    public void Tunnel_DigOutputInUnknownWords_IsNotChecked(string dig, string nslookup)
+    {
+        var gateway = new ScriptedGateway(dig, 1, nslookup, 1);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", gateway.CheckDnskey());
+    }
+
+    // A shell start-up file prints a line, dig is absent and BusyBox refuses the type.
+    [Fact]
+    public void Tunnel_ShellLineInPlaceOfDigAndNslookupRefuses_ReadsAsNotTested()
+    {
+        var gateway = new ScriptedGateway("Welcome to jump", 127, "Welcome to jump\n" + BusyBoxRefusal, 1);
+
+        Assert.Equal("ToolDnsSecDnssecNotTested", gateway.CheckDnskey());
+    }
+
+    [Theory]
+    [InlineData("example.com\trdata_48 = 257 3 13 mdsswUyr3DPW132mOi8V9xESWE8jTo0d", "ToolDnsSecDnssecPresent")]
+    [InlineData("", "ToolDnsSecDnssecNoAnswer")]
+    [InlineData(null, "ToolDnsSecDnssecNoAnswer")]
+    public void Tunnel_DigTimesOut_NslookupIsAsked(string? nslookup, string expected)
+    {
+        var gateway = new ScriptedGateway(null, null, nslookup, 1);
+
+        Assert.Equal(expected, gateway.CheckDnskey());
+        Assert.Equal(["dig", "nslookup"], gateway.Asked);
+    }
+
+    [Fact]
+    public void Tunnel_NoDigAndNslookupTimesOut_IsNotChecked()
+    {
+        var gateway = new ScriptedGateway(string.Empty, 127, null, null);
+
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", gateway.CheckDnskey());
+    }
+
+    [Fact]
+    public async Task Tunnel_RrsigQueryDroppedAfterDnskeySaidNone_IsReportedAsMissing()
+    {
+        var service = new DnsSecurityService(
+            new SshGatewayDto { Name = "gw", Host = "jump", Port = 22 },
+            localQuery: (_, _, _) => Task.FromResult(string.Empty),
+            tunnelQuery: (_, type, domain, _) => Task.FromResult(
+                DnsSecurityService.QueryTunnelRecord(type, domain, _ => type == "RRSIG"
+                    ? throw new SshOperationTimeoutException()
+                    : (DigHeader("NOERROR"), 0))));
+
+        IReadOnlyList<DnsCheckResult> results = await service.RunAllChecksAsync("example.com", CancellationToken.None);
+
+        Assert.Equal(
+            "ToolDnsSecDnssecMissing",
+            results.Single(result => result.Kind == DnsCheckKind.Dnssec).DetailKey);
+    }
+
+    /// <summary>Answers each gateway command; a null output stands for a timeout.</summary>
+    private sealed class ScriptedGateway(string? digOutput, int? digExit, string? nslookupOutput, int? nslookupExit)
     {
         public List<string> Asked { get; } = [];
 
@@ -222,7 +305,7 @@ public sealed class DnsSecurityToolRefusalTests
                 string tool = command.Split(' ')[0];
                 Asked.Add(tool);
                 return tool == "dig"
-                    ? (digOutput, digExit)
+                    ? (digOutput ?? throw new SshOperationTimeoutException(), digExit)
                     : (nslookupOutput ?? throw new SshOperationTimeoutException(), nslookupExit);
             });
 

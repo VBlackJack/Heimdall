@@ -50,6 +50,8 @@ public sealed class DnsSecurityService : IDnsSecurityService
     private const string DigNoSuchNameStatus = "status: NXDOMAIN";
     private const string DigFlagsPrefix = ";; flags:";
     private const string DigNoRecursionWarning = "recursion requested but not available";
+    // dig's own words for a silent server: the evaluator reads them as "not checked".
+    private const string NoAnswerFromGateway = ";; connection timed out; no servers could be reached";
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
     private static readonly FrozenSet<string> AllowedRecordTypes =
         FrozenSet.ToFrozenSet(
@@ -347,52 +349,89 @@ public sealed class DnsSecurityService : IDnsSecurityService
         string domain,
         Func<string, (string Output, int? ExitStatus)> run)
     {
+        if (IsDnssecType(type))
+        {
+            return QueryTunnelDnssecRecord(type, domain, run);
+        }
+
         var dig = run(CreateDigTunnelCommand(type, domain));
         if (!string.IsNullOrWhiteSpace(dig.Output))
         {
-            return IsDnssecType(type)
-                ? CompleteDnssecAnswer(type, dig.Output, () => run(CreateNslookupTunnelCommand(type, domain)).Output)
-                : dig.Output;
+            return dig.Output;
         }
 
         var nslookup = run(CreateNslookupTunnelCommand(type, domain));
         return ReadTunnelAnswer(dig.ExitStatus, nslookup.ExitStatus, nslookup.Output);
     }
 
-    // dig's records and its clear "there is none" stand. Short of a record, nslookup is still asked,
-    // as it goes on to the next resolver where dig stops at the first one that fails.
-    private static string CompleteDnssecAnswer(string type, string digOutput, Func<string> runNslookup)
+    // A record or a clear "there is none" is passed on. Everything else must read as "not checked",
+    // whatever words the gateway used.
+    private static string QueryTunnelDnssecRecord(
+        string type,
+        string domain,
+        Func<string, (string Output, int? ExitStatus)> run)
     {
-        var digAnswer = ReadDigAnswer(digOutput);
+        var dig = RunOrTimeOut(run, CreateDigTunnelCommand(type, domain));
+        var digAnswer = ReadDigAnswer(dig.Output);
         if (DnsSecurityEvaluationEngine.ContainsDnsRecords(digAnswer, type))
         {
             return digAnswer;
         }
 
-        string nslookupOutput;
-        try
+        // Short of a record, nslookup is still asked, as it goes on to the next resolver where dig
+        // stops at the first one that fails.
+        var nslookup = RunOrTimeOut(run, CreateNslookupTunnelCommand(type, domain));
+        if (DnsSecurityEvaluationEngine.ContainsDnsRecords(nslookup.Output, type))
         {
-            nslookupOutput = runNslookup();
+            return nslookup.Output;
         }
-        catch (SshOperationTimeoutException)
+
+        // An output kept whole is one the resolver did not answer: dig's answered reply stands.
+        if (!string.Equals(digAnswer, dig.Output, StringComparison.Ordinal))
         {
             return digAnswer;
         }
 
-        if (DnsSecurityEvaluationEngine.ContainsDnsRecords(nslookupOutput, type))
+        var nslookupSaysNone = nslookup.Output.Contains(": No answer", StringComparison.Ordinal)
+            || nslookup.Output.Contains(": NXDOMAIN", StringComparison.Ordinal);
+        // Nor does nslookup show whether a server that does not recurse was authoritative.
+        if (nslookupSaysNone && !IsUnrecursedAnswer(dig.Output))
         {
-            return nslookupOutput;
+            return DropCommentLines(nslookup.Output);
         }
 
-        // An output kept whole is one the resolver did not answer.
-        var digFailed = string.Equals(digAnswer, digOutput, StringComparison.Ordinal);
-        var nslookupSaysNone = nslookupOutput.Contains(": No answer", StringComparison.Ordinal)
-            || nslookupOutput.Contains(": NXDOMAIN", StringComparison.Ordinal);
-        // Nor does nslookup show whether a server that does not recurse was authoritative.
-        return digFailed && nslookupSaysNone && !IsUnrecursedAnswer(digOutput)
-            ? DropCommentLines(nslookupOutput)
-            : digAnswer;
+        if (ReadsAsNotChecked(digAnswer))
+        {
+            return digAnswer;
+        }
+
+        if (string.IsNullOrWhiteSpace(dig.Output)
+            && nslookup.ExitStatus is CannotExecuteExitStatus or CommandNotFoundExitStatus)
+        {
+            return ReadTunnelAnswer(dig.ExitStatus, nslookup.ExitStatus, nslookup.Output);
+        }
+
+        return ReadsAsNotChecked(nslookup.Output) ? nslookup.Output : NoAnswerFromGateway;
     }
+
+    private static (string Output, int? ExitStatus) RunOrTimeOut(
+        Func<string, (string Output, int? ExitStatus)> run,
+        string command)
+    {
+        try
+        {
+            return run(command);
+        }
+        catch (SshOperationTimeoutException)
+        {
+            return (NoAnswerFromGateway, null);
+        }
+    }
+
+    private static bool ReadsAsNotChecked(string answer) =>
+        DnsSecurityEvaluationEngine.EvaluateDnssec(answer, null).DetailKey
+            is DnsSecurityEvaluationEngine.DnssecNoAnswerDetailKey
+            or DnsSecurityEvaluationEngine.DnssecNotTestedDetailKey;
 
     internal static string ReadTunnelAnswer(int? digExitStatus, int? nslookupExitStatus, string nslookupOutput)
     {
@@ -442,9 +481,10 @@ public sealed class DnsSecurityService : IDnsSecurityService
         var escapedRecordType = InputValidator.EscapeShellArg(validatedRecordType);
         var escapedDomain = InputValidator.EscapeShellArg(ValidateLookupDomain(domain));
         // +short prints nothing on SERVFAIL or REFUSED, which would read as "no record".
-        // A ~/.digrc on the gateway account survives +noall: +short and +multiline are undone first.
+        // A ~/.digrc on the gateway account survives +noall: +qr (a second status line), +short and
+        // +multiline are undone first.
         var outputOptions = IsDnssecType(validatedRecordType)
-            ? "+noshort +nomultiline +noall +comments +answer"
+            ? "+noqr +noshort +nomultiline +noall +comments +answer"
             : "+short";
         return $"dig {escapedRecordType} {escapedDomain} {outputOptions} 2>/dev/null";
     }
