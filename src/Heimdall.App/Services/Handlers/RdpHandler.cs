@@ -73,6 +73,13 @@ internal sealed class RdpHandler : IProtocolHandler
     /// </summary>
     internal static readonly TimeSpan StaleRdpArtifactMaxAge = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// Log reason shared by both in-flight refusals, so the log does not reveal whether the
+    /// account or the password differed.
+    /// </summary>
+    private const string EarlierLaunchInFlightLogReason =
+        "an earlier launch to this host is still in flight";
+
     public RdpHandler(
         ITunnelService tunnelService,
         ConnectionStateMachine connectionSm,
@@ -373,7 +380,7 @@ internal sealed class RdpHandler : IProtocolHandler
                         // is still waiting to be read. Launching now would open this session as
                         // that account, so the user retries once the earlier launch has consumed it.
                         Core.Logging.FileLogger.Warn(
-                            $"RDP launch for {profileTag} refused: an earlier launch for another account is still in flight");
+                            $"RDP launch for {profileTag} refused: {EarlierLaunchInFlightLogReason}");
                         return new ConnectionResult(
                             false,
                             _localizer["RdpErrorLaunchInFlightForAnotherAccount"],
@@ -381,7 +388,7 @@ internal sealed class RdpHandler : IProtocolHandler
 
                     case Heimdall.Rdp.DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword:
                         Core.Logging.FileLogger.Warn(
-                            $"RDP launch for {profileTag} refused: an earlier launch to this host is still in flight");
+                            $"RDP launch for {profileTag} refused: {EarlierLaunchInFlightLogReason}");
                         return new ConnectionResult(
                             false,
                             _localizer["RdpErrorLaunchInFlightWithAnotherPassword"],

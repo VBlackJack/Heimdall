@@ -140,6 +140,33 @@ public sealed class CredentialManagerLaunchMarkerTests
     }
 
     [Fact]
+    public void WriteDomainCredential_FailedWrite_DoesNotRecordTheSecret()
+    {
+        string firstMarker = MarkerAt(WriteInstant);
+        FakeCredentialStore store = new FakeCredentialStore(null, null, null);
+
+        Assert.False(CredentialManagerHelper.WriteDomainCredential(
+            "TERMSRV/srv01",
+            "admin",
+            "pw-a",
+            firstMarker,
+            store.Probe,
+            (string _, string _, string _, uint _, uint _, string? _, out string? error) =>
+            {
+                error = "write failed";
+                return false;
+            },
+            OwningProcessId,
+            WriteInstant,
+            out _,
+            out _));
+
+        Assert.Equal(
+            DomainCredentialWriteOutcome.LaunchInFlightWithAnotherPassword,
+            StageAgainstLiveEntry(firstMarker, "pw-a"));
+    }
+
+    [Fact]
     public void DeleteCredential_DeletedEntry_ForgetsTheRecordedSecret()
     {
         string firstMarker = MarkerAt(WriteInstant);

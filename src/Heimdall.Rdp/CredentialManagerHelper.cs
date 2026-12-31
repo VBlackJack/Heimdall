@@ -34,7 +34,7 @@ public static class CredentialManagerHelper
     // Windows does not give the secret of a DOMAIN_PASSWORD entry back, so what this process
     // staged is remembered here as a keyed digest, indexed by the per-launch ownership marker.
     // The key never leaves the process. Both members are only touched under CredentialGate.
-    private static readonly byte[] SecretDigestKey = RandomNumberGenerator.GetBytes(32);
+    private static readonly byte[] SecretDigestKey = RandomNumberGenerator.GetBytes(HMACSHA256.HashSizeInBytes);
     private static readonly Dictionary<string, byte[]> StagedSecretDigests = new(StringComparer.Ordinal);
 
     #region Constants
