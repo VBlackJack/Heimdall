@@ -54,7 +54,7 @@ internal sealed class ScriptedSftpTree : IDisposable, ISftpExecCommandRunner
         ConstructorInfo constructor = typeof(SftpClient).GetConstructor(
             BindingFlags.Instance | BindingFlags.NonPublic,
             [typeof(ConnectionInfo), typeof(bool), factoryType])!;
-        var info = new ConnectionInfo("host.invalid", "user", new PasswordAuthenticationMethod("user", "unused"));
+        ConnectionInfo info = new("host.invalid", "user", new PasswordAuthenticationMethod("user", "unused"));
         _client = (SftpClient)constructor.Invoke([info, false, factory]);
         _client.Connect();
 

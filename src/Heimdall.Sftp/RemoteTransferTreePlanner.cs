@@ -119,7 +119,7 @@ public static class RemoteTransferTreePlanner
 
         var ops = new List<RemoteTransferOp>();
         var skippedUnsupportedPaths = new List<string>();
-        var sourceFiles = new List<CopiedSourceFile>();
+        List<CopiedSourceFile> sourceFiles = [];
         var refused = new RefusedCounter();
         foreach (SftpFileInfo root in roots)
         {
