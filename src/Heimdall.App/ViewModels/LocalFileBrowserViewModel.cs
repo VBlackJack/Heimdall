@@ -59,22 +59,20 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// <summary>How many of the items a paste could not copy are named in its summary.</summary>
     private const int ListedPasteFailures = 5;
 
+    // Win32 codes of a lost destination that the shared failure classification does not name.
+    private const int Win32DeviceNotReady = 21;
+    private const int Win32DeviceNotExist = 55;
+    private const int Win32SemaphoreTimeout = 121;
+
     private const int HResultFacilityMask = unchecked((int)0xFFFF0000);
     private const int HResultWin32Facility = unchecked((int)0x80070000);
     private const int HResultCodeMask = 0xFFFF;
 
-    // Win32 codes for a disk that is full or a destination that is gone.
     private static readonly HashSet<int> PasteStoppingWin32Errors =
     [
-        21,   // ERROR_NOT_READY
-        39,   // ERROR_HANDLE_DISK_FULL
-        53,   // ERROR_BAD_NETPATH
-        55,   // ERROR_DEV_NOT_EXIST
-        59,   // ERROR_UNEXP_NET_ERR
-        64,   // ERROR_NETNAME_DELETED
-        67,   // ERROR_BAD_NET_NAME
-        112,  // ERROR_DISK_FULL
-        1231, // ERROR_NETWORK_UNREACHABLE
+        Win32DeviceNotReady,
+        Win32DeviceNotExist,
+        Win32SemaphoreTimeout,
     ];
 
     private readonly Stack<string> _history = new();
@@ -712,7 +710,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             catch (Exception ex)
             {
                 report.Failures.Add((Path.GetFileName(operation.SourcePath), ex.Message));
-                report.IsStopped = IsPasteStoppingError(ex);
+                report.IsStopped = IsPasteStoppingError(ex)
+                    || IsDriveGone(ex, operation.SourcePath, resolved.EffectiveTargetPath);
                 if (!isFile)
                 {
                     failedDirectories.Add(operation.SourcePath);
@@ -726,9 +725,21 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// drive or network location that is gone.
     /// </summary>
     internal static bool IsPasteStoppingError(Exception exception) =>
-        exception is IOException
-        && (exception.HResult & HResultFacilityMask) == HResultWin32Facility
-        && PasteStoppingWin32Errors.Contains(exception.HResult & HResultCodeMask);
+        FileFailureText.Classify(exception) is FileFailureKind.DiskFull or FileFailureKind.NetworkUnavailable
+        || (exception is IOException
+            && (exception.HResult & HResultFacilityMask) == HResultWin32Facility
+            && PasteStoppingWin32Errors.Contains(exception.HResult & HResultCodeMask));
+
+    /// <summary>
+    /// Whether a path was not found because its whole drive or share is gone. A pulled stick or a
+    /// dropped mapped letter answers as a missing folder does, so only its root tells them apart.
+    /// </summary>
+    internal static bool IsDriveGone(Exception exception, string sourcePath, string targetPath) =>
+        exception is DirectoryNotFoundException
+        && (IsRootGone(sourcePath) || IsRootGone(targetPath));
+
+    private static bool IsRootGone(string path) =>
+        Path.GetPathRoot(path) is { Length: > 0 } root && !Directory.Exists(root);
 
     private string BuildPasteIncompleteText(PasteCopyReport report)
     {

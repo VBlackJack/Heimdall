@@ -118,8 +118,86 @@ public sealed class LocalFileBrowserPaneActionTests
     [InlineData(unchecked((int)0x80070070), true)] // Disk full.
     [InlineData(unchecked((int)0x80070040), true)] // Network name no longer available.
     [InlineData(unchecked((int)0x80070020), false)] // File in use: the next one may well copy.
+    [InlineData(unchecked((int)0x80070015), true)] // Device not ready.
+    [InlineData(unchecked((int)0x80070033), true)] // Remote computer not available.
+    [InlineData(unchecked((int)0x80070037), true)] // Network resource no longer available.
+    [InlineData(unchecked((int)0x80070079), true)] // Semaphore timeout, how a share stops answering.
     public void OnlyAFullDiskOrALostDrive_EndsAPaste(int hresult, bool stops)
         => Assert.Equal(stops, LocalFileBrowserViewModel.IsPasteStoppingError(new IOException("refused", hresult)));
+
+    [Fact]
+    public async Task PastingOntoADriveThatIsGone_StopsAtTheFirstFailure_AndSaysSo()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string[] files = [.. new[] { "a.txt", "b.txt", "c.txt" }.Select(name => Path.Combine(source.Path, name))];
+        foreach (string file in files)
+        {
+            File.WriteAllText(file, "x");
+        }
+
+        // A drive letter nothing is mounted on answers as a pulled stick does: path not found.
+        await pane.ViewModel.PasteFilesAsync(files, Path.Combine(UnusedDriveRoot(), "drop"));
+
+        string error = Assert.Single(pane.Dialogs.Errors);
+        Assert.Contains("0 of 3", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("b.txt", error, StringComparison.Ordinal);
+        Assert.Contains(pane.Localizer["FileBrowserPasteStopped"], error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PastingIntoAFolderThatIsGone_OnADriveThatIsThere_TriesEveryFile()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string[] files = [.. new[] { "a.txt", "b.txt" }.Select(name => Path.Combine(source.Path, name))];
+        foreach (string file in files)
+        {
+            File.WriteAllText(file, "x");
+        }
+
+        await pane.ViewModel.PasteFilesAsync(files, Path.Combine(pane.Folder, "missing"));
+
+        string error = Assert.Single(pane.Dialogs.Errors);
+        Assert.Contains("b.txt", error, StringComparison.Ordinal);
+        Assert.DoesNotContain(pane.Localizer["FileBrowserPasteStopped"], error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APathNotFoundOnASourceDriveThatIsGone_EndsAPaste()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string there = Path.Combine(scratch.Path, "a.txt");
+        string gone = Path.Combine(UnusedDriveRoot(), "a.txt");
+        DirectoryNotFoundException notFound = new();
+
+        Assert.True(LocalFileBrowserViewModel.IsDriveGone(notFound, gone, there));
+        Assert.False(LocalFileBrowserViewModel.IsDriveGone(notFound, there, there));
+        Assert.False(LocalFileBrowserViewModel.IsDriveGone(new IOException(), gone, there));
+    }
+
+    // French takes the singular for 0 and 1 and Spanish for 1, and the noun agrees with the number
+    // copied, which the total says nothing about: the sentence must not depend on either.
+    [Theory]
+    [InlineData("fr", "Fichiers copi\u00e9s : 1 sur 2.")]
+    [InlineData("es", "Archivos copiados: 1 de 2.")]
+    public async Task ThePasteSummary_DoesNotAgreeANounWithTheCopiedCount(string locale, string expected)
+    {
+        using Pane pane = await Pane.OpenAsync(locale, []);
+        using SftpTestKit.ScratchFolder source = new();
+        string[] files = [.. new[] { "a.txt", "b.txt" }.Select(name => Path.Combine(source.Path, name))];
+        foreach (string file in files)
+        {
+            File.WriteAllText(file, "x");
+        }
+
+        using (new FileStream(files[1], FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await pane.ViewModel.PasteFilesAsync(files);
+        }
+
+        Assert.StartsWith(expected, Assert.Single(pane.Dialogs.Errors), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task ALinkInsideAPastedFolder_IsSaidAfterThePaste()
@@ -211,6 +289,12 @@ public sealed class LocalFileBrowserPaneActionTests
         Assert.Contains(nameof(LocalFileBrowserViewModel.CurrentPath), changed);
     }
 
+    private static string UnusedDriveRoot()
+    {
+        HashSet<char> used = [.. DriveInfo.GetDrives().Select(drive => char.ToUpperInvariant(drive.Name[0]))];
+        return $"{"ZYXWVUTSRQ".First(letter => !used.Contains(letter))}:\\";
+    }
+
     private static void CreateJunction(string link, string target)
     {
         ProcessStartInfo start = new(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
@@ -268,7 +352,9 @@ public sealed class LocalFileBrowserPaneActionTests
 
         public Dialogs Dialogs { get; } = new();
 
-        public static async Task<Pane> OpenAsync(params string[] files)
+        public static Task<Pane> OpenAsync(params string[] files) => OpenAsync("en", files);
+
+        public static async Task<Pane> OpenAsync(string locale, string[] files)
         {
             SftpTestKit.ScratchFolder scratch = new();
             foreach (string file in files)
@@ -276,7 +362,7 @@ public sealed class LocalFileBrowserPaneActionTests
                 File.WriteAllText(Path.Combine(scratch.Path, file), "x");
             }
 
-            Pane pane = new(scratch, await SftpTestKit.LoadLocalizerAsync());
+            Pane pane = new(scratch, await SftpTestKit.LoadLocalizerAsync(locale));
             await pane.ViewModel.LoadDirectory(scratch.Path);
             return pane;
         }
