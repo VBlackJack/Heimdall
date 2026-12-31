@@ -20,6 +20,7 @@ using Heimdall.App.ViewModels;
 using Heimdall.App.Views;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
+using Heimdall.Ssh;
 
 namespace Heimdall.App.Tests;
 
@@ -58,6 +59,55 @@ public sealed partial class SessionCoordinatorPreMountTests
         await WaitUntilAsync(() => pane.HasFailureDetails);
 
         Assert.Equal(2, scheduler.ScheduledCount);
+    }
+
+    private static ConnectionResult FailedWith(SshFailureCode code)
+        => new(
+            false,
+            "refused",
+            null,
+            SshSessionDiagnosticFactory.FromClassifiedFailure(new SshFailureInfo(code, "refused", false)));
+
+    // A revoked key is a warning about the server, and a rejected password sent again can lock
+    // the account: neither is attempted again.
+    [Theory]
+    [InlineData(SshFailureCode.HostKeyRevoked)]
+    [InlineData(SshFailureCode.HostCertificateInvalid)]
+    [InlineData(SshFailureCode.PasswordRejected)]
+    [InlineData(SshFailureCode.KeyFileNotFound)]
+    public async Task AutomaticPaneReconnect_StopsOnAFailureThatARetryCannotClear(SshFailureCode code)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ManualReconnectDelayScheduler scheduler = new();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        ServerProfileDto server = harness.CreateServer("SSH");
+        await harness.PersistServerAsync(server);
+        (SessionTabViewModel tab, SessionPaneModel pane) = AddSplitSshTab(harness, server);
+        harness.GetHandler("SSH").Result.SetResult(FailedWith(code));
+
+        RaiseHostReconnect(harness, tab, pane, ReconnectRequestContext.Automatic(1, 3));
+        await WaitUntilAsync(() => pane.HasFailureDetails);
+        await Task.Delay(200);
+
+        Assert.Equal(0, scheduler.ScheduledCount);
+    }
+
+    [Theory]
+    [InlineData(SshFailureCode.HostKeyRevoked)]
+    [InlineData(SshFailureCode.PasswordRejected)]
+    public async Task AutoReconnect_OfAQuickConnectTab_StopsOnAFailureThatARetryCannotClear(SshFailureCode code)
+    {
+        using TestHarness harness = TestHarness.Create();
+        ManualReconnectDelayScheduler scheduler = new();
+        harness.Main.Session.ReconnectDelayAsync = scheduler.DelayAsync;
+        (SessionTabViewModel source, _) = AddQuickConnectTab(harness);
+        harness.GetHandler("SSH").Result.SetResult(FailedWith(code));
+
+        RaiseAutomaticReconnect(harness, source, attempt: 1, maxAttempts: 3);
+        await WaitUntilAsync(() => FailedQuickConnectTab(harness, source) is not null);
+        await Task.Delay(200);
+
+        Assert.Equal(0, scheduler.ScheduledCount);
     }
 
     // A pane closed, or reconnected by hand, while the chain waits gets no further attempt.

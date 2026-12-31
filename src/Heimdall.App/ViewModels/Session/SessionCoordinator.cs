@@ -1633,7 +1633,10 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         await _main.Split.ReconnectPaneAsync(tab, pane.PaneId, backgroundPrompts, attempt);
 
         int reconnects = _main.Split.PaneReconnectCount(pane);
-        if (backgroundPrompts.AnyNeeded || attempt >= maxAttempts || FailedPaneOwner(pane, reconnects) is not { } owner)
+        if (backgroundPrompts.AnyNeeded
+            || !AllowsAnotherAttempt(pane.FailureDetails)
+            || attempt >= maxAttempts
+            || FailedPaneOwner(pane, reconnects) is not { } owner)
         {
             return;
         }
@@ -1656,6 +1659,38 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             OnReconnectPaneRequested(stillOwner, pane, new BackgroundPromptRecorder(), attempt + 1, maxAttempts);
         }
     }
+
+    /// <summary>
+    /// False for an SSH failure that another unattended attempt cannot clear: a host key or
+    /// certificate warning, a refused sign-in or a configuration refusal. A revoked key asks no
+    /// question, so no recorder shows it, and a rejected password sent again can lock the account.
+    /// Only the causes <see cref="SshReconnectPolicy"/> calls transient are tried again.
+    /// </summary>
+    private static bool AllowsAnotherAttempt(SessionDiagnostic? failure)
+    {
+        if (failure is null)
+        {
+            return true;
+        }
+
+        bool sshStage = failure.Stage is SessionFailureStage.SshGateway
+            or SessionFailureStage.SshPreflight
+            or SessionFailureStage.SshAuth
+            or SessionFailureStage.SshHostKey
+            or SessionFailureStage.SshPlinkFallback
+            or SessionFailureStage.SshPipeMode;
+
+        // The number means an SSH failure code on the SSH stages only.
+        SshFailureCode? code = sshStage ? (SshFailureCode?)failure.Code : null;
+        bool needsTheUser = IsUserStage(failure.Stage)
+            || (code is { } known && IsUserStage(SshSessionDiagnosticFactory.MapStage(known)));
+        return !needsTheUser || (code is { } cause && SshReconnectPolicy.AllowsAutoReconnect(cause));
+    }
+
+    private static bool IsUserStage(SessionFailureStage stage)
+        => stage is SessionFailureStage.SshHostKey
+            or SessionFailureStage.SshAuth
+            or SessionFailureStage.SshPreflight;
 
     /// <summary>
     /// The open tab holding <paramref name="pane"/>, or null when it is closed or no longer in the
@@ -2271,6 +2306,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (failedTab is null
             || backgroundPrompts is null
             || backgroundPrompts.AnyNeeded
+            || !AllowsAnotherAttempt(failedTab.FailureDetails)
             || seedAttempt >= maxAttempts)
         {
             return;

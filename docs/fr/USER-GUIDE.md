@@ -473,6 +473,11 @@ l'onglet affiche alors **Reconnecter**.
 Une session ouverte avec **Ctrl+K** garde son onglet quand une reconnexion échoue, avec la raison
 et un bouton **Reconnecter**, et sa reconnexion automatique fait le même nombre de tentatives.
 
+Dans un volet scindé et dans un onglet **Ctrl+K**, les tentatives automatiques s'arrêtent aussi
+tout de suite quand la clé d'hôte ou l'authentification est refusée, ou quand le profil lui-même ne
+permet pas la connexion. Réessayer ne servirait à rien, et un mot de passe refusé envoyé en boucle
+peut bloquer le compte.
+
 Il en va de même pour un profil dont la commande de démarrage, les variables `SetEnv`, les
 commandes post-connexion ou la redirection distante ne sont pas encore approuvées : les tentatives automatiques s'arrêtent et
 l'onglet dit que ses commandes post-connexion demandent votre confirmation. Cliquez sur
