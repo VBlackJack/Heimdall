@@ -1,0 +1,141 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.IO;
+using System.Reflection;
+using Heimdall.App.Services;
+using Heimdall.App.ViewModels;
+using Heimdall.Core.Localization;
+using Heimdall.Core.Models;
+using Heimdall.Sftp;
+using Heimdall.Ssh;
+using Renci.SshNet.Common;
+using ConsentDialog = Heimdall.App.Tests.EmbeddedSftpSudoConsentTests.ConsentDialog;
+
+namespace Heimdall.App.Tests;
+
+/// <summary>
+/// An upload into a place only root can list or create in offers root, like the upload of a file
+/// into a readable folder does.
+/// </summary>
+public sealed class SftpUploadSudoFallbackTests
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    [Theory]
+    [InlineData(SftpSudoFallbackMode.Ask, 1, "SftpSudoNoteDeclined")]
+    [InlineData(SftpSudoFallbackMode.Never, 0, "SftpSudoNoteNever")]
+    public async Task APrivateDestination_AsksTheUploadQuestion_AndSaysWhyRootWasNotRun(
+        SftpSudoFallbackMode mode,
+        int expectedQuestions,
+        string noteKey)
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string file = await WriteAsync(scratch.Path, "one.txt");
+        Harness harness = await Harness.CreateAsync(mode, answer: false);
+        harness.Browser.ListingFailure = path => path == "/root" ? Denied() : null;
+
+        await harness.ViewModel.UploadEntriesAsync([file], "/root").WaitAsync(Patience);
+
+        Assert.Equal(expectedQuestions, harness.Dialog.Questions.Count);
+        Assert.All(
+            harness.Dialog.Questions,
+            question => Assert.Equal(harness.Localizer["SftpConfirmSudoUploadTitle"], question.Title));
+        Assert.Contains(harness.Localizer[noteKey], harness.ViewModel.StatusText, StringComparison.Ordinal);
+        Assert.Empty(harness.Browser.Uploads);
+    }
+
+    [Fact]
+    public async Task APlannedSubfolderMissingFromItsListedParent_IsNotListed()
+    {
+        using SftpTestKit.ScratchFolder scratch = new();
+        string folder = Path.Combine(scratch.Path, "proj");
+        Directory.CreateDirectory(folder);
+        await WriteAsync(folder, "one.txt");
+        Harness harness = await Harness.CreateAsync(SftpSudoFallbackMode.Ask, answer: false);
+        // Under a private folder, asking about a path that does not exist is refused too.
+        harness.Browser.ListingFailure = path => path == "/remote/proj" ? Denied() : null;
+
+        await harness.ViewModel.UploadEntriesAsync([folder], "/remote").WaitAsync(Patience);
+
+        Assert.Empty(harness.Dialog.Questions);
+        Assert.Equal("/remote/proj/one.txt", Assert.Single(harness.Browser.Uploads).Remote);
+    }
+
+    private static SftpPermissionDeniedException Denied() => new("denied");
+
+    private static async Task<string> WriteAsync(string folder, string name)
+    {
+        string path = Path.Combine(folder, name);
+        await File.WriteAllTextAsync(path, "x");
+        return path;
+    }
+
+    private sealed class Harness
+    {
+        public required EmbeddedSftpViewModel ViewModel { get; init; }
+
+        public required ScriptedRemoteBrowser Browser { get; init; }
+
+        public required ConsentDialog Dialog { get; init; }
+
+        public required LocalizationManager Localizer { get; init; }
+
+        public List<string> MkdirCommands { get; } = [];
+
+        /// <summary>What the sudo channel does for a folder creation, after the command is recorded.</summary>
+        public Func<Task>? MkdirOutcome { get; set; }
+
+        public static async Task<Harness> CreateAsync(SftpSudoFallbackMode mode, bool answer)
+        {
+            LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+            ScriptedRemoteBrowser browser = new();
+            IDialogService service = ConsentDialog.Create(out ConsentDialog dialog);
+            dialog.Answer = answer;
+            EmbeddedSftpViewModel viewModel = SftpTestKit.CreateViewModel(
+                browser,
+                localizer: localizer,
+                dialogService: service);
+            Harness harness = new()
+            {
+                ViewModel = viewModel,
+                Browser = browser,
+                Dialog = dialog,
+                Localizer = localizer,
+            };
+
+            viewModel.CurrentPath = "/remote";
+            SetField(viewModel, "_sshParams", new SshConnectionParams { Host = "example.test", Username = "tester" });
+            viewModel.SetSudoFallbackModeProvider(() => mode);
+            SetField(
+                viewModel,
+                "_sudoMkdirCommandExecutor",
+                new Func<string, CancellationToken, Task>((command, _) =>
+                {
+                    harness.MkdirCommands.Add(command);
+                    return harness.MkdirOutcome?.Invoke() ?? Task.CompletedTask;
+                }));
+            return harness;
+        }
+
+        private static void SetField(EmbeddedSftpViewModel viewModel, string name, object value)
+        {
+            FieldInfo? field = typeof(EmbeddedSftpViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(field);
+            field!.SetValue(viewModel, value);
+        }
+    }
+}

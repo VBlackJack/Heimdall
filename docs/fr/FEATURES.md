@@ -134,7 +134,7 @@ Le catalogue complet de ce que fait Heimdall, protocole par protocole. Si vous c
 - **Coller depuis l'Explorateur** : téléverse les fichiers/dossiers présents dans le presse-papiers Windows (CF_HDROP) vers le répertoire courant ; Ctrl+V colle ce qui a été copié en dernier, les éléments distants ou les fichiers de l'Explorateur
 - Opérations de fichiers SFTP/FTP journalisées (download / upload / mkdir / delete / rename / copy / chmod)
 - Boîte de dialogue chmod avec les bits setuid, setgid et sticky (quatre chiffres octaux), favoris de chemins conservés par serveur et partagés par les volets ouverts dessus, filtre sur le nom de fichier
-- Les conflits de téléversement sont inventoriés avant le premier octet : une destination qui ne peut pas être listée refuse le lot, et les noms se comparent sans tenir compte de la casse sauf si le serveur liste deux noms qui n'en diffèrent que par elle
+- Les conflits de téléversement sont inventoriés avant le premier octet : une destination qui ne peut pas être listée refuse le lot (un dossier que le compte ne peut pas lister est d'abord listé en root, selon le réglage du repli sudo), et les noms se comparent sans tenir compte de la casse sauf si le serveur liste deux noms qui n'en diffèrent que par elle
 - Un clic droit sélectionne la ligne sous le pointeur avant l'ouverture de son menu ; les raccourcis du navigateur restent muets quand une zone de texte a le focus ou que l'éditeur intégré est ouvert
 
 ### Navigateur FTP

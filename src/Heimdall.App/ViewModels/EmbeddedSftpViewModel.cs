@@ -1746,8 +1746,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     token),
                 ct),
             ct);
+        // A folder only root can list is listed as root, on the job's own question and answer.
+        IRemoteBrowser inventoryBrowser = _browser;
+        Dictionary<string, IReadOnlyList<SftpFileInfo>> listedParents = new(StringComparer.Ordinal);
         RemoteUploadConflictInventory inventory = await BuildRemoteUploadConflictInventoryAsync(
-            _browser,
+            (path, listCt) => ListUploadParentAsync(inventoryBrowser, path, listedParents, sudoScope, listCt),
             ops,
             ct);
         List<RemoteUploadOp> plannedOps = new(ops.Count);
@@ -1947,14 +1950,55 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Lists one planned parent for the upload inventory, with the root fallback of the download walk.
+    /// </summary>
+    /// <remarks>
+    /// Over SFTP a folder that its listed parent does not hold is not asked about: under a private
+    /// folder the server answers "permission denied" for a path that does not exist, and the root
+    /// listing of it fails. The match ignores case, so a doubt is settled by listing.
+    /// </remarks>
+    private async Task<IReadOnlyList<SftpFileInfo>> ListUploadParentAsync(
+        IRemoteBrowser browser,
+        string path,
+        Dictionary<string, IReadOnlyList<SftpFileInfo>> listedParents,
+        SftpSudoConsentScope scope,
+        CancellationToken ct)
+    {
+        string parent = GetParentPath(path);
+        string name = path[(path.LastIndexOf('/') + 1)..];
+        bool absent = _sshParams is not null
+            && !string.Equals(parent, path, StringComparison.Ordinal)
+            && listedParents.TryGetValue(parent, out IReadOnlyList<SftpFileInfo>? siblings)
+            && !siblings.Any(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        IReadOnlyList<SftpFileInfo> entries = absent
+            ? []
+            : (await ListDirectoryWithSudoFallbackAsync(browser, path, ct, scope).ConfigureAwait(false)).Entries;
+        listedParents[path] = entries;
+        return entries;
+    }
+
+    /// <summary>
     /// Lists each distinct planned parent once and materializes all remote conflict probes in memory.
     /// </summary>
-    internal static async Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
+    internal static Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
         IRemoteBrowser browser,
         IReadOnlyList<RemoteUploadOp> ops,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(browser);
+
+        return BuildRemoteUploadConflictInventoryAsync(
+            (path, listCt) => browser.ListDirectoryAsync(path, listCt),
+            ops,
+            ct);
+    }
+
+    private static async Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
+        Func<string, CancellationToken, Task<IReadOnlyList<SftpFileInfo>>> listDirectory,
+        IReadOnlyList<RemoteUploadOp> ops,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(ops);
 
         IEnumerable<string> parentDirectories = ops
@@ -1968,8 +2012,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             try
             {
-                IReadOnlyList<SftpFileInfo> entries = await browser
-                    .ListDirectoryAsync(parentDirectory, ct)
+                IReadOnlyList<SftpFileInfo> entries = await listDirectory(parentDirectory, ct)
                     .ConfigureAwait(false);
                 listings.Add((parentDirectory, entries));
             }
@@ -1977,7 +2020,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 // A missing planned parent has no existing children and therefore no conflicts.
             }
-            catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException))
+            catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException
+                or SftpSudoNotRunException or SudoBatchStoppedException or SudoAuthenticationException))
             {
                 // Anything else says nothing about what the destination holds. It used to be
                 // read as "no conflicts", and every file went out as a replacement. A refused name

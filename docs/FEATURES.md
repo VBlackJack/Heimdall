@@ -134,7 +134,7 @@ The complete catalogue of what Heimdall does, protocol by protocol. If you are l
 - **Paste from Explorer**: upload files/folders from the Windows clipboard (CF_HDROP) into the current directory; Ctrl+V pastes whichever was copied last, the remote entries or the Explorer files
 - SFTP/FTP file operations journaled (download / upload / mkdir / delete / rename / copy / chmod)
 - Chmod dialog with the setuid, setgid and sticky bits (four octal digits), path bookmarks kept per server and shared by the panes open on it, filename filter
-- Upload conflicts are inventoried before the first byte: a destination that cannot be listed refuses the batch, and names compare case-insensitively unless the server lists two names that differ only by case
+- Upload conflicts are inventoried before the first byte: a destination that cannot be listed refuses the batch (a folder the account may not list is first listed as root, under the sudo fallback setting), and names compare case-insensitively unless the server lists two names that differ only by case
 - A right-click selects the row under the pointer before its menu opens; the browser shortcuts stay quiet while a text box has focus or the inline editor is open
 
 ### FTP Browser
