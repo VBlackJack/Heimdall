@@ -472,7 +472,14 @@ public partial class ServerDialogViewModel : ObservableValidator
         : L("TunnelingNoSocks");
 
     partial void OnSocksProxyPortChanged(int value)
-        => OnPropertyChanged(nameof(SocksProxyDisplay));
+    {
+        OnPropertyChanged(nameof(SocksProxyDisplay));
+        if (SocksProxyPortError is not null)
+        {
+            SocksProxyPortError = null;
+            RefreshValidationSummary();
+        }
+    }
 
     [ObservableProperty]
     private int _remoteBindPort;
@@ -485,10 +492,24 @@ public partial class ServerDialogViewModel : ObservableValidator
         : L("TunnelingNoRemoteFwd");
 
     partial void OnRemoteBindPortChanged(int value)
-        => OnPropertyChanged(nameof(RemoteForwardDisplay));
+    {
+        OnPropertyChanged(nameof(RemoteForwardDisplay));
+        if (RemoteBindPortError is not null)
+        {
+            RemoteBindPortError = null;
+            RefreshValidationSummary();
+        }
+    }
 
     partial void OnRemoteLocalPortChanged(int value)
-        => OnPropertyChanged(nameof(RemoteForwardDisplay));
+    {
+        OnPropertyChanged(nameof(RemoteForwardDisplay));
+        if (RemoteLocalPortError is not null)
+        {
+            RemoteLocalPortError = null;
+            RefreshValidationSummary();
+        }
+    }
 
     [ObservableProperty]
     private string _group = "";
@@ -2074,6 +2095,9 @@ public partial class ServerDialogViewModel : ObservableValidator
         nameof(WinRmUsernameError),
         nameof(EndpointPortError),
         nameof(LocalPortError),
+        nameof(SocksProxyPortError),
+        nameof(RemoteBindPortError),
+        nameof(RemoteLocalPortError),
         nameof(AudioModeError),
         nameof(ColorDepthError),
         nameof(RdpFixedWidthError),
@@ -2233,6 +2257,22 @@ public partial class ServerDialogViewModel : ObservableValidator
 
     [ObservableProperty]
     private string? _rdpGatewayError;
+
+    [ObservableProperty]
+    private string? _socksProxyPortError;
+
+    [ObservableProperty]
+    private string? _remoteBindPortError;
+
+    [ObservableProperty]
+    private string? _remoteLocalPortError;
+
+    /// <summary>
+    /// The number boxes whose text could not be read, by property name. Such a box leaves the
+    /// previous number in the view-model, so only the view can tell; it says so before
+    /// <see cref="ValidateCommand"/> runs.
+    /// </summary>
+    public IReadOnlySet<string> UnreadableNumbers { get; set; } = new HashSet<string>();
 
     // Tab error counts for badge display
     [ObservableProperty]
@@ -2577,6 +2617,9 @@ public partial class ServerDialogViewModel : ObservableValidator
         RdpFixedHeightError = null;
         RdpResizeEnableDelayMsError = null;
         RdpGatewayError = null;
+        SocksProxyPortError = null;
+        RemoteBindPortError = null;
+        RemoteLocalPortError = null;
         SshProxyError = null;
         SshLocalForwardsError = null;
         SshStartupCommandError = null;
@@ -2591,7 +2634,8 @@ public partial class ServerDialogViewModel : ObservableValidator
     private void RefreshValidationSummary()
     {
         ValidationError = DisplayNameError ?? RemoteServerError ?? SshUsernameError ?? WinRmUsernameError ?? WinRmPasswordError ?? EndpointPortError
-            ?? LocalPortError ?? RdpGatewayError ?? AudioModeError ?? ColorDepthError
+            ?? LocalPortError ?? RdpGatewayError ?? SocksProxyPortError ?? RemoteBindPortError ?? RemoteLocalPortError
+            ?? AudioModeError ?? ColorDepthError
             ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
             ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
         GeneralTabErrorCount = (DisplayNameError is not null ? 1 : 0)
@@ -2601,7 +2645,10 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (WinRmPasswordError is not null ? 1 : 0)
             + (EndpointPortError is not null ? 1 : 0);
         NetworkTabErrorCount = (LocalPortError is not null ? 1 : 0)
-            + (RdpGatewayError is not null ? 1 : 0);
+            + (RdpGatewayError is not null ? 1 : 0)
+            + (SocksProxyPortError is not null ? 1 : 0)
+            + (RemoteBindPortError is not null ? 1 : 0)
+            + (RemoteLocalPortError is not null ? 1 : 0);
         OptionsTabErrorCount = (AudioModeError is not null ? 1 : 0)
             + (ColorDepthError is not null ? 1 : 0)
             + (RdpFixedWidthError is not null ? 1 : 0)
@@ -2693,6 +2740,7 @@ public partial class ServerDialogViewModel : ObservableValidator
                 : null;
         ValidateSshStartupCommand();
         ValidateSshEnvironmentVariables();
+        ApplyUnreadableNumbers();
 
         // Tab error counts
         GeneralTabErrorCount = (DisplayNameError is not null ? 1 : 0)
@@ -2702,7 +2750,10 @@ public partial class ServerDialogViewModel : ObservableValidator
             + (WinRmPasswordError is not null ? 1 : 0)
             + (EndpointPortError is not null ? 1 : 0);
         NetworkTabErrorCount = (LocalPortError is not null ? 1 : 0)
-            + (RdpGatewayError is not null ? 1 : 0);
+            + (RdpGatewayError is not null ? 1 : 0)
+            + (SocksProxyPortError is not null ? 1 : 0)
+            + (RemoteBindPortError is not null ? 1 : 0)
+            + (RemoteLocalPortError is not null ? 1 : 0);
         OptionsTabErrorCount = (AudioModeError is not null ? 1 : 0)
             + (ColorDepthError is not null ? 1 : 0)
             + (RdpFixedWidthError is not null ? 1 : 0)
@@ -2725,6 +2776,9 @@ public partial class ServerDialogViewModel : ObservableValidator
             : EndpointPortError is not null ? "EndpointPort"
             : LocalPortError is not null ? nameof(LocalPort)
             : RdpGatewayError is not null ? nameof(RdpGateway)
+            : SocksProxyPortError is not null ? nameof(SocksProxyPort)
+            : RemoteBindPortError is not null ? nameof(RemoteBindPort)
+            : RemoteLocalPortError is not null ? nameof(RemoteLocalPort)
             : AudioModeError is not null ? nameof(RdpAudioMode)
             : ColorDepthError is not null ? nameof(RdpColorDepth)
             : RdpFixedWidthError is not null ? nameof(RdpFixedWidth)
@@ -2738,9 +2792,44 @@ public partial class ServerDialogViewModel : ObservableValidator
 
         // Aggregate summary
         ValidationError = DisplayNameError ?? RemoteServerError ?? SshUsernameError ?? WinRmUsernameError ?? WinRmPasswordError ?? EndpointPortError
-            ?? LocalPortError ?? RdpGatewayError ?? AudioModeError ?? ColorDepthError
+            ?? LocalPortError ?? RdpGatewayError ?? SocksProxyPortError ?? RemoteBindPortError ?? RemoteLocalPortError
+            ?? AudioModeError ?? ColorDepthError
             ?? RdpFixedWidthError ?? RdpFixedHeightError ?? RdpResizeEnableDelayMsError ?? SshProxyError ?? SshLocalForwardsError
             ?? SshStartupCommandError ?? SshEnvironmentVariablesError;
+    }
+
+    private void ApplyUnreadableNumbers()
+    {
+        SocksProxyPortError = UnreadableNumbers.Contains(nameof(SocksProxyPort)) ? L("ValidationPortRange") : null;
+        RemoteBindPortError = UnreadableNumbers.Contains(nameof(RemoteBindPort)) ? L("ValidationPortRange") : null;
+        RemoteLocalPortError = UnreadableNumbers.Contains(nameof(RemoteLocalPort)) ? L("ValidationPortRange") : null;
+
+        if (UnreadableNumbers.Contains(nameof(EndpointPort)))
+        {
+            EndpointPortError = L(IsSshFamilyConnection ? "ValidationSshPortRange" : "ValidationPortRange");
+        }
+
+        if (UnreadableNumbers.Contains(nameof(LocalPort)))
+        {
+            LocalPortError = L("ValidationLocalPortRange");
+        }
+
+        if (UnreadableNumbers.Contains(nameof(RdpFixedWidth)))
+        {
+            RdpFixedWidthError = L("ValidationRdpFixedWidthRange");
+        }
+
+        if (UnreadableNumbers.Contains(nameof(RdpFixedHeight)))
+        {
+            RdpFixedHeightError = L("ValidationRdpFixedHeightRange");
+        }
+
+        if (UnreadableNumbers.Contains(nameof(RdpResizeEnableDelayMs)))
+        {
+            SettingRange range = SettingRanges.Of(nameof(AppSettings.RdpResizeEnableDelayMs));
+            string key = ValidationKeyByDeclaredSetting[nameof(AppSettings.RdpResizeEnableDelayMs)];
+            RdpResizeEnableDelayMsError = Localizer?.Format(key, range.Min, range.Max) ?? key;
+        }
     }
 
     internal static bool TryParseSshLocalForwards(

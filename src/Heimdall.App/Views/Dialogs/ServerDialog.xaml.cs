@@ -273,6 +273,7 @@ public partial class ServerDialog : Window
         if (ftpPwBox is not null) vm.FtpPassword = ftpPwBox.Password;
         if (winRmPwBox is not null) vm.WinRmPassword = winRmPwBox.Password;
 
+        vm.UnreadableNumbers = FindUnreadableNumbers(vm);
         vm.ValidateCommand.Execute(null);
 
         if (vm.ValidationError is null)
@@ -286,6 +287,33 @@ public partial class ServerDialog : Window
         {
             FocusFirstInvalidField(vm);
         }
+    }
+
+    /// <summary>
+    /// The number boxes that count for this profile and whose text could not be converted. Judged
+    /// by the view-model's rules, not by what is on screen: a box on another tab still counts.
+    /// </summary>
+    private HashSet<string> FindUnreadableNumbers(ServerDialogViewModel vm)
+    {
+        (System.Windows.Controls.TextBox Box, string Field, bool Counts)[] numberBoxes =
+        [
+            (DlgSrv_EndpointPortBox, nameof(vm.EndpointPort), vm.RequiresNetworkEndpoint),
+            (DlgSrv_LocalPortBox, nameof(vm.LocalPort), vm.CanEditTunnelPort),
+            (DlgSrv_SocksPortBox, nameof(vm.SocksProxyPort), vm.ShowsForwardCards),
+            (DlgSrv_RemoteBindPortBox, nameof(vm.RemoteBindPort), vm.ShowsForwardCards),
+            (DlgSrv_RemoteLocalPortBox, nameof(vm.RemoteLocalPort), vm.ShowsForwardCards),
+            (DlgSrv_RdpFixedWidthBox, nameof(vm.RdpFixedWidth), vm.ShowRdpFixedResolutionFields),
+            (DlgSrv_RdpFixedHeightBox, nameof(vm.RdpFixedHeight), vm.ShowRdpFixedResolutionFields),
+            (DlgSrv_RdpResizeDelayBox, nameof(vm.RdpResizeEnableDelayMs), vm.ShowRdpResizeEnableDelay),
+        ];
+
+        // A range error comes from the view-model and is reported by Validate; anything else is
+        // text that never reached it.
+        return numberBoxes
+            .Where(entry => entry.Counts && System.Windows.Controls.Validation.GetErrors(entry.Box)
+                .Any(error => error.RuleInError is not System.Windows.Controls.NotifyDataErrorValidationRule))
+            .Select(entry => entry.Field)
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     private void FocusFirstInvalidField(ServerDialogViewModel vm)
@@ -330,6 +358,18 @@ public partial class ServerDialog : Window
             case nameof(ServerDialogViewModel.RdpGateway):
                 MainTabControl.SelectedItem = DlgSrv_TabNetwork;
                 target = DlgSrv_RdpGatewayBox;
+                break;
+            case nameof(ServerDialogViewModel.SocksProxyPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_SocksPortBox;
+                break;
+            case nameof(ServerDialogViewModel.RemoteBindPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_RemoteBindPortBox;
+                break;
+            case nameof(ServerDialogViewModel.RemoteLocalPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_RemoteLocalPortBox;
                 break;
             case nameof(ServerDialogViewModel.RdpAudioMode):
                 MainTabControl.SelectedItem = DlgSrv_TabOptions;

@@ -3067,6 +3067,9 @@
                                                          Text="{Binding SocksProxyPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding SocksProxyPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding SocksProxyPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock Text="{Binding SocksProxyDisplay}" Style="{StaticResource DialogHintTextStyle}" Margin="0,8,0,0"/>
                                         </StackPanel>
                                     </Border>
@@ -3102,6 +3105,9 @@
                                                          Text="{Binding RemoteBindPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding RemoteBindPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding RemoteBindPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock x:Name="DlgSrv_RemoteGatewayPortsHint" Style="{StaticResource DialogHintTextStyle}" Margin="0,4,0,0"/>
                                             <Grid Margin="0,12,0,0">
                                                 <Grid.ColumnDefinitions>
@@ -3118,6 +3124,9 @@
                                                          Text="{Binding RemoteLocalPort, UpdateSourceTrigger=PropertyChanged, Converter={StaticResource BlankPortAsZeroConverter}}"
                                                          Style="{StaticResource DialogFormTextBoxStyle}"/>
                                             </Grid>
+                                            <TextBlock Text="{Binding RemoteLocalPortError}"
+                                                       Style="{StaticResource FieldValidationErrorStyle}"
+                                                       Visibility="{Binding RemoteLocalPortError, Converter={StaticResource NullToVisibilityConverter}}"/>
                                             <TextBlock x:Name="DlgSrv_RemoteLocalPortHint" Style="{StaticResource DialogHintTextStyle}" Margin="0,4,0,0"/>
                                             <TextBlock Text="{Binding RemoteForwardDisplay}" Style="{StaticResource DialogHintTextStyle}" Margin="0,8,0,0"/>
                                         </StackPanel>
