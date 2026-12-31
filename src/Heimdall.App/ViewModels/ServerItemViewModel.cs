@@ -181,10 +181,10 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
     /// verdict.
     /// </summary>
     /// <remarks>
-    /// The one decision, shared. The dot's colour, the tooltip on it and the spoken row name all
-    /// follow it, so none of the three can end up describing something the other two are not. What
-    /// they render differs on purpose - a tooltip has room for the longer explanation and a spoken
-    /// name does not - but the branch they take is the same one.
+    /// Drives the fill of the dot only. The tooltip and the spoken row name follow
+    /// <see cref="StatusDescribesConnectionState"/>, which adds the case where there is no verdict to
+    /// report. Do not merge the two: the dot of a session that is not connected must stay a ring,
+    /// while its tooltip and spoken name must not read as an unknown verdict.
     /// </remarks>
     public bool StatusShowsConnectionState =>
         ConnectionStateSets.StateOverridesHealth(ConnectionState);
