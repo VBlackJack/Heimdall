@@ -75,6 +75,45 @@ public sealed class LocalFileBrowserPaneActionTests
         Assert.Equal(2, Directory.GetFiles(pane.Folder).Length);
     }
 
+    [Fact]
+    public async Task AFileThatCannotBeCopied_DoesNotStopTheOthers_AndTheCountIsSaid()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string tree = Directory.CreateDirectory(Path.Combine(source.Path, "proj")).FullName;
+        File.WriteAllText(Path.Combine(tree, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(tree, "b.txt"), "b");
+        File.WriteAllText(Path.Combine(tree, "c.txt"), "c");
+
+        using (new FileStream(Path.Combine(tree, "b.txt"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await pane.ViewModel.PasteFilesAsync([tree]);
+        }
+
+        Assert.True(File.Exists(Path.Combine(pane.Folder, "proj", "c.txt")));
+        string error = Assert.Single(pane.Dialogs.Errors);
+        Assert.Contains("2 of 3", error, StringComparison.Ordinal);
+        Assert.Contains("b.txt", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFolderThatCannotBeCreated_SkipsItsContent_AndIsReportedOnce()
+    {
+        using Pane pane = await Pane.OpenAsync("not-a-folder");
+        using SftpTestKit.ScratchFolder source = new();
+        string tree = Directory.CreateDirectory(Path.Combine(source.Path, "proj")).FullName;
+        File.WriteAllText(Path.Combine(tree, "a.txt"), "a");
+        Directory.CreateDirectory(Path.Combine(tree, "sub"));
+        File.WriteAllText(Path.Combine(tree, "sub", "b.txt"), "b");
+
+        await pane.ViewModel.PasteFilesAsync([tree], Path.Combine(pane.Folder, "not-a-folder"));
+
+        string error = Assert.Single(pane.Dialogs.Errors);
+        Assert.Contains("0 of 2", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("a.txt", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("b.txt", error, StringComparison.Ordinal);
+    }
+
     private sealed class Dialogs : LabeledConfirmDialogServiceBase, IDialogService
     {
         public string? Input { get; set; }

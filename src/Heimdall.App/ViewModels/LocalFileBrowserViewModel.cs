@@ -24,6 +24,7 @@ using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.Views.Dialogs;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Utilities;
 using Heimdall.Sftp;
 
@@ -54,6 +55,27 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
     private const string SortColumnSize = "Size";
     private const string SortColumnModified = "Modified";
+
+    /// <summary>How many of the items a paste could not copy are named in its summary.</summary>
+    private const int ListedPasteFailures = 5;
+
+    private const int HResultFacilityMask = unchecked((int)0xFFFF0000);
+    private const int HResultWin32Facility = unchecked((int)0x80070000);
+    private const int HResultCodeMask = 0xFFFF;
+
+    // Win32 codes for a disk that is full or a destination that is gone.
+    private static readonly HashSet<int> PasteStoppingWin32Errors =
+    [
+        21,   // ERROR_NOT_READY
+        39,   // ERROR_HANDLE_DISK_FULL
+        53,   // ERROR_BAD_NETPATH
+        55,   // ERROR_DEV_NOT_EXIST
+        59,   // ERROR_UNEXP_NET_ERR
+        64,   // ERROR_NETNAME_DELETED
+        67,   // ERROR_BAD_NET_NAME
+        112,  // ERROR_DISK_FULL
+        1231, // ERROR_NETWORK_UNREACHABLE
+    ];
 
     private readonly Stack<string> _history = new();
     private readonly List<LocalFileEntry> _allFiles = [];
@@ -619,60 +641,128 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             path => File.Exists(path) || Directory.Exists(path),
             StringComparer.OrdinalIgnoreCase);
 
-        int rootStartIndex = 0;
-        foreach ((string sourcePath, IReadOnlyList<LocalPasteOp> rootOperations) in plannedRoots)
+        PasteCopyReport report = new();
+        await Task.Run(() => CopyPlannedOperations(operations, analysis, resolvedOperations, report));
+        if (report.Failures.Count > 0)
         {
-            int currentRootStartIndex = rootStartIndex;
-            rootStartIndex += rootOperations.Count;
-
-            try
-            {
-                await Task.Run(() =>
-                {
-                    for (int localIndex = 0; localIndex < rootOperations.Count; localIndex++)
-                    {
-                        int operationIndex = currentRootStartIndex + localIndex;
-                        LocalPasteOp operation = rootOperations[localIndex];
-                        FileConflictResolvedItem resolved = resolvedOperations[operationIndex];
-                        if (resolved.Action == FileConflictEffectiveAction.Skip)
-                        {
-                            continue;
-                        }
-
-                        switch (operation.Kind)
-                        {
-                            case LocalPasteOpKind.CreateDirectory:
-                                Directory.CreateDirectory(resolved.EffectiveTargetPath);
-                                break;
-                            case LocalPasteOpKind.CopyFile:
-                                bool overwrite = ShouldOverwriteOnCopy(
-                                    analysis[operationIndex],
-                                    resolved.Action);
-                                File.Copy(
-                                    operation.SourcePath,
-                                    resolved.EffectiveTargetPath,
-                                    overwrite);
-                                break;
-                            default:
-                                throw new ArgumentOutOfRangeException(
-                                    nameof(rootOperations),
-                                    operation.Kind,
-                                    "Unknown paste operation.");
-                        }
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                string errorMessage = string.Format(
-                    L10n("FileBrowserPasteError"),
-                    Path.GetFileName(sourcePath),
-                    ex.Message);
-                dialogService.ShowError(title, errorMessage);
-            }
+            FileLogger.Warn($"[LocalFileBrowser] paste could not copy {report.Failures.Count} item(s)");
+            dialogService.ShowError(title, BuildPasteIncompleteText(report));
         }
 
         await Refresh();
+    }
+
+    /// <summary>
+    /// Copies every planned operation, going on past the ones that fail. Only the content of a folder
+    /// that could not be created is left alone, and a full disk or a lost drive ends the attempts,
+    /// since every later one would fail the same way. The files are counted in all cases.
+    /// </summary>
+    private static void CopyPlannedOperations(
+        IReadOnlyList<LocalPasteOp> operations,
+        IReadOnlyList<FileConflictAnalysisItem> analysis,
+        IReadOnlyList<FileConflictResolvedItem> resolvedOperations,
+        PasteCopyReport report)
+    {
+        List<string> failedDirectories = [];
+        for (int index = 0; index < operations.Count; index++)
+        {
+            LocalPasteOp operation = operations[index];
+            FileConflictResolvedItem resolved = resolvedOperations[index];
+            if (resolved.Action == FileConflictEffectiveAction.Skip)
+            {
+                continue;
+            }
+
+            bool isFile = operation.Kind == LocalPasteOpKind.CopyFile;
+            if (isFile)
+            {
+                report.TotalFiles++;
+            }
+
+            if (report.IsStopped || failedDirectories.Any(
+                    failed => LocalPasteTreePlanner.IsSameOrDescendantPath(failed, operation.SourcePath)))
+            {
+                continue;
+            }
+
+            try
+            {
+                switch (operation.Kind)
+                {
+                    case LocalPasteOpKind.CreateDirectory:
+                        Directory.CreateDirectory(resolved.EffectiveTargetPath);
+                        break;
+                    case LocalPasteOpKind.CopyFile:
+                        File.Copy(
+                            operation.SourcePath,
+                            resolved.EffectiveTargetPath,
+                            ShouldOverwriteOnCopy(analysis[index], resolved.Action));
+                        report.CopiedFiles++;
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(
+                            nameof(operations),
+                            operation.Kind,
+                            "Unknown paste operation.");
+                }
+            }
+            catch (Exception ex)
+            {
+                report.Failures.Add((Path.GetFileName(operation.SourcePath), ex.Message));
+                report.IsStopped = IsPasteStoppingError(ex);
+                if (!isFile)
+                {
+                    failedDirectories.Add(operation.SourcePath);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a copy failed for a reason that every later copy would meet too: a full disk, or a
+    /// drive or network location that is gone.
+    /// </summary>
+    internal static bool IsPasteStoppingError(Exception exception) =>
+        exception is IOException
+        && (exception.HResult & HResultFacilityMask) == HResultWin32Facility
+        && PasteStoppingWin32Errors.Contains(exception.HResult & HResultCodeMask);
+
+    private string BuildPasteIncompleteText(PasteCopyReport report)
+    {
+        string failures = string.Join(
+            Environment.NewLine,
+            report.Failures.Take(ListedPasteFailures).Select(failure => $"{failure.Name}: {failure.Reason}"));
+        string key = _localizer?.SelectCountKey(
+                report.TotalFiles,
+                "FileBrowserPasteIncompleteOne",
+                "FileBrowserPasteIncomplete")
+            ?? "FileBrowserPasteIncomplete";
+        StringBuilder text = new(string.Format(L10n(key), report.CopiedFiles, report.TotalFiles, failures));
+
+        if (report.Failures.Count > ListedPasteFailures)
+        {
+            text.AppendLine();
+            text.AppendFormat(L10n("FileBrowserPasteIncompleteMore"), report.Failures.Count - ListedPasteFailures);
+        }
+
+        if (report.IsStopped)
+        {
+            text.AppendLine();
+            text.Append(L10n("FileBrowserPasteStopped"));
+        }
+
+        return text.ToString();
+    }
+
+    private sealed class PasteCopyReport
+    {
+        public int TotalFiles { get; set; }
+
+        public int CopiedFiles { get; set; }
+
+        public bool IsStopped { get; set; }
+
+        public List<(string Name, string Reason)> Failures { get; } = [];
     }
 
     /// <summary>
