@@ -53,6 +53,8 @@ All notable changes to Heimdall are documented in this file.
 - Cutting files you may read but not delete: the other files are pasted, and the pane says the source could not be deleted. Before, the whole paste stopped.
 - Cancelling, or losing the connection, while a cut folder is being removed from its source: the pane says that the copy is complete and that part of the source may already be deleted.
 - Uploading into a folder your account cannot list, or a folder into a folder owned by root: Heimdall offers to do it as root, following your sudo setting.
+- A file whose source changed, or was replaced by a link or a folder, during a cut is reported as changed and kept. Before, the pane said that the source could not be deleted.
+- An unsupported login shell met before an upload shows its own message. Before, the pane blamed the connection.
 - FTPS: a stored server certificate can be forgotten under `Settings > Security > FTPS certificates`. Before, a server that renewed its certificate was refused for good, with no way to accept the new one.
 
 ### Local file browser
@@ -67,7 +69,8 @@ All notable changes to Heimdall are documented in this file.
 
 - An image pasted, dropped or uploaded is stored inside the note: PNG, JPEG, GIF or WebP, up to 2 MB. Another image is refused with a message. Before, the note kept a temporary address and the image was lost when the note was closed. Images already lost this way cannot be recovered.
 - The formatting entries of the right-click menu format the text. Before, they typed Markdown characters.
-- A note open in two tabs: a tab that held an older copy saves its own text as a second note and says so. Before, it silently overwrote what the other tab had written.
+- A note open in two tabs: a tab that held an older copy saves its own text as a second note, and names the note that was changed elsewhere. Before, it silently overwrote what the other tab had written. An unchanged tab shows the newer text when you come back to it.
+- The search ignores the data of the images stored in a note, and so does the tooltip.
 - `New > Daily` keeps the daily note in its date folder.
 - Creating a note, following a note link or dropping Markdown files while a search or a tag filter is on no longer closes the open note.
 - Export to HTML or Confluence no longer freezes on a list item with an indented second line, and keeps an image that has a caption.
@@ -76,8 +79,8 @@ All notable changes to Heimdall are documented in this file.
 
 - Syncing on another PC brings the actions with their command. Before, they arrived without it, and the command was then removed from the shared repository. An install already affected is repaired at its next pull while the repository still holds the reference.
 - A deleted action or runbook stays deleted, unless someone edited it after the deletion. One restored from an export file keeps its content.
-- Changing the repository address or branch in Settings is refused with the reason, and the token is not sent to the old server. Before, the change was silently ignored.
-- A token is no longer sent over plain http: the sync asks for HTTPS or SSH.
+- Changing the repository address or branch in Settings, or a user name or token inside the address, is refused with the reason, and the token is not sent to the old server. Before, the change was silently ignored. An https address that only lost its user name and token, as after a settings export and import, is still accepted.
+- The access token is no longer sent over plain http: the sync asks for HTTPS or SSH.
 - A push refused by a protected branch fails with the server's reason. Before, it was reported as successful. After a failed push, the next sync sends the waiting commits.
 - A sync that could not take in or send some entries says how many, with a few names.
 - Importing an exported library on another installation keeps the links between runbook steps and their actions.
@@ -86,14 +89,14 @@ All notable changes to Heimdall are documented in this file.
 ### Tools
 
 - HTTP Header Analyzer: a site that was never read is reported as an error. Before, it got grade F.
-- DNS Security Checker: DNSSEC and MX pass only when the answer holds the record. A check that could not be made reads as not checked.
+- DNS Security Checker: DNSSEC and MX pass only when the answer holds the record. A check that could not be made, or that the DNS server did not answer, reads as not checked.
 - Security audit (ACC-03): every listed target is asked for the default SNMP communities, and silence is reported as not tested.
-- TLS audit: the protocol and cipher results are kept when the certificate cannot be read.
+- TLS audit: the protocol and cipher results are kept when the certificate cannot be read, and the report says so.
 - Ping Monitor: it never switches from the selected gateway to the direct route, and stops retrying when your approval is needed or a sign-in is refused.
 - Traceroute, Firewall Rule Tester and Network Cartography through a gateway: Stop ends a traceroute at once, a filtered port is told apart from a refused one, and addresses that never answered are no longer listed as live.
 - Network Cartography: the knowledge base is kept per network, so two sites that use the same addresses are no longer mixed up. Entries saved by earlier versions are not reused by a scan that knows its network.
 - Recipes and network tools get the port of the session's own protocol, and the session selected in the tree. Before, many got 3389.
-- Diagram: Edit diagram opens the scan in a new tab when a Diagram tab is open, and each unsaved diagram keeps its own recovery draft.
+- Diagram: Edit diagram opens the scan in a new tab when a Diagram tab is open, and each unsaved diagram keeps its own recovery draft, removed when you answer Discard.
 - JSON and Base64: a large document no longer ends with an error dialog. URL-safe Base64 is one line that decodes back.
 - Certificate generator: the PEM file no longer starts with a byte order mark.
 - Password Generator: presets saved in another tab are no longer erased or brought back.
@@ -101,8 +104,10 @@ All notable changes to Heimdall are documented in this file.
 
 ### Security, settings and import
 
-- Importing a JSON file with Replace keeps the saved secrets of a profile whose destination is unchanged, and clears them when it changed; the summary says how many. Before, it erased them all.
-- Settings no longer erase the stored unlock secret of the credential provider when it cannot be decrypted: it is kept as it is until a new one is typed.
+- Importing a JSON file with Replace keeps the saved secrets of a profile whose destination is unchanged, and clears them when it changed, the SSH gateway included; the summary says how many. Before, it erased them all. The key passphrase of an old file is no longer taken for a login password.
+- Settings no longer erase the stored unlock secret of the credential provider when it cannot be decrypted: it is kept as it is until a new one is typed, or until the vault is turned off.
+- Settings export: an ssh:// Git address keeps its user name, which it needs to connect, and loses only its password.
+- A password of a shared session that cannot be remembered after a successful connection no longer shows a connection error.
 - Vault: the dialog that enables, changes or removes the master password stays open until it shows how the work ended.
 - Lock: an open command palette closes when the workspace locks. Before, it stayed usable above the lock screen.
 - PIN: after too many wrong codes, the startup window opens again by itself at the end of the delay.
