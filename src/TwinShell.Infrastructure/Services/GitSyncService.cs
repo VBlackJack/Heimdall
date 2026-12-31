@@ -229,7 +229,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
     private async Task LogSyncOperationAsync(
         GitOperationResult result,
         string operationType,
-        DateTime startedAt)
+        DateTime startedAt,
+        string? recordedDetails = null)
     {
         try
         {
@@ -248,7 +249,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 startedAt,
                 GitUrlSanitizer.SanitizeForLogging(Settings?.GitRemoteUrl),
                 Settings?.GitBranch);
-            entry.ErrorDetails = GitUrlSanitizer.RedactCredentials(entry.ErrorDetails);
+            entry.ErrorDetails = GitUrlSanitizer.RedactCredentials(recordedDetails ?? entry.ErrorDetails);
 
             await syncHistoryRepository.AddAsync(entry);
             await syncHistoryRepository.DeleteBeyondNewestPerRemoteAsync(
@@ -432,7 +433,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             GitOperationResult failResult = GitOperationResult.Fail(
                 L(MessageKeys.GitSyncResultInvalidRemoteUrl),
                 GitSyncErrorCode.InvalidConfiguration,
-                remoteUrlReason);
+                DescribeRefusedUrl(remoteUrl!, hasToken, remoteUrlReason));
             await LogSyncOperationAsync(failResult, SyncOperationType.Initialize, startedAt);
             return failResult;
         }
@@ -567,8 +568,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
         if (CheckManagedClone(localPath) is { } refusal)
         {
-            await LogSyncOperationAsync(refusal, SyncOperationType.Pull, startedAt);
-            return refusal;
+            await LogSyncOperationAsync(refusal.Result, SyncOperationType.Pull, startedAt, refusal.RecordedDetails);
+            return refusal.Result;
         }
 
         try
@@ -722,7 +723,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                         Conflicts = keptLocal,
                         ConflictedFiles = conflictedFiles!,
                         Warnings = DescribeUnsynced(importResult.UnsyncedEntries)
-                            .Concat(pushResult.Success ? pushResult.Warnings : [])
+                            .Concat(pushResult.Warnings)
                             .Distinct()
                             .ToList()
                     };
@@ -840,9 +841,12 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
         if (CheckManagedClone(localPath) is { } refusal)
         {
-            await LogSyncOperationAsync(refusal, SyncOperationType.Push, startedAt);
-            return refusal;
+            await LogSyncOperationAsync(refusal.Result, SyncOperationType.Push, startedAt, refusal.RecordedDetails);
+            return refusal.Result;
         }
+
+        // What the export could not send is said whatever the push ends with.
+        List<string> unsyncedOnExport = [];
 
         try
         {
@@ -862,6 +866,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 await LogSyncOperationAsync(failResult, SyncOperationType.Push, startedAt);
                 return failResult;
             }
+
+            unsyncedOnExport = DescribeUnsynced(exportResult.UnsyncedEntries);
 
             cancellationToken.ThrowIfCancellationRequested();
             RaiseStatusChanged(L(MessageKeys.GitSyncStaging), SyncPhase.Staging, 40);
@@ -894,7 +900,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                     Success = true,
                     Message = L(MessageKeys.GitSyncResultNothingToPush),
                     ItemsExported = exportResult.TotalExported,
-                    Warnings = DescribeUnsynced(exportResult.UnsyncedEntries)
+                    Warnings = unsyncedOnExport
                 };
                 await LogSyncOperationAsync(noChangesResult, SyncOperationType.Push, startedAt);
                 return noChangesResult;
@@ -959,6 +965,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                             MessageKeys.GitSyncResultPushRefusedDetails,
                             ConfiguredBranch,
                             GitUrlSanitizer.RedactCredentials(outcome.Refusal)!));
+                refusedResult.Warnings = unsyncedOnExport;
                 await LogSyncOperationAsync(refusedResult, SyncOperationType.Push, startedAt);
                 return refusedResult;
             }
@@ -970,7 +977,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 Success = true,
                 Message = L(MessageKeys.GitSyncResultPushed),
                 ItemsExported = exportResult.TotalExported,
-                Warnings = DescribeUnsynced(exportResult.UnsyncedEntries)
+                Warnings = unsyncedOnExport
             };
             await LogSyncOperationAsync(successResult, SyncOperationType.Push, startedAt);
             return successResult;
@@ -991,6 +998,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 L(MessageKeys.GitSyncResultPushRejected),
                 GitSyncErrorCode.PushRejected,
                 L(MessageKeys.GitSyncResultPushRejectedDetails));
+            failResult.Warnings = unsyncedOnExport;
             await LogSyncOperationAsync(failResult, SyncOperationType.Push, startedAt);
             return failResult;
         }
@@ -1003,6 +1011,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 L(MessageKeys.GitSyncResultPushFailed),
                 errorCode,
                 ex.Message);
+            failResult.Warnings = unsyncedOnExport;
             await LogSyncOperationAsync(failResult, SyncOperationType.Push, startedAt);
             return failResult;
         }
@@ -1012,6 +1021,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             RaiseStatusChanged(L(MessageKeys.GitSyncPushFailed), SyncPhase.Failed);
             _logger.LogError(ex, "Failed to export and push");
             var failResult = GitOperationResult.Fail(LF(MessageKeys.GitSyncResultExportAndPushFailed, ex.GetType().Name), errorCode, ex.Message);
+            failResult.Warnings = unsyncedOnExport;
             await LogSyncOperationAsync(failResult, SyncOperationType.Push, startedAt);
             return failResult;
         }
@@ -1065,7 +1075,8 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                 ConflictsDetected = pullResult.ConflictsDetected,
                 Conflicts = pullResult.Conflicts,
                 Warnings = pullResult.Warnings
-                    .Concat(pushResult.Success ? pushResult.Warnings : [pushResult.Message])
+                    .Concat(pushResult.Success ? [] : [pushResult.Message])
+                    .Concat(pushResult.Warnings)
                     .Distinct()
                     .ToList()
             };
@@ -1113,7 +1124,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             GitOperationResult failResult = GitOperationResult.Fail(
                 L(MessageKeys.GitSyncResultInvalidRemoteUrl),
                 GitSyncErrorCode.InvalidConfiguration,
-                remoteUrlReason);
+                DescribeRefusedUrl(remoteUrl!, hasToken, remoteUrlReason));
             await LogSyncOperationAsync(failResult, SyncOperationType.TestConnection, startedAt);
             return failResult;
         }
@@ -1316,7 +1327,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
     /// again or moved here: switching repositories would send the whole library to the new one,
     /// which is the operator's decision.
     /// </remarks>
-    private GitOperationResult? CheckManagedClone(string localPath)
+    private CloneRefusal? CheckManagedClone(string localPath)
     {
         using Repository repo = new(localPath);
 
@@ -1334,14 +1345,20 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         {
             _logger.LogWarning("Sync refused - the local clone does not match the configured repository or branch");
             RaiseStatusChanged(L(MessageKeys.GitSyncResultRepositoryMismatch), SyncPhase.Failed);
-            return GitOperationResult.Fail(
-                L(MessageKeys.GitSyncResultRepositoryMismatch),
-                GitSyncErrorCode.InvalidConfiguration,
-                LF(
-                    MessageKeys.GitSyncResultRepositoryMismatchDetails,
-                    localPath,
-                    GitUrlSanitizer.SanitizeForLogging(originUrl),
-                    checkedOut));
+            string shownUrl = GitUrlSanitizer.ForDisplay(originUrl, out bool removedSecret);
+            string cutNote = removedSecret
+                ? " " + L(MessageKeys.GitSyncResultRepositoryMismatchAddressCut)
+                : string.Empty;
+            string Details(string url)
+                => LF(MessageKeys.GitSyncResultRepositoryMismatchDetails, localPath, url, checkedOut) + cutNote;
+
+            // The history is kept: it takes the address without the user name.
+            return new CloneRefusal(
+                GitOperationResult.Fail(
+                    L(MessageKeys.GitSyncResultRepositoryMismatch),
+                    GitSyncErrorCode.InvalidConfiguration,
+                    Details(shownUrl)),
+                Details(GitUrlSanitizer.SanitizeForLogging(originUrl)));
         }
 
         if (string.IsNullOrWhiteSpace(Settings?.GitAccessToken))
@@ -1356,15 +1373,27 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             {
                 _logger.LogWarning("Sync refused - the token would be sent over clear HTTP");
                 RaiseStatusChanged(L(MessageKeys.GitSyncResultInvalidRemoteUrl), SyncPhase.Failed);
-                return GitOperationResult.Fail(
-                    L(MessageKeys.GitSyncResultInvalidRemoteUrl),
-                    GitSyncErrorCode.InvalidConfiguration,
-                    reason);
+                return new CloneRefusal(
+                    GitOperationResult.Fail(
+                        L(MessageKeys.GitSyncResultInvalidRemoteUrl),
+                        GitSyncErrorCode.InvalidConfiguration,
+                        DescribeRefusedUrl(url!, hasToken: true, reason)),
+                    RecordedDetails: null);
             }
         }
 
         return null;
     }
+
+    /// <summary>A refused clone: the result to show, and the details the history takes instead.</summary>
+    private sealed record CloneRefusal(GitOperationResult Result, string? RecordedDetails);
+
+    /// <summary>
+    /// The validator's reasons are English. The one a working setup can meet, a token and an
+    /// http address, has its own localized text.
+    /// </summary>
+    private string DescribeRefusedUrl(string url, bool hasToken, string reason)
+        => hasToken && IsClearHttp(url) ? L(MessageKeys.GitSyncResultClearHttpDetails) : reason;
 
     private static bool IsClearHttp(string? url)
         => url is not null && url.TrimStart().StartsWith(Uri.UriSchemeHttp + Uri.SchemeDelimiter, StringComparison.OrdinalIgnoreCase);

@@ -18,6 +18,8 @@ using System.Reflection;
 using FluentAssertions;
 using LibGit2Sharp;
 using LibGit2Sharp.Handlers;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using TwinShell.Core.Constants;
 using TwinShell.Core.Interfaces;
 using TwinShell.Core.Models;
@@ -106,6 +108,118 @@ public sealed class GitSyncServiceRemoteGuardTests
         result.ErrorCode.Should().Be(GitSyncErrorCode.InvalidConfiguration);
         result.Message.Should().Be(MessageKeys.GitSyncResultInvalidRemoteUrl);
         server.Requests.Should().Be(0);
+    }
+
+    /// <summary>The message asks to enter the address again: what it shows has to be typeable.</summary>
+    [Theory]
+    [InlineData("git@git.example.invalid:org/library.git", "git@git.example.invalid:org/library.git", false)]
+    [InlineData("ssh://git@git.example.invalid/org/library.git", "ssh://git@git.example.invalid/org/library.git", false)]
+    [InlineData("ssh://git:not-a-real-secret@git.example.invalid:2222/o/r.git", "ssh://git@git.example.invalid:2222/o/r.git", true)]
+    [InlineData("https://not-a-real-token@git.example.invalid/o/r.git", "https://git.example.invalid/o/r.git", true)]
+    public async Task ARefusedClone_IsNamedByAnAddressThatCanBeTypedBack(string origin, string shown, bool removed)
+    {
+        using Fixture fixture = Fixture.Create();
+        GitSyncTestSupport.SetOrigin(fixture, origin);
+        using GitSyncService service = GitSyncTestSupport.Create(
+            GitSyncTestSupport.Settings(fixture),
+            GitSyncTestSupport.ExportingSyncService());
+
+        GitOperationResult result = await service.ExportAndPushAsync();
+
+        result.ErrorCode.Should().Be(GitSyncErrorCode.InvalidConfiguration);
+        result.ErrorDetails!.Split(GitSyncTestSupport.ArgumentSeparator).Should().Contain(shown);
+        result.ErrorDetails.Should().NotContain("not-a-real");
+        result.ErrorDetails.Contains(MessageKeys.GitSyncResultRepositoryMismatchAddressCut, StringComparison.Ordinal)
+            .Should().Be(removed);
+    }
+
+    [Fact]
+    public async Task TheSyncHistory_DoesNotKeepTheUserNameOfTheShownAddress()
+    {
+        using Fixture fixture = Fixture.Create();
+        GitSyncTestSupport.SetOrigin(fixture, "someone@git.example.invalid:org/library.git");
+        RecordingHistory history = new();
+        using GitSyncService service = new(
+            new GitSyncServiceCancellationTests.FakeSettingsService(GitSyncTestSupport.Settings(fixture)),
+            NullLogger<GitSyncService>.Instance,
+            new GitSyncTestSupport.EchoLocalization(),
+            history);
+
+        await service.ExportAndPushAsync();
+        await service.PullAndImportAsync();
+
+        history.Entries.Should().HaveCount(2);
+        history.Entries.Should().OnlyContain(entry =>
+            entry.ErrorDetails!.Contains("git.example.invalid:org/library.git", StringComparison.Ordinal)
+            && !entry.ErrorDetails.Contains("someone", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATokenOverClearHttp_IsExplainedByALocalizedText(bool firstClone)
+    {
+        using Fixture fixture = Fixture.Create();
+        const string Url = "http://git.example.invalid/library.git";
+        UserSettings settings = GitSyncTestSupport.Settings(fixture);
+        settings.GitRemoteUrl = Url;
+        settings.GitAccessToken = "not-a-real-token";
+        if (firstClone)
+        {
+            settings.GitRepositoryPath = Path.Combine(fixture.RootPath, "first-clone");
+        }
+        else
+        {
+            GitSyncTestSupport.SetOrigin(fixture, Url);
+        }
+
+        using GitSyncService service = GitSyncTestSupport.Create(settings, GitSyncTestSupport.ExportingSyncService());
+
+        GitOperationResult result = firstClone
+            ? await service.InitializeRepositoryAsync()
+            : await service.PullAndImportAsync();
+
+        result.ErrorDetails.Should().Be(MessageKeys.GitSyncResultClearHttpDetails);
+    }
+
+    private sealed class RecordingHistory
+        : ISyncHistoryRepository, IServiceScopeFactory, IServiceScope, IServiceProvider
+    {
+        internal List<SyncHistoryEntry> Entries { get; } = [];
+
+        public IServiceScope CreateScope() => this;
+
+        public IServiceProvider ServiceProvider => this;
+
+        public object? GetService(Type serviceType)
+            => serviceType == typeof(ISyncHistoryRepository) ? this : null;
+
+        public void Dispose()
+        {
+        }
+
+        public Task AddAsync(SyncHistoryEntry entry)
+        {
+            Entries.Add(entry);
+            return Task.CompletedTask;
+        }
+
+        public Task<IEnumerable<SyncHistoryEntry>> GetRecentAsync(int count = 50)
+            => Task.FromResult<IEnumerable<SyncHistoryEntry>>(Entries);
+
+        public Task<IEnumerable<SyncHistoryEntry>> GetByOperationTypeAsync(string operationType, int count = 50)
+            => GetRecentAsync(count);
+
+        public Task<IEnumerable<SyncHistoryEntry>> GetByDateRangeAsync(DateTime startDate, DateTime endDate)
+            => GetRecentAsync();
+
+        public Task<SyncHistoryEntry?> GetLastSuccessfulAsync() => Task.FromResult<SyncHistoryEntry?>(null);
+
+        public Task<int> DeleteOldEntriesAsync(DateTime olderThan) => Task.FromResult(0);
+
+        public Task<int> DeleteBeyondNewestPerRemoteAsync(int keepPerRemote) => Task.FromResult(0);
+
+        public Task<int> GetCountAsync() => Task.FromResult(Entries.Count);
     }
 
     [Fact]

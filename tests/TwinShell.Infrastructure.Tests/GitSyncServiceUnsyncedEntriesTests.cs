@@ -48,6 +48,45 @@ public sealed class GitSyncServiceUnsyncedEntriesTests
             MessageKeys.GitSyncResultEntriesNotSynced + "|1|" + RefusedFile);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASync_WhosePushFails_StillNamesWhatDidNotGoEitherWay(bool refusedByServer)
+    {
+        using Fixture fixture = Fixture.Create();
+        using RefusingGitServer server = new(
+            fixture.BranchName,
+            GitSyncTestSupport.Tip(fixture.BarePath, fixture.BranchName));
+        using (LibGit2Sharp.Repository repository = new(fixture.LocalPath))
+        {
+            // Fetched from the bare repository, pushed somewhere that does not take it.
+            repository.Config.Set(
+                "remote.origin.pushurl",
+                refusedByServer ? server.Url : Path.Combine(fixture.RootPath, "unreachable.git"));
+        }
+
+        GitSyncServiceCancellationTests.ControllableSyncService syncService = GitSyncTestSupport.ExportingSyncService();
+        syncService.ImportHandler = (string _, CancellationToken _) => Task.FromResult(
+            new SyncImportResult { Success = true, UnsyncedEntries = { RefusedFile } });
+        Func<string, CancellationToken, Task<SyncExportResult>> export = syncService.ExportHandler!;
+        syncService.ExportHandler = async (string folder, CancellationToken token) =>
+        {
+            SyncExportResult exported = await export(folder, token);
+            exported.UnsyncedEntries.Add("kept-back.json");
+            return exported;
+        };
+        using GitSyncService service = GitSyncTestSupport.Create(GitSyncTestSupport.Settings(fixture), syncService);
+
+        GitOperationResult result = await service.FullSyncAsync();
+
+        result.Success.Should().BeFalse();
+        result.Warnings.Should().Contain(
+        [
+            MessageKeys.GitSyncResultEntriesNotSynced + "|1|" + RefusedFile,
+            MessageKeys.GitSyncResultEntriesNotSynced + "|1|kept-back.json",
+        ]);
+    }
+
     [Fact]
     public async Task ASync_WithOnlyInformativeWarnings_DoesNotWarn()
     {

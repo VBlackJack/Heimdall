@@ -72,7 +72,7 @@ internal static class GitSyncTestSupport
         repository.Network.Remotes.Update("origin", remote => remote.Url = url);
     }
 
-    private sealed class EchoLocalization : ILocalizationService
+    internal sealed class EchoLocalization : ILocalizationService
     {
         public CultureInfo CurrentCulture => CultureInfo.InvariantCulture;
 

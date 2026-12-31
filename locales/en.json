@@ -5787,6 +5787,8 @@
   "ToolCmdLibSyncResultConnectionTestFailed": "The connection test failed.",
   "ToolCmdLibSyncResultRepositoryMismatch": "The local sync folder does not match the Git settings.",
   "ToolCmdLibSyncResultRepositoryMismatchDetails": "Nothing was sent or received. The folder {0} belongs to {1}, branch {2}, and Settings name another repository or branch. To keep that one, enter these values again in Settings. To switch, close Heimdall, move that folder elsewhere, then sync again: the configured repository is cloned, its content is added to your library, and your library is sent to it.",
+  "ToolCmdLibSyncResultRepositoryMismatchAddressCut": "A password or token was left out of that address: add it back if you enter the address again.",
+  "ToolCmdLibSyncResultClearHttpDetails": "The access token is not sent over clear HTTP. The repository address must use HTTPS or SSH.",
   "SettingsCmdLibSyncTitle": "Command Library Git Sync",
   "SettingsCmdLibSyncEnable": "Enable Git Sync",
   "SettingsCmdLibSyncUrl": "Repository URL",

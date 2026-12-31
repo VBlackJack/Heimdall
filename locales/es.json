@@ -5787,6 +5787,8 @@
   "ToolCmdLibSyncResultConnectionTestFailed": "La prueba de conexi\u00f3n ha fallado.",
   "ToolCmdLibSyncResultRepositoryMismatch": "La carpeta local de sincronizaci\u00f3n no coincide con los ajustes de Git.",
   "ToolCmdLibSyncResultRepositoryMismatchDetails": "No se ha enviado ni recibido nada. La carpeta {0} pertenece a {1}, rama {2}, y los ajustes indican otro repositorio u otra rama. Para conservarlo, vuelva a escribir esos valores en los ajustes. Para cambiar, cierre Heimdall, mueva esa carpeta a otro lugar y sincronice de nuevo: se clona el repositorio configurado, su contenido se a\u00f1ade a su biblioteca y su biblioteca se env\u00eda a \u00e9l.",
+  "ToolCmdLibSyncResultRepositoryMismatchAddressCut": "Se ha quitado de esa direcci\u00f3n una contrase\u00f1a o un token: vuelva a a\u00f1adirlo si introduce de nuevo la direcci\u00f3n.",
+  "ToolCmdLibSyncResultClearHttpDetails": "El token de acceso no se env\u00eda por HTTP sin cifrar. La direcci\u00f3n del repositorio debe usar HTTPS o SSH.",
   "SettingsCmdLibSyncTitle": "Sincronizaci\u00f3n Git de la biblioteca de comandos",
   "SettingsCmdLibSyncEnable": "Activar sincronizaci\u00f3n Git",
   "SettingsCmdLibSyncUrl": "URL del repositorio",
